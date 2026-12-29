@@ -178,19 +178,19 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         return temporary, ProviderFixture(Path(temporary.name))
 
-    def test_required_ctest_launches_the_bound_probe(self) -> None:
-        # Run the action registered by CTest through the real CLI. The same
-        # binding must pass verify but fail qualification on an unavailable GPU.
+    def test_a2_identity_and_qualification_are_distinct(self) -> None:
+        # The identity fixture checks the binding only. The qualification CLI
+        # must additionally run that executable and reject a skipped probe.
         cmake = SCRIPT.parents[2] / "test/cmake/render_gpu_surface_tests.cmake"
         body = cmake.read_text(encoding="utf-8")
         declarations = re.findall(
-            r"(?m)^\s*add_test\(NAME pulp-gpu-dawn-shared-io-a2-required\s+COMMAND\s+([^)]+)\)", body)
+            r"(?m)^\s*add_test\(NAME pulp-gpu-dawn-shared-io-a2-identity\s+COMMAND\s+([^)]+)\)", body)
         self.assertEqual(len(declarations), 1)
         for event, output in (("PRE_LINK", "_a2_prelink"), ("POST_BUILD", "_a2_bound")):
             prefix = "add_custom_command(TARGET ${_a2_probe} " + event
             self.assertIn(prefix + ' BYPRODUCTS "${' + output + '}"', " ".join(body.split()))
         command = shlex.split(declarations[0])
-        self.assertEqual(command, ["${Python3_EXECUTABLE}", "${_a2_tool}", "qualify-a2",
+        self.assertEqual(command, ["${Python3_EXECUTABLE}", "${_a2_tool}", "verify",
                                    "${_a2_linked}", "--receipt", "${_a2_bound}"])
         temporary, fixture = self.fixture()
         with temporary:
@@ -198,8 +198,8 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
             fixture.executable.write_bytes(b"#!/bin/sh\nexit 77\n")
             fixture.executable.chmod(0o700)
             self.assertEqual(fixture.establish_binding().returncode, 0)
-            self.assertEqual(fixture.run("verify").returncode, 0)
-            result = fixture.run(command[2])
+            self.assertEqual(fixture.run(command[2]).returncode, 0)
+            result = fixture.run("qualify-a2")
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             reason = "a2_probe_exit_77" if os.name == "posix" else "a2_probe_evidence_unavailable"
             self.assertEqual(json.loads(result.stdout)["reason"], reason)

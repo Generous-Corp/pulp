@@ -37,21 +37,22 @@ A block whose predecessor failed never publishes, also on imported memory.
 Most of the other fault cases use staged memory only.
 
 Build `pulp-gpu-dawn-shared-io-a2-probe` with the governed build command.
-For an owner-run check on a physical Mac, run
-`ctest --test-dir build -C Release --no-tests=error -R '^pulp-gpu-dawn-shared-io-a2-required$' -V`.
-The required CTest runs `qualify-a2` on a private copy of the linked probe.
-It checks the bound executable hash before and after execution. The build
-declares both receipt files as link outputs so Ninja can recreate a missing one.
-Catch2 3.16.1 writes unfiltered JSON v2 with `--warn NoAssertions --reporter
-json --out ...`. All 32 cases, 70 section runs and 5,385 assertions must pass.
-Named sections identify storage, retention, preparation, model tier, fault,
-expiry and slot choices. Each buffer length check in the stateful slot test
-has its own assertion so the sequence remains visible in the report.
-Case counts, per-run totals and the suite totals must agree. The qualification
-command sets `PULP_A2_ASSERTION_MANIFEST` to a private file for its child.
-A Catch2 listener records each source line number and the assertion's original
-macro text. This detects a different check at the same line even when every
-count and section name matches. The ordinary run needs no extra file.
+To verify its identity on a physical Mac, run
+`ctest --test-dir build -C Release --no-tests=error -R '^pulp-gpu-dawn-shared-io-a2-identity$' -V`.
+The fixture verifies the binding to the configured provider and the linked
+executable. Ninja can recreate either missing receipt. The diagnostic
+`pulp-gpu-dawn-shared-io-a2-probe` still permits a skip if the device is
+unavailable, so its exit status alone cannot qualify a provider.
+
+The separate `qualify-a2` command defines the evidence contract for an
+instrumented probe. It is not registered as a required CTest yet. The
+current probe lacks the assertion manifest and cannot qualify. The checker
+runs a private copy of the bound probe, checks its hash before and after
+execution and requests unfiltered Catch2 3.16.1 JSON v2. It requires 32
+cases, 70 distinct section runs and 5,385 passing assertions. It sets
+`PULP_A2_ASSERTION_MANIFEST` to a private path for the probe to write each
+assertion's line number and original macro text. Missing rows, changed
+expressions and skipped runs fail qualification.
 
 The independent `A2_PATHS_SHA256` pin covers section names and lines, nested
 paths and every passing assertion's source line in order. Loop visits to one
@@ -66,8 +67,7 @@ the same reports. `A2_EXPRESSIONS_SHA256` covers the byte-sorted rows,
 including their original line endings and all duplicates. Both runs must
 produce identical digests. The verifier never updates
 expectations from the evidence under review.
-The ordinary diagnostic may skip when a device is unavailable. Neither
-command measures real-time delivery in an audio host.
+Neither command measures realtime delivery in an audio host.
 
 `GpuA2Session` runs one A2 stream over this provider. It is a diagnostic,
 uncalibrated interface: it accepts work without knowing whether the GPU can

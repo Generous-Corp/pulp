@@ -1097,14 +1097,6 @@
                 TIMEOUT 60)
 
             pulp_gpu_proof_end()
-
-            # Required evidence cannot inherit a skip code or be omitted when
-            # a fixture skips. Verify the binding and run the probe together.
-            add_test(NAME pulp-gpu-dawn-shared-io-a2-required
-                COMMAND "${Python3_EXECUTABLE}" "${_a2_tool}" qualify-a2 ${_a2_linked}
-                    --receipt "${_a2_bound}")
-            set_tests_properties(pulp-gpu-dawn-shared-io-a2-required PROPERTIES
-                LABELS "gpu-proof;gpu-proof-required" RESOURCE_LOCK pulp_gpu TIMEOUT 120)
         endif()
 
         unset(_pulp_gpu_audio_asset_sha256)

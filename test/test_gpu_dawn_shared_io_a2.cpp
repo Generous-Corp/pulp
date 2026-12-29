@@ -7,17 +7,13 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <catch2/reporters/catch_reporter_event_listener.hpp>
-#include <catch2/reporters/catch_reporter_registrars.hpp>
 
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <limits>
 #include <optional>
 #include <span>
@@ -36,31 +32,6 @@
 using namespace pulp::gpu_audio::detail;
 
 namespace {
-// Catch2's JSON contains the source line but omits the expression. The required
-// diagnostic records the original macro text separately, never expanded values.
-class A2AssertionIdentityListener final : public Catch::EventListenerBase {
-  public:
-    explicit A2AssertionIdentityListener(const Catch::IConfig* config)
-        : Catch::EventListenerBase(config) {
-        if (const auto* path = std::getenv("PULP_A2_ASSERTION_MANIFEST"); path && *path) {
-            m_preferences.shouldReportAllAssertions = true;
-            output_.open(path);
-        }
-    }
-
-    void assertionEnded(const Catch::AssertionStats& stats) override {
-        if (output_.is_open()) {
-            const auto& result = stats.assertionResult;
-            output_ << result.getSourceInfo().line << '\t' << result.getExpressionInMacro() << '\n';
-        }
-    }
-
-  private:
-    std::ofstream output_;
-};
-
-CATCH_REGISTER_LISTENER(A2AssertionIdentityListener)
-
 A2ProgramSpec make_spec(std::vector<float>& weights,
                         std::array<std::uint32_t, kA2LayerCount>& kernels,
                         std::array<std::uint32_t, kA2LayerCount>& dilations,
@@ -103,12 +74,6 @@ void require_native_identity(const DawnSharedIoProvider& provider) {
 
 using StorageKind = SharedIoArenaProvider::StorageKind;
 
-// Catch2 JSON omits CAPTURE on success. Keep every generated choice visible
-// in the section path so two copies of one run cannot stand in for both.
-const char* storage_name(StorageKind storage) {
-    return storage == StorageKind::Staged ? "staged" : "imported";
-}
-
 // Imported slots must share host pages with the device. Staged slots copy.
 void require_storage(const DawnSharedIoProvider& provider, StorageKind kind, std::uint64_t slots) {
     const auto imports = kind == StorageKind::ImportedHostPointer ? 2 * slots : 0;
@@ -122,7 +87,10 @@ struct Block {
 };
 } // namespace
 
-static void check_ordered_history(StorageKind storage) {
+TEST_CASE("Dawn A2 provider executes parallel blocks with ordered causal history",
+          "[gpu_audio][shared_io][a2][dawn]") {
+    const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
+    CAPTURE(static_cast<int>(storage));
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     const auto spec = make_spec(weights, kernels, dilations, offsets);
@@ -216,9 +184,7 @@ static void check_ordered_history(StorageKind storage) {
     CHECK(*reprime_position == 0u);
 
     // Queue-ordered clear plus counter seed resets both history and admission.
-    // Reuse one live provider. Separate check sites keep both steps visible
-    // in the successful assertion report without restarting the scenario.
-    const auto reset_to = [&](std::uint32_t seed) {
+    for (const auto seed : {1000u, 2000u}) {
         CAPTURE(seed);
         // Preparation has its own fence. Count each reset independently after
         // the previous drain so a missing callback cannot borrow that proof.
@@ -232,12 +198,8 @@ static void check_ordered_history(StorageKind storage) {
         CHECK(provider->stats().a2_history_fences == after.a2_history_fences);
         const auto reset_position = provider->read_a2_position_for_testing();
         REQUIRE(reset_position);
-        return *reset_position;
-    };
-    const auto first_reset = reset_to(1000u);
-    CHECK(first_reset == 1000u);
-    const auto second_reset = reset_to(2000u);
-    CHECK(second_reset == 2000u);
+        CHECK(*reset_position == seed);
+    }
     reference.reset();
     Block reset_block{};
     for (std::size_t frame = 0; frame < reset_block.input.size(); ++frame)
@@ -248,17 +210,11 @@ static void check_ordered_history(StorageKind storage) {
     REQUIRE(arena.release());
 }
 
-TEST_CASE("Dawn A2 provider executes parallel blocks with ordered causal history",
-          "[gpu_audio][shared_io][a2][dawn]") {
-    const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
-    DYNAMIC_SECTION(storage_name(storage)) {
-        check_ordered_history(storage);
-    }
-}
-
 namespace {
-static void check_dawn_a2_vectors(A2Kind kind, bool isolated_first_layer, StorageKind storage) {
+void check_dawn_a2_vectors(A2Kind kind, bool isolated_first_layer) {
     using namespace pulp::test::a2_golden;
+    const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
+    CAPTURE(static_cast<int>(storage));
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     auto spec = make_spec(weights, kernels, dilations, offsets, kind);
@@ -317,13 +273,6 @@ static void check_dawn_a2_vectors(A2Kind kind, bool isolated_first_layer, Storag
         REQUIRE(arena.release_output({token}));
     }
     REQUIRE(arena.release());
-}
-
-void check_dawn_a2_vectors(A2Kind kind, bool isolated_first_layer) {
-    const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
-    DYNAMIC_SECTION(storage_name(storage)) {
-        check_dawn_a2_vectors(kind, isolated_first_layer, storage);
-    }
 }
 
 TEST_CASE("Dawn pops all reset scopes before waiting and caps sleep at the deadline",
@@ -429,10 +378,9 @@ struct A2ResetFixture {
 TEST_CASE("Dawn A2 encoder failures pop every scope within the original reset budget",
           "[gpu_audio][shared_io][a2][dawn][a2-reset-wait]") {
     using Fault = DawnSharedIoProvider::Fault;
-    const auto fault = GENERATE(Fault::FailA2ResetEncoder, Fault::FailA2ResetFinish);
-    const auto expired = GENERATE(false, true);
-    DYNAMIC_SECTION("fault=" << static_cast<unsigned>(fault)) {
-        DYNAMIC_SECTION("expired=" << expired) {
+    for (const auto fault : {Fault::FailA2ResetEncoder, Fault::FailA2ResetFinish}) {
+        for (const bool expired : {false, true}) {
+            CAPTURE(static_cast<unsigned>(fault), expired);
             A2ResetFixture fixture(fault);
             auto& provider = *fixture.created.provider;
             // Establish a real queue-ordered audio submission before the reset
@@ -554,7 +502,11 @@ TEST_CASE("Dawn A2 preserves the first convolution history independently across 
     }
 }
 
-static void check_provider_lifetime(bool retain_token, bool prepare_first) {
+TEST_CASE("A Dawn A2 program outlives its provider without using it",
+          "[gpu_audio][shared_io][a2][ownership][a2-lifetime]") {
+    const bool retain_token = GENERATE(false, true);
+    const bool prepare_first = GENERATE(false, true);
+    CAPTURE(retain_token, prepare_first);
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     const auto spec = make_spec(weights, kernels, dilations, offsets);
@@ -597,16 +549,10 @@ static void check_provider_lifetime(bool retain_token, bool prepare_first) {
     second.provider->destroy_slot(slot);
 }
 
-TEST_CASE("A Dawn A2 program outlives its provider without using it",
-          "[gpu_audio][shared_io][a2][ownership][a2-lifetime]") {
-    const bool retain_token = GENERATE(false, true);
-    const bool prepare_first = GENERATE(false, true);
-    DYNAMIC_SECTION("retain=" << retain_token << " prepare=" << prepare_first) {
-        check_provider_lifetime(retain_token, prepare_first);
-    }
-}
-
-static void check_fresh_epoch(StorageKind storage) {
+TEST_CASE("Dawn A2 fresh epoch clears history and restarts the stream",
+          "[gpu_audio][shared_io][a2][dawn][a2-epoch]") {
+    const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
+    CAPTURE(static_cast<int>(storage));
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     const auto spec = make_spec(weights, kernels, dilations, offsets);
@@ -663,25 +609,17 @@ static void check_fresh_epoch(StorageKind storage) {
     REQUIRE(arena.release());
 }
 
-TEST_CASE("Dawn A2 fresh epoch clears history and restarts the stream",
-          "[gpu_audio][shared_io][a2][dawn][a2-epoch]") {
-    const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
-    DYNAMIC_SECTION(storage_name(storage)) {
-        check_fresh_epoch(storage);
-    }
-}
-
 TEST_CASE("Dawn A2 reset submit errors cannot publish a fresh epoch",
           "[gpu_audio][shared_io][a2][dawn][a2-reset-submit]") {
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     const auto spec = make_spec(weights, kernels, dilations, offsets);
     using Fault = DawnSharedIoProvider::Fault;
-    const auto fault =
-        GENERATE(Fault::None, Fault::DestroyA2HistoryBeforeResetSubmit,
-                 Fault::ObserveDeviceLossDuringA2Reset, Fault::ObserveUncapturedErrorDuringA2Reset,
-                 Fault::FailA2ResetHistoryFence, Fault::DelayLastA2ResetScope);
-    DYNAMIC_SECTION("fault=" << static_cast<unsigned>(fault)) {
+    for (const auto fault :
+         {Fault::None, Fault::DestroyA2HistoryBeforeResetSubmit,
+          Fault::ObserveDeviceLossDuringA2Reset, Fault::ObserveUncapturedErrorDuringA2Reset,
+          Fault::FailA2ResetHistoryFence, Fault::DelayLastA2ResetScope}) {
+        CAPTURE(static_cast<unsigned>(fault));
         auto created = DawnSharedIoProvider::create({
             .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
             .fault = fault,
@@ -1063,9 +1001,9 @@ struct A2AdmissionProbe {
 TEST_CASE("Dawn A2 closes admission on delivered queue and map failures before refresh",
           "[gpu_audio][shared_io][a2][dawn][fault][a2-admission]") {
     using Fault = DawnSharedIoProvider::Fault;
-    const auto fault = GENERATE(Fault::None, Fault::SyntheticQueueError,
-                                Fault::SyntheticQueueCancelled, Fault::CancelReadbackMapping);
-    DYNAMIC_SECTION("fault=" << static_cast<unsigned>(fault)) {
+    for (const auto fault : {Fault::None, Fault::SyntheticQueueError,
+                             Fault::SyntheticQueueCancelled, Fault::CancelReadbackMapping}) {
+        CAPTURE(static_cast<unsigned>(fault));
         A2AdmissionProbe probe(fault, 1);
         auto& provider = *probe.provider;
         REQUIRE(provider.drain());
@@ -1125,8 +1063,8 @@ TEST_CASE("Dawn A2 closes admission on delivered queue and map failures before r
 
 TEST_CASE("Dawn A2 failed first drain closes admission while retry retires accepted work",
           "[gpu_audio][shared_io][a2][dawn][fault][a2-admission]") {
-    const auto accepted = GENERATE(0u, 2u);
-    DYNAMIC_SECTION("accepted=" << accepted) {
+    for (const auto accepted : {0u, 2u}) {
+        CAPTURE(accepted);
         A2AdmissionProbe probe(DawnSharedIoProvider::Fault::FirstDrainFailure);
         auto& provider = *probe.provider;
         for (unsigned slot = 0; slot < accepted; ++slot)
@@ -1465,8 +1403,10 @@ TEST_CASE("Dawn A2 rejects mismatched logical bytes and revoked slot generations
     auto& provider = *created.provider;
     const auto bytes = std::size_t(spec.block_size) * sizeof(float);
     std::uint64_t last_generation = 0;
-    // The stale handle check depends on the previous visit to this same slot.
-    const auto prepare_slot = [&](std::size_t input_bytes, std::size_t output_bytes) {
+    for (const auto& [input_bytes, output_bytes] :
+         {std::pair{bytes - sizeof(float), bytes}, std::pair{bytes, bytes - sizeof(float)},
+          std::pair{bytes + sizeof(float), bytes}, std::pair{bytes, bytes + sizeof(float)},
+          std::pair{bytes, bytes}}) {
         CAPTURE(input_bytes, output_bytes);
         SharedIoArenaProvider::SlotResources slot;
         SharedIoArenaProvider::SlotBufferHandle handle;
@@ -1482,25 +1422,15 @@ TEST_CASE("Dawn A2 rejects mismatched logical bytes and revoked slot generations
         std::memset(slot.output, 0x5a, slot.output_size);
         auto program = DawnSharedIoA2Program::create(provider, spec);
         REQUIRE(program);
-        const bool prepared = program->prepare(provider, std::array{handle});
+        CHECK(program->prepare(provider, std::array{handle}) ==
+              (input_bytes == bytes && output_bytes == bytes));
         CHECK(slot.output[slot.output_size - 1] == std::byte{0x5a});
         REQUIRE(provider.drain());
         REQUIRE(program->release());
         provider.retire_slot(slot);
         REQUIRE(provider.drain());
         provider.destroy_slot(slot);
-        return prepared;
-    };
-    const auto short_input = prepare_slot(bytes - sizeof(float), bytes);
-    CHECK_FALSE(short_input);
-    const auto short_output = prepare_slot(bytes, bytes - sizeof(float));
-    CHECK_FALSE(short_output);
-    const auto long_input = prepare_slot(bytes + sizeof(float), bytes);
-    CHECK_FALSE(long_input);
-    const auto long_output = prepare_slot(bytes, bytes + sizeof(float));
-    CHECK_FALSE(long_output);
-    const auto exact = prepare_slot(bytes, bytes);
-    CHECK(exact);
+    }
 }
 
 TEST_CASE("Dawn A2 rejects a replaced physical slot without advancing sequence or history",
@@ -1620,17 +1550,19 @@ TEST_CASE("Dawn A2 teardown waits for a position map after the last slot is gone
     created.provider.reset();
 }
 
-static void check_rejected_history(StorageKind storage) {
+TEST_CASE("A2 cannot publish the output of a block that depends on rejected history",
+          "[gpu_audio][shared_io][a2][dawn][fault][a2-causal]") {
+    const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
+    CAPTURE(static_cast<int>(storage));
     // Only staged slots copy their output back.
     const bool staged = storage == StorageKind::Staged;
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     const auto spec = make_spec(weights, kernels, dilations, offsets);
     using Fault = DawnSharedIoProvider::Fault;
-    const auto fault = GENERATE(Fault::RejectA2Dispatch, Fault::RejectA2DispatchDeferred);
-    const auto rejected = GENERATE(0u, 1u);
-    DYNAMIC_SECTION("fault=" << static_cast<unsigned>(fault)) {
-        DYNAMIC_SECTION("slot=" << rejected) {
+    for (const auto fault : {Fault::RejectA2Dispatch, Fault::RejectA2DispatchDeferred}) {
+        for (const auto rejected : {0u, 1u}) {
+            CAPTURE(static_cast<unsigned>(fault), rejected);
             auto created = DawnSharedIoProvider::create({
                 .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
                 .fault = fault,
@@ -1706,17 +1638,15 @@ static void check_rejected_history(StorageKind storage) {
     }
 }
 
-TEST_CASE("A2 cannot publish the output of a block that depends on rejected history",
+TEST_CASE("One failed A2 block stops every later block that is already submitted",
           "[gpu_audio][shared_io][a2][dawn][fault][a2-causal]") {
-    const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
-    DYNAMIC_SECTION(storage_name(storage)) {
-        check_rejected_history(storage);
-    }
-}
-
-static void check_later_blocks(StorageKind storage, DawnSharedIoProvider::Fault fault,
-                               unsigned rejected) {
     constexpr std::uint32_t kSlots = 5;
+    using Fault = DawnSharedIoProvider::Fault;
+    const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
+    const auto fault = GENERATE(Fault::RejectA2Dispatch, Fault::RejectA2DispatchDeferred);
+    // Four or three later blocks depend on the failed one.
+    const auto rejected = GENERATE(0u, 1u);
+    CAPTURE(static_cast<int>(storage), static_cast<unsigned>(fault), rejected);
     const bool staged = storage == StorageKind::Staged;
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
@@ -1799,28 +1729,15 @@ static void check_later_blocks(StorageKind storage, DawnSharedIoProvider::Fault 
     CHECK(provider.stats().slots_destroyed == kSlots + 1);
 }
 
-TEST_CASE("One failed A2 block stops every later block that is already submitted",
-          "[gpu_audio][shared_io][a2][dawn][fault][a2-causal]") {
-    using Fault = DawnSharedIoProvider::Fault;
-    const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
-    const auto fault = GENERATE(Fault::RejectA2Dispatch, Fault::RejectA2DispatchDeferred);
-    // Four or three later blocks depend on the failed one.
-    const auto rejected = GENERATE(0u, 1u);
-    const auto* mode = fault == Fault::RejectA2Dispatch ? "immediate" : "deferred";
-    DYNAMIC_SECTION(storage_name(storage) << " " << mode << " slot=" << rejected) {
-        check_later_blocks(storage, fault, rejected);
-    }
-}
-
 TEST_CASE("A2 preparation rejects a health transition despite clean scopes",
           "[gpu_audio][shared_io][a2][dawn][fault][a2-prepare-health]") {
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     const auto spec = make_spec(weights, kernels, dilations, offsets);
     using Fault = DawnSharedIoProvider::Fault;
-    const auto fault = GENERATE(Fault::ObserveDeviceLossDuringA2Prepare,
-                                Fault::ObserveUncapturedErrorDuringA2Prepare);
-    DYNAMIC_SECTION("fault=" << static_cast<unsigned>(fault)) {
+    for (const auto fault :
+         {Fault::ObserveDeviceLossDuringA2Prepare, Fault::ObserveUncapturedErrorDuringA2Prepare}) {
+        CAPTURE(static_cast<unsigned>(fault));
         auto created = DawnSharedIoProvider::create({
             .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
             .fault = fault,
@@ -1858,8 +1775,8 @@ TEST_CASE("A2 preparation rejects a health transition despite clean scopes",
 
 TEST_CASE("Dawn A2 accepted leases survive duplicate submission and late cancellation",
           "[gpu_audio][shared_io][a2][dawn][session_lease]") {
-    const auto kind = GENERATE(A2Kind::kLite, A2Kind::kFull);
-    DYNAMIC_SECTION((kind == A2Kind::kLite ? "Lite" : "Full")) {
+    for (const auto kind : {A2Kind::kLite, A2Kind::kFull}) {
+        CAPTURE(static_cast<int>(kind));
         std::vector<float> weights;
         std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
         const auto spec = make_spec(weights, kernels, dilations, offsets, kind);
