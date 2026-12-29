@@ -524,6 +524,19 @@ jacks for every connected endpoint. Keep explicitly requested identities
 intact. If zero or multiple candidates fit, leave the identity for lint and
 retry.
 
+Before a Cartog scan, pass one installed pack and model names from that
+pack. Bare model slugs and matching `Pack/Model` names work. A mixed pack,
+an absent model or selectors after `--all` stop before Rack opens.
+Generation reports every unavailable pair. Retry suggestions come from
+the visible, permitted installed choices. Similar spelling alone never
+authorizes moving the cables to a different model.
+
+“Only this oscillator for the carrier” leaves room for a mixer. A closed list
+of model slugs still permits repeated instances. A closed list of individual
+modules requires one of each. For fresh generations, an exact repeated cable
+with a distinct ID can be collapsed before lint. Preserve the raw reply,
+leave contested inputs to lint and never apply this repair to a user's edit.
+
 Rack parameter IDs and physical jack indices are separate. If a cable targets
 an invalid input index and that index names a `<control> CV` parameter, remap
 it only when exactly one measured input jack has the matching control label.

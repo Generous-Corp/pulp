@@ -13,6 +13,7 @@ measure and CARTOG, open it headless, and read the map back.
 
     measure_ranges.py CVfunk                  # every module of one plugin
     measure_ranges.py CVfunk Ouros Node       # only these
+    measure_ranges.py CVfunk CVfunk/Ouros    # qualified form, same pack only
     measure_ranges.py --all                   # every installed plugin
 
 CARTOG GOES LAST. `onAdd` fires per module as RackWidget takes it, in the order
@@ -197,6 +198,60 @@ def installed_modules(plugin: str) -> list[str]:
                 doc = json.load(f)
             return [m["slug"] for m in doc.get("modules", []) if m.get("slug")]
     return []
+
+
+def validate_requested_models(plugin: str, selectors: list[str],
+                              available: list[str] | None = None) -> list[str]:
+    """Normalize explicit model selectors and refuse cross-pack identities.
+
+    The command's first argument names one installed pack.  Older callers then
+    supplied bare model slugs, which made a typo or a model copied from another
+    pack look like a valid request until Rack opened the patch.  Rack is the
+    wrong place to discover that error: it can show a missing-module dialog,
+    write a misleading scan log, and leave an operator thinking their install
+    is incomplete.
+
+    Qualified ``Pack/Model`` selectors are accepted as a convenience, but the
+    pack must agree with the command's pack and every model must be present in
+    that pack's installed manifest.  Validation is deliberately independent of
+    Rack so callers can prove that no launch happened on invalid input.
+    """
+    if (not plugin or plugin in (".", "..") or plugin.startswith("-")
+            or "/" in plugin or "\\" in plugin):
+        raise ValueError("refusing Rack launch: expected one pack name")
+    if available is None:
+        available = installed_modules(plugin)
+    if not available and not selectors:
+        raise ValueError(f"refusing Rack launch: no models in the installed manifest for '{plugin}'")
+    known = set(available)
+    normalized: list[str] = []
+    errors: list[str] = []
+    seen: set[str] = set()
+    for selector in selectors:
+        owner, sep, model = selector.partition("/")
+        if sep:
+            if not owner or not model or "/" in model:
+                errors.append(f"malformed qualified module '{selector}'")
+                continue
+            if owner != plugin:
+                errors.append(
+                    f"mixed-pack module '{selector}' (command pack is '{plugin}')")
+                continue
+        else:
+            model = selector
+        if model not in known:
+            errors.append(f"'{plugin}/{model}' is not in the installed manifest")
+            continue
+        if model in seen:
+            errors.append(f"duplicate module '{plugin}/{model}'")
+            continue
+        seen.add(model)
+        normalized.append(model)
+    if errors:
+        raise ValueError(
+            "refusing Rack launch: explicit module selection is invalid\n  "
+            + "\n  ".join(errors))
+    return normalized or list(available)
 
 
 def write_patch(path: str, plugin: str, models: list[str]) -> int:
@@ -871,16 +926,25 @@ def main(argv: list[str]) -> int:
         print("every recorded conversion round-trips")
         return 0
 
+    if args[0] == "--all":
+        if len(args) > 1:
+            print("refusing Rack launch: --all does not accept model selectors",
+                  file=sys.stderr)
+            return 2
+        plugins = installed_plugins()
+        only: list[str] = []
+    else:
+        plugins = [args[0]]
+        try:
+            only = validate_requested_models(args[0], args[1:])
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
     rack = rack_binary()
     if not rack:
         print("no Rack found; set FORGE_RACK_BIN", file=sys.stderr)
         return 2
-
-    if args[0] == "--all":
-        plugins = installed_plugins()
-    else:
-        plugins = [args[0]]
-    only = args[1:] if len(args) > 1 and args[0] != "--all" else []
 
     # How long a launch that HAS loaded the patch gets to finish scanning. A
     # big library is a lot of widgets to build; a wedged launch is caught by
