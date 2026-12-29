@@ -2667,7 +2667,7 @@ commands:
             kind: flag
             description: Report the input path as given instead of its basename
       - name: validate doctor
-        summary: Measure THD/THD+N or spectrum magnitude, use --phase with a matched dry reference for phase and group delay, or BS.1770 loudness with integrated LUFS, LRA, sample peak and true peak (MCP pulp_audio_validate)
+        summary: Measure THD/THD+N or spectrum magnitude, use --phase with a matched dry reference for phase and group delay, or measure BS.1770 integrated LUFS, separately gated LRA, sample peak and true peak (MCP pulp_audio_validate)
         args:
           - name: --thd
             kind: flag
@@ -2701,6 +2701,7 @@ commands:
             kind: option
           - name: --lra-max
             kind: option
+            description: Maximum loudness range in LU for --loudness. LRA uses gated three-second windows. A complete measurement above the limit exits 1.
           - name: --true-peak-max
             kind: option
       - name: validate compare

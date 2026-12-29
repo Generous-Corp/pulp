@@ -190,6 +190,8 @@ TEST_CASE("audio help leads to a runnable paired phase measurement",
     REQUIRE(doctor_help.exit_code == 0);
     CHECK(doctor_help.stdout_output.find("LUFS") != std::string::npos);
     CHECK(doctor_help.stdout_output.find("LRA") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("--lra-max 15") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("-70 LUFS") != std::string::npos);
     CHECK(doctor_help.stdout_output.find("dBTP") != std::string::npos);
     CHECK(doctor_help.stdout_output.find("0.4 s") != std::string::npos);
     CHECK(doctor_help.stdout_output.find("3.0 s") != std::string::npos);
@@ -754,6 +756,34 @@ TEST_CASE("audio validate doctor --loudness measures a non-zero loudness range",
     const auto report = loudness_json(result);
     REQUIRE(report["lra_lu"].get<double>() > 10.0);
     REQUIRE(report["integrated_lufs"].get<double>() > -30.0);
+}
+
+TEST_CASE("audio validate doctor --loudness retains the quiet shelf in a 21 LU step",
+          "[cli][shellout][audio-validate][loudness][lra]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+
+    constexpr int rate = 48000;
+    auto samples = sine_samples(1000.0, rate, 6 * rate, std::pow(10.0, -12.0 / 20.0));
+    const auto quiet = sine_samples(1000.0, rate, 12 * rate, std::pow(10.0, -33.0 / 20.0));
+    samples.insert(samples.end(), quiet.begin(), quiet.end());
+    const auto wav = write_float_wav(temp_wav("loudness-21-lu.wav"), rate, samples);
+    for (const int limit : {15, 22}) {
+        CAPTURE(limit);
+        const auto result = run_pulp({"audio", "validate", "doctor", wav.string(), "--loudness",
+                                      "--lra-max", std::to_string(limit), "--json"});
+        const auto report = loudness_json(result);
+        REQUIRE(result.exit_code == (limit == 15 ? 1 : 0));
+        CHECK(report["exit_code"].get<int>() == result.exit_code);
+        CHECK(report["available"].getBool());
+        CHECK(report["limits"]["lra_max"]["passed"].getBool() == (limit == 22));
+        CHECK(report["lra_lu"].get<double>() == Catch::Approx(21.0).margin(0.02));
+        CHECK(report["integrated_lufs"].get<double>() == Catch::Approx(-15.113).margin(0.01));
+        CHECK(report["true_peak_dbtp"].get<double>() == Catch::Approx(-12.0).margin(0.01));
+        CHECK(report["frames"].getInt64() == 864000);
+        CHECK(report["padded_frames"].getInt64() == 0);
+        CHECK(report["methodology"].getString().find("mean linear energy") != std::string::npos);
+    }
 }
 
 TEST_CASE("audio validate doctor --loudness excludes the LFE from LUFS",

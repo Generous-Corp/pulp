@@ -160,14 +160,14 @@ tools:
 - name: audio-validate
   path: tools/cli/cmd_audio_validate.cpp
   category: audio
-  use_when: Measure transfer phase/group delay, loudness (LUFS/LRA/sample and true peak), or summarize, compare and gate offline audio. MCP pulp_audio_validate supports phase, loudness and compare.
-  invocation: pulp audio validate doctor <out.wav> --loudness [--json]
+  use_when: Measure transfer phase/group delay, loudness (integrated LUFS, separately gated LRA, sample and true peak), or summarize, compare and gate offline audio. MCP pulp_audio_validate supports phase, loudness and compare.
+  invocation: pulp audio validate doctor <out.wav> --loudness [--lra-max <lu>] [--json]
   inputs: A rendered WAV (see `pulp run --audio-capture-rolling` for steady-state capture) or an artifact bundle. Phase and comparison additionally need matching dry/reference files.
   outputs: 'summarize: metrics; doctor: response/THD, phase/group-delay, or loudness JSON (integrated LUFS, LRA LU, sample peak dBFS, true peak dBTP, per-reading availability, duration, padding and methodology); loudness refusals use exit 2 with JSON reasons; compare: deterministic pass/fail null/spectral gate; assert: assertions.json verdicts.'
   availability: always
   skill: audio-harness
   docs: reference/cli.md
-  blind_spots: Loudness refuses incomplete windows, unsupported rates, non-finite samples and finite samples above 1e6 before returning numbers. Phase gaps can interrupt unwrapped phase while later group delay remains valid. Spectral comparison ignores phase, requires signal and can reflect truncation.
+  blind_spots: LRA needs three seconds of real audio and thirty rounded hops. Incomplete readings return exit 2 and preserve available measurements. Non-finite samples and magnitudes above 1e6 invalidate all readings. Phase gaps can interrupt unwrapped phase while later group delay remains valid. Spectral comparison ignores phase, requires signal and can reflect truncation.
 - name: gpu-audio-evidence
   path: tools/scripts/gpu_audio_p4_evidence.py
   category: audio

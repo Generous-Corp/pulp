@@ -4232,20 +4232,23 @@ TEST_CASE("MCP loudness uses one operation route and preserves CLI evidence",
     CliProjectRoot project(built_cli());
     ScopedCurrentPath cwd(project.path());
     using namespace pulp_test::wav;
-    Bytes samples;
-    samples.reserve(144'000 * sizeof(float));
-    for (std::size_t i = 0; i < 144'000; ++i) {
-        const auto sample = static_cast<float>(
-            0.1 * std::sin(2.0 * std::numbers::pi * 997.0 * static_cast<double>(i) / 48000.0));
-        append_sample(samples, sample);
-    }
-    const auto bytes = make_wav(make_format(3u, 1u, 48000u, 32u), samples);
-    {
-        std::ofstream out("capture.wav", std::ios::binary);
+    const auto write_capture = [](const char* name, std::size_t frames) {
+        constexpr std::size_t rate = 48000;
+        const double loud = std::pow(10.0, -12.0 / 20.0);
+        const double quiet = std::pow(10.0, -33.0 / 20.0);
+        Bytes samples;
+        samples.reserve(frames * sizeof(float));
+        for (std::size_t i = 0; i < frames; ++i) {
+            const auto level = i < 6 * rate ? loud : quiet;
+            const auto sample = level * std::sin(2.0 * std::numbers::pi * 1000.0 * i / rate);
+            append_sample(samples, static_cast<float>(sample));
+        }
+        const auto bytes = make_wav(make_format(3u, 1u, rate, 32u), samples);
+        std::ofstream out(name, std::ios::binary);
         out.write(reinterpret_cast<const char*>(bytes.data()),
                   static_cast<std::streamsize>(bytes.size()));
         REQUIRE(out.good());
-    }
+    };
 
     const auto call = [&](const std::string& args, int code) {
         const auto response = handle_request(tool_call("75", "pulp_audio_validate", args));
@@ -4263,6 +4266,7 @@ TEST_CASE("MCP loudness uses one operation route and preserves CLI evidence",
         return choc::value::Value(report);
     };
 
+    write_capture("capture.wav", 144'000);
     const auto clean = call(R"({"operation":"loudness","file":"capture.wav"})", 0);
     CHECK(clean["analyzer"].getString() == "loudness");
     CHECK(clean["scenario"].getString() == "capture.wav");
@@ -4271,6 +4275,22 @@ TEST_CASE("MCP loudness uses one operation route and preserves CLI evidence",
     const auto failed =
         call(R"({"operation":"loudness","file":"capture.wav","integrated_lufs_max":-40})", 1);
     CHECK_FALSE(failed["limits"]["integrated_lufs_max"]["passed"].getBool());
+
+    write_capture("levels.wav", 864'000);
+    const auto step = call(R"({"operation":"loudness","file":"levels.wav","lra_max":15})", 1);
+    CHECK(std::abs(step["lra_lu"].get<double>() - 21.0) < 0.02);
+    CHECK_FALSE(step["limits"]["lra_max"]["passed"].getBool());
+    const auto pass = call(R"({"operation":"loudness","file":"levels.wav","lra_max":22})", 0);
+    CHECK(pass["limits"]["lra_max"]["passed"].getBool());
+    CHECK(pass["lra_lu"].get<double>() == step["lra_lu"].get<double>());
+
+    write_capture("short.wav", 143'999);
+    const auto partial = call(R"({"operation":"loudness","file":"short.wav","lra_max":15})", 2);
+    CHECK_FALSE(partial.hasObjectMember("lra_lu"));
+    CHECK_FALSE(partial["availability"]["lra_lu"]["available"].getBool());
+    CHECK(partial["padded_frames"].getInt64() == 1);
+    CHECK(partial["availability"]["integrated_lufs"]["available"].getBool());
+
     const auto unknown =
         call(R"({"operation":"loudness","file":"capture.wav","frequencies_hz":[750]})", 2);
     CHECK(unknown["reason"].getString().find("Unknown loudness option") != std::string::npos);

@@ -1081,7 +1081,7 @@ for the real guidance. If nothing here fits, say so — then hand-roll.
 - Render a plugin bundle offline — no DAW, no audio device — to a WAV + metrics. → `pulp audio render`
 - Look at a sample window of a WAV — waveform/spectrum — as JSON or PNG. → `pulp audio scope`
 - Look at a file's spectrum over time as a PNG an agent can read — never to measure or gate. → `pulp audio spectrogram`
-- Measure transfer phase/group delay, loudness (LUFS/LRA/sample and true peak), or summarize, compare and gate offline audio. MCP pulp_audio_validate supports phase, loudness and compare. → `pulp audio validate doctor`
+- Measure transfer phase/group delay, loudness (integrated LUFS, separately gated LRA, sample and true peak), or summarize, compare and gate offline audio. MCP pulp_audio_validate supports phase, loudness and compare. → `pulp audio validate doctor`
 - Look at a file's envelope and where it clips, as a PNG — never to measure or gate. → `pulp audio waveform`
 - Check a built .clap against host-visible contracts without a DAW - scan cost, parameter echo, missing input ports, state round trip. → `tools/audio/clap-conformance/run.sh`
 - Validate complete matched GPU-audio trial captures and summarize their declared CPU, latency, transfer, and disposition evidence. → `tools/scripts/gpu_audio_p4_evidence.py`
