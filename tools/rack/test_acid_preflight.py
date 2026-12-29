@@ -11,6 +11,7 @@ import math
 import os
 import re
 import sys
+import tempfile
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -172,6 +173,14 @@ def test_missing_fit_fails_before_model() -> int:
                  "an installed tag without the required jacks is a pre-call gap")
 
 
+def _generate(*args, **kwargs):
+    # Even a preflight refusal reserves evidence before checking the prompt.
+    # Keep that evidence out of the user's library and work in read-only homes.
+    with tempfile.TemporaryDirectory() as root, mock.patch.dict(
+            os.environ, {"FORGE_ATTEMPT_DIR": root}):
+        return P.generate(*args, **kwargs)
+
+
 def test_generation_stops_before_quota() -> int:
     inv = inventory()
     del inv["Fixture"]["modules"]["Process"]
@@ -181,7 +190,7 @@ def test_generation_stops_before_quota() -> int:
     P.ask_model = lambda *args, **kwargs: calls.append(args) or (0, "", "")
     message = ""
     try:
-        P.generate("acid bassline", inv, None, retries=0)
+        _generate("acid bassline", inv, None, retries=0)
     except SystemExit as exc:
         message = str(exc)
     finally:
@@ -217,8 +226,8 @@ def test_malformed_refinement_base_stops_before_model() -> int:
             if data is not None:
                 base["modules"][0]["data"] = data
             try:
-                P.generate("adjust @TwinSlide settings", inv, None, retries=0,
-                           base_patch=base)
+                _generate("adjust @TwinSlide settings", inv, None, retries=0,
+                          base_patch=base)
             except RuntimeError:
                 rejected += 1
     finally:
@@ -245,7 +254,6 @@ def test_build_help_spends_zero_calls() -> int:
 
 def test_raw_response_retention_is_exact_and_fail_closed() -> int:
     import pathlib
-    import tempfile
     with tempfile.TemporaryDirectory() as root:
         old = os.environ.get("FORGE_ATTEMPT_DIR")
         os.environ["FORGE_ATTEMPT_DIR"] = root
@@ -705,7 +713,7 @@ def test_twinslide_authoring_contract_reaches_model() -> int:
         with mock.patch.object(P, "find_claude", return_value="/model"), \
                 mock.patch.object(P, "ask_model",
                                   side_effect=lambda *_: calls.append(1)):
-            P.generate(future_prompt, future_inv, None, retries=0)
+            _generate(future_prompt, future_inv, None, retries=0)
     except RuntimeError:
         pass
     bad += check(calls == [],
@@ -1297,7 +1305,6 @@ def test_cartog_parameter_contract_fails_closed() -> int:
 
 
 def test_broken_override_registry_fails_closed() -> int:
-    import tempfile
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as handle:
         handle.write("{")
         handle.flush()
