@@ -110,7 +110,6 @@
     "tools/ci/test_test_receipts_shadow.py": 13,
     "tools/ci/verify_linux_runner_group.py": 1,
     "tools/ci/verify_native_intel_runner_group.py": 1,
-    "tools/cmake/scripts/check_bundle_relocatable.py": 2,
     "tools/cmake/scripts/test_check_portable_binary.py": 1,
     "tools/cmake/test_pulp_rack_contract.py": 24,
     "tools/deps/audit.py": 11,

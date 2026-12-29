@@ -295,6 +295,11 @@ surface inventory advances and the append-only history gains a full snapshot.
 Keep that generated history transaction; its size does not make it unrelated
 to the header change.
 
+`pulp/signal/realtime_pitch_time_processor.hpp` is a support header for
+`signal.source-filter-analysis`. Format it before hashing its bytes. Update its
+`REVIEWED_HEADERS` fingerprint and run `--write` to regenerate the surface
+record. The binding fingerprint changes only if the binding header changes.
+
 Maintain three related artifacts:
 
 - `agent-capabilities.json` is the installed consumer contract: curated keys,
@@ -645,6 +650,13 @@ refusal of trimmed nesting and nondefault-production wire serialization.
   reviewed yet.
 - Coverage is currently `partial`, so an absent key means unknown, not
   unsupported.
+
+## Character delay header review
+
+`pulp/signal/character_delay.hpp` is reviewed infrastructure without capability keys. Its loop keeps
+what enters it, so a review checks the input side first: samples that are not finite must enter as
+silence, and output for finite input must not change. Refresh its registry fingerprint, then run
+`--write` and `--check`.
 
 ## Reuse the spectral-mask processor
 
@@ -1204,6 +1216,13 @@ rejected it with `contract_version changed without a contract change`. If you
 are adding a function to a header that already backs a capability, expect the
 existing key to stay at its current version and the change to be absorbed by
 the two counters.
+
+## Audio focus header review
+
+`pulp/audio/audio_focus.hpp` is reviewed infrastructure without capability keys. A token carries both
+its id and a shared active flag. When reviewing a change to it, check that every move transfers both:
+a token that keeps only the id still unsubscribes, but no longer stops a callback already copied for
+delivery.
 
 ## Two capabilities can pin the SAME header fingerprint
 
@@ -2392,6 +2411,13 @@ copy support remains available. Accept its fingerprint with
 The half-band and oversampling headers are infrastructure entries with registry
 fingerprints. Their finite-sample and stable-design guards do not add a capability.
 Refresh those literals, then run `--write` and `--check`.
+
+## Input guards in reviewed signal headers
+
+Before accepting a fingerprint for a new input guard, check what it does to valid values.
+A setter that ends in `std::clamp` needs a NaN case only: `std::isfinite` would also turn an
+infinite rate into the neutral value instead of the ceiling. Values that divide or wrap
+(sample rate, phase) do need the finite check.
 
 ## Fast-math header fingerprint refresh
 

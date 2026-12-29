@@ -192,6 +192,7 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # Public headers can leave the frozen legacy bucket only through one of these
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
+    {'include': 'pulp/audio/audio_focus.hpp', 'fingerprint': 'sha256:caaf1e488668a0e65baa2eb6f54775663f8b0f27c48ad47e71a8ea51d4356ce8', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Cross-platform control-thread audio-focus observer registry with atomic current-state reads and bounded subscription lifetime; infrastructure rather than an audio generator capability.'},
     {'include': 'pulp/audio/performance_gesture.hpp', 'fingerprint': 'sha256:22e56bff24ed6c7f9bd2a8c9d1d10edfe72cc41f1b54d9c99d095213d3aa00f7', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Allocation-free normalized physical-performance gesture and deterministic voice variation contract used by plugin, offline, and Forge adapters.'},
     {'include': 'pulp/audio/performance_gesture_adapter.hpp', 'fingerprint': 'sha256:384bc883ce28dbbeb04cda1d9deb56bf914271e0dfaedaac1f4205b78b80cdbc', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Stable control-identity mapping into the shared performance gesture contract; adapter infrastructure, not an independent generator capability.'},
     {'include': 'pulp/audio/external_source.hpp', 'fingerprint': 'sha256:4d6fffeb440abfa7265aab0965da5fed295cfc889436e5498a22886402efc5e0', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Provider-neutral external audio source descriptors, lifecycle, timestamps, and realtime reader seam; application integration infrastructure without a generator capability.'},
@@ -864,7 +865,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/lfo.hpp",
-        "fingerprint": "sha256:cf8ba3b89400e1807b5cc4576bafd5f58046780ad68d073bdbda6131762d8adf",
+        "fingerprint": "sha256:ab9f4f401c1f869322307970cdbd0c9a53c8b7766a44e34d3d40d3fa0f8fe004",
         "disposition": "capability_support",
         "capability_keys": ["signal.unison-voice-primitives"],
         "rationale": (
@@ -908,7 +909,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         }
         for include, fingerprint in [
             ("pulp/signal/realtime_pitch_time_geometry.hpp", "sha256:236b802fc225c39fc7ffc40d7861db34bf3ba21952033a7d831dbdbafed2a3c8"),
-            ("pulp/signal/realtime_pitch_time_processor.hpp", "sha256:519987d3e9742d2be9fcab3289808ed58b8f1fe5e245e92885c900726ad15809"),
+            ("pulp/signal/realtime_pitch_time_processor.hpp", "sha256:daae2d9cf608511d4e53b2fdc669c5696374a8f877288ac1c4affabbbbe69f14"),
             ("pulp/signal/spectral_envelope_shifter.hpp", "sha256:7b5faef1b77c5bf406357f58c8988c5fc4d2e769ec5882d17f053f672f24fe42"),
         ]
     ],
@@ -2128,6 +2129,16 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             "Static waveshaping curves (soft, hard, tanh, fold, sine fold) with a drive, as "
             "per-sample and buffer paths that agree bit for bit. A bounded DSP primitive; it "
             "makes no installed agent capability claim of its own."
+        ),
+    },
+    {
+        "include": "pulp/signal/character_delay.hpp",
+        "fingerprint": "sha256:c84b0b1138dfadf6d945bb9ea204fc4237f14b4602e56b2fe1b69a44e1e0d1f5",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Character delay engine shared by delay effects. Input samples that are not finite "
+            "enter the loop as silence; the header advertises no generator capability."
         ),
     },
 ]

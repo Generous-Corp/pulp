@@ -1,3 +1,4 @@
+include(${PULP_ROOT_DIR}/tools/cmake/PulpVellumRuntime.cmake)
 # pulp-import-design — design file import tool
 # Translates Figma/Stitch/v0/Pencil designs to Pulp web-compat JS.
 # The versioned detect-only surface is intentionally self-contained so it can
@@ -90,18 +91,6 @@ target_link_libraries(pulp-import-design PRIVATE
     pulp::state
     pulp::platform)
 
-# Match the SDK's bin/ + lib/ install layout so the installed helper can
-# resolve shared dependencies such as wgpu-native from the same prefix.
-if(APPLE)
-    set_target_properties(pulp-import-design PROPERTIES
-        INSTALL_RPATH "@executable_path/../lib"
-        BUILD_WITH_INSTALL_RPATH FALSE
-        MACOSX_RPATH TRUE)
-elseif(UNIX)
-    set_target_properties(pulp-import-design PROPERTIES
-        INSTALL_RPATH "$ORIGIN/../lib"
-        BUILD_WITH_INSTALL_RPATH FALSE)
-endif()
 
 file(STRINGS
     "${CMAKE_CURRENT_SOURCE_DIR}/browser_capture/runtime_manifest.txt"
@@ -221,9 +210,11 @@ endif()
 # (it is built on Pulp's design IR), so an SDK installed from that tree ships
 # none of it, and `pulp import-design` points at `vellum import` instead.
 if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
-install(TARGETS pulp-import-design
-    RUNTIME DESTINATION bin
-    BUNDLE DESTINATION bin)
+    pulp_set_vellum_runtime_rpath(pulp-import-design "bin")
+
+    install(TARGETS pulp-import-design
+        RUNTIME DESTINATION bin
+        BUNDLE DESTINATION bin)
 # Keep the PDF-compatible Illustrator conversion helper available in SDK
 # installs alongside the compiled importer.  It remains an explicit boundary:
 # Poppler is discovered at runtime and the helper records its own provenance.

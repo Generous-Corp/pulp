@@ -316,15 +316,23 @@ deep_sign() {  # $1=bundle  $2=entitlements(optional)
   # Checked here because this runs AFTER every helper has been staged. A
   # relocatability check that runs at link time cannot see a tool copied in
   # afterwards, which is how one shipped.
-  local _leaked=0
+  local _leaked=0 _commands _magic
   while IFS= read -r -d '' _macho; do
-    file -b "$_macho" 2>/dev/null | grep -q "Mach-O" || continue
+    _magic="$(od -An -N4 -tx1 "$_macho")"
+    case "${_magic//[[:space:]]/}" in
+      feedface|feedfacf|cefaedfe|cffaedfe|cafebabe|cafebabf|bebafeca|bfbafeca) ;;
+      *) continue ;;
+    esac
+    if ! _commands="$(otool -m -l "$_macho")" ||
+       [[ "$_commands" != *$'\nLoad command '* ]]; then
+      echo "error: otool -l could not read $_macho" >&2
+      exit 2
+    fi
     while read -r _rp; do
       [[ "$_rp" == /* ]] || continue
       echo "  ABSOLUTE rpath in ${_macho#"$b/"}: $_rp" >&2
       _leaked=1
-    done < <(otool -l "$_macho" 2>/dev/null |
-             awk '/LC_RPATH/ {f=1; next} f && $1 == "path" {print $2; f=0}')
+    done < <(awk '/LC_RPATH/ {f=1; next} f && $1 == "path" {print $2; f=0}' <<< "$_commands")
   done < <(find "$b" -type f -perm +111 -not -name "*.sh" -print0 2>/dev/null || true)
   if [[ "$_leaked" -ne 0 ]]; then
     echo "error: $b carries an absolute rpath; it will not run off this machine." >&2
