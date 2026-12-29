@@ -4095,6 +4095,25 @@ TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
     CHECK(missing_modulation["exit_code"].get<int>() == 2);
     CHECK_FALSE(missing_modulation["available"].getBool());
     CHECK(missing_modulation["reason"].getString().find("modulation") != std::string::npos);
+
+    const auto foreign_alias = call(
+        R"({"operation":"aliasing","file":"alias.wav","fundamental":4100,"max_residual_db":-200})");
+    CHECK(foreign_alias["exit_code"].get<int>() == 2);
+    CHECK_FALSE(foreign_alias["available"].getBool());
+    CHECK(foreign_alias["reason"].getString().find("Unknown aliasing option") !=
+          std::string::npos);
+
+    const auto foreign_sidebands = call(
+        R"({"operation":"sidebands","file":"alias.wav","carrier":4100,"modulation":0,"fundamental":10})");
+    CHECK(foreign_sidebands["exit_code"].get<int>() == 2);
+    CHECK_FALSE(foreign_sidebands["available"].getBool());
+    CHECK(foreign_sidebands["reason"].getString().find("Unknown sidebands option") !=
+          std::string::npos);
+
+    const auto empty_file = call(
+        R"({"operation":"aliasing","file":"","fundamental":4100})");
+    CHECK(empty_file["exit_code"].get<int>() == 2);
+    CHECK_FALSE(empty_file["available"].getBool());
 }
 
 TEST_CASE("MCP render accepts offline stimulus requests outside a source tree",

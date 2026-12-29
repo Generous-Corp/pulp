@@ -103,7 +103,8 @@ struct DecodedAudio {
     }
 };
 
-std::optional<DecodedAudio> decode(const std::string& path, std::string* failure_reason = nullptr) {
+std::optional<DecodedAudio> decode(const std::string& path, std::string* failure_reason = nullptr,
+                                   bool refuse_truncated = false) {
     if (failure_reason)
         failure_reason->clear();
     std::error_code ec;
@@ -134,12 +135,13 @@ std::optional<DecodedAudio> decode(const std::string& path, std::string* failure
             *failure_reason = "Audio file exceeds the in-memory decode limit; inspect the WAV header";
         return std::nullopt;
     }
-    const auto strict_limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
+    auto strict_limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
+    strict_limits.refuse_truncated = refuse_truncated;
     bool truncated = false;
     std::uint64_t declared_frames = 0u;
     std::uint64_t present_frames = 0u;
     auto file = pulp::audio::read_audio_file(path, [&](const pulp::audio::AudioFileInfo& info) {
-        if (info.truncated) {
+        if (refuse_truncated && info.truncated) {
             truncated = true;
             declared_frames = info.declared_frames;
             present_frames = info.num_frames;
@@ -459,6 +461,7 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
     bool saw_carrier = false;
     bool saw_modulation = false;
     std::set<std::string> seen;
+    std::vector<std::string> option_names;
 
     const auto refuse = [&](const std::string& reason) {
         if (!json_output) {
@@ -479,6 +482,8 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
 
     for (std::size_t i = 0; i < args.size(); ++i) {
         const auto& flag = args[i];
+        if (flag.empty())
+            return refuse("Options and file paths must not be empty");
         if (!flag.empty() && flag.front() != '-') {
             if (file.empty()) {
                 file = flag;
@@ -500,6 +505,7 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
             do_sidebands = true;
             continue;
         }
+        option_names.push_back(flag);
         if (i + 1 >= args.size())
             return refuse("Option " + flag + " requires a value");
         const auto& value = args[++i];
@@ -567,6 +573,17 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
 
     if (do_aliasing == do_sidebands)
         return refuse("Choose exactly one of --aliasing or --sidebands");
+    const std::set<std::string> aliasing_options{
+        "--fundamental", "--harmonics", "--max-alias-hz", "--max-alias-db",
+        "--channel", "--offset", "--length"};
+    const std::set<std::string> sideband_options{
+        "--carrier", "--modulation", "--max-order", "--fft-length",
+        "--max-residual-db", "--channel", "--offset"};
+    const auto& allowed_options = do_aliasing ? aliasing_options : sideband_options;
+    for (const auto& option : option_names) {
+        if (!allowed_options.contains(option))
+            return refuse(option + " is not valid for this operation");
+    }
     if (file.empty())
         return refuse("Pass a WAV file to doctor");
     if (do_aliasing && !saw_fundamental)
@@ -575,7 +592,7 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
         return refuse("--sidebands requires --carrier <hz> and --modulation <hz>");
 
     std::string decode_reason;
-    auto decoded = decode(file, &decode_reason);
+    auto decoded = decode(file, &decode_reason, true);
     if (!decoded)
         return refuse(decode_reason.empty() ? "Cannot decode the WAV. Check it with audio inspect"
                                             : decode_reason);

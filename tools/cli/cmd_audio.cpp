@@ -50,6 +50,11 @@ static void print_audio_usage() {
     std::cout
         << "  pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json\n"
            "      Measure transfer phase and group delay. See audio validate --help for limits.\n";
+    std::cout
+        << "  pulp audio validate doctor tone.wav --aliasing --fundamental 4100 --harmonics 20 --json\n"
+           "      Gate modeled alias folds and preserve residual/model-limit evidence.\n"
+           "  pulp audio validate doctor tone.wav --sidebands --carrier 1000 --modulation 64 --json\n"
+           "      Measure resolved sidebands and residual in-band energy.\n";
     std::cout << "  pulp audio compare <reference.wav> <candidate.wav> [--profile <axis>] "
                  "[--reference-role <peer|golden>] [--threshold <t>] [--json <path>]\n";
     std::cout << "  pulp audio render --plugin <bundle> --out <file.wav> (--duration-ms <n> | "

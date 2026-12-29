@@ -143,6 +143,8 @@ TEST_CASE("audio help leads to a runnable paired phase measurement",
         REQUIRE(r.exit_code == 0);
         CHECK(r.stdout_output.find("--phase") != std::string::npos);
         CHECK(r.stdout_output.find("--reference") != std::string::npos);
+        CHECK(r.stdout_output.find("--aliasing") != std::string::npos);
+        CHECK(r.stdout_output.find("--sidebands") != std::string::npos);
         CHECK(r.stderr_output.find("Unknown") == std::string::npos);
     }
 }
@@ -532,6 +534,22 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
     CHECK_FALSE(model_limited_json["passed"].getWithDefault<bool>(true));
     CHECK(model_limited_json["reason"].getWithDefault<std::string>("")
               .find("increase --harmonics") != std::string::npos);
+
+    const auto foreign_alias = run_pulp(
+        {"audio", "validate", "doctor", clean.string(), "--max-residual-db", "-200",
+         "--aliasing", "--fundamental", "4100", "--harmonics", "20", "--json"});
+    REQUIRE(foreign_alias.exit_code == 2);
+    const auto foreign_alias_json = choc::json::parse(foreign_alias.stdout_output);
+    CHECK_FALSE(foreign_alias_json["available"].getWithDefault<bool>(true));
+    CHECK(foreign_alias_json["reason"].getWithDefault<std::string>("").find("not valid") !=
+          std::string::npos);
+
+    const auto empty_argument = run_pulp(
+        {"audio", "validate", "doctor", clean.string(), "", "--aliasing",
+         "--fundamental", "4100", "--json"});
+    REQUIRE(empty_argument.exit_code == 2);
+    const auto empty_json = choc::json::parse(empty_argument.stdout_output);
+    CHECK_FALSE(empty_json["available"].getWithDefault<bool>(true));
 }
 
 TEST_CASE("audio validate doctor aliasing marks the 3 kHz collision inconclusive",
@@ -632,6 +650,20 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
          "--modulation", "64", "--fft-length", "1048577", "--json"});
     REQUIRE(oversized.exit_code == 2);
     CHECK(oversized.stderr_output.find("supported analysis limit") != std::string::npos);
+
+    for (const auto& foreign : std::vector<std::vector<std::string>>{
+             {"--max-alias-db", "-200"}, {"--length", "64"}, {"--fundamental", "10"}}) {
+        auto args = std::vector<std::string>{"audio", "validate", "doctor", wav.string()};
+        args.insert(args.end(), {"--sidebands", "--carrier", "1000", "--modulation", "64"});
+        args.insert(args.end(), foreign.begin(), foreign.end());
+        args.push_back("--json");
+        const auto foreign_result = run_pulp(args);
+        REQUIRE(foreign_result.exit_code == 2);
+        const auto foreign_json = choc::json::parse(foreign_result.stdout_output);
+        CHECK_FALSE(foreign_json["available"].getWithDefault<bool>(true));
+        CHECK(foreign_json["reason"].getWithDefault<std::string>("").find("not valid") !=
+              std::string::npos);
+    }
 }
 
 TEST_CASE("audio validate reports errors and exits nonzero on bad input",

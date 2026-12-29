@@ -2475,6 +2475,13 @@ Useful `excerpt-find` flags: `--text`, `--input`, `--model`, `--recursive`, `--t
 
 The `validate` subcommands are the offline analysis CLI over captured audio. They analyze decoded WAV files and re-check `assertions.json` manifests (or directories containing one) with the reusable `pulp::audio-analysis` library — they do **not** instantiate a plugin (the generic CLI is not tied to a `Processor`; controlled-stimulus render is the test-side `RenderScenario`). The `assertions.json` schema is a `{"schema_version", "assertions": [...]}` document where each entry names a `check` (`not_silent`, `silent`, `no_nan_inf`, `peak_below`, `frequency_near`), a `file` (relative to the JSON), and the check's named tolerance.
 
+Aliasing and sideband Doctor runs accept only their own operation fields. A
+foreign flag or empty argument returns exit 2, with the same typed JSON refusal
+when `--json` is present, even if the flag appears before `--aliasing` or
+`--sidebands`. These two operations admit WAV input through a strict one-open
+callback and refuse a header that declares frames missing from the file. Other
+validate paths retain their existing decode policy.
+
 **Measure the delay of a filter at several frequencies**
 
 Render a broadband impulse through the filter. Keep the dry impulse and

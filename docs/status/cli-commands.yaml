@@ -2677,8 +2677,6 @@ commands:
             kind: option
           - name: --channel
             kind: option
-          - name: --channel
-            kind: option
             description: Zero-based channel in each file (default 0)
           - name: --phase
             kind: option
