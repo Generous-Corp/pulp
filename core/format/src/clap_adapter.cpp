@@ -2284,6 +2284,10 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
         clap_phase_bypass_passthrough(self, process, in_channels, out_channels,
                                       main_output_f64, original_num_samples);
         self->timing_block_skipped = true;
+        // The processor cannot end what it left sounding while it is bypassed.
+        // Not on a block merely held up by a state restore.
+        if (bypassed && self->panic_state)
+            self->panic_state->release_held(self->midi_out);
     } else {
         clap_phase_run_processor(self, process, process_buffers, process_buffers64,
                                  ctx, native_f64, out_channels, main_output_f64,

@@ -1969,6 +1969,34 @@ struct PulpWeakUnit {
             bridge->param_events.sort();
         } // end MIDI-input no-alloc scope
 
+        // Forward what is in midi_out to the host via the AUv3
+        // MIDIOutputEventBlock. The block is installed by the host on an
+        // ARC-managed retained property; we capture it via `self` at
+        // block-creation time so the retain cycle stays safe.
+        const auto forward_midi_out = [&] {
+            if (midi_out.size() > 0) {
+                AUMIDIOutputEventBlock outBlock = self.MIDIOutputEventBlock;
+                if (outBlock) {
+                    for (const auto& e : midi_out) {
+                        const AUEventSampleTime sampleTime = static_cast<AUEventSampleTime>(
+                            pulp::format::detail::au_event_sample_time(
+                                timestamp->mSampleTime, e.sample_offset,
+                                static_cast<int64_t>(AUEventSampleTimeImmediate)));
+                        uint8_t bytes[3] = {0, 0, 0};
+                        const uint32_t n = e.message.length();
+                        if (n >= 1)
+                            bytes[0] = e.data()[0];
+                        if (n >= 2)
+                            bytes[1] = e.data()[1];
+                        if (n >= 3)
+                            bytes[2] = e.data()[2];
+                        // cable = 0 (single-port AUv3), length = short-msg size.
+                        outBlock(sampleTime, 0, static_cast<NSInteger>(n), bytes);
+                    }
+                }
+            }
+        };
+
         // Bypass short-circuit. Consult the plugin's Bypass parameter when it
         // has one; otherwise the bridge-local atomic the host wrote via
         // setShouldBypassEffect:. When bypassed we skip `processor_->process()`
@@ -1999,6 +2027,11 @@ struct PulpWeakUnit {
             // implementorValueProvider reads the store live, so the host
             // reflects the settled value on its next poll.
             bridge->store.reset_triggers_rt();
+            // The processor cannot end what it left sounding while it is bypassed.
+            if (bridge->panic_state) {
+                bridge->panic_state->release_held(midi_out);
+                forward_midi_out();
+            }
             bridge->timing_block_skipped = true;
             bridge->refused_event_reset_pending =
                 bridge->refused_event_reset_pending || event_admission.refused != 0;
@@ -2361,28 +2394,7 @@ struct PulpWeakUnit {
             });
         }
 
-        // Forward any MIDI the Processor emitted to the host via the AUv3
-        // MIDIOutputEventBlock. The block is installed by the host on an
-        // ARC-managed retained property; we capture it via `self` at
-        // block-creation time so the retain cycle stays safe.
-        if (midi_out.size() > 0) {
-            AUMIDIOutputEventBlock outBlock = self.MIDIOutputEventBlock;
-            if (outBlock) {
-                for (const auto& e : midi_out) {
-                    const AUEventSampleTime sampleTime =
-                        static_cast<AUEventSampleTime>(pulp::format::detail::au_event_sample_time(
-                            timestamp->mSampleTime, e.sample_offset,
-                            static_cast<int64_t>(AUEventSampleTimeImmediate)));
-                    uint8_t bytes[3] = {0, 0, 0};
-                    const uint32_t n = e.message.length();
-                    if (n >= 1) bytes[0] = e.data()[0];
-                    if (n >= 2) bytes[1] = e.data()[1];
-                    if (n >= 3) bytes[2] = e.data()[2];
-                    // cable = 0 (single-port AUv3), length = short-msg size.
-                    outBlock(sampleTime, 0, static_cast<NSInteger>(n), bytes);
-                }
-            }
-        }
+        forward_midi_out();
 
         return noErr;
     };

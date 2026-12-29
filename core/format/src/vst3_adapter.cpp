@@ -3141,8 +3141,14 @@ tresult PLUGIN_API PulpVst3Processor::process(ProcessData& data) {
     // before process(), leaving MIDI output and silenceFlags untouched.
     if (process_maybe_bypass(data, host_f64, in_channels, out_channels,
                              original_num_samples)) {
-        if (!warming_render_path_)
+        if (!warming_render_path_) {
             timing_block_skipped_ = true;
+            // The processor cannot end what it left sounding while it is bypassed.
+            if (panic_state_) {
+                panic_state_->release_held(midi_out_);
+                write_midi_output(data, midi_out_);
+            }
+        }
         return kResultOk;
     }
 
