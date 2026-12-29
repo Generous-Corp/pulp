@@ -841,7 +841,8 @@ TEST_CASE("FastMath logarithmic gain and power conversions match numeric referen
     for (int i = -12000; i <= 2400; ++i) {
         const float db = static_cast<float>(i) / 100.0f;
         const float gain = static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0));
-        worst_db = std::max(worst_db, std::abs(static_cast<double>(FastMath::gain_to_db(gain)) - db));
+        worst_db =
+            std::max(worst_db, std::abs(static_cast<double>(FastMath::gain_to_db(gain)) - db));
     }
     INFO("maximum decibel error = " << worst_db);
     REQUIRE(worst_db < 2.0e-5);
