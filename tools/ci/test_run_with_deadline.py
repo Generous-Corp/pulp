@@ -33,11 +33,7 @@ class ProcessDeadlineTests(unittest.TestCase):
     def test_permission_denied_group_probe_still_escalates(self):
         process = mock.Mock(pid=123)
         process.poll.return_value = None
-        killpg_calls = [
-            mock.call(123, signal.SIGTERM),
-            mock.call(123, 0),
-            mock.call(123, signal.SIGKILL),
-        ]
+        killpg_calls = [mock.call(123, signal.SIGTERM), mock.call(123, 0)]
 
         with (
             mock.patch.object(
@@ -49,11 +45,15 @@ class ProcessDeadlineTests(unittest.TestCase):
                 RUNNER_MODULE.time, "monotonic", side_effect=[10, 10, 11]
             ),
             mock.patch.object(RUNNER_MODULE.time, "sleep"),
+            mock.patch.object(
+                RUNNER_MODULE.contained, "group_is_zombie_only", return_value=False
+            )
         ):
-            RUNNER_MODULE.terminate_group(process, grace_seconds=0.1)
+            with self.assertRaises(PermissionError):
+                RUNNER_MODULE.terminate_group(process, grace_seconds=0.1)
 
         self.assertEqual(killpg.call_args_list, killpg_calls)
-        process.wait.assert_called_once_with()
+        process.wait.assert_not_called()
 
     def test_exit_code_is_propagated(self):
         result = subprocess.run(

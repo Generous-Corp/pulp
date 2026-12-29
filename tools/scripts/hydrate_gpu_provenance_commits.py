@@ -414,6 +414,11 @@ def group_gone(pid: int, end: float) -> bool:
             os.killpg(pid, 0)
         except ProcessLookupError:
             return True
+        except PermissionError:
+            if sys.platform != "darwin":
+                raise
+            if contained.group_is_zombie_only(pid) is True:
+                return True
         remaining = end - time.monotonic()
         if remaining <= 0:
             return False
@@ -426,6 +431,9 @@ def stop_fetch_group(proc: subprocess.Popen[str], grace: float) -> None:
     end = time.monotonic() + grace
     try:
         os.killpg(proc.pid, signal.SIGTERM)
+    except PermissionError:
+        if sys.platform == "darwin" and contained.group_is_zombie_only(proc.pid) is not True:
+            pending = PermissionError("cannot inspect Git transport group after EPERM")
     except OSError:
         pass
     except BaseException as error:
@@ -444,6 +452,15 @@ def stop_fetch_group(proc: subprocess.Popen[str], grace: float) -> None:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        except PermissionError as error:
+            if sys.platform == "darwin" and contained.group_is_zombie_only(proc.pid) is True:
+                gone = True
+            elif sys.platform == "darwin":
+                pending = contained.primary_failure(
+                    pending, PermissionError("cannot inspect Git transport group after EPERM")
+                )
+            else:
+                pending = contained.primary_failure(pending, error)
         except BaseException as error:
             pending = contained.primary_failure(pending, error)
         try:

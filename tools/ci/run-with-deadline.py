@@ -3,10 +3,14 @@
 
 import argparse
 import os
+import pathlib
 import signal
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+import gpu_contained_process as contained
 
 
 def terminate_group(process, grace_seconds=5):
@@ -25,13 +29,20 @@ def terminate_group(process, grace_seconds=5):
         except ProcessLookupError:
             break
         except PermissionError:
-            pass
+            if sys.platform != "darwin":
+                continue
+            if contained.group_is_zombie_only(process.pid) is not True:
+                raise PermissionError("cannot inspect process group after EPERM")
+            break
         time.sleep(0.05)
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        except PermissionError:
+            if sys.platform == "darwin" and contained.group_is_zombie_only(process.pid) is not True:
+                raise PermissionError("cannot inspect process group after EPERM")
     process.wait()
 
 

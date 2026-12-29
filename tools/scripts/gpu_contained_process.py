@@ -8,6 +8,7 @@ import ctypes
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -24,6 +25,40 @@ class ProcessTreeTerminationError(RuntimeError):
     """An owned process tree could not be contained, terminated, or reaped."""
 
     code = "adapter-termination-failed"
+
+
+def group_is_zombie_only(pgid: int, timeout: float = 0.2) -> bool | None:
+    """Return whether a process group has no live members.
+
+    Darwin can report EPERM for a group containing only unreaped zombies.
+    Process inspection is bounded and fail-closed because a live or unreadable
+    group must continue to be treated as a cleanup failure.
+    """
+    if sys.platform != "darwin":
+        return None
+    try:
+        result = subprocess.run(
+            ["ps", "-axo", "pid=,pgid=,stat="],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    for line in result.stdout.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) != 3:
+            return None
+        try:
+            member_pgid = int(fields[1])
+        except ValueError:
+            return None
+        if member_pgid == pgid and not fields[2].startswith("Z"):
+            return False
+    return True
 
 
 def primary_failure(first: BaseException | None, later: BaseException) -> BaseException:
@@ -395,7 +430,14 @@ def terminate_contained(process: subprocess.Popen[bytes]) -> None:
                 os.killpg(process.pid, signal.SIGTERM)
             elif process.poll() is None:
                 process.terminate()
-        except (ProcessLookupError, OSError):
+        except ProcessLookupError:
+            pass
+        except PermissionError as error:
+            if sys.platform != "darwin":
+                pass
+            elif group_is_zombie_only(process.pid) is not True:
+                pending = primary_failure(pending, error)
+        except OSError:
             pass
         except BaseException as error:
             pending = primary_failure(pending, error)
@@ -417,6 +459,11 @@ def terminate_contained(process: subprocess.Popen[bytes]) -> None:
                 process.kill()
         except ProcessLookupError:
             pass
+        except PermissionError as error:
+            if sys.platform != "darwin":
+                pass
+            elif group_is_zombie_only(process.pid) is not True:
+                pending = primary_failure(pending, error)
         except BaseException as error:
             pending = primary_failure(pending, error)
 

@@ -483,6 +483,78 @@ class HydrationTests(unittest.TestCase):
         )
 
     @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_group_gone_accepts_only_zombie_members_after_eperm(self) -> None:
+        with (
+            mock.patch.object(hydration.os, "killpg", side_effect=PermissionError),
+            mock.patch.object(hydration.contained, "group_is_zombie_only", return_value=True),
+        ):
+            self.assertTrue(hydration.group_gone(123, time.monotonic()))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_group_gone_keeps_live_members_as_failure_after_eperm(self) -> None:
+        with (
+            mock.patch.object(hydration.os, "killpg", side_effect=PermissionError),
+            mock.patch.object(hydration.contained, "group_is_zombie_only", return_value=False),
+        ):
+            self.assertFalse(hydration.group_gone(123, time.monotonic()))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_group_gone_keeps_unreadable_members_as_failure_after_eperm(self) -> None:
+        with (
+            mock.patch.object(hydration.os, "killpg", side_effect=PermissionError),
+            mock.patch.object(hydration.contained, "group_is_zombie_only", return_value=None),
+        ):
+            self.assertFalse(hydration.group_gone(123, time.monotonic()))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_group_gone_accepts_esrch(self) -> None:
+        with mock.patch.object(
+            hydration.os, "killpg", side_effect=ProcessLookupError
+        ):
+            self.assertTrue(hydration.group_gone(123, time.monotonic()))
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin process-group behavior")
+    def test_real_zombie_only_group_is_gone_after_eperm(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = pathlib.Path(tmp) / "group"
+            child_code = """
+import os, pathlib, sys, time
+keeper = os.fork()
+if keeper != 0:
+    os._exit(0)
+os.setpgid(0, 0)
+zombie = os.fork()
+if zombie == 0:
+    os.setpgid(0, os.getsid(0))
+    os._exit(0)
+pathlib.Path(sys.argv[1]).write_text(f'{os.getpid()} {zombie}')
+time.sleep(30)
+"""
+            leader = subprocess.Popen(
+                [sys.executable, "-c", child_code, str(marker)], start_new_session=True
+            )
+            keeper_pid: int | None = None
+            try:
+                deadline = time.monotonic() + 3
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue(marker.exists())
+                leader.wait(timeout=3)
+                keeper_pid = int(marker.read_text().split()[0])
+                if hydration.contained.group_is_zombie_only(leader.pid) is None:
+                    self.skipTest("process-group inspection is unavailable on this runner")
+                self.assertTrue(hydration.group_gone(leader.pid, time.monotonic() + 1))
+                os.kill(keeper_pid, signal.SIGKILL)
+            finally:
+                if keeper_pid is not None:
+                    try:
+                        os.kill(keeper_pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                leader.kill()
+                leader.wait()
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
     def test_posix_final_wait_error_checks_liveness_before_returning(self) -> None:
         proc = mock.Mock(pid=123, returncode=-signal.SIGKILL)
         proc.wait.side_effect = [None, OSError("final wait"), None]
