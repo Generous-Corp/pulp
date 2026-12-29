@@ -24,26 +24,30 @@ def terminate_group(process, grace_seconds=5):
     deadline = time.monotonic() + grace_seconds
     while time.monotonic() < deadline:
         process.poll()
+        pause = 0.05
         try:
             os.killpg(process.pid, 0)
         except ProcessLookupError:
             break
         except PermissionError:
-            if sys.platform != "darwin":
-                continue
-            if contained.group_is_zombie_only(process.pid) is not True:
-                raise PermissionError("cannot inspect process group after EPERM")
-            break
-        time.sleep(0.05)
+            if sys.platform == "darwin":
+                if contained.group_is_zombie_only(process.pid) is True:
+                    break
+                pause = contained.PROCESS_INSPECTION_INTERVAL_SECONDS
+        time.sleep(pause)
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        except PermissionError:
-            if sys.platform == "darwin" and contained.group_is_zombie_only(process.pid) is not True:
-                raise PermissionError("cannot inspect process group after EPERM")
-    process.wait()
+        except PermissionError as kill_error:
+            if sys.platform != "darwin" or contained.group_is_zombie_only(process.pid) is not True:
+                try:
+                    process.wait(timeout=contained.TERMINATION_FINAL_SECONDS)
+                except (OSError, subprocess.TimeoutExpired) as wait_error:
+                    raise kill_error from wait_error
+                raise
+    process.wait(timeout=contained.TERMINATION_FINAL_SECONDS)
 
 
 def main():

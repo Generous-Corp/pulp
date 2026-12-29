@@ -53,8 +53,6 @@ class RunWithTimeoutTests(unittest.TestCase):
             run_with_timeout.os,
             "killpg",
             side_effect=[None, PermissionError(1, "Operation not permitted")],
-        ), mock.patch.object(
-            run_with_timeout.contained, "group_is_zombie_only", return_value=True
         ):
             run_with_timeout.terminate_process_group(process)
 

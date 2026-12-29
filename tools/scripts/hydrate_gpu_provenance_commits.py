@@ -409,6 +409,7 @@ def run_windows_fetch(
 
 
 def group_gone(pid: int, end: float) -> bool:
+    inspect_after = 0.0
     while True:
         try:
             os.killpg(pid, 0)
@@ -417,8 +418,10 @@ def group_gone(pid: int, end: float) -> bool:
         except PermissionError:
             if sys.platform != "darwin":
                 raise
-            if contained.group_is_zombie_only(pid) is True:
-                return True
+            if time.monotonic() >= inspect_after:
+                if contained.group_is_zombie_only(pid) is True:
+                    return True
+                inspect_after = time.monotonic() + contained.PROCESS_INSPECTION_INTERVAL_SECONDS
         remaining = end - time.monotonic()
         if remaining <= 0:
             return False
@@ -431,9 +434,6 @@ def stop_fetch_group(proc: subprocess.Popen[str], grace: float) -> None:
     end = time.monotonic() + grace
     try:
         os.killpg(proc.pid, signal.SIGTERM)
-    except PermissionError:
-        if sys.platform == "darwin" and contained.group_is_zombie_only(proc.pid) is not True:
-            pending = PermissionError("cannot inspect Git transport group after EPERM")
     except OSError:
         pass
     except BaseException as error:
@@ -453,13 +453,8 @@ def stop_fetch_group(proc: subprocess.Popen[str], grace: float) -> None:
         except ProcessLookupError:
             pass
         except PermissionError as error:
-            if sys.platform == "darwin" and contained.group_is_zombie_only(proc.pid) is True:
-                gone = True
-            elif sys.platform == "darwin":
-                pending = contained.primary_failure(
-                    pending, PermissionError("cannot inspect Git transport group after EPERM")
-                )
-            else:
+            # Check Darwin group liveness after reaping the leader.
+            if sys.platform != "darwin":
                 pending = contained.primary_failure(pending, error)
         except BaseException as error:
             pending = contained.primary_failure(pending, error)

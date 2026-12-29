@@ -8,14 +8,10 @@ contract while ensuring a timed-out build cannot leave compiler children alive.
 from __future__ import annotations
 
 import os
-import pathlib
 import signal
 import subprocess
 import sys
 import time
-
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
-import gpu_contained_process as contained
 
 
 TERMINATION_GRACE_SECONDS = 5.0
@@ -37,17 +33,10 @@ def terminate_process_group(process: subprocess.Popen[bytes]) -> None:
         except ProcessLookupError:
             return
         except PermissionError:
-            # Darwin can report EPERM for a group containing only zombies.
-            # Inspect the actual members and fail closed when that answer is
-            # unavailable or includes a live process.
-            if sys.platform != "darwin":
-                if not leader_exited:
-                    process.wait(timeout=TERMINATION_GRACE_SECONDS)
-                return
-            if contained.group_is_zombie_only(process.pid) is not True:
-                if not leader_exited:
-                    process.wait(timeout=TERMINATION_GRACE_SECONDS)
-                raise PermissionError("cannot inspect process group after EPERM")
+            # Darwin can report EPERM for a dying group between delivery of
+            # SIGTERM and the leader becoming observable as reaped. Confirm
+            # that the leader exits before treating the original group as
+            # gone; never signal an inaccessible/reused numeric PGID.
             if not leader_exited:
                 process.wait(timeout=TERMINATION_GRACE_SECONDS)
             return
@@ -57,9 +46,6 @@ def terminate_process_group(process: subprocess.Popen[bytes]) -> None:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    except PermissionError:
-        if sys.platform == "darwin" and contained.group_is_zombie_only(process.pid) is not True:
-            raise
     process.wait()
 
 

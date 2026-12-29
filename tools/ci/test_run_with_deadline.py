@@ -33,9 +33,8 @@ class ProcessDeadlineTests(unittest.TestCase):
     def test_permission_denied_group_probe_still_escalates(self):
         process = mock.Mock(pid=123)
         process.poll.return_value = None
-        killpg_calls = [mock.call(123, signal.SIGTERM), mock.call(123, 0)]
-
         with (
+            mock.patch.object(RUNNER_MODULE.sys, "platform", "darwin"),
             mock.patch.object(
                 RUNNER_MODULE.os,
                 "killpg",
@@ -44,16 +43,61 @@ class ProcessDeadlineTests(unittest.TestCase):
             mock.patch.object(
                 RUNNER_MODULE.time, "monotonic", side_effect=[10, 10, 11]
             ),
-            mock.patch.object(RUNNER_MODULE.time, "sleep"),
+            mock.patch.object(RUNNER_MODULE.time, "sleep") as sleep,
             mock.patch.object(
                 RUNNER_MODULE.contained, "group_is_zombie_only", return_value=False
-            )
+            ),
         ):
-            with self.assertRaises(PermissionError):
-                RUNNER_MODULE.terminate_group(process, grace_seconds=0.1)
+            RUNNER_MODULE.terminate_group(process, grace_seconds=0.1)
 
-        self.assertEqual(killpg.call_args_list, killpg_calls)
-        process.wait.assert_not_called()
+        self.assertEqual(killpg.call_args_list, [
+            mock.call(123, signal.SIGTERM), mock.call(123, 0), mock.call(123, signal.SIGKILL)
+        ])
+        sleep.assert_called_once_with(0.25)
+        process.wait.assert_called_once_with(timeout=RUNNER_MODULE.contained.TERMINATION_FINAL_SECONDS)
+
+    def test_zombie_only_probe_ends_wait_without_escalating(self):
+        process = mock.Mock(pid=123)
+        process.poll.return_value = None
+        with (
+            mock.patch.object(RUNNER_MODULE.sys, "platform", "darwin"),
+            mock.patch.object(
+                RUNNER_MODULE.os, "killpg", side_effect=[None, PermissionError]
+            ) as killpg,
+            mock.patch.object(
+                RUNNER_MODULE.contained, "group_is_zombie_only", return_value=True
+            ),
+        ):
+            RUNNER_MODULE.terminate_group(process)
+
+        self.assertEqual(killpg.call_args_list, [mock.call(123, signal.SIGTERM), mock.call(123, 0)])
+        process.wait.assert_called_once_with(timeout=RUNNER_MODULE.contained.TERMINATION_FINAL_SECONDS)
+
+    def test_denied_sigkill_attempts_bounded_reap(self):
+        for inspection in (True, False, None):
+            with self.subTest(inspection=inspection):
+                process = mock.Mock(pid=123)
+                process.poll.return_value = None
+                denied = PermissionError("SIGKILL denied")
+                if inspection is not True:
+                    process.wait.side_effect = subprocess.TimeoutExpired("child", 2)
+                with (
+                    mock.patch.object(RUNNER_MODULE.sys, "platform", "darwin"),
+                    mock.patch.object(RUNNER_MODULE.os, "killpg", side_effect=[None, denied]),
+                    mock.patch.object(
+                        RUNNER_MODULE.contained, "group_is_zombie_only", return_value=inspection
+                    ),
+                ):
+                    if inspection is True:
+                        RUNNER_MODULE.terminate_group(process, grace_seconds=0)
+                    else:
+                        with self.assertRaises(PermissionError) as raised:
+                            RUNNER_MODULE.terminate_group(process, grace_seconds=0)
+                        self.assertIs(raised.exception, denied)
+                        self.assertIs(raised.exception.__cause__, process.wait.side_effect)
+                process.wait.assert_called_once_with(
+                    timeout=RUNNER_MODULE.contained.TERMINATION_FINAL_SECONDS
+                )
 
     def test_exit_code_is_propagated(self):
         result = subprocess.run(
