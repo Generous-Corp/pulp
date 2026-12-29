@@ -1,6 +1,8 @@
 #include <pulp/audio/analysis/audio_signal_generators.hpp>
 #include <pulp/signal/biquad.hpp>
 #include <pulp/signal/fir_filter.hpp>
+#include <pulp/signal/fft.hpp>
+#include <pulp/signal/halfband_iir.hpp>
 #include <pulp/simd/simd.hpp>
 
 #include <algorithm>
@@ -26,13 +28,21 @@ constexpr std::array<float, 9> kTaps{0.25f,      -0.125f, 0.0625f, 0.03125f, -0.
                                      0.0078125f, 0.125f,  0.0625f, -0.03125f};
 
 struct Results {
+    bool samples = false;
     int failures = 0;
     int cases = 0;
+
+    void dump(const char* name, int rate, std::span<const float> values) const {
+        if (samples)
+            for (std::size_t i = 0; i < values.size(); ++i)
+                std::printf("sample,%s,%d,%zu,%.9g\n", name, rate, i, double(values[i]));
+    }
 
     void record(const char* name, const char* signal, int rate, double error, double limit) {
         const bool pass = std::isfinite(error) && error <= limit;
         ++cases;
         failures += !pass;
+        if (samples) return;
         std::printf("%s,%s,%s,%s,%d,%s,%s,%.17g,%.17g,\n", PULP_CORPUS_SYSTEM, PULP_CORPUS_ARCH,
                     pulp::simd::active_backend_name, name, rate, signal, pass ? "PASS" : "FAIL",
                     error, limit);
@@ -206,17 +216,107 @@ void reset_after_nonfinite(Results& result, int rate) {
         result.record("biquad-recovery", signal, rate, error(b, expected), 0);
     }
 }
+// FFT scaling follows test_fft_scaling_contract.cpp; the DFT uses double arithmetic.
+void fft_cases(Results& result, int rate, bool fault) {
+    for (int n : {2, 64, 512}) {
+        pulp::signal::Fft fft(n);
+        auto input = copy(stimulus::make_white_noise(1, n, 77, 0.5f));
+        std::vector<std::complex<float>> bins(n / 2 + 1), complex(n);
+        for (int i = 0; i < n; ++i) complex[i] = {input[i], 0};
+        fft.forward(complex.data());
+        fft.forward_real_half(input.data(), bins.data());
+        double worst = 0;
+        for (int k = 0; k <= n / 2; ++k) {
+            std::complex<double> expected{};
+            for (int i = 0; i < n; ++i)
+                expected += double(input[i]) * std::polar(1.0, -2 * std::numbers::pi * k * i / n);
+            if (fault) bins[k] *= 2;
+            for (const auto actual : {bins[k], complex[k]}) {
+                const double delta = std::abs(std::complex<double>(actual) - expected);
+                worst = std::isfinite(delta) ? std::max(worst, delta)
+                                             : std::numeric_limits<double>::infinity();
+            }
+        }
+        const char* size = n == 2 ? "n2" : n == 64 ? "n64" : "n512";
+        result.record("fft-builtin-dft-scale", size, rate, worst, 1e-5);
+        Samples back(n);
+        fft.inverse_real_half(bins.data(), back.data());
+        result.record("fft-builtin-real-roundtrip", size, rate, error(back, input), 3e-7);
+        result.dump(size, rate, back);
+        fft.inverse(complex.data());
+        for (int i = 0; i < n; ++i) back[i] = complex[i].real();
+        result.record("fft-builtin-complex-roundtrip", size, rate, error(back, input), 3e-7);
+    }
+}
+
+void resampling_cases(Results& result, int rate, bool fault) {
+    constexpr int frames = 8197;
+    for (double normalized : {0.0625, 0.30, 0.37, 0.45, 0.49}) {
+        const std::array<stimulus::SinePartial, 1> partials{{{normalized * rate, 0.5}}};
+        const auto input = copy(stimulus::make_multi_sine(1, frames * 2, partials, rate));
+        Samples whole(frames), split(frames), replay(frames);
+        pulp::signal::HalfBandDownsampler2x down;
+        down.process_block(input, whole);
+        if (fault)
+            for (int i = 0; i < frames; ++i) whole[i] = input[2 * i];
+        double energy = 0;
+        for (int i = 4096; i < frames; ++i) energy += double(whole[i]) * whole[i];
+        const double gain = std::sqrt(2 * energy / (frames - 4096)) / 0.5;
+        const char* name = normalized < 0.25 ? "passband" : normalized == 0.30 ? "stop30"
+            : normalized == 0.37 ? "stop37" : normalized == 0.45 ? "stop45" : "stop49";
+        result.record("halfband-gain", name, rate,
+                      normalized < 0.25 ? std::abs(gain - 1) : gain,
+                      normalized < 0.25 ? 0.001 : 3.162277660168379e-5);
+        down.reset();
+        partition(frames, [&](std::size_t offset, int count) {
+            down.process_block({}, {});
+            down.process_block(std::span(input).subspan(2 * offset, 2 * count),
+                               std::span(split).subspan(offset, count));
+        });
+        result.record("halfband-partition", name, rate, error(split, whole), 1e-7);
+        down.reset();
+        down.process_block(input, replay);
+        result.record("halfband-reset", name, rate, error(replay, whole), 0);
+        result.dump(name, rate, split);
+    }
+}
+
+void sample_cases(Results& result, int rate) {
+    const auto input = copy(stimulus::make_white_noise(1, kFrames, 123, 0.5f));
+    for (int block : {1, 7, 64, 513, kFrames}) {
+        FirFilter fir;
+        fir.set_coefficients(Samples(kTaps.begin(), kTaps.end()));
+        Biquad biquad;
+        biquad.set_coefficients(Biquad::Type::lowpass, 1000.0f, 0.7071f, float(rate));
+        auto output = input;
+        for (int offset = 0; offset < kFrames; offset += block) {
+            const int count = std::min(block, kFrames - offset);
+            fir.process(output.data() + offset, count);
+            biquad.process(output.data() + offset, count);
+        }
+        char name[32];
+        std::snprintf(name, sizeof(name), "fir-biquad-block%d", block);
+        result.dump(name, rate, output);
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) {
     const bool fault = argc == 2 && std::strcmp(argv[1], "--inject-coefficient-error") == 0;
-    if (argc != 1 && !fault) {
-        std::fputs("usage: pulp-dsp-corpus [--inject-coefficient-error]\n", stderr);
+    const bool fft_fault = argc == 2 && std::strcmp(argv[1], "--inject-fft-scale-error") == 0;
+    const bool alias_fault = argc == 2 && std::strcmp(argv[1], "--inject-alias-error") == 0;
+    const bool samples = argc == 2 && std::strcmp(argv[1], "--samples") == 0;
+    if (argc != 1 && !fault && !fft_fault && !alias_fault && !samples) {
+        std::fputs("usage: pulp-dsp-corpus [--samples|--inject-coefficient-error|--inject-fft-scale-error|--inject-alias-error]\n", stderr);
         return 2;
     }
-    std::puts("system,architecture,kernel_backend,test,sample_rate,stimulus,status,max_error,limit,"
+    if (!samples) std::puts("system,architecture,kernel_backend,test,sample_rate,stimulus,status,max_error,limit,"
               "skip_reason");
+    if (samples)
+        std::printf("profile,%s,%s,%s,builtin\n", PULP_CORPUS_SYSTEM, PULP_CORPUS_ARCH,
+                    pulp::simd::active_backend_name);
     Results result;
+    result.samples = samples;
     try {
         for (int rate : {44100, 48000, 96000, 192000}) {
             const std::array<stimulus::SinePartial, 1> partials{{{997.0, 0.5}}};
@@ -231,6 +331,9 @@ int main(int argc, char** argv) {
                 mixing_cases(result, signals[i], names[i], rate);
                 biquad_cases(result, signals[i], names[i], rate);
             }
+            fft_cases(result, rate, fft_fault);
+            resampling_cases(result, rate, alias_fault);
+            if (samples) sample_cases(result, rate);
             gain_cases(result, rate);
             reset_after_nonfinite(result, rate);
         }
