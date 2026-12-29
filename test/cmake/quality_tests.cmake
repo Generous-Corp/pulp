@@ -516,6 +516,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME auval-helper-worker-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/ci/test_run_auval_component.py")
     if(UNIX)
+        # Runs on the macOS gate, not in the build-free source lane: its zombie
+        # process-group case needs a real macOS process group.
         add_test(NAME process-deadline-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_run_with_deadline.py")
         # Wall-clock deadlines: its outcome follows host load, not its inputs.
@@ -1642,6 +1644,8 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_audio_p2_host_preflight.py")
     add_test(NAME gpu-audio-comparator-v2-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_audio_comparator_v2.py")
+    # Runs on the macOS gate, not in the build-free source lane: it covers
+    # platform-specific process-group handling.
     add_test(NAME gpu-provenance-hydration-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_hydrate_gpu_provenance_commits.py")
 
