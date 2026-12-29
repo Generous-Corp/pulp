@@ -11,6 +11,7 @@ import math
 import os
 import re
 import sys
+import tempfile
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -172,6 +173,57 @@ def test_missing_fit_fails_before_model() -> int:
                  "an installed tag without the required jacks is a pre-call gap")
 
 
+def _generate(*args, **kwargs):
+    # Even a preflight refusal reserves evidence before checking the prompt.
+    # Keep that evidence out of the user's library and work in read-only homes.
+    with tempfile.TemporaryDirectory() as root, mock.patch.dict(
+            os.environ, {"FORGE_ATTEMPT_DIR": root}):
+        return P.generate(*args, **kwargs)
+
+
+def test_generation_fixture_isolates_writable_outer_attempt_dir() -> int:
+    with tempfile.TemporaryDirectory() as outer:
+        sentinel = os.path.join(outer, "caller-sentinel.txt")
+        with open(sentinel, "w", encoding="utf-8") as handle:
+            handle.write("leave me alone\n")
+        previous = os.environ.get("FORGE_ATTEMPT_DIR")
+        os.environ["FORGE_ATTEMPT_DIR"] = outer
+        observed = {}
+        old_generate = P._generate
+
+        def reject(*args, **kwargs):
+            observed["dir"] = P.attempts_dir()
+            observed["env"] = os.environ.get("FORGE_ATTEMPT_DIR")
+            raise RuntimeError("fixture rejection")
+
+        P._generate = reject
+        rejected = False
+        try:
+            try:
+                _generate("acid bassline", inventory(), None, retries=0)
+            except RuntimeError as exc:
+                rejected = str(exc) == "fixture rejection"
+        finally:
+            P._generate = old_generate
+            restored = os.environ.get("FORGE_ATTEMPT_DIR")
+            if previous is None:
+                os.environ.pop("FORGE_ATTEMPT_DIR", None)
+            else:
+                os.environ["FORGE_ATTEMPT_DIR"] = previous
+        with open(sentinel, encoding="utf-8") as handle:
+            contents = handle.read()
+        untouched = (os.listdir(outer) == ["caller-sentinel.txt"]
+                     and contents == "leave me alone\n")
+    bad = check(rejected, "the isolation regression reaches the rejection")
+    bad += check(observed.get("dir") and observed["dir"] != outer
+                 and observed.get("env") == observed["dir"],
+                 "fixture generation uses a distinct temporary attempt directory")
+    bad += check(untouched, "the caller's writable attempt directory stays untouched")
+    bad += check(restored == outer,
+                 "the caller's FORGE_ATTEMPT_DIR is restored after rejection")
+    return bad
+
+
 def test_generation_stops_before_quota() -> int:
     inv = inventory()
     del inv["Fixture"]["modules"]["Process"]
@@ -181,7 +233,7 @@ def test_generation_stops_before_quota() -> int:
     P.ask_model = lambda *args, **kwargs: calls.append(args) or (0, "", "")
     message = ""
     try:
-        P.generate("acid bassline", inv, None, retries=0)
+        _generate("acid bassline", inv, None, retries=0)
     except SystemExit as exc:
         message = str(exc)
     finally:
@@ -217,8 +269,8 @@ def test_malformed_refinement_base_stops_before_model() -> int:
             if data is not None:
                 base["modules"][0]["data"] = data
             try:
-                P.generate("adjust @TwinSlide settings", inv, None, retries=0,
-                           base_patch=base)
+                _generate("adjust @TwinSlide settings", inv, None, retries=0,
+                          base_patch=base)
             except RuntimeError:
                 rejected += 1
     finally:
@@ -245,7 +297,6 @@ def test_build_help_spends_zero_calls() -> int:
 
 def test_raw_response_retention_is_exact_and_fail_closed() -> int:
     import pathlib
-    import tempfile
     with tempfile.TemporaryDirectory() as root:
         old = os.environ.get("FORGE_ATTEMPT_DIR")
         os.environ["FORGE_ATTEMPT_DIR"] = root
@@ -705,7 +756,7 @@ def test_twinslide_authoring_contract_reaches_model() -> int:
         with mock.patch.object(P, "find_claude", return_value="/model"), \
                 mock.patch.object(P, "ask_model",
                                   side_effect=lambda *_: calls.append(1)):
-            P.generate(future_prompt, future_inv, None, retries=0)
+            _generate(future_prompt, future_inv, None, retries=0)
     except RuntimeError:
         pass
     bad += check(calls == [],
@@ -1297,7 +1348,6 @@ def test_cartog_parameter_contract_fails_closed() -> int:
 
 
 def test_broken_override_registry_fails_closed() -> int:
-    import tempfile
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as handle:
         handle.write("{")
         handle.flush()
@@ -1542,6 +1592,7 @@ def main() -> int:
         test_acid_witness_is_materialized_before_rack,
         test_acid_owns_slide_semantics_but_keeps_independent_sounds,
         test_missing_fit_fails_before_model,
+        test_generation_fixture_isolates_writable_outer_attempt_dir,
         test_generation_stops_before_quota,
         test_malformed_refinement_base_stops_before_model,
         test_build_help_spends_zero_calls,
