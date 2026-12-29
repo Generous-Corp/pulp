@@ -4048,6 +4048,52 @@ TEST_CASE("MCP phase keeps measured failures distinct from missing evidence",
          2);
 }
 
+TEST_CASE("MCP audio validate rejects literal numeric underflow",
+          "[mcp][tools][audio][phase-doctor]") {
+    CliProjectRoot project(built_cli());
+    ScopedCurrentPath cwd(project.path());
+    using namespace pulp_test::wav;
+    const auto write = [](const std::string& path, int onset) {
+        Bytes samples;
+        for (int i = 0; i < 256; ++i)
+            append_sample(samples, static_cast<std::int16_t>(i == onset ? 8192 : 0));
+        const auto bytes = make_wav(make_format(1u, 1u, 48000u, 16u), samples);
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(out.good());
+    };
+    write("dry.wav", 9);
+    write("wet.wav", 16);
+
+    const auto call = [](const std::string& args) {
+        const auto response = handle_request(tool_call("74", "pulp_audio_validate", args));
+        INFO(response);
+        const auto doc = choc::json::parse(response);
+        REQUIRE(doc["result"].hasObjectMember("structuredContent"));
+        return choc::value::Value(doc["result"]["structuredContent"]);
+    };
+    for (const auto literal : {"1e-400", "-1e-400"}) {
+        const auto refused = call(std::string(
+            R"({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750],"group_delay_expect":)" ) +
+                                  literal + "}");
+        CHECK(refused["exit_code"].get<int>() == 2);
+        CHECK_FALSE(refused["available"].getBool());
+        CHECK(refused["reason"].getString().find("underflow") != std::string::npos);
+    }
+    const auto zero = call(
+        R"({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750],"group_delay_expect":0})");
+    CHECK(zero["exit_code"].get<int>() == 1);
+    const auto representable = call(
+        R"({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750],"group_delay_expect":1e-200})");
+    CHECK(representable["exit_code"].get<int>() == 1);
+
+    write("1e-400.wav", 16);
+    const auto quoted_path = call(
+        R"({"operation":"phase","file":"1e-400.wav","reference":"dry.wav","frequencies_hz":[750]})");
+    CHECK(quoted_path["exit_code"].get<int>() == 0);
+}
+
 TEST_CASE("MCP advertises comparison on the shared validator", "[mcp][tools][audio][spectral]") {
     const auto list =
         choc::json::parse(handle_request(R"({"jsonrpc":"2.0","id":5,"method":"tools/list"})"));

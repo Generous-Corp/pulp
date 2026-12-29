@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cctype>
 #include <cmath>
+#include <cerrno>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -270,6 +271,48 @@ bool strict_json_lexemes(std::string_view json) {
         i = end - 1;
     }
     return !in_string;
+}
+
+// choc stores JSON numbers as doubles. A literal such as 1e-400 therefore
+// becomes zero before pulp_audio_validate can apply its strict finite parser.
+// Keep this guard scoped to that tool at the request boundary, where the
+// original numeric lexeme is still available. Quoted paths and other strings
+// are skipped by the same string-state rules as strict_json_lexemes.
+bool json_contains_underflow_number(std::string_view json) {
+    const auto is_delimiter = [](char c) {
+        return c == ',' || c == ']' || c == '}' || c == ' ' || c == '\t' || c == '\r' ||
+               c == '\n';
+    };
+    bool in_string = false;
+    for (std::size_t i = 0; i < json.size(); ++i) {
+        const auto c = json[i];
+        if (in_string) {
+            if (c == '\\') {
+                if (++i >= json.size())
+                    return false;
+            } else if (c == '"') {
+                in_string = false;
+            }
+            continue;
+        }
+        if (c == '"') {
+            in_string = true;
+            continue;
+        }
+        if (c != '-' && (c < '0' || c > '9'))
+            continue;
+        std::size_t end = i;
+        while (end < json.size() && !is_delimiter(json[end]))
+            ++end;
+        const std::string token(json.substr(i, end - i));
+        errno = 0;
+        char* parsed_end = nullptr;
+        const double value = std::strtod(token.c_str(), &parsed_end);
+        if (parsed_end == token.c_str() + token.size() && errno == ERANGE && value == 0.0)
+            return true;
+        i = end == 0 ? end : end - 1;
+    }
+    return false;
 }
 
 bool has_one_complete_root_object(std::string_view json) {
@@ -812,6 +855,11 @@ static std::string handle_request_unguarded(const std::string& json) {
         if (!params.hasObjectMember("name") || !params["name"].isString())
             return json_error(id, -32602, "Invalid tools/call name");
         const auto name = std::string(params["name"].getString());
+        if (name == "pulp_audio_validate" && json_contains_underflow_number(json)) {
+            const auto refusal =
+                R"({"schema_version":1,"exit_code":2,"available":false,"reason":"numeric underflow is not representable; pass zero or a representable finite value"})";
+            return json_result(id, json_tool_payload(refusal, true));
+        }
         std::string args_json = "{}";
         if (params.hasObjectMember("arguments")) {
             if (!params["arguments"].isObject())
