@@ -108,19 +108,30 @@ private:
 std::atomic<bool> retired_backend_destroyed{false};
 
 class RetainedBackend final : public PushNotifications {
-public:
-    ~RetainedBackend() override { retired_backend_destroyed = true; }
-    bool is_available() const override { return true; }
-    std::string backend_id() const override { return "retained"; }
+  public:
+    ~RetainedBackend() override {
+        retired_backend_destroyed = true;
+    }
+    bool is_available() const override {
+        return true;
+    }
+    std::string backend_id() const override {
+        return "retained";
+    }
     void request_authorization(AuthorizationCallback callback) override {
-        if (callback) callback(NotificationAuthorization::Granted);
+        if (callback)
+            callback(NotificationAuthorization::Granted);
     }
     NotificationAuthorization current_authorization() const override {
         return NotificationAuthorization::Granted;
     }
-    uint64_t post_local_notification(const LocalNotification&) override { return 1; }
+    uint64_t post_local_notification(const LocalNotification&) override {
+        return 1;
+    }
     void set_handler(NotificationHandler) override {}
-    bool cancel_notification(const std::string&) override { return true; }
+    bool cancel_notification(const std::string&) override {
+        return true;
+    }
     void cancel_all() override {}
 };
 
