@@ -1489,6 +1489,15 @@ Roles are opaque — the bridge only uses them for introspection.
 Parameter bindings propagate automatically because every attached view
 polls the same `StateStore`; there is no explicit broadcast step.
 
+## Retargeting a fixed macro in an editor
+
+Keep the registered parameter name as the scripting key. Update the
+host-facing label through `StateStore::set_parameter_display_name` on a
+control thread. For CLAP, verify that `get_info` shows the label after
+state restore and that a running host receives `CLAP_PARAM_RESCAN_INFO`
+on the main thread. Changing the label alone should emit no automation
+gesture or parameter value.
+
 ## Parameter type-in round-trips through `ParamInfo` (shared with the editor)
 
 The same `StateStore` every attached view polls (see *Secondary views*) is
