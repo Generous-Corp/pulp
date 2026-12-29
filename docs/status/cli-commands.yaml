@@ -2754,6 +2754,7 @@ commands:
           - name: --input-signal
             kind: option
             required: false
+            description: Generate silence, sine, noise, impulse, step, burst, stepped-levels, log-sweep, multitone, twin-tone or pink-noise (explicit seed). See audio render --help for units and fields.
           - name: --warmup-ms
             kind: option
             required: false
