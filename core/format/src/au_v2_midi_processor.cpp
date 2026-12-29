@@ -84,6 +84,7 @@ PulpAUMidiProcessor::PulpAUMidiProcessor(AudioComponentInstance ci,
     // notification, wired once through the shared AU v2 bridge.
     wire_host_parameter_bridge(store_, GetComponentInstance(),
                                        ui_push_listener_);
+    state_keeper_.start();
     state_dirty_.start(*processor_, [this] {
         // A PresentPreset notice during a gesture can end the host's
         // automation write, so take() waits a while for it to close.
@@ -244,6 +245,8 @@ OSStatus PulpAUMidiProcessor::GetProperty(AudioUnitPropertyID inID,
         if (inElement != 0) return kAudioUnitErr_InvalidElement;
         if (!outData) return kAudioUnitErr_InvalidProperty;
         auto* ctx = static_cast<PulpEditorContext*>(outData);
+        if (processor_)
+            state_keeper_.window_opening(store_, *processor_);
         ctx->processor = processor_.get();
         ctx->store = &store_;
         ctx->owner_alive = owner_alive_.capture();
@@ -507,6 +510,7 @@ OSStatus PulpAUMidiProcessor::Render(AudioUnitRenderActionFlags& ioActionFlags,
         // renders nothing; a MIDI processor's audio bus carries no channels.
         auto render_lock = state_restore_gate_.lock_for_render();
         if (render_lock) {
+            state_keeper_.rendering();
             pulp::runtime::ScopedNoAlloc no_alloc_guard;
             if (panic_state_)
                 service_panic(*processor_, *panic_state_, midi_out_);
@@ -610,17 +614,20 @@ OSStatus PulpAUMidiProcessor::SaveState(CFPropertyListRef* outData)
     auto result = MusicDeviceBase::SaveState(outData);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
-    return save_pulp_state(store_, *processor_, outData);
+    return save_pulp_state(store_, *processor_, state_keeper_, outData);
 }
 
 OSStatus PulpAUMidiProcessor::RestoreState(CFPropertyListRef plist)
 {
+    // Asked first: the base class already writes to the instance.
+    const bool untouched = processor_ && state_keeper_.untouched(store_, *processor_);
     auto result = MusicDeviceBase::RestoreState(plist);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
     // store_ is the source of truth (GetParameter reads it) — no Globals mirror
     // to update.
-    return restore_pulp_state(store_, *processor_, state_restore_gate_, plist);
+    return restore_pulp_state(store_, *processor_, state_restore_gate_, state_keeper_,
+                              untouched, plist);
 }
 
 Float64 PulpAUMidiProcessor::GetLatency()

@@ -1,8 +1,10 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <vector>
 
@@ -133,6 +135,92 @@ std::shared_ptr<const std::vector<uint8_t>> plugin_state_payload(const Processor
 /// in their own container call this instead of re-wrapping them in an envelope.
 bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint8_t> plugin_blob,
                        state::StateStore& store, Processor& processor);
+
+/// Keeps a plug-in instance's saved work from being replaced by less than it
+/// was. The AU v2, AUv3, VST3 and CLAP adapters each own one.
+///
+/// - A save whose serialize_plugin_state() throws writes the processor's last
+///   good payload beside the current parameters and logs a warning. The last
+///   good payload is the one last saved or last restored, so the two may never
+///   have been in use together: a payload that depends on parameter values must
+///   load with any. Without one, the parameters are saved alone. When the
+///   payload also carries the parameters
+///   (Processor::plugin_state_carries_parameters()), loading such a save takes
+///   the parameter values of the older payload.
+/// - A state refused by an instance nothing has happened to yet is written back
+///   unchanged by the next save, for as long as the instance stays as the
+///   refusal left it. A newer release may be able to read it. The first save or
+///   load that finds a parameter or the payload different gives those bytes up
+///   for good, so a damaged state never replaces new work. A change undone
+///   before then is no change. "Nothing has happened" means: no block rendered,
+///   no state loaded, every parameter at its default, no change reported, and
+///   nothing changed since a window was opened.
+///
+/// It costs a plug-in nothing until a load is refused or a window opens before
+/// the first block and load. No lock is held while the processor runs.
+class StateKeeper {
+  public:
+    using Bytes = std::vector<uint8_t>;
+
+    /// A refused state, and the adapter's own note of the container it came in.
+    struct Refused {
+        Bytes bytes;
+        int container = 0;
+    };
+
+    /// What a save writes: `refused` as it is when set, else `payload`, which
+    /// is never null then.
+    struct Save {
+        std::shared_ptr<const Refused> refused;
+        std::shared_ptr<const Bytes> payload;
+        bool payload_is_older = false; ///< serialize_plugin_state() threw
+    };
+
+    /// Forget everything; the processor was just built.
+    void start();
+
+    /// A block is about to run. Audio-thread-safe.
+    void rendering() noexcept {
+        if (!used_.load(std::memory_order_relaxed))
+            used_.store(true, std::memory_order_relaxed);
+    }
+
+    /// A window is about to open, through which the user can change anything.
+    void window_opening(const state::StateStore& store, const Processor& processor);
+
+    /// True while nothing has happened to the instance, or nothing since it
+    /// refused a state. Ask before anything of a restore is applied, and hand
+    /// the answer to load() or refused().
+    [[nodiscard]] bool untouched(const state::StateStore& store, const Processor& processor);
+
+    [[nodiscard]] Save prepare_save(const state::StateStore& store, const Processor& processor);
+
+    /// serialize() and deserialize() with the rules above.
+    std::vector<uint8_t> save(const state::StateStore& store, const Processor& processor,
+                              StoreLayout layout = StoreLayout::full);
+    bool load(std::span<const uint8_t> bytes, state::StateStore& store, Processor& processor,
+              bool was_untouched, int container = 0);
+
+    /// For adapters that read their own container and call deserialize_parts().
+    void accepted(std::span<const uint8_t> payload);
+    void refused(std::span<const uint8_t> bytes, const state::StateStore& store,
+                 const Processor& processor, bool was_untouched, int container = 0);
+
+  private:
+    struct Snapshot {
+        Bytes store;
+        std::shared_ptr<const Bytes> payload;
+    };
+    static std::shared_ptr<const Snapshot> capture(const state::StateStore& store,
+                                                   const Processor& processor);
+
+    std::atomic<bool> used_{false};
+    std::mutex mutex_;
+    /// What an untouched instance looks like, once there is a reason to know.
+    std::shared_ptr<const Snapshot> baseline_;
+    std::shared_ptr<const Refused> refused_;
+    std::shared_ptr<const Bytes> last_good_;
+};
 
 } // namespace plugin_state_io
 } // namespace pulp::format

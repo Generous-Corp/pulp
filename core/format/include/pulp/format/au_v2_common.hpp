@@ -29,6 +29,7 @@
 #include <pulp/format/au_factory_presets.hpp>
 #include <pulp/format/detail/host_sample_position.hpp>
 
+#include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/state_restore_gate.hpp>
 #include <pulp/format/detail/midi_out_offset.hpp>
@@ -841,6 +842,13 @@ OSStatus save_pulp_state(state::StateStore& store,
                          Processor& processor,
                          CFPropertyListRef* out_data);
 
+/// save_pulp_state() with @p keeper's rules (see plugin_state_io::StateKeeper).
+/// A refused state goes back under the key it came from. A processor that opted
+/// into `class_info_owns_plugin_state()` keeps its bytes under a key the keeper
+/// cannot see, so for it this is the plain save.
+OSStatus save_pulp_state(state::StateStore& store, Processor& processor,
+                         plugin_state_io::StateKeeper& keeper, CFPropertyListRef* out_data);
+
 /// Read Pulp's state blob back out of an AU class-info dictionary: the compact
 /// blob when present, else the legacy `pulp-state` envelope written by earlier
 /// versions. A dictionary with neither key restores nothing and succeeds (an AU
@@ -856,6 +864,13 @@ OSStatus save_pulp_state(state::StateStore& store,
 OSStatus restore_pulp_state(state::StateStore& store,
                             Processor& processor,
                             StateRestoreGate& gate,
+                            CFPropertyListRef plist);
+
+/// restore_pulp_state() with @p keeper's rules. @p was_untouched is
+/// `keeper.untouched()` from before `AUBase::RestoreState` ran, which already
+/// writes to the instance.
+OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
+                            plugin_state_io::StateKeeper& keeper, bool was_untouched,
                             CFPropertyListRef plist);
 
 // ── MIDI output callback publishing ──────────────────────────────────────

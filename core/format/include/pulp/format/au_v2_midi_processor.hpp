@@ -225,6 +225,8 @@ private:
     state::ListenerToken ui_push_listener_;
     ParameterDisplayNamePublisher parameter_display_names_;
     detail::StateDirtyWatch state_dirty_;
+    // Keeps saved work from being replaced by less than it was.
+    plugin_state_io::StateKeeper state_keeper_;
 
     // Parameter-event sidecar, set on the Processor each block so the
     // param-events contract is uniform across formats. AU v2 has no scheduled /

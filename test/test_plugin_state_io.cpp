@@ -1,3 +1,4 @@
+#include "support/state_keeper_scenarios.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <choc/memory/choc_Endianness.h>
@@ -979,3 +980,35 @@ TEST_CASE("plugin_state_io contains author callback exceptions",
         envelope, restored.store, restored.processor));
 }
 #endif
+
+TEST_CASE("StateKeeper notices what changed while a window was open before the first load",
+          "[format][plugin-state][state-keeper]") {
+    pulp::state::StateStore store;
+    pulp::test::StateKeeperProcessor processor;
+    processor.set_state_store(&store);
+    processor.define_parameters(store);
+    processor.work = "song";
+    const auto song = pulp::format::plugin_state_io::serialize(store, processor);
+    processor.work.clear();
+    processor.refused = "song";
+
+    pulp::format::plugin_state_io::StateKeeper keeper;
+    keeper.window_opening(store, processor);
+    SECTION("nothing changed") {
+        CHECK(keeper.untouched(store, processor));
+        CHECK_FALSE(keeper.load(song, store, processor, true));
+        CHECK(keeper.save(store, processor) == song);
+    }
+    SECTION("the plug-in's own data changed, unreported") {
+        processor.work = "mine";
+        CHECK_FALSE(keeper.untouched(store, processor));
+    }
+    SECTION("the plug-in reported a change") {
+        processor.flag_state_dirty();
+        CHECK_FALSE(keeper.untouched(store, processor));
+    }
+    SECTION("a parameter moved") {
+        processor.set_amount(4.0f);
+        CHECK_FALSE(keeper.untouched(store, processor));
+    }
+}

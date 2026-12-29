@@ -94,6 +94,7 @@ PulpAUEffect::PulpAUEffect(AudioComponentInstance ci, ProcessorFactory factory)
             // notification, wired once through the shared AU v2 bridge.
             wire_host_parameter_bridge(store_, GetComponentInstance(),
                                                ui_push_listener_);
+            state_keeper_.start();
             state_dirty_.start(*processor_, [this] {
                 // A PresentPreset notice during a gesture can end the host's
                 // automation write, so take() waits a while for it to close.
@@ -666,6 +667,8 @@ OSStatus PulpAUEffect::GetProperty(AudioUnitPropertyID inID, AudioUnitScope inSc
         if (inElement != 0) return kAudioUnitErr_InvalidElement;
         if (!outData) return kAudioUnitErr_InvalidProperty;
         auto* ctx = static_cast<PulpEditorContext*>(outData);
+        if (processor_)
+            state_keeper_.window_opening(store_, *processor_);
         ctx->processor = processor_.get();
         ctx->store = &store_;
         ctx->owner_alive = owner_alive_.capture();
@@ -1329,6 +1332,7 @@ OSStatus PulpAUEffect::ProcessBufferLists(AudioUnitRenderActionFlags& ioActionFl
         passthrough_block(output_view, input_view);
         return noErr;
     }
+    state_keeper_.rendering();
     {
         pulp::runtime::ScopedNoAlloc no_alloc_guard;
         if (panic_state_)
@@ -1462,15 +1466,18 @@ OSStatus PulpAUEffect::SaveState(CFPropertyListRef* outData)
     auto result = AUEffectBase::SaveState(outData);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
-    return save_pulp_state(store_, *processor_, outData);
+    return save_pulp_state(store_, *processor_, state_keeper_, outData);
 }
 
 OSStatus PulpAUEffect::RestoreState(CFPropertyListRef plist)
 {
+    // Asked first: the base class already writes to the instance.
+    const bool untouched = processor_ && state_keeper_.untouched(store_, *processor_);
     auto result = AUEffectBase::RestoreState(plist);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
-    result = restore_pulp_state(store_, *processor_, state_restore_gate_, plist);
+    result = restore_pulp_state(store_, *processor_, state_restore_gate_, state_keeper_,
+                              untouched, plist);
     if (result != noErr) return result;
 
     // Mirror the restored values into the AU's own parameter storage so a host

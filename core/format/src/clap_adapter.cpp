@@ -421,6 +421,7 @@ bool clap_init(const clap_plugin_t* plugin) {
     // Last, so a flag raised while the processor was being built or wired up is
     // not reported to the host as an edit. request_callback is thread-safe in
     // CLAP; mark_dirty then happens in clap_on_main_thread.
+    self->state_keeper.start();
     self->state_dirty.start(*self->processor, [self] {
         if (self->host && self->host->request_callback)
             self->host->request_callback(self->host);
@@ -2253,6 +2254,7 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
     // observe this block. In particular, a reset request retained across
     // bypass must keep tracker and allocator at the same boundary.
     if (render_lock && !bypassed) {
+        self->state_keeper.rendering();
         if (self->sidecar_reconcile_requested) {
             self->mpe.reset();
             self->sidecar_reconcile_requested = false;
@@ -2709,6 +2711,7 @@ bool gui_create(const clap_plugin_t* plugin, const char*, bool) {
     if (!p->processor || !p->processor->has_editor())
         return false;
 
+    p->state_keeper.window_opening(p->store, *p->processor);
     std::string editor_error;
     legacy_gui(*p).bridge = std::make_unique<ViewBridge>(
         *p->processor, p->store, p->owner_alive.capture(), ViewBridge::Options::hosted_editor());

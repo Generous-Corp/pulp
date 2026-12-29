@@ -219,6 +219,8 @@ struct AUBridge {
     // inside process(). Declared after processor so it outlives every render
     // that consults it.
     StateRestoreGate state_restore_gate;
+    // Keeps saved work from being replaced by less than it was.
+    plugin_state_io::StateKeeper state_keeper;
     // Factory presets, bound after define_parameters(). Declared after `store`
     // so reverse member destruction retires the PresetManager while the store
     // it holds a reference to is still alive.
@@ -792,6 +794,7 @@ struct PulpWeakUnit {
     // Weak, so a tick that races the last release finds nil instead of handing
     // observers a unit that is already deallocating.
     auto weakUnit = std::make_shared<PulpWeakUnit>(self);
+    _bridge.state_keeper.start();
     _stateDirty.start(*_bridge.processor, [weakUnit] {
         // Released even when an observer throws.
         struct Retained {
@@ -2312,6 +2315,7 @@ struct PulpWeakUnit {
             bridge->timing_block_skipped = true;
             return noErr;
         }
+        bridge->state_keeper.rendering();
 
         // MPE sidecar: run inbound MIDI through the voice tracker and attach the
         // resulting per-note expression buffer to the processor for the duration
@@ -2523,7 +2527,7 @@ struct PulpWeakUnit {
 
 - (NSDictionary<NSString *, id> *)fullState {
     if (!_bridge.processor) return [super fullState];
-    auto data = pulp::format::plugin_state_io::serialize(_bridge.store, *_bridge.processor);
+    auto data = _bridge.state_keeper.save(_bridge.store, *_bridge.processor);
     NSData *nsData = [NSData dataWithBytes:data.data() length:data.size()];
     NSMutableDictionary *state = [[super fullState] mutableCopy] ?: [NSMutableDictionary new];
     state[@"pulpState"] = nsData;
@@ -2549,6 +2553,9 @@ struct PulpWeakUnit {
 }
 
 - (void)setFullState:(NSDictionary<NSString *, id> *)fullState {
+    // Asked first: the base class may already write parameters.
+    const bool untouched =
+        _bridge.processor && _bridge.state_keeper.untouched(_bridge.store, *_bridge.processor);
     [super setFullState:fullState];
     NSData *nsData = fullState[@"pulpState"];
     if (nsData && _bridge.processor) {
@@ -2558,9 +2565,8 @@ struct PulpWeakUnit {
         // with the audio thread stopped. Acquiring the gate proves no render
         // block is inside process().
         auto restore_lock = _bridge.state_restore_gate.lock_for_restore();
-        if (!pulp::format::plugin_state_io::deserialize({bytes, nsData.length},
-                                                        _bridge.store,
-                                                        *_bridge.processor)) {
+        if (!_bridge.state_keeper.load({bytes, nsData.length}, _bridge.store, *_bridge.processor,
+                                       untouched)) {
             pulp::runtime::log_warn("AU: failed to restore plugin state");
         }
     }
@@ -2570,7 +2576,10 @@ struct PulpWeakUnit {
     return _bridge.processor.get();
 }
 
+// The view controller asks for the store when it opens an editor.
 - (pulp::state::StateStore *)pulpStore {
+    if (_bridge.processor)
+        _bridge.state_keeper.window_opening(_bridge.store, *_bridge.processor);
     return &_bridge.store;
 }
 

@@ -59,6 +59,38 @@ A flag is dropped without a notice when:
 The standalone app also clears the flag once, after it restores its own file at
 startup.
 
+## When a save or a load fails
+
+The AU v2, AU v3, VST3 and CLAP adapters keep saved work from being replaced by
+less than it was (`plugin_state_io::StateKeeper`):
+
+- **`serialize_plugin_state()` throws.** The save writes the payload last saved
+  or last loaded, with the current parameters, and logs a warning. The host is
+  not told, and no exception reaches it. The two may never have been in use
+  together, so a payload must load with any parameter values. With nothing
+  earlier, only the parameters are saved. For a processor that overrides
+  `plugin_state_carries_parameters()`, loading such a save takes the older
+  payload's parameter values.
+- **A new instance refuses the state it is given**, for example a project saved
+  by a newer version. The host is told the load failed, where the format allows
+  it, and the next save writes the same bytes back. That holds only while every
+  parameter and the plug-in's own bytes are as the refusal left them. The first
+  save or load that finds a difference gives the refused bytes up for good, so a
+  damaged state never replaces new work. Hosts deliver automation and moves of
+  their own knobs in the same way, so automation that has moved a parameter by
+  the time of the save counts as a difference too.
+
+An instance counts as new until it has rendered a block, loaded a state, had a
+parameter moved from its default, called `flag_state_dirty()`, or changed since
+its window opened. After that it simply keeps what it has when it refuses a
+state. The second rule does not apply
+to an AU v2 processor that overrides `class_info_owns_plugin_state()`, nor to a
+processor whose bytes differ each time they are written.
+
+`serialize_plugin_state()` is not called for this when an instance is built. It
+is called after a refusal, and when a window opens before the first block and the
+first load.
+
 ## CLAP
 
 **Entry point header:** `<pulp/format/clap_entry.hpp>`
@@ -543,7 +575,8 @@ The AU adapter stores Pulp state alongside the standard AU state dictionary:
   (parameter store plus plugin payload), so older sessions still load. Either
   way the parameters are applied before `SetProperty` returns and synced back to
   the AU parameter system via `Globals()->SetParameter()`. A malformed entry
-  fails the restore and leaves the plug-in's state unchanged. A session saved by
+  fails the restore and leaves the plug-in's state unchanged (see
+  [When a save or a load fails](#when-a-save-or-a-load-fails)). A session saved by
   this version and opened by an older build loses its Pulp state, because the
   older build only looks for `"pulp-state"`.
 - A processor whose AU class already stores its own bytes in the class info can
