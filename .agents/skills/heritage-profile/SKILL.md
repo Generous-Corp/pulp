@@ -234,12 +234,13 @@ visible in the log on x86 rather than silently unmeasured, while instrumented
 builds keep the cheap `SUCCEED` and never pay for trials whose result is
 meaningless.
 
-**Know the headroom before you tighten anything.** On the reference platform the
-chain measures about `2.04` against a `2.10` threshold — roughly 3%. That is
-thin enough that a 4x increase in reconstruction filter order (2 to 8) still
-passes at `2.08`; order 16 is the smallest lever that crosses it. Useful in both
-directions: it is the break to reach for when confirming the assertion can fail,
-and it is the reason not to assume a passing run had margin to spare.
+**Know the headroom before you tighten anything.** On an arm64 Mac outside a VM
+the chain measures a median of `2.09`, from `2.05` to `2.12`, against a limit of
+`2.19` (2.09 plus 5%). The July 2026 original, the build of 26 December and the
+one of 29 December measure the same. To confirm that the assertion can fail,
+raise the reconstruction filter order in `performance_profile()` from 2: order 8
+measures `2.18` to `2.23` and fails some runs, order 12 (`2.23` to `2.27`) failed
+every one.
 
 ## Copy-paste prompt
 
