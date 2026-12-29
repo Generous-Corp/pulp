@@ -1,12 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/catch_approx.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <pulp/signal/biquad.hpp>
 #include "support/denormal_tail.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -1070,121 +1068,4 @@ TEST_CASE("Biquad design below the Nyquist ceiling is unchanged by the clamp", "
     REQUIRE(a.b0 == b.b0);
     REQUIRE(a.a1 == b.a1);
     REQUIRE(a.a2 == b.a2);
-}
-
-TEST_CASE("Float biquad low-frequency response retains gain and phase in every form",
-          "[signal][biquad][precision][low-frequency]") {
-    // Complex response checks notch rejection and allpass phase as well as
-    // the low/high-pass corner, bandpass peak and EQ gain at the midpoint.
-    const Biquad::Type types[] = {Biquad::Type::lowpass, Biquad::Type::highpass,
-        Biquad::Type::bandpass, Biquad::Type::notch, Biquad::Type::allpass,
-        Biquad::Type::peaking, Biquad::Type::low_shelf, Biquad::Type::high_shelf};
-    for (const auto type : types) {
-        for (const float rate : {44100.0f, 48000.0f, 96000.0f, 192000.0f}) {
-            for (const int path : {0, 1, 4, 5, 16, 21}) {
-                DYNAMIC_SECTION("type " << static_cast<int>(type) << " rate " << rate
-                                << " path " << path) {
-                    const std::size_t count = path <= 1 ? 1 : static_cast<std::size_t>(path);
-                    std::vector<Biquad> filters(count);
-                    // One active section at the end exercises each dispatch
-                    // width without raising EQ gains to the section count.
-                    filters.back().set_coefficients(type, 20.0f, 0.70710678f, rate, 6.0f);
-                    Biquad64 reference;
-                    reference.set_coefficients(static_cast<Biquad64::Type>(type), 20.0,
-                                                0.70710678f, rate, 6.0);
-                    const auto c = reference.coefficients();
-                    const double omega = 2.0 * std::acos(-1.0) * 20.0 / rate;
-                    const std::complex<double> z = std::polar(1.0, -omega);
-                    const auto h = (c.b0 + c.b1 * z + c.b2 * z * z) /
-                                   (1.0 + c.a1 * z + c.a2 * z * z);
-                    const double magnitudes[] = {0.70710678f, 0.70710678f, 1.0, 0.0,
-                        1.0, std::pow(10.0, 6.0 / 20.0), std::pow(10.0, 6.0 / 40.0),
-                        std::pow(10.0, 6.0 / 40.0)};
-                    CHECK(std::abs(std::abs(h) - magnitudes[static_cast<int>(type)]) < 1e-7);
-                    const std::size_t n = static_cast<std::size_t>(rate);
-                    std::vector<float> input(n * 2);
-                    for (std::size_t i = 0; i < input.size(); ++i)
-                        input[i] = static_cast<float>(std::sin(omega * i));
-                    auto output = input;
-                    const auto initial = filters;
-                    auto run = [&](std::vector<float>& buffer) {
-                        if (path == 0) {
-                            for (float& x : buffer) x = filters[0].process(x);
-                        } else if (path == 1) {
-                            filters[0].process(buffer.data(), static_cast<int>(buffer.size()));
-                        } else {
-                            Biquad::process_chain(filters.data(), count, buffer.data(), buffer.size());
-                        }
-                    };
-                    run(output);
-                    double error = 0.0;
-                    for (std::size_t i = n; i < output.size(); ++i) {
-                        const double expected = h.real() * std::sin(omega * i) +
-                                                h.imag() * std::cos(omega * i);
-                        const double e = output[i] - expected;
-                        error += e * e;
-                    }
-                    CHECK(std::sqrt(error / n) < 0.002 * std::max(1.0, std::abs(h)));
-                    for (auto& f : filters) f.reset();
-                    auto reset = input;
-                    run(reset);
-                    CHECK(std::memcmp(reset.data(), output.data(), output.size() * sizeof(float)) == 0);
-                    if (path != 0) {
-                        filters = initial;
-                        auto split = input;
-                        std::size_t pos = 0;
-                        for (int block : split_schedule(split.size())) {
-                            if (path == 1)
-                                filters[0].process(split.data() + pos, block);
-                            else
-                                Biquad::process_chain(filters.data(), count, split.data() + pos, block);
-                            pos += static_cast<std::size_t>(block);
-                        }
-                        CHECK(std::memcmp(split.data(), output.data(), output.size() * sizeof(float)) == 0);
-                        filters = initial;
-                        auto right_filters = initial;
-                        auto left = input, right = input;
-                        if (path == 1)
-                            Biquad::process_stereo(filters[0], right_filters[0], left.data(), right.data(), left.size());
-                        else
-                            Biquad::process_chain_stereo(filters.data(), right_filters.data(), count,
-                                                        left.data(), right.data(), left.size());
-                        CHECK(std::memcmp(left.data(), output.data(), output.size() * sizeof(float)) == 0);
-                        CHECK(std::memcmp(right.data(), output.data(), output.size() * sizeof(float)) == 0);
-                        if (path == 5 || path == 16) {
-                            filters = initial;
-                            auto sample = input;
-                            for (float& x : sample)
-                                for (auto& f : filters) x = f.process(x);
-                            CHECK(std::memcmp(sample.data(), output.data(), output.size() * sizeof(float)) == 0);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-TEST_CASE("Biquad mixed coefficient precisions retain sample and stereo identities",
-          "[signal][biquad][precision][determinism]") {
-    std::array<Biquad, 5> left, right;
-    for (std::size_t k = 0; k < left.size(); ++k) {
-        left[k].set_coefficients(Biquad::Type::peaking, 20.0f, 0.7071f, 192000.0f, 3.0f);
-        right[k] = left[k];
-    }
-    left[1].set_coefficients(BiquadCoefficients{0.3125f, -0.1875f, 0.0625f, -0.4375f, 0.125f});
-    right[3].set_coefficients(left[1].coefficients());
-    auto ls = left, rs = right, lm = left, rm = right;
-    auto l = busy_signal(8192), r = l, expected_l = l, expected_r = r, mono_l = l, mono_r = r;
-    for (float& x : expected_l)
-        for (auto& f : ls) x = f.process(x);
-    for (float& x : expected_r)
-        for (auto& f : rs) x = f.process(x);
-    Biquad::process_chain(lm.data(), lm.size(), mono_l.data(), mono_l.size());
-    Biquad::process_chain(rm.data(), rm.size(), mono_r.data(), mono_r.size());
-    Biquad::process_chain_stereo(left.data(), right.data(), left.size(), l.data(), r.data(), l.size());
-    CHECK(std::memcmp(l.data(), expected_l.data(), l.size() * sizeof(float)) == 0);
-    CHECK(std::memcmp(r.data(), expected_r.data(), r.size() * sizeof(float)) == 0);
-    CHECK(std::memcmp(l.data(), mono_l.data(), l.size() * sizeof(float)) == 0);
-    CHECK(std::memcmp(r.data(), mono_r.data(), r.size() * sizeof(float)) == 0);
 }

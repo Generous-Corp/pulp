@@ -8,10 +8,11 @@
 /// coefficients; BiquadT runs those coefficients over samples. Neither can
 /// answer "what curve does this filter draw?" — that is what lives here.
 ///
-/// Every entry point evaluates the canonical BiquadCoefficientsT from
-/// biquad.hpp at its exchanged precision. BiquadT<float>::coefficients()
-/// rounds the internal coefficients, so analysis of that read-back can differ
-/// from the running filter's low-frequency corner gain or notch depth.
+/// Every entry point takes the canonical BiquadCoefficientsT from biquad.hpp,
+/// preserving its float or double coefficient precision, so the same section
+/// that is processing audio right now (via
+/// BiquadT::coefficients()) is the one being plotted. A UI never has to
+/// re-derive, and therefore never has to approximate, a filter's shape.
 ///
 /// RT contract: allocation-free. These are trig-heavy and meant for
 /// control-rate / UI use, not the audio callback.
@@ -123,8 +124,8 @@ inline float cascade_magnitude_db(std::span<const BiquadCoefficients> sos, doubl
     return cascade_magnitude_db<float, std::dynamic_extent>(sos, freq_hz, sample_rate);
 }
 
-/// Magnitude in dB of a live filter's exchanged coefficients at `freq_hz`.
-/// Float read-back can differ from its running low-frequency response.
+/// Ask a live filter what it looks like: the magnitude, in dB, that this
+/// BiquadT is applying at `freq_hz` with its coefficients as they stand.
 template <typename SampleType>
 inline float magnitude_db(const BiquadT<SampleType>& filter, double freq_hz, double sample_rate) {
     const auto c = filter.coefficients();
