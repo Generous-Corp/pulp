@@ -248,3 +248,22 @@ it — **with a reason** — in `tools/scripts/intel_canary_allowlist.txt`. Do
 **not** weaken the lint: a finding on a healthy tree is a real regression to fix
 at the source. See the `.agents/skills/intel-canary` skill for the maintenance
 contract.
+
+## Intel Vellum UI closure
+
+The Intel release SDK uses the same Vellum UI seam as Apple Silicon. The
+Vellum-mode configure consumes these exported targets and symbols:
+
+| Pulp target or source | Vellum SDK input | Result |
+| --- | --- | --- |
+| `pulp-vellum` and `pulp-vellum-components` | `Vellum::MirrorView_core`, `Vellum::MirrorCanvas`, `Vellum::MirrorRender_2d`, and `Vellum::MirrorDesign_import` from `integrations/pulp-vellum/cmake/PulpVellumUiCompat.cmake` | required and linked |
+| editor host | `vellum::app_host::register_native_dawn_bootstrap` and `register_native_dawn_bootstrap_for_bundle` from `integrations/pulp-vellum/include/pulp/vellum/editor.hpp` | required and resolved by the pinned SDK |
+| `pulp-vellum-scripted` | `Vellum::MirrorView_script` when a scripted UI is enabled | optional, enabled by the release recipe |
+
+The release build does not compile or link a separate RmlUi SDK target, Node
+runtime executable, TypeScript payload, native design-tool executable,
+authoring CLI, or C host library. Those are companion capabilities in Vellum's
+larger distribution. They do not appear in Pulp's Vellum-mode target graph, so
+their absence from the Intel SDK is not a Pulp release blocker. The release
+member list records the four `pulp-vellum*` archives for both macOS platforms,
+while platform-only entries remain matrix data rather than placeholders.

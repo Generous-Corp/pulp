@@ -608,7 +608,7 @@ class ReleaseWorkflowWiringTests(unittest.TestCase):
         # and bundle_vellum_sdk.py then refuses the SDK.
         # Only the pre-cutover recipe (no Vellum UI mode) passes the extracted
         # archive as a prefix; the Vellum-mode branch never does.
-        vellum_mode = WORKFLOW.index('elif [ "${{ matrix.platform }}" = "darwin-arm64" ]; then')
+        vellum_mode = WORKFLOW.index('elif [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then')
         configure_at = WORKFLOW.index("cmake -S . -B build-sdk", vellum_mode)
         self.assertNotIn("-DCMAKE_PREFIX_PATH=$VELLUM_ROOT", WORKFLOW[vellum_mode:configure_at])
         self.assertEqual(WORKFLOW.count("-DCMAKE_PREFIX_PATH=$VELLUM_ROOT"), 1)
@@ -629,16 +629,15 @@ class ReleaseWorkflowWiringTests(unittest.TestCase):
         self.assertIn('-DCMAKE_PREFIX_PATH="$PWD/sdk-staging"', WORKFLOW[smoke:smoke + 2500])
         self.assertIn("find_package(Vellum CONFIG REQUIRED PATHS", WORKFLOW[smoke:smoke + 2500])
 
-    def test_matrix_lists_all_bridge_archives_for_darwin_arm64(self) -> None:
+    def test_matrix_lists_all_bridge_archives_for_both_macos_architectures(self) -> None:
         import json
 
         matrix = json.loads(
             (REPO / "tools/scripts/release_product_matrix.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(
-            sorted(matrix["platform_library_stems"]["darwin-arm64"]),
-            ["pulp-vellum", "pulp-vellum-audio", "pulp-vellum-components", "pulp-vellum-scripted"],
-        )
+        expected = ["pulp-vellum", "pulp-vellum-audio", "pulp-vellum-components", "pulp-vellum-scripted"]
+        self.assertEqual(sorted(matrix["platform_library_stems"]["darwin-arm64"]), expected)
+        self.assertEqual(sorted(matrix["platform_library_stems"]["darwin-x64"]), expected)
 
     def test_config_hints_staged_vellum_and_stays_optional(self) -> None:
         text = (REPO / "tools/cmake/PulpConfig.cmake.in").read_text(encoding="utf-8")

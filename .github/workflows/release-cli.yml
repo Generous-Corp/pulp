@@ -1407,7 +1407,7 @@ jobs:
             INSPECTOR="-DPULP_ENABLE_INSPECTOR=ON"
           fi
           VELLUM_FLAGS=(-DPULP_UI_FROM_VELLUM_IN_TREE=OFF)
-          if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
+          if [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ] || { [ "${{ matrix.platform }}" = "darwin-arm64" ] && [ "$SOURCE_PRE_CUTOVER" -eq 1 ]; }; then
             python3 -I - "${{ matrix.platform }}" <<'PY'
           import json
           import os
@@ -1470,7 +1470,7 @@ jobs:
               -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
               -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
             )
-          elif [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
+          elif [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then
             # The configure resolves pulp.lock's pinned Vellum itself and
             # stages it with bundle_vellum_sdk.py into a fresh root, so
             # `cmake --install` records it as the verified pinned release.
@@ -1539,11 +1539,11 @@ jobs:
             unset PULP_RELEASE_VELLUM_LOCK
             bash tools/scripts/release_vellum_sdk.sh stage "$MATRIX_PLATFORM" \
               "$RUNNER_TEMP/pulp-vellum-release" sdk-staging
-          elif [ "$MATRIX_PLATFORM" = "darwin-arm64" ] && { [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 1 ] || [ "$PULP_RELEASE_UI_FROM_VELLUM" = "ON" ]; }; then
+          elif [[ "$MATRIX_PLATFORM" == darwin-* ]] && { [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 1 ] || [ "$PULP_RELEASE_UI_FROM_VELLUM" = "ON" ]; }; then
             python3 tools/scripts/bundle_vellum_sdk.py \
               --lock pulp.lock \
               --prefix sdk-staging \
-              --platform darwin-arm64 \
+              --platform "$MATRIX_PLATFORM" \
               --archive "$RUNNER_TEMP/vellum-sdk.tar.gz" \
               --integrations integrations
             # An SDK whose UI comes from Vellum must carry pulp.lock's pinned
