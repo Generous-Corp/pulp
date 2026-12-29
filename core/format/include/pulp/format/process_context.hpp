@@ -261,8 +261,9 @@ struct ProcessContext {
     /// no adapter derives it from the meter, so it stays correct after a
     /// time-signature change the processor never saw. (A Pulp host that has no
     /// bar start itself sends hosted CLAP, VST3 and AU v3 plug-ins one counted
-    /// from beat 0, and hosted LV2 plug-ins none.) A value the playhead does
-    /// not lie in, when position and meter are known, is left unavailable.
+    /// from beat 0, and hosted LV2 plug-ins only when its context has no
+    /// validity mask.) A value the playhead does not lie in, when position and
+    /// meter are known, is left unavailable.
     /// Sources: VST3
     /// `barPositionMusic`; AU `currentMeasureDownBeat`; CLAP `bar_start`; LV2
     /// `time:beat - time:barBeat` of one Position. Unavailable on AAX, WAM,
