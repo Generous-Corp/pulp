@@ -2128,7 +2128,7 @@ def _macho_load_paths(data: bytes) -> list[tuple[set[str], set[str]]]:
         if offset + header_size > len(data):
             raise ContentError("truncated Mach-O header")
         _, _, _, _, ncmds, sizeofcmds, _ = struct.unpack_from(
-            endian + ("IIIIIII" if is64 else "IIIIIII"), data, offset
+            endian + "IIIIIII", data, offset
         )
         cursor = offset + header_size
         end = cursor + sizeofcmds
