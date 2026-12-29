@@ -109,6 +109,8 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS)
             COMMENT "Ad-hoc signing control broker"
             VERBATIM)
     endif()
+    include(${CMAKE_SOURCE_DIR}/tools/cmake/PulpVellumRuntime.cmake)
+    pulp_set_vellum_runtime_rpath(pulp-control-broker "${CMAKE_INSTALL_LIBEXECDIR}/pulp")
     install(TARGETS pulp-control-broker
         RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/pulp)
 endif()

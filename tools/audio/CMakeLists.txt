@@ -1,3 +1,4 @@
+include(${CMAKE_SOURCE_DIR}/tools/cmake/PulpVellumRuntime.cmake)
 add_library(pulp-tool-audio)
 add_library(pulp::tool-audio ALIAS pulp-tool-audio)
 
@@ -42,6 +43,8 @@ if(APPLE AND TARGET pulp-host)
             pulp::midi
             pulp::runtime
     )
+    pulp_set_vellum_runtime_rpath(pulp-au-instrument-probe "bin")
+
     install(TARGETS pulp-au-instrument-probe RUNTIME DESTINATION bin)
 
     # Offline A/B probe for delay EFFECTS: renders one deterministic source
@@ -62,6 +65,8 @@ if(APPLE AND TARGET pulp-host)
             "-framework AudioToolbox"
             "-framework CoreFoundation"
     )
+    pulp_set_vellum_runtime_rpath(pulp-au-effect-ab "bin")
+
     install(TARGETS pulp-au-effect-ab RUNTIME DESTINATION bin)
 endif()
 

@@ -40,6 +40,33 @@ endfunction()
 # install step that copies the provider and the Vellum libraries it loads there
 # when they are missing (a CLI-only install; the full SDK install has already
 # copied the whole SDK, which this leaves untouched).
+function(pulp_set_vellum_runtime_rpath target bindir)
+    file(RELATIVE_PATH _lib_rel "/prefix/${bindir}" "/prefix/${CMAKE_INSTALL_LIBDIR}")
+    if(APPLE)
+        set_target_properties(${target} PROPERTIES
+            INSTALL_RPATH "@executable_path/${_lib_rel}"
+            BUILD_WITH_INSTALL_RPATH FALSE
+            MACOSX_RPATH TRUE)
+    elseif(UNIX)
+        set_target_properties(${target} PROPERTIES
+            INSTALL_RPATH "$ORIGIN/${_lib_rel}"
+            BUILD_WITH_INSTALL_RPATH FALSE)
+    endif()
+
+    get_property(_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
+    get_property(_sdk_dir GLOBAL PROPERTY PULP_VELLUM_SDK_DIR)
+    if(NOT _version OR NOT _sdk_dir)
+        return()
+    endif()
+    set(_installed "${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${_version}/sdk")
+    file(RELATIVE_PATH _rel "/prefix/${bindir}" "/prefix/${_installed}/lib")
+    if(APPLE)
+        set_property(TARGET ${target} APPEND PROPERTY INSTALL_RPATH "@executable_path/${_rel}")
+    elseif(UNIX)
+        set_property(TARGET ${target} APPEND PROPERTY INSTALL_RPATH "$ORIGIN/${_rel}")
+    endif()
+endfunction()
+
 function(pulp_cli_stage_vellum_provider target bindir)
     get_property(_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
     get_property(_sdk_dir GLOBAL PROPERTY PULP_VELLUM_SDK_DIR)
@@ -55,9 +82,7 @@ function(pulp_cli_stage_vellum_provider target bindir)
     endif()
     _pulp_cli_vellum_runtime_closure("${_provider}" "${_sdk_root}" _closure)
 
-    set(_installed "${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${_version}/sdk")
-    file(RELATIVE_PATH _rel "/prefix/${bindir}" "/prefix/${_installed}/lib")
-    set_property(TARGET ${target} APPEND PROPERTY INSTALL_RPATH "@executable_path/${_rel}")
+    pulp_set_vellum_runtime_rpath(${target} "${bindir}")
 
     set(_copies "")
     foreach(_lib IN LISTS _closure)

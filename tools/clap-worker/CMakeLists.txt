@@ -1,3 +1,4 @@
+include(${CMAKE_SOURCE_DIR}/tools/cmake/PulpVellumRuntime.cmake)
 # The production companion is installed; the hostile fixture is test-only.
 if(IOS OR ANDROID)
     return()
@@ -21,9 +22,8 @@ endif()
 if(PULP_HAS_CLAP)
     target_link_libraries(pulp-clap-worker PRIVATE clap)
 endif()
-if(APPLE)
-    set_target_properties(pulp-clap-worker PROPERTIES INSTALL_RPATH "@executable_path/../lib")
-endif()
+pulp_set_vellum_runtime_rpath(pulp-clap-worker "bin")
+
 install(TARGETS pulp-clap-worker RUNTIME DESTINATION bin)
 
 if(PULP_BUILD_TESTS)

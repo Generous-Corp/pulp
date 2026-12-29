@@ -5457,3 +5457,46 @@ class ActivePlatformsContract(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class SdkRpathClosure(unittest.TestCase):
+    @staticmethod
+    def macho(*, rpath: str | None) -> bytes:
+        def command(kind: int, value: str) -> bytes:
+            raw = value.encode() + b"\0"
+            size = (12 + len(raw) + 7) & ~7
+            return struct.pack("<III", kind, size, 12) + raw + b"\0" * (size - 12 - len(raw))
+
+        commands = [command(0xC, "@rpath/libvellum-skia-dawn-provider-test.dylib")]
+        if rpath is not None:
+            commands.insert(0, command(0x8000001C, rpath))
+        body = b"".join(commands)
+        return struct.pack("<IIIIIIII", 0xFEEDFACF, 0, 0, 2, len(commands), len(body), 0, 0) + body
+
+    @staticmethod
+    def archive(data: bytes, library: bool = True):
+        members = {"pulp-sdk/bin/pulp-au-instrument-probe"}
+        if library:
+            members.add("pulp-sdk/share/pulp/vellum-sdk/1.324.0/sdk/lib/libvellum-skia-dawn-provider-test.dylib")
+        return type(
+            "ArchiveStub",
+            (),
+            {
+                "members": members,
+                "path": Path("sdk.tar.gz"),
+                "read": lambda self, name, limit=None: data if name.startswith("pulp-sdk/bin/") else b"",
+            },
+        )()
+
+    def test_rpath_inside_archive_passes(self) -> None:
+        archive = self.archive(self.macho(rpath="@executable_path/../share/pulp/vellum-sdk/1.324.0/sdk/lib"))
+        rac.require_sdk_rpath_closure(archive, "darwin-arm64")
+
+    def test_missing_rpath_fails(self) -> None:
+        archive = self.archive(self.macho(rpath=None))
+        with self.assertRaisesRegex(rac.ContentError, "no rpath resolving"):
+            rac.require_sdk_rpath_closure(archive, "darwin-arm64")
+
+    def test_wrong_rpath_fails(self) -> None:
+        archive = self.archive(self.macho(rpath="@executable_path/../lib"))
+        with self.assertRaisesRegex(rac.ContentError, "no rpath resolving"):
+            rac.require_sdk_rpath_closure(archive, "darwin-arm64")
