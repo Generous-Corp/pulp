@@ -9,6 +9,7 @@ function parse(text, wasm = false) {
     assert.equal(profile[0], 'profile');
     assert.ok(profile[1] && profile[2], 'missing target identity');
     assert.equal(profile[1] === 'Emscripten', wasm, 'wrong target system');
+    if (wasm) assert.match(profile[2], /^wasm(32|64)$/, 'wrong Wasm architecture');
     assert.equal(profile[3], 'scalar', 'scalar reference required');
     assert.equal(profile[4], 'builtin');
     const rows = new Map();
