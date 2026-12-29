@@ -36,6 +36,12 @@ Use `pulp audio render` for offline plugin audio. Standalone smoke and plugin
 validator launches pass `PULP_AUDIO_DEVICE=null` alongside their headless
 settings.
 
+For `pulp audio validate doctor`, keep operation-specific flags isolated. The
+aliasing and sidebands handlers reject foreign flags and empty arguments with
+typed exit 2 JSON, while summarize, phase and compare retain their legacy decode
+policy. Keep the CLI and MCP operation fields synchronized through the shared
+`pulp_audio_validate` route.
+
 For AAX validation, use the shared runner and require a fresh result JSON for
 each selected test. The process exit code and console banner alone cannot
 confirm completion.
@@ -4299,6 +4305,11 @@ WITHOUT opening a real audio device — `prepare_render_state()` then
 `test/test_standalone_rt.cpp`, which asserts the path is allocation/lock-free
 under the RT trap build). Keep the extraction behavior-preserving — the full
 standalone suite (start/apply-config/transport) is the regression gate.
+
+Direct test-signal output must reuse the block generated for processor input.
+Keep the processor call so MIDI and transport still arrive. The callback test
+in `test/test_standalone_rt.cpp` compares a known sine against uneven blocks
+and a repeated generator reset at 44.1, 48, 96 and 192 kHz.
 
 ## A CTest case that shells out to a CLI command must not require `planning/`
 

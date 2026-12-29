@@ -6,6 +6,7 @@
 #include "audio_loudness.hpp"
 #include "cli_fs_util.hpp"
 
+#include <pulp/audio/analysis/audio_aliasing_artifacts.hpp>
 #include <pulp/audio/analysis/audio_artifacts.hpp>
 #include <pulp/audio/analysis/audio_assertions.hpp>
 #include <pulp/audio/analysis/audio_doctor_artifacts.hpp>
@@ -22,8 +23,8 @@
 #include <algorithm>
 #include <bit>
 #include <charconv>
-#include <cmath>
 #include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -48,6 +49,9 @@ namespace audio = pulp::test::audio;
 // FAILED) so a script can tell "your audio is bad" from "I could not measure
 // your audio" — the same could-not-measure convention `audio compare` uses.
 constexpr int kExitCannotMeasure = 2;
+constexpr int kMaxAliasHarmonics = 1024;
+constexpr int kMaxSidebandOrder = 256;
+constexpr int kMaxSidebandFftLength = 1 << 20;
 
 void print_validate_usage() {
     std::cout << "pulp audio validate — offline analysis of captured audio\n\n";
@@ -69,6 +73,12 @@ void print_validate_usage() {
            "  Keep absolute delay below half the FFT size. Weak bins, including those more than\n"
            "  60 dB below peak transfer, can break the phase unwrap from DC. Check availability\n"
            "  per reading, even on exit 2. Delay can remain usable above a gap.\n";
+    std::cout << "  pulp audio validate doctor <file.wav> --aliasing --fundamental <hz> "
+                 "[--harmonics <n>] [--max-alias-hz <hz>] [--max-alias-db <dBc>] "
+                 "[--channel <n>] [--offset <frames>] [--length <frames>] [--json]\n";
+    std::cout << "  pulp audio validate doctor <file.wav> --sidebands --carrier <hz> "
+                 "--modulation <hz> [--max-order <n>] [--fft-length <n>] "
+                 "[--max-residual-db <dBc>] [--channel <n>] [--offset <frames>] [--json]\n";
     std::cout << "  pulp audio validate doctor <file.wav> --loudness [--json] "
                  "[--integrated-lufs-min <lufs>] [--integrated-lufs-max <lufs>] "
                  "[--lra-max <lu>] [--true-peak-max <dbtp>]\n";
@@ -98,17 +108,45 @@ void print_validate_usage() {
            "  The worst channel must be strictly below the limit (spectral default -60 dBFS,\n"
            "  allowed range -200 < dBFS <= 0). Equality fails. Spectral skips channel pairs\n"
            "  both at or below -200 dBFS RMS. If all are silent, supply an active capture.\n";
+
     std::cout << "  pulp audio validate assert <dir-or-assertions.json>\n";
+    std::cout << "\nAliasing operation guidance:\n"
+                 "  Defaults are --harmonics 64, --max-alias-hz 20000 Hz, "
+                 "--max-alias-db -80 dBc, --channel 0, --offset 0 frames, "
+                 "and --length 0 (the remaining capture). --length is aliasing-only.\n"
+                 "  Only modeled harmonic orders are gated. If the selected band has "
+                 "no modeled fold sites, raise --max-alias-hz or --harmonics. If a "
+                 "landing is unresolved, use a longer capture or increase --length, "
+                 "then rerun. Residual noise and the detection floor stay separate. "
+                 "For low-level renders, use --wav-format float32 so file quantization "
+                 "does not become the residual-noise floor.\n"
+                 "  Example: pulp audio validate doctor tone.wav --aliasing "
+                 "--fundamental 4100 --harmonics 20 --max-alias-db -80 --json\n"
+                 "Sidebands operation guidance:\n"
+                 "  Defaults are --max-order 8, --fft-length auto (the largest power "
+                 "of two fitting the capture, capped at 16384 and floored at 64), "
+                 "--max-residual-db -60 dBc, --channel 0, and --offset 0 frames. "
+                 "The measured band is fixed at 20 Hz to 20 kHz and requires a "
+                 "sample rate of at least 40 kHz. "
+                 "--modulation 0 is an explicit unmodulated control.\n"
+                 "  Carrier and modeled sideband lines must be resolvable, and at least "
+                 "one in-band bin must remain residual. For unresolved lines, increase "
+                 "the capture length or set a larger --fft-length. If every bin is "
+                 "claimed, lower --max-order or use a larger FFT.\n"
+                 "  Example: pulp audio validate doctor tone.wav --sidebands --carrier "
+                 "1000 --modulation 64 --max-residual-db -60 --json\n";
     std::cout << "\nExit codes: 0 = success / pass; 1 = error or a check that "
                  "ran and failed;\n"
                  "  2 = could not measure (the message on stderr names the "
                  "input problem)\n";
+    std::cout << "  Analysis refusals preserve partial evidence in JSON and never label an "
+                 "unresolved or model-limited result clean.\n";
 }
 
 // Owning decoded audio plus a stable channel-pointer array, so we can hand a
 // BufferView<const float> to the analyzers. Returns nullopt with a written
 // error message on any decode failure (missing file, unsupported format,
-// empty buffer) — never crashes.
+// empty buffer).
 struct DecodedAudio {
     pulp::audio::AudioFileData data;
     std::vector<const float*> ptrs;
@@ -123,9 +161,12 @@ struct DecodedAudio {
 
 std::optional<DecodedAudio>
 decode(const std::string& path, std::string* error = nullptr,
-       const std::function<bool(const pulp::audio::AudioFileInfo&)>& admit = {}) {
+       const std::function<bool(const pulp::audio::AudioFileInfo&)>& admit = {},
+       bool refuse_truncated = false) {
+    if (error)
+        error->clear();
     const auto refuse = [&](const std::string& message) {
-        if (error != nullptr)
+        if (error)
             *error = message;
         std::cerr << "Error: " << message << "\n";
     };
@@ -134,15 +175,7 @@ decode(const std::string& path, std::string* error = nullptr,
         refuse("audio file not found: " + path);
         return std::nullopt;
     }
-    // Preflight the header before any decoder touches the file. A header
-    // that holds more than the in-memory decoder admits is a limit, not
-    // corruption, and the whole-file read would allocate all of it. The
-    // bounded layout read costs a
-    // few hundred bytes and names the ceiling the caller would have hit, so
-    // the caller can reach for `pulp audio inspect` instead of debugging the
-    // file. The ceilings are the format registry's DecodeLimits, which the
-    // registry readers enforce, not the smaller in-memory WavDecodeLimits
-    // that `pulp audio inspect` reports.
+    // Preflight the header before decoding so oversized input cannot allocate.
     pulp::audio::LayoutInspectOptions layout_options;
     layout_options.decode_limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
     const auto layout = pulp::audio::inspect_audio_file_layout(fs::path(path), layout_options);
@@ -154,14 +187,33 @@ decode(const std::string& path, std::string* error = nullptr,
                ". `pulp audio inspect` reports the header without decoding.");
         return std::nullopt;
     }
-    auto file =
-        admit ? pulp::audio::read_audio_file(path, admit) : pulp::audio::read_audio_file(path);
-    if (!file && admit)
-        return std::nullopt; // The comparison reports the refusal with the operand name.
+
+    auto strict_limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
+    strict_limits.refuse_truncated = refuse_truncated;
+    bool truncated = false;
+    std::uint64_t declared_frames = 0u;
+    std::uint64_t present_frames = 0u;
+    const auto default_admit = [&](const pulp::audio::AudioFileInfo& info) {
+        if (refuse_truncated && info.truncated) {
+            truncated = true;
+            declared_frames = info.declared_frames;
+            present_frames = info.num_frames;
+            return false;
+        }
+        return pulp::audio::wav_decode_admits(info, strict_limits);
+    };
+    auto file = admit ? pulp::audio::read_audio_file(path, admit)
+                      : pulp::audio::read_audio_file(path, default_admit);
     if (!file) {
-        // The layout read already ran the decoder's own acceptance check, so
-        // when it names why the file cannot decode, say that instead of a
-        // generic guess.
+        if (truncated) {
+            const auto reason = "Audio file is truncated: WAV declares " +
+                                std::to_string(declared_frames) + " frames but contains " +
+                                std::to_string(present_frames) + "; refusing a partial WAV capture";
+            refuse(reason + ": " + path);
+            return std::nullopt;
+        }
+        if (admit && error && !error->empty())
+            return std::nullopt;
         if (layout.decode && !layout.decode->decodable && !layout.decode->reason.empty()) {
             refuse("audio file cannot be decoded: " + path + ": " + layout.decode->reason +
                    ". `pulp audio inspect` reports the header without decoding.");
@@ -237,19 +289,24 @@ bool parse_double(const std::string& s, double& out) {
     return true;
 }
 
-// Loudness limits are a new numeric surface. Keep the legacy parser above
-// unchanged for the older doctor verbs, but reject empty tokens and ERANGE
-// underflow here instead of silently turning them into zero.
+// Strict controls distinguish a real zero from empty or underflowed values.
 bool parse_strict_finite_double(const std::string& s, double& out) {
     if (s.empty())
         return false;
     errno = 0;
     char* end = nullptr;
-    const double value = std::strtod(s.c_str(), &end);
-    if (end != s.c_str() + s.size() || errno == ERANGE || !std::isfinite(value))
+    const double v = std::strtod(s.c_str(), &end);
+    if (end != s.c_str() + s.size() || errno == ERANGE || !std::isfinite(v))
         return false;
-    out = value;
+    out = v;
     return true;
+}
+
+bool parse_nonnegative_int(const std::string& value, int& out) {
+    const auto* first = value.data();
+    const auto* last = first + value.size();
+    const auto parsed = std::from_chars(first, last, out);
+    return parsed.ec == std::errc{} && parsed.ptr == last && out >= 0;
 }
 
 choc::value::Value reading_status(bool available, const std::string& reason) {
@@ -437,6 +494,273 @@ int run_phase(const std::vector<std::string>& args) {
                               failed ? "Group delay outside the requested tolerance" : "", json);
 }
 
+int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
+    bool do_aliasing = false;
+    bool do_sidebands = false;
+    // Detect JSON before parsing so malformed options still get typed output.
+    bool json_output = std::find(args.begin(), args.end(), "--json") != args.end();
+    const bool requested_aliasing = std::find(args.begin(), args.end(), "--aliasing") != args.end();
+    const bool requested_sidebands =
+        std::find(args.begin(), args.end(), "--sidebands") != args.end();
+    std::string file;
+    double fundamental = 0.0;
+    double carrier = 0.0;
+    double modulation = 0.0;
+    double max_alias_hz = 20000.0;
+    double max_alias_db = -80.0;
+    double max_residual_db = -60.0;
+    int harmonics = 64;
+    int max_order = 8;
+    int fft_length = 0;
+    int analysis_offset = 0;
+    int analysis_length = 0;
+    int channel = 0;
+    std::set<std::string> seen;
+    const auto refuse = [&](const std::string& reason) {
+        if (!json_output) {
+            std::cerr << "Cannot measure: " << reason << "\n";
+            return kExitCannotMeasure;
+        }
+        const bool sideband_family =
+            (do_sidebands || requested_sidebands) && !(do_aliasing || requested_aliasing);
+        if (sideband_family) {
+            pulp::test::audio::ModulationSidebandReport empty;
+            auto root = choc::json::parse(pulp::test::audio::sideband_report_to_json(
+                empty, file, kExitCannotMeasure, false, reason));
+            return finish_measurement(root, kExitCannotMeasure, reason, true);
+        }
+        pulp::test::audio::AliasReport empty;
+        auto root = choc::json::parse(pulp::test::audio::alias_report_to_json(
+            empty, file, kExitCannotMeasure, false, reason));
+        return finish_measurement(root, kExitCannotMeasure, reason, true);
+    };
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const auto& flag = args[i];
+        if (flag.empty())
+            return refuse("Options and file paths must not be empty");
+        if (!flag.empty() && flag.front() != '-') {
+            if (file.empty()) {
+                file = flag;
+                continue;
+            }
+            return refuse("Only one WAV file may be supplied");
+        }
+        if (!seen.insert(flag).second && flag != "--json")
+            return refuse("Duplicate option: " + flag);
+        if (flag == "--json") {
+            json_output = true;
+            continue;
+        }
+        if (flag == "--aliasing") {
+            do_aliasing = true;
+            continue;
+        }
+        if (flag == "--sidebands") {
+            do_sidebands = true;
+            continue;
+        }
+        if (i + 1 >= args.size())
+            return refuse("Option " + flag + " requires a value");
+        const auto& value = args[++i];
+        int parsed_int = 0;
+        if (flag == "--fundamental") {
+            if (!parse_strict_finite_double(value, fundamental) || fundamental <= 0.0)
+                return refuse("--fundamental must be a finite positive frequency in Hz");
+        } else if (flag == "--carrier") {
+            if (!parse_strict_finite_double(value, carrier) || carrier <= 0.0)
+                return refuse("--carrier must be a finite positive frequency in Hz");
+        } else if (flag == "--modulation") {
+            if (!parse_strict_finite_double(value, modulation) || modulation < 0.0)
+                return refuse("--modulation must be a finite nonnegative frequency in Hz");
+        } else if (flag == "--max-alias-hz") {
+            if (!parse_strict_finite_double(value, max_alias_hz) || max_alias_hz <= 0.0)
+                return refuse("--max-alias-hz must be a finite positive frequency in Hz");
+        } else if (flag == "--max-alias-db") {
+            if (!parse_strict_finite_double(value, max_alias_db))
+                return refuse("--max-alias-db must be finite dBc");
+        } else if (flag == "--max-residual-db") {
+            if (!parse_strict_finite_double(value, max_residual_db))
+                return refuse("--max-residual-db must be finite dBc");
+        } else if (flag == "--harmonics") {
+            if (!parse_nonnegative_int(value, parsed_int) || parsed_int < 1)
+                return refuse("--harmonics must be a positive integer");
+            if (parsed_int > kMaxAliasHarmonics)
+                return refuse("--harmonics exceeds the supported analysis limit");
+            harmonics = parsed_int;
+        } else if (flag == "--max-order") {
+            if (!parse_nonnegative_int(value, parsed_int))
+                return refuse("--max-order must be a nonnegative integer");
+            if (parsed_int > kMaxSidebandOrder)
+                return refuse("--max-order exceeds the supported analysis limit");
+            max_order = parsed_int;
+        } else if (flag == "--fft-length") {
+            if (!parse_nonnegative_int(value, parsed_int) || parsed_int < 16)
+                return refuse("--fft-length must be an integer >= 16");
+            if (parsed_int > kMaxSidebandFftLength)
+                return refuse("--fft-length exceeds the supported analysis limit");
+            fft_length = parsed_int;
+        } else if (flag == "--offset") {
+            if (!parse_nonnegative_int(value, parsed_int))
+                return refuse("--offset must be a nonnegative integer");
+            analysis_offset = parsed_int;
+        } else if (flag == "--length") {
+            if (!parse_nonnegative_int(value, parsed_int))
+                return refuse("--length must be a nonnegative integer");
+            analysis_length = parsed_int;
+        } else if (flag == "--channel") {
+            if (!parse_nonnegative_int(value, parsed_int))
+                return refuse("--channel must be a nonnegative integer");
+            channel = parsed_int;
+        } else {
+            return refuse("Unexpected option: " + flag + ". See doctor --help");
+        }
+    }
+    if (do_aliasing == do_sidebands)
+        return refuse("Choose exactly one of --aliasing or --sidebands");
+    const std::set<std::string> aliasing_options{"--fundamental",  "--harmonics", "--max-alias-hz",
+                                                 "--max-alias-db", "--channel",   "--offset",
+                                                 "--length"};
+    const std::set<std::string> sideband_options{"--carrier",    "--modulation",      "--max-order",
+                                                 "--fft-length", "--max-residual-db", "--channel",
+                                                 "--offset"};
+    const auto& allowed_options = do_aliasing ? aliasing_options : sideband_options;
+    for (const auto& option : seen) {
+        if (option == "--json" || option == "--aliasing" || option == "--sidebands")
+            continue;
+        if (!allowed_options.contains(option))
+            return refuse(option + " is not valid for this operation");
+    }
+    if (file.empty())
+        return refuse("Pass a WAV file to doctor");
+    if (do_aliasing && !seen.contains("--fundamental"))
+        return refuse("--aliasing requires --fundamental <hz>");
+    if (do_sidebands && (!seen.contains("--carrier") || !seen.contains("--modulation")))
+        return refuse("--sidebands requires --carrier <hz> and --modulation <hz>");
+    std::string decode_reason;
+    auto decoded = decode(file, &decode_reason, {}, true);
+    if (!decoded)
+        return refuse(decode_reason.empty() ? "Cannot decode the WAV. Check it with audio inspect"
+                                            : decode_reason);
+    const auto view = decoded->view();
+    if (channel < 0 || static_cast<std::size_t>(channel) >= view.num_channels())
+        return refuse("Choose a zero-based --channel present in the WAV");
+    int default_fft = 16384;
+    if (do_aliasing || do_sidebands) {
+        const auto offset = static_cast<std::size_t>(analysis_offset);
+        if (offset >= view.num_samples())
+            return refuse("--offset is past the end of the capture");
+        const auto remaining = view.num_samples() - offset;
+        if (do_aliasing && analysis_length > 0 &&
+            static_cast<std::size_t>(analysis_length) > remaining)
+            return refuse("analysis_length exceeds the captured frames after --offset");
+        if (do_sidebands)
+            while (default_fft > 64 && static_cast<std::size_t>(default_fft) > remaining)
+                default_fft /= 2;
+    }
+    if (do_aliasing) {
+        pulp::test::audio::AliasOptions options;
+        options.max_alias_frequency_hz = max_alias_hz;
+        options.num_harmonics = harmonics;
+        options.analysis_offset = analysis_offset;
+        options.analysis_length = analysis_length;
+        options.channel = channel;
+        pulp::test::audio::AliasReport report;
+        try {
+            report = pulp::test::audio::measure_aliasing(view, fundamental, decoded->sample_rate,
+                                                         options);
+        } catch (const std::invalid_argument& ex) {
+            return refuse(ex.what());
+        }
+        const bool unresolved = report.has_unresolved_in_band_alias;
+        const bool threshold_below_floor = max_alias_db < report.detection_floor_db;
+        const bool model_limited = report.noise_db > max_alias_db;
+        const bool has_resolved_peak = report.worst_alias_index > 0 &&
+                                       report.worst_alias_hz > 0.0 &&
+                                       report.worst_alias_db > report.noise_db;
+        const bool passed = !unresolved && !threshold_below_floor && !model_limited &&
+                            report.worst_alias_db <= max_alias_db;
+        const int code = (unresolved || threshold_below_floor || model_limited) ? kExitCannotMeasure
+                                                                                : (passed ? 0 : 1);
+        const std::string reason =
+            unresolved
+                ? "An in-band alias landing is unresolved; inspect components"
+                : (threshold_below_floor
+                       ? "--max-alias-db is below the supported detection floor"
+                       : (model_limited
+                              ? "Residual noise exceeds the modeled alias limit; increase "
+                                "--harmonics "
+                                "or render with --wav-format float32"
+                              : (passed ? "" : "Worst in-band alias exceeds --max-alias-db")));
+        auto root = choc::json::parse(pulp::test::audio::alias_report_to_json(
+            report, pulp::cli::fsutil::display_input_name(file, false), code,
+            code != kExitCannotMeasure, reason));
+        root.setMember("threshold_db", max_alias_db);
+        root.setMember("threshold_units", "dBc");
+        root.setMember("threshold_direction", "maximum");
+        root.setMember("model_limited", model_limited);
+        root.setMember("passed", passed);
+        auto availability = choc::value::Value(root["availability"]);
+        availability.setMember("threshold_db", reading_status(true, ""));
+        availability.setMember("model_limited", reading_status(true, ""));
+        root.setMember("availability", availability);
+        if (!json_output) {
+            if (unresolved) {
+                std::cout << "Aliasing @ " << report.fundamental_hz
+                          << " Hz: inconclusive, an in-band alias landing is unresolved\n";
+            } else if (threshold_below_floor) {
+                std::cout << "Aliasing @ " << report.fundamental_hz
+                          << " Hz: inconclusive, --max-alias-db is below the supported "
+                             "detection floor ("
+                          << report.detection_floor_db << " dBc)\n";
+            } else if (model_limited) {
+                std::cout << "Aliasing @ " << report.fundamental_hz
+                          << " Hz: inconclusive, residual noise " << report.noise_db
+                          << " dBc exceeds the modeled alias limit; increase --harmonics "
+                             "or render with --wav-format float32\n";
+            } else if (!has_resolved_peak) {
+                std::cout << "Aliasing @ " << report.fundamental_hz
+                          << " Hz: no resolved in-band alias peak (residual " << report.noise_db
+                          << " dBc, detection floor " << report.detection_floor_db << " dBc)\n";
+            } else {
+                std::cout << "Aliasing @ " << report.fundamental_hz << " Hz: worst in-band "
+                          << report.worst_alias_db << " dBc at " << report.worst_alias_hz
+                          << " Hz (limit " << max_alias_db << " dBc)\n";
+            }
+        }
+        return finish_measurement(root, code, reason, json_output);
+    }
+    pulp::test::audio::ModulationSidebandOptions options;
+    options.max_order = max_order;
+    options.fft_length = fft_length > 0 ? fft_length : default_fft;
+    options.analysis_offset = analysis_offset;
+    options.channel = channel;
+    pulp::test::audio::ModulationSidebandReport report;
+    try {
+        report = pulp::test::audio::measure_modulation_sidebands(view, carrier, modulation,
+                                                                 decoded->sample_rate, options);
+    } catch (const std::invalid_argument& ex) {
+        return refuse(ex.what());
+    }
+    const bool passed = report.residual_db <= max_residual_db;
+    const int code = passed ? 0 : 1;
+    const std::string reason = passed ? "" : "Residual sideband energy exceeds --max-residual-db";
+    auto root = choc::json::parse(pulp::test::audio::sideband_report_to_json(
+        report, pulp::cli::fsutil::display_input_name(file, false), code, true, reason));
+    root.setMember("threshold_db", max_residual_db);
+    root.setMember("threshold_units", "dBc");
+    root.setMember("threshold_direction", "maximum");
+    root.setMember("passed", passed);
+    auto availability = choc::value::Value(root["availability"]);
+    availability.setMember("threshold_db", reading_status(true, ""));
+    root.setMember("availability", availability);
+    if (!json_output) {
+        std::cout << "Sidebands @ carrier " << report.carrier_hz << " Hz, modulation "
+                  << report.modulation_hz << " Hz: sidebands " << report.sideband_db
+                  << " dBc, residual " << report.residual_db << " dBc (limit " << max_residual_db
+                  << " dBc)\n";
+    }
+    return finish_measurement(root, code, reason, json_output);
+}
 struct LoudnessLimits {
     std::optional<double> integrated_min;
     std::optional<double> integrated_max;
@@ -703,6 +1027,9 @@ int run_doctor(const std::vector<std::string>& args) {
         return run_loudness(args);
     if (std::find(args.begin(), args.end(), "--phase") != args.end())
         return run_phase(args);
+    if (std::find(args.begin(), args.end(), "--aliasing") != args.end() ||
+        std::find(args.begin(), args.end(), "--sidebands") != args.end())
+        return run_aliasing_or_sidebands(args);
     std::string file;
     bool do_thd = false;
     std::vector<double> response_hz;

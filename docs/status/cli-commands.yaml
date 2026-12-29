@@ -2423,7 +2423,7 @@ commands:
 
   - name: audio
     status: experimental
-    summary: Render a plug-in, validate phase and group delay, and analyze audio files. Manage offline audio model metadata, read reproducible WAV-first excerpt bundles, build streamed-sampler mip sidecars, run live/offline Audio Scope analysis, and render display-only spectrogram and waveform PNGs with sidecars.
+    summary: Render a plug-in, validate phase and group delay, aliasing and modulation sidebands, and analyze audio files. Manage offline audio model metadata, read reproducible WAV-first excerpt bundles, build streamed-sampler mip sidecars, run live/offline Audio Scope analysis, and render display-only spectrogram and waveform PNGs with sidecars.
     subcommands:
       - name: model list
         summary: List registered audio models with backend and tags
@@ -2667,7 +2667,7 @@ commands:
             kind: flag
             description: Report the input path as given instead of its basename
       - name: validate doctor
-        summary: Measure THD/THD+N or spectrum magnitude, use --phase with a matched dry reference for phase and group delay, or BS.1770 loudness with integrated LUFS, LRA, sample peak and true peak (MCP pulp_audio_validate)
+        summary: Measure THD/THD+N or spectrum magnitude, use --phase with a matched dry reference for phase and group delay, analyze aliasing folds and modulation sidebands, or measure BS.1770 loudness with integrated LUFS, LRA, sample peak and true peak (MCP pulp_audio_validate). Aliasing gates modeled orders only and reports residual noise and model limits. Sidebands refuse unresolved lines, missing residual bins, missing carrier energy, and unsupported analysis sizes.
         args:
           - name: --thd
             kind: flag
@@ -2675,6 +2675,7 @@ commands:
             kind: option
           - name: --fundamental
             kind: option
+            description: Fundamental frequency in Hz for aliasing model fitting (required with --aliasing)
           - name: --channel
             kind: option
             description: Zero-based channel in each file (default 0)
@@ -2690,9 +2691,45 @@ commands:
           - name: --group-delay-tolerance
             kind: option
             description: Maximum absolute error in samples with --group-delay-expect (default 0.01)
+          - name: --aliasing
+            kind: flag
+            description: Fit the fundamental harmonic series and gate only modeled in-band fold sites
+          - name: --sidebands
+            kind: flag
+            description: Classify carrier plus modulation sidebands and residual in-band energy
+          - name: --harmonics
+            kind: option
+            description: Number of modeled alias orders, 1 to 1024
+          - name: --max-alias-hz
+            kind: option
+            description: Upper in-band alias limit in Hz, default 20000 and below Nyquist
+          - name: --max-alias-db
+            kind: option
+            description: Maximum modeled alias level in dBc, default -80; thresholds below the measured detection floor return exit 2
+          - name: --offset
+            kind: option
+            description: Starting frame offset for the analyzed capture region
+          - name: --length
+            kind: option
+            description: Aliasing-only frame count from --offset; zero uses the remaining capture and a positive value must fit the file
+          - name: --carrier
+            kind: option
+            description: Carrier frequency in Hz for --sidebands
+          - name: --modulation
+            kind: option
+            description: Nonnegative modulation frequency in Hz; explicit zero is the unmodulated control
+          - name: --max-order
+            kind: option
+            description: Number of modeled sideband orders, 0 to 256
+          - name: --fft-length
+            kind: option
+            description: Power-of-two sideband analysis length from 16 through 1048576, fitting inside the capture
+          - name: --max-residual-db
+            kind: option
+            description: Maximum residual energy in dBc, default -60
           - name: --json
             kind: flag
-            description: Return phase checkpoints with availability and reasons, including when the command exits 1 or 2
+            description: Return typed evidence, phase checkpoints, loudness availability and reasons, including when the command exits 1 or 2
           - name: --loudness
             kind: flag
           - name: --integrated-lufs-min
