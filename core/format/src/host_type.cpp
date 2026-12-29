@@ -40,12 +40,59 @@ static std::string to_lower(std::string_view value) {
     return s;
 }
 
+// What an application calls itself: its executable and any .app bundle around
+// it. The folders above are the user's, and a DAW's name in one of them
+// (/Users/delivery/ contains "live") says nothing about the host. A bare name or
+// bundle identifier is returned as it is.
+static std::string application_name(std::string_view lower_path) {
+    std::string names;
+    std::size_t start = 0;
+    while (start <= lower_path.size()) {
+        const auto end = std::min(lower_path.find_first_of("/\\", start), lower_path.size());
+        const auto part = lower_path.substr(start, end - start);
+        const bool last = end == lower_path.size();
+        if (last || part.ends_with(".app")) {
+            if (!names.empty()) names += '\n';
+            names += part;
+        }
+        start = end + 1;
+    }
+    return names;
+}
+
+// Whether `test` accepts any of the names, each without its .exe or .app.
+template <class Test> static bool any_name(std::string_view names, Test test) {
+    std::size_t start = 0;
+    while (start <= names.size()) {
+        const auto end = std::min(names.find('\n', start), names.size());
+        auto part = names.substr(start, end - start);
+        for (std::string_view suffix : {".exe", ".app"})
+            if (part.ends_with(suffix)) part.remove_suffix(suffix.size());
+        if (test(part)) return true;
+        start = end + 1;
+    }
+    return false;
+}
+
+// "live" is too short to look for inside a longer name: it must be a whole
+// name, "Live" or "Live 12 Suite".
+static bool names_live(std::string_view names) {
+    return any_name(names, [](std::string_view n) { return n == "live" || n.starts_with("live "); });
+}
+
+// FL Studio loads other-bitness and isolated plug-ins in its own bridge
+// program, whose name does not say FL Studio (Image-Line knowledge base names
+// ilbridge.exe; ilbridge64.exe is reported on its forum).
+static bool is_fl_bridge(std::string_view names) {
+    return any_name(names, [](std::string_view n) { return n == "ilbridge" || n == "ilbridge64"; });
+}
+
 HostType host_type_from_process_name(std::string_view process_name) {
-    std::string name = to_lower(process_name);
+    const std::string name = application_name(to_lower(process_name));
 
     if (name.find("logic") != std::string::npos) return HostType::LogicPro;
     if (name.find("garageband") != std::string::npos) return HostType::GarageBand;
-    if (name.find("ableton") != std::string::npos || name.find("live") != std::string::npos) return HostType::AbletonLive;
+    if (name.find("ableton") != std::string::npos || names_live(name)) return HostType::AbletonLive;
     if (name.find("reaper") != std::string::npos) return HostType::Reaper;
     if (name.find("protools") != std::string::npos || name.find("pro tools") != std::string::npos) return HostType::ProTools;
     // Wavelab must be checked before Cubase / Nuendo because the
@@ -56,7 +103,7 @@ HostType host_type_from_process_name(std::string_view process_name) {
     if (name.find("cubase") != std::string::npos) return HostType::Cubase;
     if (name.find("nuendo") != std::string::npos) return HostType::Nuendo;
     if (name.find("studio one") != std::string::npos || name.find("studioone") != std::string::npos) return HostType::StudioOne;
-    if (name.find("fl studio") != std::string::npos || name.find("flstudio") != std::string::npos || name.find("fl64") != std::string::npos) return HostType::FLStudio;
+    if (name.find("fl studio") != std::string::npos || name.find("flstudio") != std::string::npos || name.find("fl64") != std::string::npos || is_fl_bridge(name)) return HostType::FLStudio;
     if (name.find("bitwig") != std::string::npos) return HostType::Bitwig;
     if (name.find("maschine") != std::string::npos) return HostType::Maschine;
     if (name.find("audacity") != std::string::npos || name.find("tenacity") != std::string::npos) return HostType::AudacityTenacity;
