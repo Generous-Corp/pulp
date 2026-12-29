@@ -10,7 +10,7 @@
 #   ./setup.sh --dry-run    # Show what would be done without doing it
 #   ./setup.sh --debug      # Configure/build Debug instead of Release
 #   ./setup.sh --examples   # Also build the example projects
-#   ./setup.sh --link-cached-sdks # Link VST3/AudioUnit SDKs from the shared cache, offline
+#   ./setup.sh --link-cached-sdks # Link VST3/AudioUnit SDKs from the shared cache
 #   ./setup.sh --print-plan # Print the resolved configure/build plan and exit
 #   ./setup.sh --print-skia-ci-dest # Resolve the exact CI cache generation
 
@@ -74,7 +74,7 @@ for arg in "$@"; do
             echo "  --release   Configure/build Release (the default)"
             echo "  --examples  Also build the example projects (default: off)"
             echo "  --no-examples Skip the example projects (the default)"
-            echo "  --link-cached-sdks Link the VST3 and AudioUnit SDKs from the shared cache without network, then exit (3 if the cache lacks them)"
+            echo "  --link-cached-sdks Link the VST3 and AudioUnit SDKs from the shared cache, then exit (3 if the cache lacks them)"
             echo "  --print-plan Print the resolved configure/build plan and exit"
             echo "  --print-skia-ci-dest Print the manifest-selected CI Skia cache and exit"
             exit 0
@@ -1346,65 +1346,53 @@ refuse_full_setup_on_gate_host() {
 refuse_full_setup_on_gate_host
 
 
-# Offline link-only mode, used by .githooks/post-checkout on a fresh worktree.
-# It only symlinks SDKs the shared cache already holds at the pinned refs (from
-# tools/deps/shared-source-contract.txt); it never downloads, audits the host,
-# or touches any other dependency. Exit 3 means the cache lacks a pinned SDK
-# and `./setup.sh --deps-only` is needed. PULP_LINK_SDKS_ROOT names another
-# checkout to read the pins from and link into, so that the hook never has to
-# run that checkout's own setup.sh.
+# Link-only mode, used by .githooks/post-checkout on a fresh worktree.
+# It only links SDKs the shared cache already holds at the pinned refs (from
+# tools/deps/shared-source-contract.txt); it never audits the host or touches any
+# other dependency. PULP_LINK_SDKS_ROOT names another checkout to read the pins
+# from and link into, so that the hook never has to run that checkout's own
+# setup.sh. On Windows it clones from the cache instead of linking, and a nested
+# submodule of an SDK may then be fetched from its own URL.
+# Exit codes: 3 the cache lacks a pinned SDK, so `./setup.sh --deps-only` is
+# needed; 4 `external` is unsafe to write into; 5 anything else (no usable pins, a
+# link that could not be made). The last output line gives the reason.
+LINK_ROOT="$REPO_ROOT"
+if $LINK_CACHED_SDKS; then LINK_ROOT="${PULP_LINK_SDKS_ROOT:-$REPO_ROOT}"; fi
+
+# Every mode below writes SDKs under `external`, so it is checked once, before the
+# first write: through a symlink they would land outside the checkout.
+if [ ! -d "$LINK_ROOT" ] || [ -L "$LINK_ROOT/external" ] \
+    || { [ -e "$LINK_ROOT/external" ] && [ ! -d "$LINK_ROOT/external" ]; }; then
+    echo "setup.sh: $LINK_ROOT/external is not a real directory of this checkout, so no SDK was written; restore the directory first" >&2
+    exit 4
+fi
+
 if $LINK_CACHED_SDKS; then
-    LINK_ROOT="${PULP_LINK_SDKS_ROOT:-$REPO_ROOT}"
     case "$(uname -s)" in Darwin) PLATFORM=macOS ;; Linux) PLATFORM=Linux ;; MINGW*|MSYS*|CYGWIN*) PLATFORM=Windows ;; *) PLATFORM=Unknown ;; esac
     FETCHCONTENT_CACHE_ROOT="$(fetchcontent_cache_root)"
-    ensure_link_destination_inside_checkout() {
-        local root="$1" local_dir="$2" parent root_real parent_real
-        root_real="$(cd "$root" 2>/dev/null && pwd -P)" || {
-            warn "Cannot resolve checkout root $root"
-            return 1
-        }
-        parent="$(dirname "$local_dir")"
-        if [ -L "$parent" ]; then
-            warn "Refusing to link an SDK through symlinked directory $parent"
-            return 1
-        fi
-        if [ -e "$parent" ] && [ ! -d "$parent" ]; then
-            warn "Refusing to link an SDK through non-directory $parent"
-            return 1
-        fi
-        if [ ! -e "$parent" ] && ! mkdir -p "$parent"; then
-            warn "Could not create SDK directory $parent"
-            return 1
-        fi
-        parent_real="$(cd "$parent" 2>/dev/null && pwd -P)" || {
-            warn "Cannot resolve SDK directory $parent"
-            return 1
-        }
-        if [ "$parent_real" != "$root_real/external" ]; then
-            warn "Refusing to link an SDK outside checkout $root_real"
-            return 1
-        fi
-    }
-    link_contract_ref() {
-        tr ';' '\n' < "$LINK_ROOT/tools/deps/shared-source-contract.txt" | sed -n "s/^$1=//p" | sed -n 1p
-    }
+    LINK_CONTRACT="$LINK_ROOT/tools/deps/shared-source-contract.txt"
+    if [ ! -f "$LINK_CONTRACT" ] || [ -L "$LINK_CONTRACT" ] || [ -L "$LINK_ROOT/tools" ] || [ -L "$LINK_ROOT/tools/deps" ]; then
+        echo "setup.sh: this commit has no regular tools/deps/shared-source-contract.txt to read the SDK pins from" >&2
+        exit 5
+    fi
     link_cached_sdk() {
-        local label="$1" base="$2" ref="$3" local_dir="$4" marker_path="$5" dir_name
-        [ -n "$ref" ] || { warn "no $label pin in the dependency contract"; return 1; }
+        local label="$1" base="$2" pin="$3" local_dir="$LINK_ROOT/external/$2" marker_path="$4" ref dir_name shared_dir
+        ref="$(tr ';' '\n' < "$LINK_CONTRACT" | sed -n "s/^$pin=//p" | sed -n 1p)"
+        [ -n "$ref" ] || { warn "no $label pin in the dependency contract"; return 5; }
         dir_name="$(fetchcontent_cache_dir_name "$base" "$ref")"
-        if [ ! -d "$FETCHCONTENT_CACHE_ROOT/$dir_name" ] || [ ! -e "$(source_cache_marker "$dir_name")" ]; then
+        shared_dir="$FETCHCONTENT_CACHE_ROOT/$dir_name"
+        # Two refs can share a directory name, so the marker must record this one.
+        if ! grep -qxF "ref=$ref" "$(source_cache_marker "$dir_name")" 2>/dev/null \
+            || [ ! -d "$shared_dir/.git" ] || [ ! -e "$shared_dir/$marker_path" ]; then
             warn "$label ($ref) is not in the shared cache $FETCHCONTENT_CACHE_ROOT"
-            return 1
+            return 3
         fi
-        ensure_link_destination_inside_checkout "$LINK_ROOT" "$local_dir" || return 1
-        reuse_shared_git_source "$label" "$FETCHCONTENT_CACHE_ROOT/$dir_name" "$local_dir" "$marker_path"
+        reuse_shared_git_source "$label" "$shared_dir" "$local_dir" "$marker_path" || return 5
     }
     LINK_RC=0
-    link_cached_sdk "VST3 SDK" "vst3sdk" "$(link_contract_ref vst3)" \
-        "$LINK_ROOT/external/vst3sdk" "pluginterfaces" || LINK_RC=3
-    if [ "$PLATFORM" = "macOS" ]; then
-        link_cached_sdk "AudioUnitSDK" "AudioUnitSDK" "$(link_contract_ref ausdk)" \
-            "$LINK_ROOT/external/AudioUnitSDK" "include/AudioUnitSDK/AUBase.h" || LINK_RC=3
+    link_cached_sdk "VST3 SDK" "vst3sdk" vst3 "pluginterfaces" || LINK_RC=$?
+    if [ "$PLATFORM" = "macOS" ] && [ "$LINK_RC" != 5 ]; then
+        link_cached_sdk "AudioUnitSDK" "AudioUnitSDK" ausdk "include/AudioUnitSDK/AUBase.h" || LINK_RC=$?
     fi
     exit "$LINK_RC"
 fi

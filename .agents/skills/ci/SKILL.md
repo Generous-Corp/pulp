@@ -319,10 +319,18 @@ Run the full gates if the report is incomplete or includes another failure.
 FetchContent cache. A worktree without them configures fine under raw CMake and
 silently builds without VST3 and AU, which a late `PULP_HAS_AUSDK not TRUE`
 failure then exposes. `.githooks/post-checkout` runs `./setup.sh
---link-cached-sdks` on a fresh worktree: offline, never a download, never fails
-the checkout, and prints one line naming `./setup.sh --deps-only` when the cache
-lacks a pinned SDK. It runs the `setup.sh` beside the hook, never the new
-checkout's own: an old one ignores the option and builds everything. A script that creates its own worktree with
+--link-cached-sdks` on a fresh worktree and never fails the checkout. It runs the
+`setup.sh` beside the hook, never the new checkout's own: an old one ignores the
+option and builds everything. On macOS and Linux it only makes symlinks and never
+downloads. On Windows it clones from the cache, and a nested submodule of an SDK
+may be fetched from its own URL. When something is not linked, it prints one line:
+
+- `setup.sh` exit 3, the cache lacks a pinned SDK: the line names `./setup.sh --deps-only`.
+- Exit 4, `external` is not a real directory of the checkout: every `setup.sh` mode
+  refuses to write there. Restore the directory first.
+- Exit 5, anything else, with the reason.
+
+A script that creates its own worktree with
 `git worktree add` gets this for free, but must still run `./setup.sh
 --deps-only` (or `pulp build`) before configuring if that line appears. A git
 checkout configured without the SDKs and without

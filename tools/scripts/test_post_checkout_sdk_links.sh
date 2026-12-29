@@ -38,11 +38,11 @@ IS_MAC=false; [ "$(uname -s)" = Darwin ] && IS_MAC=true
 make_cache() {
     local cache="$1"
     mkdir -p "$cache/$VST3_NAME/.git" "$cache/$VST3_NAME/pluginterfaces"
-    : > "$cache/.$VST3_NAME.complete"
+    echo "ref=$(contract_ref vst3)" > "$cache/.$VST3_NAME.complete"
     if $IS_MAC; then
         mkdir -p "$cache/$AU_NAME/.git" "$cache/$AU_NAME/include/AudioUnitSDK"
         : > "$cache/$AU_NAME/include/AudioUnitSDK/AUBase.h"
-        : > "$cache/.$AU_NAME.complete"
+        echo "ref=$(contract_ref ausdk)" > "$cache/.$AU_NAME.complete"
     fi
 }
 
@@ -132,28 +132,73 @@ WT6="$WORK/wt-no-pins"
 ERR="$(PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$CACHE" git -C "$ORIGIN" worktree add --detach "$WT6" "$OLD" 2>&1 >/dev/null)"
 check "$?" "0" "worktree add succeeds"
 check "$(test -e "$WT6/full-build-started" && echo started || echo no)" "no" "its setup.sh was not started"
-check "$(printf '%s\n' "$ERR" | grep -c '^post-checkout: this commit has no ')" "1" "one line says so"
+check "$(printf '%s\n' "$ERR" | grep -c '^post-checkout: .*(setup.sh exit 5): .*no regular tools/deps/shared-source-contract.txt')" "1" "one line says so"
 
-echo "== linking fails: checkout succeeds and one line gives the reason"
-printf '%s\n' 'echo "first line"; echo "cache is unreadable" >&2; exit 7' > "$ORIGIN/setup.sh"
-WT7="$WORK/wt-fail"
-ERR="$(PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$CACHE" git -C "$ORIGIN" worktree add --detach "$WT7" 2>&1 >/dev/null)"
-check "$?" "0" "worktree add succeeds"
-check "$(printf '%s\n' "$ERR" | grep '^post-checkout:')" \
-    "post-checkout: setup.sh --link-cached-sdks failed (exit 7): cache is unreadable" "one line with exit code and reason"
-case "$ERR" in *"first line"*) bad "the rest of the output stays out" ;; *) ok "the rest of the output stays out" ;; esac
+# add_worktree NAME [ORIGIN] [CACHE]: checks the checkout succeeds; leaves WT and
+# the hook's one line in LINE.
+add_worktree() {
+    WT="$WORK/$1"
+    LINE="$(PULP_SHARED_FETCHCONTENT_SOURCE_DIR="${3:-$CACHE}" git -C "${2:-$ORIGIN}" worktree add --detach "$WT" 2>&1 >/dev/null)"
+    check "$?" "0" "worktree add succeeds"
+    LINE="$(printf '%s\n' "$LINE" | grep '^post-checkout:')"
+}
+said() { case "$LINE" in *$'\n'*) bad "$2 (more than one line: $LINE)" ;; *"$1"*) ok "$2" ;; *) bad "$2 (got: $LINE)" ;; esac; }
 
-echo "== a symlinked external directory never escapes the checkout"
-ESCAPE_ORIGIN="$WORK/origin-escape"; make_origin "$ESCAPE_ORIGIN"
-OUTSIDE="$WORK/outside"; mkdir -p "$OUTSIDE"; printf '%s\n' untouched > "$OUTSIDE/sentinel"
-ln -s "$OUTSIDE" "$ESCAPE_ORIGIN/external"
-git -C "$ESCAPE_ORIGIN" add external
-git -C "$ESCAPE_ORIGIN" commit -q -m "external symlink"
-WT_ESCAPE="$WORK/wt-escape"
-ERR="$(PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$CACHE" git -C "$ESCAPE_ORIGIN" worktree add --detach "$WT_ESCAPE" 2>&1 >/dev/null)"
-check "$?" "0" "worktree add succeeds with symlinked external"
-check "$(cat "$OUTSIDE/sentinel")" "untouched" "outside sentinel stays unchanged"
-check "$(test -e "$OUTSIDE/vst3sdk" && echo changed || echo untouched)" "untouched" "outside SDK entry stays unchanged"
+echo "== the cache is complete but the link cannot be made: not reported as a miss"
+BLOCKED="$WORK/origin-blocked"; make_origin "$BLOCKED"
+mkdir -p "$BLOCKED/external/vst3sdk"; : > "$BLOCKED/external/vst3sdk/not-the-sdk"
+# On macOS the hook runs for the missing AudioUnit link; elsewhere, call setup.sh as it would.
+git -C "$BLOCKED" add external; git -C "$BLOCKED" commit -q -m "a directory where the link belongs"
+PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$CACHE" bash "$BLOCKED/setup.sh" --link-cached-sdks >/dev/null 2>&1
+check "$?" "5" "the real setup.sh exits 5"
+if $IS_MAC; then
+    add_worktree wt-blocked "$BLOCKED"
+    said "(setup.sh exit 5): " "the hook gives the exit code"
+    said "missing pluginterfaces" "the hook gives the reason"
+    case "$LINE" in *deps-only*) bad "no --deps-only advice" ;; *) ok "no --deps-only advice" ;; esac
+fi
+
+echo "== a cache directory that holds another ref of the same name is a miss"
+OTHER="$WORK/cache-other-ref"; make_cache "$OTHER"; echo "ref=another" > "$OTHER/.$VST3_NAME.complete"
+add_worktree wt-other-ref "$ORIGIN" "$OTHER"
+said "not all in the shared cache" "one line says so"
+check "$(test -e "$WT/external/vst3sdk" && echo linked || echo absent)" "absent" "it is not linked"
+
+echo "== a pin file outside the checkout is not read"
+for LINKED in tools/deps/shared-source-contract.txt tools/deps tools; do
+    PINS="$WORK/origin-pins-$(basename "$LINKED")"; make_origin "$PINS"
+    mv "$PINS/$LINKED" "$WORK/pins-$(basename "$LINKED")"
+    ln -s "$WORK/pins-$(basename "$LINKED")" "$PINS/$LINKED"
+    git -C "$PINS" add -A; git -C "$PINS" commit -q -m "symlinked $LINKED"
+    add_worktree "wt-pins-$(basename "$LINKED")" "$PINS"
+    said "no regular tools/deps/shared-source-contract.txt" "symlinked $LINKED: one line says so"
+    check "$(test -e "$WT/external" && echo linked || echo absent)" "absent" "nothing is linked"
+done
+
+echo "== the hook cannot resolve its own folder: it starts nothing"
+WT="$WORK/wt-pins-tools"
+LINE="$(cd "$WT" && HOOK="$REPO_ROOT/.githooks/post-checkout" sh -c '. "$HOOK"' "$WORK/no-such/dir/hook" \
+    0000000000000000000000000000000000000000 x 1 2>&1 | grep '^post-checkout:')"
+said "found no setup.sh beside this hook" "one line says so"
+
+echo "== a symlinked external directory: no mode writes through it"
+ESCAPE="$WORK/origin-escape"; make_origin "$ESCAPE"
+OUTSIDE="$WORK/outside"; mkdir -p "$OUTSIDE"
+ln -s "$OUTSIDE" "$ESCAPE/external"
+git -C "$ESCAPE" add external; git -C "$ESCAPE" commit -q -m "external symlink"
+for C in "$CACHE" "$EMPTY"; do
+    add_worktree "wt-escape-$(basename "$C")" "$ESCAPE" "$C"
+    said "(setup.sh exit 4): " "$(basename "$C"): the hook names the unsafe directory"
+    case "$LINE" in *deps-only*) bad "no --deps-only advice" ;; *) ok "no --deps-only advice" ;; esac
+done
+# No protocol is allowed, so a setup.sh that went on regardless could not download.
+for MODE in --deps-only "--ci --dry-run" --dry-run; do
+    # shellcheck disable=SC2086
+    PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$CACHE" GIT_ALLOW_PROTOCOL=none \
+        https_proxy=http://127.0.0.1:9 bash "$WT/setup.sh" $MODE >/dev/null 2>&1
+    check "$?" "4" "setup.sh $MODE exits 4"
+done
+check "$(ls -A "$OUTSIDE")" "" "nothing was written outside the checkout"
 
 echo ""
 echo "passed=$PASS failed=$FAIL"
