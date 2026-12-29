@@ -9,6 +9,21 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13230"></a>
+## [1.323.0] - 2026-12-28
+
+- release/version bump ([#14441](https://github.com/Generous-Corp/pulp/pull/14441))
+- bot/vellum pin v0.2.14 ([#14418](https://github.com/Generous-Corp/pulp/pull/14418))
+- lane/pulp families first lane ([#14433](https://github.com/Generous-Corp/pulp/pull/14433))
+- fix/editor view fills host 20261225 ([#14417](https://github.com/Generous-Corp/pulp/pull/14417))
+- fix/pulp build info provenance ([#14279](https://github.com/Generous-Corp/pulp/pull/14279))
+- lane/pulp queue limits ([#14422](https://github.com/Generous-Corp/pulp/pull/14422))
+- lane/pulp linux release vellum recipe ([#14431](https://github.com/Generous-Corp/pulp/pull/14431))
+- lane/pulp script tests lane ([#14429](https://github.com/Generous-Corp/pulp/pull/14429))
+- lane/pulp vellum pin check ([#14424](https://github.com/Generous-Corp/pulp/pull/14424))
+- fix/state dirty all formats 20261225 ([#14409](https://github.com/Generous-Corp/pulp/pull/14409))
+- fix/rack shelves output roles 20261228 ([#14430](https://github.com/Generous-Corp/pulp/pull/14430))
+
 <a id="v13220"></a>
 ## [1.322.0] - 2026-12-28
 
@@ -15371,6 +15386,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.323.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.323.0
 [1.322.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.322.0
 [1.321.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.321.0
 [1.320.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.320.0
