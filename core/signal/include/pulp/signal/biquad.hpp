@@ -18,8 +18,8 @@ namespace pulp::signal {
 // biquads: design (FilterDesign / IirDesign produce it), runtime (BiquadT
 // consumes it via set_coefficients and hands it back via coefficients()), and
 // analysis (frequency_response.hpp evaluates H(z) from it). Keeping one shared
-// struct is what lets a UI ask a live filter what it looks like instead of
-// re-deriving — or approximating — the response itself.
+// struct lets analysis evaluate exchanged coefficients. Float read-back rounds
+// the runtime coefficients; see coefficients() for the precision limit.
 template <typename SampleType = float>
 struct BiquadCoefficientsT {
     SampleType b0 = 1, b1 = 0, b2 = 0;
@@ -80,7 +80,9 @@ public:
     // Read back the normalized coefficients at the public exchange precision.
     // Analysis and UI code can evaluate the exchanged filter response (see
     // frequency_response.hpp); the runtime retains extra design precision for
-    // float filters at very low normalized frequencies.
+    // float filters at very low normalized frequencies. The returned float
+    // coefficients do not describe the running filter exactly there, so
+    // frequency_response.hpp can plot a different corner gain or notch depth.
     Coefficients coefficients() const {
         return {static_cast<SampleType>(b0_), static_cast<SampleType>(b1_),
                 static_cast<SampleType>(b2_), static_cast<SampleType>(a1_),
@@ -111,13 +113,17 @@ public:
             freq_hz = SampleType{1000};
         freq_hz = std::min(freq_hz, sample_rate * SampleType{0.49});
 
-        // Keep the design arithmetic in double precision.  At a valid 20 Hz
-        // corner and 192 kHz rate, float w0 rounds cos(w0) to a value that
-        // shifts the realised Butterworth gain by almost 0.9 dB.  Coefficients
-        // The public exchange value remains SampleType; runtime coefficient
-        // storage keeps the extra precision when SampleType is float.
-        using DesignType = std::conditional_t<std::is_same_v<SampleType, float>, double,
-                                              SampleType>;
+        design<CoefficientType>(type, freq_hz, q, sample_rate, gain_db);
+    }
+
+  private:
+    template <typename DesignType>
+    void design(Type type, SampleType freq_hz, SampleType q,
+                SampleType sample_rate, SampleType gain_db) {
+        // At a valid 20 Hz corner and 192 kHz rate, float cos(w0) shifts
+        // the Butterworth gain by almost 0.9 dB. Start the design in double;
+        // retain float arithmetic where the DC denominator is well resolved.
+        // The public exchange value remains SampleType.
         const DesignType design_freq = static_cast<DesignType>(freq_hz);
         const DesignType design_rate = static_cast<DesignType>(sample_rate);
         const DesignType design_q = static_cast<DesignType>(q);
@@ -223,19 +229,28 @@ public:
         b2_ = static_cast<CoefficientType>(b2 / a0);
         a1_ = static_cast<CoefficientType>(a1 / a0);
         a2_ = static_cast<CoefficientType>(a2 / a0);
+        if constexpr (std::is_same_v<SampleType, float> &&
+                      !std::is_same_v<DesignType, float>) {
+            // The DC denominator loses at most about 1e-4 relative precision
+            // above this bound. Keep the original float design and arithmetic
+            // there, including coefficient-exchange and render identities.
+            if (std::abs(CoefficientType{1} + a1_ + a2_) >= CoefficientType{0.001}) {
+                design<float>(type, freq_hz, q, sample_rate, gain_db);
+                return;
+            }
+        }
         update_block_form();
     }
 
+  public:
     // Process a single sample (Direct Form II Transposed)
     SampleType process(SampleType input) {
-        SampleType output = b0_ * input + s1_;
-        // Snap the recursive state to keep denormals out of the DF2T feedback
-        // path where subnormals are slow and no FTZ guard applies (see
-        // snap_recursion_state()). No-op for any state >= 1e-15.
-        s1_ = snap_recursion_state(b1_ * input - a1_ * output + s2_);
-        s2_ = snap_recursion_state(b2_ * input - a2_ * output);
         history_valid_ = false;
-        return output;
+        if constexpr (std::is_same_v<SampleType, float>) {
+            if (float_coefficients_)
+                return process_one<float>(input);
+        }
+        return process_one<CoefficientType>(input);
     }
 
     // Process a buffer in-place.
@@ -401,6 +416,16 @@ public:
     }
 
   private:
+    // Float exchange coefficients keep their established arithmetic, including
+    // byte-exact renders. Designs with extra precision use it in every path.
+    template <typename C> SampleType process_one(SampleType input) {
+        const SampleType output = static_cast<C>(b0_) * input + s1_;
+        s1_ = snap_recursion_state(static_cast<C>(b1_) * input -
+                                   static_cast<C>(a1_) * output + s2_);
+        s2_ = snap_recursion_state(static_cast<C>(b2_) * input - static_cast<C>(a2_) * output);
+        return output;
+    }
+
     enum class BlockForm { sample_order, feedback_last, wide_df1 };
 
     // The form a pass of `count` sections takes; process() and
@@ -491,6 +516,15 @@ public:
             run_pass<Count, Form, 1>(filters, buffers, num_samples);
             return;
         }
+        if constexpr (std::is_same_v<SampleType, float> && Form != BlockForm::wide_df1) {
+            for (std::size_t k = 0; k < Count; ++k) {
+                if (left[k].float_coefficients_ != right[k].float_coefficients_) {
+                    run_pass_lanes<Count, Form>(left, nullptr, left_buffer, nullptr, num_samples);
+                    run_pass_lanes<Count, Form>(right, nullptr, right_buffer, nullptr, num_samples);
+                    return;
+                }
+            }
+        }
         if constexpr (simd::kHasVectorLanes) {
             BiquadT* filters[2] = {left, right};
             SampleType* buffers[2] = {left_buffer, right_buffer};
@@ -503,10 +537,10 @@ public:
         }
     }
 
-    // The value a pass computes in: SampleType for the DF2T forms, double for
-    // DF1; `Width` channels side by side.
+    // Keep runtime coefficient precision in every form. DF2T rounds outputs
+    // and states to SampleType at the same points as process(sample).
     template <BlockForm Form>
-    using PassElement = std::conditional_t<Form == BlockForm::wide_df1, double, SampleType>;
+    using PassElement = std::conditional_t<Form == BlockForm::wide_df1, double, CoefficientType>;
 
     template <typename E, std::size_t Width> struct PassLanes {
         using type = E;
@@ -516,6 +550,12 @@ public:
         using type = simd::Lanes<E, 2>;
     };
 #endif
+
+    template <typename V> static V round_sample(V v) noexcept {
+        for (std::size_t lane = 0; lane < simd::lane_count<V>; ++lane)
+            simd::set_lane(v, lane, static_cast<SampleType>(simd::get_lane(v, lane)));
+        return v;
+    }
 
     // One section's recurrence on a lane type V. DF2T state is (s1, s2) in
     // (z0, z1):
@@ -539,20 +579,42 @@ public:
         } else if constexpr (Form == BlockForm::feedback_last) {
             (void)z2;
             (void)z3;
-            const V y = b0 * x + z0;
+            const V y = round_sample(b0 * x + z0);
             const V t1 = b1 * x + z1;
             const V t2 = b2 * x;
-            z0 = a1 * y + t1;
-            z1 = t2 - a2 * y;
+            z0 = round_sample(a1 * y + t1);
+            z1 = round_sample(t2 - a2 * y);
             return y;
         } else {
             (void)z2;
             (void)z3;
-            const V y = b0 * x + z0;
-            z0 = b1 * x - a1 * y + z1;
-            z1 = b2 * x - a2 * y;
+            const V y = round_sample(b0 * x + z0);
+            z0 = round_sample(b1 * x - a1 * y + z1);
+            z1 = round_sample(b2 * x - a2 * y);
             return y;
         }
+    }
+
+    template <typename To, typename From> static To convert_lanes(From v) noexcept {
+        To result{};
+        for (std::size_t lane = 0; lane < simd::lane_count<From>; ++lane)
+            simd::set_lane(result, lane, simd::get_lane(v, lane));
+        return result;
+    }
+
+    template <BlockForm Form, typename V>
+    static V step_float(V x, V b0, V b1, V b2, V a1, V a2,
+                        V& z0, V& z1, V& z2, V& z3) noexcept {
+        using F = typename PassLanes<float, simd::lane_count<V>>::type;
+        F s0 = convert_lanes<F>(z0), s1 = convert_lanes<F>(z1), s2{}, s3{};
+        const F y = step<Form>(convert_lanes<F>(x), convert_lanes<F>(b0),
+                               convert_lanes<F>(b1), convert_lanes<F>(b2),
+                               convert_lanes<F>(a1), convert_lanes<F>(a2), s0, s1, s2, s3);
+        z0 = convert_lanes<V>(s0);
+        z1 = convert_lanes<V>(s1);
+        (void)z2;
+        (void)z3;
+        return convert_lanes<V>(y);
     }
 
     // Snap each lane of a recursive state value.
@@ -569,14 +631,39 @@ public:
     template <std::size_t Count, BlockForm Form, std::size_t Width>
     static void run_pass(BiquadT* const* filters, SampleType* const* buffers,
                          std::size_t num_samples) noexcept {
-        using E = PassElement<Form>;
+        if constexpr (std::is_same_v<SampleType, float> && Form != BlockForm::wide_df1) {
+            bool native = true, wide = true;
+            for (std::size_t k = 0; k < Count; ++k) {
+                for (std::size_t lane = 0; lane < Width; ++lane) {
+                    native = native && filters[lane][k].float_coefficients_;
+                    wide = wide && !filters[lane][k].float_coefficients_;
+                }
+            }
+            if (native) {
+                run_pass_kernel<Count, Form, Width, true, false>(filters, buffers, num_samples);
+                return;
+            }
+            if (!wide) {
+                run_pass_kernel<Count, Form, Width, false, true>(filters, buffers, num_samples);
+                return;
+            }
+        }
+        run_pass_kernel<Count, Form, Width, false, false>(filters, buffers, num_samples);
+    }
+
+    template <std::size_t Count, BlockForm Form, std::size_t Width, bool Native, bool Mixed>
+    static void run_pass_kernel(BiquadT* const* filters, SampleType* const* buffers,
+                                std::size_t num_samples) noexcept {
+        using E = std::conditional_t<Native, SampleType, PassElement<Form>>;
         using V = typename PassLanes<E, Width>::type;
         constexpr bool df1 = Form == BlockForm::wide_df1;
         V b0[Count], b1[Count], b2[Count], a1[Count], a2[Count];
         V z0[Count], z1[Count], z2[Count], z3[Count];
+        bool native_float[Count];
         for (std::size_t k = 0; k < Count; ++k) {
             for (std::size_t lane = 0; lane < Width; ++lane) {
                 const BiquadT& f = filters[lane][k];
+                native_float[k] = f.float_coefficients_;
                 simd::set_lane(b0[k], lane, static_cast<E>(f.b0_));
                 simd::set_lane(b1[k], lane, static_cast<E>(f.b1_));
                 simd::set_lane(b2[k], lane, static_cast<E>(f.b2_));
@@ -603,9 +690,17 @@ public:
                     v = static_cast<E>(buffers[0][i]);
                 else
                     v = V{static_cast<E>(buffers[0][i]), static_cast<E>(buffers[1][i])};
-                for (std::size_t k = 0; k < Count; ++k)
+                for (std::size_t k = 0; k < Count; ++k) {
+                    if constexpr (Mixed) {
+                        if (native_float[k]) {
+                            v = step_float<Form>(v, b0[k], b1[k], b2[k], a1[k], a2[k],
+                                                  z0[k], z1[k], z2[k], z3[k]);
+                            continue;
+                        }
+                    }
                     v = step<Form>(v, b0[k], b1[k], b2[k], a1[k], a2[k], z0[k], z1[k], z2[k],
                                    z3[k]);
+                }
                 for (std::size_t lane = 0; lane < Width; ++lane)
                     buffers[lane][i] = static_cast<SampleType>(simd::get_lane(v, lane));
             }
@@ -718,6 +813,11 @@ public:
     // Largest pole radius of z^2 + a1 z + a2, in double so the threshold
     // decision does not depend on the sample type.
     void update_block_form() {
+        if constexpr (std::is_same_v<SampleType, float>) {
+            float_coefficients_ = b0_ == static_cast<float>(b0_) &&
+                b1_ == static_cast<float>(b1_) && b2_ == static_cast<float>(b2_) &&
+                a1_ == static_cast<float>(a1_) && a2_ == static_cast<float>(a2_);
+        }
         const double a1 = static_cast<double>(a1_);
         const double a2 = static_cast<double>(a2_);
         const double disc = a1 * a1 - 4.0 * a2;
@@ -748,6 +848,7 @@ public:
     SampleType s1_ = SampleType{0};
     SampleType s2_ = SampleType{0};
     bool sample_path_order_in_block_ = false;
+    bool float_coefficients_ = true;
     // DF1 history (last two inputs and outputs) for the float block path,
     // and whether it describes the current DF2T state.
     double hx1_ = 0.0, hx2_ = 0.0, hy1_ = 0.0, hy2_ = 0.0;
