@@ -1103,3 +1103,37 @@ TEST_CASE("StateKeeper keeps the last of two refused states",
     CHECK_FALSE(rig.load(damaged));
     CHECK(rig.save() == damaged);
 }
+
+TEST_CASE("StateKeeper keeps a refused state when the plug-in can save again but has nothing",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    rig.processor.fail_to_save = true;
+    SECTION("nothing happened") {
+        CHECK_FALSE(rig.load(rig.song));
+        rig.processor.fail_to_save = false;
+        CHECK(rig.save() == rig.song);
+        CHECK(rig.save() == rig.song);
+        // Known from here on, so anything new in it wins.
+        rig.processor.work = "mine";
+        CHECK(rig.save() != rig.song);
+    }
+    SECTION("a parameter moved") {
+        CHECK_FALSE(rig.load(rig.song));
+        rig.processor.fail_to_save = false;
+        rig.processor.set_amount(4.0f);
+        CHECK(rig.save() != rig.song);
+    }
+    SECTION("a window was opened after the refusal") {
+        CHECK_FALSE(rig.load(rig.song));
+        rig.keeper.window_opening(rig.store, rig.processor);
+        rig.processor.fail_to_save = false;
+        CHECK(rig.save() != rig.song);
+    }
+    SECTION("a window was opened before the load") {
+        rig.keeper.window_opening(rig.store, rig.processor);
+        CHECK_FALSE(rig.load(rig.song));
+        rig.processor.fail_to_save = false;
+        CHECK(rig.save() != rig.song);
+    }
+}

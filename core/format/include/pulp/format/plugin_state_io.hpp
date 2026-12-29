@@ -153,7 +153,7 @@ bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint
 ///   load that finds a parameter or the payload different gives those bytes up
 ///   for good, so a damaged state never replaces new work. A change undone
 ///   before then is no change. While the processor cannot say what its payload
-///   is, only the parameters are compared; if it never could, its own data wins
+///   is, only the parameters are compared; if it never could, any data of its own wins
 ///   as soon as it can. "Nothing has happened" means: no block rendered, no
 ///   state loaded, every parameter at its default, no change reported, and
 ///   nothing changed since a window was opened.
@@ -252,6 +252,7 @@ class StateKeeper {
     std::shared_ptr<const Snapshot> baseline_;
     std::shared_ptr<const Refused> refused_;
     std::shared_ptr<const Bytes> last_good_;
+    bool window_opened_ = false; ///< ever, so the user may have cleared something
     int loads_running_ = 0;
     std::uint64_t loads_begun_ = 0;
 };

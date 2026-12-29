@@ -609,11 +609,13 @@ void StateKeeper::start() {
     baseline_.reset();
     refused_.reset();
     last_good_.reset();
+    window_opened_ = false;
 }
 
 void StateKeeper::window_opening(const state::StateStore& store, const Processor& processor) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        window_opened_ = true;
         if (baseline_ || used_.load(std::memory_order_relaxed))
             return;
     }
@@ -672,15 +674,20 @@ bool StateKeeper::untouched(const state::StateStore& store, const Processor& pro
         return true;
 
     const auto now = capture(store, processor);
-    const bool same_payload =
-        !now->payload || (before->payload && *now->payload == *before->payload);
     bool gave_up = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (now->store == before->store && same_payload) {
-            // Changes made in the window can no longer be ruled out, so its own
-            // data must win once it can say what that is.
-            if (!now->payload && !holding && baseline_ == before)
+        bool same_payload = !now->payload;
+        if (now->payload && before->payload)
+            same_payload = *now->payload == *before->payload;
+        // Not known until now, and there is nothing in it that a refused state
+        // could replace, unless the user emptied it.
+        const bool first_known_empty =
+            holding && now->payload && !before->payload && now->payload->empty() && !window_opened_;
+        if (now->store == before->store && (same_payload || first_known_empty)) {
+            // Without a payload, changes made in the window can no longer be
+            // ruled out, so its own data must win once it can say what that is.
+            if (((!now->payload && !holding) || first_known_empty) && baseline_ == before)
                 baseline_ = now;
             return true;
         }
