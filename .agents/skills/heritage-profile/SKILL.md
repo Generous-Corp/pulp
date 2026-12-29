@@ -241,6 +241,15 @@ passes at `2.08`; order 16 is the smallest lever that crosses it. Useful in both
 directions: it is the break to reach for when confirming the assertion can fail,
 and it is the reason not to assume a passing run had margin to spare.
 
+## Reconstruction recovery needs a reference stream
+
+For active recursive reconstruction filters, compare nonfinite-input recovery
+against a second render with those input frames replaced by silence. Require
+the later finite samples to match across uneven blocks and after reset. A
+finite-output check alone can accept a filter that lost its useful history or
+stays silent. Keep this policy local to active filters: bypass and factor-one
+paths have bit-transparent contracts, including nonfinite sample payloads.
+
 ## Copy-paste prompt
 
 For a ready-to-send prompt that asks another agent to perform this workflow,
