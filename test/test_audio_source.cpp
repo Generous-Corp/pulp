@@ -504,7 +504,7 @@ TEST_CASE("AudioFormatReaderSource preserves prepared playback across block shap
         auto reader = std::make_shared<MemoryMappedAudioReader>();
         REQUIRE(reader->open(path.string()));
         AudioFormatReaderSource source(reader);
-        source.prepare_to_play(17, rate);
+        source.prepare_to_play(1025, rate);
         source.set_looping(true);
         // Decoder setup is separate from the source's channel-pointer storage.
         Buffer<float> warm(1, 257);
@@ -544,7 +544,7 @@ TEST_CASE("AudioFormatReaderSource preserves prepared playback across block shap
         render(whole, false);
         render(split, true);
         source.release_resources();
-        source.prepare_to_play(1, rate);
+        source.prepare_to_play(1025, rate);
         render(reset, true);
         for (std::size_t ch = 0; ch < 3; ++ch)
             for (int i = 0; i < frames + 2; ++i) {
