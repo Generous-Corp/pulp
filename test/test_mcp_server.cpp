@@ -12,6 +12,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <utility>
@@ -4059,38 +4060,28 @@ TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
     CliProjectRoot project(built_cli());
     ScopedCurrentPath cwd(project.path());
     using namespace pulp_test::wav;
-    const auto write_tone = [](const std::string& path, double hz, int frames) {
+    const auto write_wav = [](const std::string& path, double sample_rate, int frames,
+                              auto sample_at) {
         Bytes samples;
         for (int i = 0; i < frames; ++i) {
-            const double value = 0.25 * std::sin(2.0 * std::numbers::pi * hz * i / 48000.0);
+            const double value = sample_at(i, sample_rate);
             append_sample(samples, static_cast<std::int16_t>(std::lround(value * 32767.0)));
         }
-        const auto bytes = make_wav(make_format(1u, 1u, 48000u, 16u), samples);
+        const auto bytes = make_wav(make_format(1u, 1u, static_cast<std::uint32_t>(sample_rate), 16u),
+                                    samples);
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(bytes.data()),
                   static_cast<std::streamsize>(bytes.size()));
         REQUIRE(out.good());
     };
-    write_tone("alias.wav", 4100.0, 48000);
-    const auto write_nyquist = [](const std::string& path) {
-        Bytes samples;
-        constexpr double sample_rate = 40000.0;
-        constexpr double carrier_hz = 5000.0;
-        constexpr int frames = 16384;
-        for (int i = 0; i < frames; ++i) {
-            const double t = static_cast<double>(i) / sample_rate;
-            const double value =
-                0.5 * std::sin(2.0 * std::numbers::pi * carrier_hz * t) +
-                0.03125 * ((i & 1) == 0 ? 1.0 : -1.0);
-            append_sample(samples, static_cast<std::int16_t>(std::lround(value * 32767.0)));
-        }
-        const auto bytes = make_wav(make_format(1u, 1u, 40000u, 16u), samples);
-        std::ofstream out(path, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(bytes.data()),
-                  static_cast<std::streamsize>(bytes.size()));
-        REQUIRE(out.good());
-    };
-    write_nyquist("sidebands-nyquist.wav");
+    write_wav("alias.wav", 48000.0, 48000, [](int i, double rate) {
+        return 0.25 * std::sin(2.0 * std::numbers::pi * 4100.0 * i / rate);
+    });
+    write_wav("sidebands-nyquist.wav", 40000.0, 16384, [](int i, double rate) {
+        const double t = static_cast<double>(i) / rate;
+        return 0.5 * std::sin(2.0 * std::numbers::pi * 5000.0 * t) +
+               0.03125 * ((i & 1) == 0 ? 1.0 : -1.0);
+    });
 
     const auto call = [&](const std::string& args) {
         const auto response = handle_request(tool_call("74", "pulp_audio_validate", args));
@@ -4098,6 +4089,14 @@ TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
         const auto doc = choc::json::parse(response);
         REQUIRE(doc["result"].hasObjectMember("structuredContent"));
         return choc::value::Value(doc["result"]["structuredContent"]);
+    };
+    const auto refused = [&](const std::string& args, std::string_view reason) {
+        const auto value = call(args);
+        CHECK(value["exit_code"].get<int>() == 2);
+        CHECK_FALSE(value["available"].getBool());
+        if (!reason.empty())
+            CHECK(value["reason"].getString().find(reason) != std::string::npos);
+        return value;
     };
     const auto alias = call(
         R"({"operation":"aliasing","file":"alias.wav","fundamental":4100,"harmonics":20})");
@@ -4112,35 +4111,14 @@ TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
     CHECK_FALSE(nyquist["passed"].getBool());
     CHECK(std::abs(nyquist["residual_db"].get<double>() - (-21.0721)) < 0.1);
 
-    const auto missing_fundamental = call(R"({"operation":"aliasing","file":"alias.wav"})");
-    CHECK(missing_fundamental["exit_code"].get<int>() == 2);
-    CHECK_FALSE(missing_fundamental["available"].getBool());
-    CHECK(missing_fundamental["reason"].getString().find("fundamental") != std::string::npos);
-
-    const auto missing_modulation = call(
-        R"({"operation":"sidebands","file":"alias.wav","carrier":4100})");
-    CHECK(missing_modulation["exit_code"].get<int>() == 2);
-    CHECK_FALSE(missing_modulation["available"].getBool());
-    CHECK(missing_modulation["reason"].getString().find("modulation") != std::string::npos);
-
-    const auto foreign_alias = call(
-        R"({"operation":"aliasing","file":"alias.wav","fundamental":4100,"max_residual_db":-200})");
-    CHECK(foreign_alias["exit_code"].get<int>() == 2);
-    CHECK_FALSE(foreign_alias["available"].getBool());
-    CHECK(foreign_alias["reason"].getString().find("Unknown aliasing option") !=
-          std::string::npos);
-
-    const auto foreign_sidebands = call(
-        R"({"operation":"sidebands","file":"alias.wav","carrier":4100,"modulation":0,"fundamental":10})");
-    CHECK(foreign_sidebands["exit_code"].get<int>() == 2);
-    CHECK_FALSE(foreign_sidebands["available"].getBool());
-    CHECK(foreign_sidebands["reason"].getString().find("Unknown sidebands option") !=
-          std::string::npos);
-
-    const auto empty_file = call(
-        R"({"operation":"aliasing","file":"","fundamental":4100})");
-    CHECK(empty_file["exit_code"].get<int>() == 2);
-    CHECK_FALSE(empty_file["available"].getBool());
+    refused(R"({"operation":"aliasing","file":"alias.wav"})", "fundamental");
+    refused(R"({"operation":"sidebands","file":"alias.wav","carrier":4100})",
+            "modulation");
+    refused(R"({"operation":"aliasing","file":"alias.wav","fundamental":4100,"max_residual_db":-200})",
+            "Unknown aliasing option");
+    refused(R"({"operation":"sidebands","file":"alias.wav","carrier":4100,"modulation":0,"fundamental":10})",
+            "Unknown sidebands option");
+    refused(R"({"operation":"aliasing","file":"","fundamental":4100})", {});
 }
 
 TEST_CASE("MCP render accepts offline stimulus requests outside a source tree",

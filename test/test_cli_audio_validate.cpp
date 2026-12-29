@@ -506,8 +506,6 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
     constexpr double sample_rate = 48000.0;
     constexpr int frames = 48000; // 4.1 kHz is exactly coherent for this length
     const std::vector<std::pair<double, double>> clean_tones{
-        // Keep the composite below full scale because WAV writing may clamp
-        // integer encodings. Ratios still prove the harmonic fit.
         {4100.0, 0.25}, {8200.0, 0.125}, {12300.0, 1.0 / 12.0},
         {16400.0, 0.0625}, {20500.0, 0.05}};
     const auto clean = write_tones_wav(temp_wav("alias-clean.wav"), sample_rate,
@@ -527,10 +525,6 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
     CHECK(clean_json["availability"]["num_harmonics"]["available"]
               .getWithDefault<bool>(false));
 
-    // A WAV whose data chunk declares one more Float32 frame than the bytes
-    // contain is a partial capture. The analyzer must refuse it before any
-    // harmonic result can be labelled clean, while the complete control above
-    // remains a successful measurement.
     const auto partial = write_tones_wav(temp_wav("alias-partial.wav"), sample_rate,
                                          frames, clean_tones);
     const auto partial_size = fs::file_size(partial);
@@ -589,7 +583,7 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
           .find("below the supported detection floor") != std::string::npos);
 
     auto unmodeled_fold = clean_tones;
-    unmodeled_fold.emplace_back(15200.0, 0.025); // H8 of 4.1 kHz, omitted by --harmonics 7
+    unmodeled_fold.emplace_back(15200.0, 0.025);
     const auto model_limited = write_tones_wav(
         temp_wav("alias-model-limited.wav"), sample_rate, frames, unmodeled_fold);
     const auto model_limited_result = run_aliasing(
