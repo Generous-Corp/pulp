@@ -24,6 +24,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -49,16 +50,19 @@ class AudioFocusRegistry {
 public:
     using Callback = std::function<void(AudioFocusState)>;
 
-    /// RAII subscription token. Move-only; destruction unsubscribes.
+    /// RAII subscription token. Move-only; destruction deactivates and unsubscribes.
     class Token {
     public:
         Token() = default;
-        explicit Token(int id) : id_(id) {}
+        struct State { std::atomic<bool> active{true}; };
+        explicit Token(int id, std::shared_ptr<State> state)
+            : id_(id), state_(std::move(state)) {}
         Token(Token&& other) noexcept : id_(other.id_) { other.id_ = 0; }
         Token& operator=(Token&& other) noexcept {
             if (this != &other) {
                 reset();
                 id_ = other.id_;
+                state_ = std::move(other.state_);
                 other.id_ = 0;
             }
             return *this;
@@ -70,6 +74,7 @@ public:
         int id() const noexcept { return id_; }
     private:
         int id_ = 0;
+        std::shared_ptr<State> state_;
     };
 
     static AudioFocusRegistry& instance();
@@ -81,9 +86,8 @@ public:
     /// and read it from the audio callback.
     Token subscribe(Callback cb);
 
-    /// Publish a new state. Dispatches to all current subscribers
-    /// OUTSIDE the internal mutex so a listener that drops its own
-    /// token (and re-enters unsubscribe) does not deadlock.
+    /// Publish a new state. Copies subscribers under the mutex and dispatches
+    /// outside it; reset deactivates copied entries before removing them.
     void publish(AudioFocusState state);
 
     /// Snapshot the last published state. Lock-free. Safe to call
@@ -104,7 +108,12 @@ private:
 
     mutable std::mutex mtx_;
     int next_id_ = 1;
-    std::vector<std::pair<int, Callback>> cbs_;
+    struct Entry {
+        int id = 0;
+        std::shared_ptr<Token::State> state;
+        Callback callback;
+    };
+    std::vector<Entry> cbs_;
     std::atomic<std::uint8_t> current_{
         static_cast<std::uint8_t>(AudioFocusState::gained)};
 };

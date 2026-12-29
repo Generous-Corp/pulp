@@ -185,6 +185,26 @@ TEST_CASE("AudioFocusRegistry: callback that drops its own token does not deadlo
     SUCCEED("no deadlock");
 }
 
+TEST_CASE("AudioFocusRegistry: reset suppresses copied callbacks",
+          "[audio][focus]") {
+    AudioFocusRegistry::instance().reset_for_test();
+    int first_count = 0;
+    int second_count = 0;
+    auto first = AudioFocusRegistry::instance().subscribe(
+        [&](AudioFocusState) {
+            ++first_count;
+            AudioFocusRegistry::instance().reset_for_test();
+        });
+    auto second = AudioFocusRegistry::instance().subscribe(
+        [&](AudioFocusState) { ++second_count; });
+
+    AudioFocusRegistry::instance().publish(AudioFocusState::duck);
+    REQUIRE(first_count == 1);
+    REQUIRE(second_count == 0);
+    second.reset();
+    first.reset();
+}
+
 TEST_CASE("AudioFocusRegistry: multiple subscribers all receive the signal",
           "[audio][focus][issue-334]") {
     AudioFocusRegistry::instance().reset_for_test();
