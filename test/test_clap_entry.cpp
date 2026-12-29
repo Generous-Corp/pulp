@@ -2,6 +2,7 @@
 // This doesn't create a real .clap bundle — it just validates the generated
 // symbols and factory can be called programmatically.
 
+#include "support/state_keeper_scenarios.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <pulp/format/editor_host.hpp>
@@ -2631,4 +2632,94 @@ TEST_CASE("CLAP process still rejects malformed input layouts", "[clap][entry][l
         REQUIRE(MissingInputProbe::process_calls == 0);
         REQUIRE(fx.output_is_zero());
     }
+}
+
+namespace {
+struct StateKeeperClapHost {
+    const clap_plugin_t* plugin = nullptr;
+    const clap_plugin_state_t* state = nullptr;
+    pulp::test::StateKeeperProcessor* processor = nullptr;
+    StateKeeperClapHost() {
+        auto* factory = static_cast<const clap_plugin_factory_t*>(
+            clap_entry.get_factory(CLAP_PLUGIN_FACTORY_ID));
+        REQUIRE(factory);
+        auto* desc = factory->get_plugin_descriptor(factory, 0);
+        REQUIRE(desc);
+        plugin = factory->create_plugin(factory, nullptr, desc->id);
+        REQUIRE(plugin);
+        REQUIRE(plugin->init(plugin));
+        processor = pulp::test::StateKeeperProcessor::last;
+        state =
+            static_cast<const clap_plugin_state_t*>(plugin->get_extension(plugin, CLAP_EXT_STATE));
+        REQUIRE(state);
+    }
+    ~StateKeeperClapHost() {
+        plugin->destroy(plugin);
+    }
+    std::vector<uint8_t> save() {
+        MemoryStream sink;
+        clap_ostream_t out{.ctx = &sink, .write = stream_write};
+        REQUIRE(state->save(plugin, &out));
+        return sink.bytes;
+    }
+    void load(const std::vector<uint8_t>& bytes) {
+        MemoryStream source{.bytes = bytes};
+        clap_istream_t in{.ctx = &source, .read = stream_read};
+        state->load(plugin, &in);
+    }
+    void play() {
+        REQUIRE(plugin->activate(plugin, 48000, 1, 64));
+        REQUIRE(plugin->start_processing(plugin));
+        float left[64]{}, right[64]{}, out_left[64]{}, out_right[64]{};
+        float* inputs[]{left, right};
+        float* outputs[]{out_left, out_right};
+        clap_audio_buffer_t input{.data32 = inputs, .channel_count = 2};
+        clap_audio_buffer_t output{.data32 = outputs, .channel_count = 2};
+        EventList none;
+        clap_input_events_t in{.ctx = &none, .size = events_size, .get = events_get};
+        CapturedOutputEvents out;
+        clap_process_t block{};
+        block.frames_count = 64;
+        block.audio_inputs = &input;
+        block.audio_inputs_count = 1;
+        block.audio_outputs = &output;
+        block.audio_outputs_count = 1;
+        block.in_events = &in;
+        block.out_events = &out.api;
+        REQUIRE(plugin->process(plugin, &block) != CLAP_PROCESS_ERROR);
+        plugin->stop_processing(plugin);
+        plugin->deactivate(plugin);
+    }
+};
+} // namespace
+
+TEST_CASE("CLAP state keeps saved work through a failed save and a refused load",
+          "[clap][entry][state][state-keeper]") {
+    ScopedClapFactory record(pulp::test::create_state_keeper_processor);
+    REQUIRE(clap_entry.init("test"));
+    pulp::test::check_state_keeper([] { return std::make_unique<StateKeeperClapHost>(); });
+    clap_entry.deinit();
+}
+
+TEST_CASE("CLAP does not give back a state its host failed to read whole",
+          "[clap][entry][state][state-keeper]") {
+    ScopedClapFactory record(pulp::test::create_state_keeper_processor);
+    REQUIRE(clap_entry.init("test"));
+    {
+        StateKeeperClapHost host;
+        const auto fresh = host.save();
+        const auto failing_read = [](const clap_istream_t* stream, void* buffer,
+                                     uint64_t) -> int64_t {
+            auto& calls = *static_cast<int*>(stream->ctx);
+            if (calls++ > 0)
+                return -1;
+            std::memcpy(buffer, "PLST", 4);
+            return 4;
+        };
+        int calls = 0;
+        clap_istream_t in{.ctx = &calls, .read = failing_read};
+        CHECK_FALSE(host.state->load(host.plugin, &in));
+        CHECK(host.save() == fresh);
+    }
+    clap_entry.deinit();
 }

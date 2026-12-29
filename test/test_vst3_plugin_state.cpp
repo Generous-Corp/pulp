@@ -2,6 +2,7 @@
 #include <catch2/catch_approx.hpp>
 #include <pulp/runtime/plugin_instance_hooks.hpp>
 #include <pulp/format/editor_host.hpp>
+#include "support/state_keeper_scenarios.hpp"
 #include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/host_parameter_edit.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -7879,4 +7880,42 @@ TEST_CASE("VST3 adapter announces the plug-in's bundle once, before define_param
     CHECK(g_vst3_seen.announced_at_define_parameters == 1);
     CHECK(vst3_announcements_of("com.pulp.test.vst3-runtime-context") == 1);
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
+}
+
+TEST_CASE("VST3 state keeps saved work through a failed save and a refused load",
+          "[vst3][state][state-keeper]") {
+    struct Host {
+        HostApp app;
+        pulp::format::vst3::PulpVst3Processor unit{pulp::test::create_state_keeper_processor};
+        pulp::test::StateKeeperProcessor* processor = nullptr;
+        Host() {
+            REQUIRE(unit.initialize(&app) == Steinberg::kResultOk);
+            processor = pulp::test::StateKeeperProcessor::last;
+        }
+        ~Host() {
+            unit.terminate();
+        }
+        std::vector<uint8_t> save() {
+            VectorStream stream;
+            REQUIRE(unit.getState(&stream) == Steinberg::kResultOk);
+            return stream.take();
+        }
+        void load(const std::vector<uint8_t>& bytes) {
+            VectorStream stream(bytes);
+            unit.setState(&stream);
+        }
+        void play() {
+            Steinberg::Vst::ProcessSetup setup{};
+            setup.processMode = Steinberg::Vst::kRealtime;
+            setup.symbolicSampleSize = Steinberg::Vst::kSample32;
+            setup.maxSamplesPerBlock = 64;
+            setup.sampleRate = 48000.0;
+            REQUIRE(unit.setupProcessing(setup) == Steinberg::kResultOk);
+            REQUIRE(unit.setActive(true) == Steinberg::kResultOk);
+            process_automation_block(unit, pulp::test::StateKeeperProcessor::kAmount, {}, 0.0f, {},
+                                     nullptr, false);
+            REQUIRE(unit.setActive(false) == Steinberg::kResultOk);
+        }
+    };
+    pulp::test::check_state_keeper([] { return std::make_unique<Host>(); });
 }

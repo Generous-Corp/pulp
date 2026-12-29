@@ -8,6 +8,7 @@
 // here — an inactive output bus that makes `process()` never run, a MIDI queue
 // that never drains, a sample offset dropped on the floor.
 
+#include "support/state_keeper_scenarios.hpp"
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/format/au_v2_midi_processor.hpp>
@@ -804,4 +805,89 @@ TEST_CASE("AU v2 MIDI processor announces the plug-in's bundle once, before defi
     }
     CHECK(g_midi_processor_announced_at_define_parameters == 1);
     CHECK(midi_processor_announcements_of("com.pulp.test.au-midi-processor") == 1);
+}
+
+namespace {
+/// An AU v2 unit whose saved Pulp bytes a test reads and writes. The rest of the
+/// class info comes from another instance of the same unit.
+template <typename Unit> struct StateKeeperAuHost {
+    Unit unit{nullptr};
+    pulp::test::StateKeeperProcessor* processor = pulp::test::StateKeeperProcessor::last;
+    CFStringRef key = CFSTR("pulp-state-v2");
+
+    static CFDictionaryRef class_info(Unit& from) {
+        CFPropertyListRef saved = nullptr;
+        REQUIRE(from.SaveState(&saved) == noErr);
+        REQUIRE(saved != nullptr);
+        return static_cast<CFDictionaryRef>(saved);
+    }
+    std::vector<uint8_t> save() {
+        CFDictionaryRef info = class_info(unit);
+        const bool compact = CFDictionaryContainsKey(info, CFSTR("pulp-state-v2"));
+        // A load prefers the compact entry, so a save must write only one.
+        CHECK(compact != static_cast<bool>(CFDictionaryContainsKey(info, CFSTR("pulp-state"))));
+        key = compact ? CFSTR("pulp-state-v2") : CFSTR("pulp-state");
+        auto data = static_cast<CFDataRef>(CFDictionaryGetValue(info, key));
+        REQUIRE(data != nullptr);
+        const auto* begin = CFDataGetBytePtr(data);
+        std::vector<uint8_t> bytes(begin, begin + CFDataGetLength(data));
+        CFRelease(info);
+        return bytes;
+    }
+    OSStatus load(const std::vector<uint8_t>& bytes, CFStringRef as = CFSTR("pulp-state-v2")) {
+        Unit other{nullptr};
+        CFDictionaryRef base = class_info(other);
+        CFMutableDictionaryRef info = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, base);
+        CFRelease(base);
+        CFDictionaryRemoveValue(info, CFSTR("pulp-state-v2"));
+        CFDataRef data = CFDataCreate(kCFAllocatorDefault, bytes.data(),
+                                      static_cast<CFIndex>(bytes.size()));
+        CFDictionarySetValue(info, as, data);
+        CFRelease(data);
+        const OSStatus result = unit.RestoreState(info);
+        CFRelease(info);
+        return result;
+    }
+    void play() {
+        AudioStreamBasicDescription format{};
+        format.mSampleRate = 48000.0;
+        format.mFormatID = kAudioFormatLinearPCM;
+        format.mFormatFlags =
+            kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved;
+        format.mBytesPerPacket = sizeof(float);
+        format.mFramesPerPacket = 1;
+        format.mBytesPerFrame = sizeof(float);
+        format.mChannelsPerFrame = 2;
+        format.mBitsPerChannel = 32;
+        constexpr UInt32 kFrames = 64;
+        unit.CreateElements();
+        REQUIRE(unit.Output(0).SetStreamFormat(format) == noErr);
+        UInt32 max_frames = kFrames;
+        REQUIRE(unit.DispatchSetProperty(kAudioUnitProperty_MaximumFramesPerSlice,
+                                         kAudioUnitScope_Global, 0, &max_frames,
+                                         sizeof(max_frames)) == noErr);
+        REQUIRE(unit.DoInitialize() == noErr);
+        AudioUnitRenderActionFlags flags = 0;
+        AudioTimeStamp timestamp{};
+        timestamp.mFlags = kAudioTimeStampSampleTimeValid;
+        REQUIRE(unit.Render(flags, timestamp, kFrames) == noErr);
+        unit.DoCleanup();
+    }
+};
+} // namespace
+
+TEST_CASE("AU v2 MIDI processor state keeps saved work through a failed save and a refused load",
+          "[au][au-v2][midi-processor][state][state-keeper]") {
+    pulp::test::StateKeeperProcessor::category = pulp::format::PluginCategory::MidiEffect;
+    const auto previous = pulp::format::registered_factory();
+    pulp::format::register_plugin(pulp::test::create_state_keeper_processor);
+    struct Reset {
+        pulp::format::ProcessorFactory previous;
+        ~Reset() {
+            pulp::format::register_plugin(previous);
+            pulp::test::StateKeeperProcessor::category = pulp::format::PluginCategory::Effect;
+        }
+    } reset{previous};
+    using Host = StateKeeperAuHost<pulp::format::au::PulpAUMidiProcessor>;
+    pulp::test::check_state_keeper([] { return std::make_unique<Host>(); });
 }
