@@ -1988,3 +1988,11 @@ right after `set_runtime_context()`, before any other call into the processor.
 There is no bundle id before construction. That is safe because GPU-audio
 devices are created in `prepare()`, never in a constructor. In a Vellum-UI tree
 the GPU device layer's hook registers Dawn's native bootstrap with that bundle.
+
+## `BOOL` is not `bool` on Intel Macs
+
+On arm64 `BOOL` is `bool`; on x86_64 it is `signed char`. A C++ lambda that
+returns `false` on one path and an Objective-C `BOOL` on another compiles only
+on arm64. State the return type (`-> bool`), as the resize hook in
+`core/format/src/au_v3_contract_view.mm` does. PR checks build arm64 only.
+To check for this, configure with `-DCMAKE_OSX_ARCHITECTURES=x86_64`.
