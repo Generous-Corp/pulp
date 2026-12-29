@@ -1179,7 +1179,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/biquad.hpp",
-        "fingerprint": "sha256:6a885b8c54ff3ba32c66b3647036e7e12d6aeec763d751e967611917a364c396",
+        "fingerprint": "sha256:471156afdccb9ab2777fa3ae4ff2b01baa01529d4d57b10e906bfb4ea3b180fd",
         "disposition": "capability_support",
         "capability_keys": ["signal.sos-cascade"],
         "rationale": (

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -125,6 +126,39 @@ TEST_CASE("Biquad64 lowpass impulse response is pinned",
     for (std::size_t i = 0; i < impulse.size(); ++i) {
         REQUIRE(std::isfinite(impulse[i]));
         REQUIRE_THAT(impulse[i], WithinAbs(expected[i], 1e-14));
+    }
+}
+
+TEST_CASE("Biquad64 holds the 20 Hz Butterworth lowpass corner",
+          "[signal][biquad][f64]") {
+    constexpr int corner_hz = 20;
+    constexpr double butterworth_q = std::numbers::sqrt2 / 2.0;
+    const double target_db = 20.0 * std::log10(butterworth_q);
+
+    for (const int sample_rate : {44100, 48000, 96000, 192000}) {
+        CAPTURE(sample_rate);
+        const int period = sample_rate / corner_hz;
+        const auto corner_gain_db = [period, sample_rate]<typename Sample>(BiquadT<Sample> filter) {
+            filter.set_coefficients(BiquadT<Sample>::Type::lowpass, Sample{corner_hz},
+                                    static_cast<Sample>(butterworth_q),
+                                    static_cast<Sample>(sample_rate));
+            double in_phase = 0.0;
+            double quadrature = 0.0;
+            for (int i = 0; i < 20 * period; ++i) {
+                const double phase = 2.0 * std::numbers::pi * (i % period) / period;
+                const double sine = std::sin(phase);
+                const double output = filter.process(static_cast<Sample>(0.5 * sine));
+                // Discard the first ten periods so filter startup has settled.
+                if (i >= 10 * period) {
+                    in_phase += output * sine;
+                    quadrature += output * std::cos(phase);
+                }
+            }
+            return 20.0 * std::log10(4.0 * std::hypot(in_phase, quadrature) / (10 * period));
+        };
+
+        REQUIRE_THAT(corner_gain_db(Biquad64{}), WithinAbs(target_db, 1e-5));
+        REQUIRE_THAT(corner_gain_db(Biquad{}), WithinAbs(target_db, 1.5));
     }
 }
 
