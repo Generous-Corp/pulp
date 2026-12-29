@@ -2199,7 +2199,6 @@ TEST_CASE("Doctor: modulation sidebands separate a faithful modulation from a bl
     CHECK_THAT(true_am.sideband_db, Catch::Matchers::WithinAbs(-9.0, 0.5));
     CHECK(true_am.residual_db < -80.0);
 }
-
 TEST_CASE("Doctor: modulation sidebands include the exact Nyquist bin",
           "[audio][doctor][modulation][nyquist]") {
     using pulp::test::audio::measure_modulation_sidebands;
