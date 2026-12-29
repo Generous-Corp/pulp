@@ -4426,6 +4426,16 @@ the candidate. Check the same gain error at two dBFS limits. A shifted
 impulse should pass `spectral` and fail `null`. Preserve the human null
 output. The separate `pulp_audio_compare` tool stays advisory.
 
+The loudness doctor follows the same envelope. Use a strict finite parser for
+new limits so an empty token or an underflow such as `1e-400` cannot become
+zero, and keep the existing parser for legacy doctor verbs. Include the shared
+Doctor `schema_version`, `analyzer`, and basename `scenario` fields. Omit
+unavailable numeric readings on exit 2, keep the per-reading availability
+reasons, and redact absolute input paths from JSON reasons unless an explicit
+absolute-path mode exists. The default BS.1770 channel order is
+L/R/C/LFE/Ls/Rs/Lrs/Rrs for supported layouts, with LFE excluded from
+loudness. Pair the CLI controls with the `pulp_audio_validate` MCP route.
+
 Catch the refusal narrowly. The spectral analyzers throw `std::invalid_argument`
 from `require()` and nothing else — no other exception type reaches the CLI from
 that layer. Catching every `std::exception` would relabel a genuine bug, or a
