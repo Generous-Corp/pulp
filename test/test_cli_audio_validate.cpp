@@ -421,6 +421,7 @@ TEST_CASE("audio validate compare refuses invalid pairs and malformed options ev
     const auto dir = unique_temp_dir("pulp-compare-invalid");
     fs::create_directories(dir);
     const auto ref = write_comparison_wav(dir / "ref.wav", {{0.5f, 0.25f}});
+    const auto fault = write_comparison_wav(dir / "fault.wav", {{0.5f, 0.25f + 1.0f / 256.0f}});
     const auto rate = write_comparison_wav(dir / "rate.wav", {{0.5f, 0.25f}}, 44100);
     const auto corrupt = (dir / "corrupt.wav").string();
     std::ofstream(corrupt) << "broken";
@@ -449,11 +450,19 @@ TEST_CASE("audio validate compare refuses invalid pairs and malformed options ev
         write_comparison_wav(dir / "nan.wav", {{0.5f, std::numeric_limits<float>::quiet_NaN()}});
     for (const auto& file : {short_file, stereo, nan, (dir / "missing.wav").string()})
         compare_json({ref, file, "--mode", "spectral"}, 2);
-    for (const auto* bad : {"abc", "NaN", "inf", "1e-400", "-1e-400", "", "-30dB"})
+    for (const auto* bad : {"abc", "NaN", "inf", "1e-400", "-1e-400", "", "-30dB"}) {
         compare_json({ref, ref, "--mode", "spectral", "--tolerance", bad}, 2);
-    // The plain null comparator retains its legacy strtod behavior, including
-    // an underflow token that becomes an explicit zero tolerance.
-    compare_json({ref, ref, "--mode", "null", "--tolerance", "1e-400"}, 0);
+        compare_json({ref, ref, "--mode", "null", "--tolerance", bad}, 2);
+        compare_json({ref, ref, "--tolerance", bad}, 2);
+    }
+    compare_json({ref, ref, "--mode", "null", "--tolerance", "0"}, 0);
+    const auto ordered = compare_json({ref, fault, "--tolerance", "-70", "--mode", "null"}, 1);
+    CHECK(ordered["tolerance_dbfs"].get<double>() == -70.0);
+    for (const auto& bad : {std::string{}, std::string{"1e-400"}}) {
+        const auto human = run_pulp({"audio", "validate", "compare", ref, ref, "--tolerance", bad});
+        CHECK(human.exit_code == 1);
+        CHECK(human.stderr_output.find("finite dBFS") != std::string::npos);
+    }
     for (const auto& args : std::vector<std::vector<std::string>>{
              {ref},
              {ref, ref, "--mode", "bad"},

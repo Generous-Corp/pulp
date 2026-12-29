@@ -917,12 +917,7 @@ int run_compare(const std::vector<std::string>& args) {
         }
     }
     if (tolerance_token) {
-        // Spectral tolerance is a new numeric surface and must reject ERANGE
-        // underflow such as 1e-400. Preserve the legacy plain-null parser.
-        const bool parsed = mode == "spectral"
-                                ? parse_strict_finite_double(*tolerance_token, tolerance)
-                                : parse_double(*tolerance_token, tolerance);
-        if (!parsed || !std::isfinite(tolerance))
+        if (!parse_strict_finite_double(*tolerance_token, tolerance))
             return refuse("--tolerance must be a finite dBFS number");
     }
     if (mode == "spectral" && !seen.contains("--tolerance"))
