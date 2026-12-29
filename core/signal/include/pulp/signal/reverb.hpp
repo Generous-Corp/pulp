@@ -37,10 +37,20 @@ public:
     struct StereoSample { SampleType left, right; };
 
     StereoSample process(SampleType input) {
+        // Keep invalid host samples out of the recursive delay network.  A
+        // single NaN written to a line would otherwise return after its full
+        // delay and spread through the feedback state.
+        if (!std::isfinite(static_cast<double>(input)))
+            input = SampleType{0};
+
         // Read from delay lines
         SampleType s[4];
         for (int i = 0; i < 4; ++i)
             s[i] = lines_[i].read(delay_samples_[i]);
+        for (auto& value : s) {
+            if (!std::isfinite(static_cast<double>(value)))
+                value = SampleType{0};
+        }
 
         // Hadamard mixing (unitary, energy preserving)
         SampleType h[4];
