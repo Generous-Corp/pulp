@@ -445,6 +445,26 @@ TEST_CASE("Biquad block path error stays within 3 dB of the sample path's",
     }
 }
 
+TEST_CASE("Float biquad keeps the Butterworth corner at low normalized frequencies",
+          "[signal][biquad][precision]") {
+    constexpr double expected_gain = 0.7071067811865476;
+    for (const float sample_rate : {44100.0f, 48000.0f, 96000.0f, 192000.0f}) {
+        Biquad filter;
+        filter.set_coefficients(Biquad::Type::lowpass, 20.0f, 0.70710678f, sample_rate);
+        double sum_squares = 0.0;
+        const int count = static_cast<int>(sample_rate);
+        const double step = 6.28318530717958647692 * 20.0 / sample_rate;
+        for (int i = 0; i < count * 2; ++i) {
+            const float output = filter.process(static_cast<float>(std::sin(step * i)));
+            if (i >= count)
+                sum_squares += static_cast<double>(output) * output;
+        }
+        const double measured_gain = std::sqrt(sum_squares / count) / expected_gain;
+        INFO("sample rate " << sample_rate << " measured gain " << measured_gain);
+        REQUIRE(measured_gain == Catch::Approx(expected_gain).margin(0.002));
+    }
+}
+
 TEST_CASE("Biquad64 block path keeps the sample path's order near the unit circle",
           "[signal][biquad][determinism]") {
     // Double-precision filters keep a DF2T block path. Poles closer to the

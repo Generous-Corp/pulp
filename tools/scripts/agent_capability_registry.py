@@ -1179,12 +1179,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/biquad.hpp",
-        "fingerprint": "sha256:6a885b8c54ff3ba32c66b3647036e7e12d6aeec763d751e967611917a364c396",
+        "fingerprint": "sha256:d3a5f8bd34a84574efb607dfa602dc338485e9d0f85d84d1b61d63b89d1cc48f",
         "disposition": "capability_support",
         "capability_keys": ["signal.sos-cascade"],
         "rationale": (
             "The bounded SOS executor consumes the normalized biquad coefficient "
-            "type and uses its shared stability predicate and runtime section."
+            "type and uses its shared stability predicate and runtime section; "
+            "float designs retain double precision for low-frequency stability."
         ),
     },
     {
