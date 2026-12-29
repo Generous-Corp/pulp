@@ -151,6 +151,15 @@ What the layout does not change: a capability row still lives in a shared
 still commits the installed `counts`, so two branches adding capabilities can
 still meet there.
 
+## Convolver lifecycle review
+
+`pulp/signal/convolver.hpp` is reviewed infrastructure. Its synchronous IR
+load starts a cold stream, while staged swaps preserve input history for a
+crossfade. Review those lifecycle contracts separately when refreshing its
+registry fingerprint. A synchronous load must own only the newly loaded IR;
+retained fade state is released off the audio thread. Keep the fingerprint
+change limited to this header and regenerate its surface fragment.
+
 ## Probe-contract comments still change binding fingerprints
 
 Clarifying consumed-edge probe semantics in a public binding header changes its
@@ -2400,6 +2409,17 @@ caller owns sidecars and selects the range and poly-pressure policies.
 ## Commit IDs are 40 or 64 hex
 
 `agent_capability_history.py`, `sdk_capability_handoff.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+## Resampling header review
+
+`pulp/signal/fractional_delay.hpp` is the binding header for
+`signal.fractional-delay`. Review ownership changes as well as declarations:
+moves preserve the destination stream and leave the source unprepared, while
+copy support remains available. Accept its fingerprint with
+`agent_capability_manifest.py --accept-fingerprint pulp/signal/fractional_delay.hpp`.
+The half-band and oversampling headers are infrastructure entries with registry
+fingerprints. Their finite-sample and stable-design guards do not add a capability.
+Refresh those literals, then run `--write` and `--check`.
 
 ## Input guards in reviewed signal headers
 
