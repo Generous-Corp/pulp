@@ -1394,8 +1394,7 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
         // Interior one-sided bins represent positive and negative frequency
         // pairs. Nyquist has no pair, so its power contributes at half weight.
         const double endpoint_weight = bin == bins - 1 ? 0.5 : 1.0;
-        const double p = endpoint_weight *
-                         mag[static_cast<std::size_t>(bin)] *
+        const double p = endpoint_weight * mag[static_cast<std::size_t>(bin)] *
                          mag[static_cast<std::size_t>(bin)];
         band_power += p;
         if (near(hz, carrier_hz)) {

@@ -4067,8 +4067,8 @@ TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
             const double value = sample_at(i, sample_rate);
             append_sample(samples, static_cast<std::int16_t>(std::lround(value * 32767.0)));
         }
-        const auto bytes = make_wav(make_format(1u, 1u, static_cast<std::uint32_t>(sample_rate), 16u),
-                                    samples);
+        const auto bytes =
+            make_wav(make_format(1u, 1u, static_cast<std::uint32_t>(sample_rate), 16u), samples);
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(bytes.data()),
                   static_cast<std::streamsize>(bytes.size()));
@@ -4098,8 +4098,8 @@ TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
             CHECK(value["reason"].getString().find(reason) != std::string::npos);
         return value;
     };
-    const auto alias = call(
-        R"({"operation":"aliasing","file":"alias.wav","fundamental":4100,"harmonics":20})");
+    const auto alias =
+        call(R"({"operation":"aliasing","file":"alias.wav","fundamental":4100,"harmonics":20})");
     CHECK(alias["exit_code"].get<int>() == 0);
     CHECK(alias["available"].getBool());
     CHECK(alias["num_harmonics"].get<int>() == 20);
@@ -4112,15 +4112,15 @@ TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
     CHECK(std::abs(nyquist["residual_db"].get<double>() - (-21.0721)) < 0.1);
 
     refused(R"({"operation":"aliasing","file":"alias.wav"})", "fundamental");
-    refused(R"({"operation":"sidebands","file":"alias.wav","carrier":4100})",
-            "modulation");
-    refused(R"({"operation":"aliasing","file":"alias.wav","fundamental":4100,"max_residual_db":-200})",
-            "Unknown aliasing option");
-    refused(R"({"operation":"sidebands","file":"alias.wav","carrier":4100,"modulation":0,"fundamental":10})",
-            "Unknown sidebands option");
+    refused(R"({"operation":"sidebands","file":"alias.wav","carrier":4100})", "modulation");
+    refused(
+        R"({"operation":"aliasing","file":"alias.wav","fundamental":4100,"max_residual_db":-200})",
+        "Unknown aliasing option");
+    refused(
+        R"({"operation":"sidebands","file":"alias.wav","carrier":4100,"modulation":0,"fundamental":10})",
+        "Unknown sidebands option");
     refused(R"({"operation":"aliasing","file":"","fundamental":4100})", {});
 }
-
 
 TEST_CASE("MCP audio validate rejects literal numeric underflow",
           "[mcp][tools][audio][phase-doctor]") {

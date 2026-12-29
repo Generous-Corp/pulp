@@ -551,9 +551,9 @@ std::string validate_aliasing(const choc::value::Value& params, const std::strin
     if (!audio_number(fundamental) || fundamental.get<double>() <= 0.0)
         return validation_refusal("Aliasing requires a finite positive fundamental");
 
-    std::vector<std::string> args{"audio", "validate", "doctor", file, "--json",
-                                  "--aliasing", "--fundamental",
-                                  choc::json::toString(fundamental, false)};
+    std::vector<std::string> args{
+        "audio",  "validate",   "doctor",        file,
+        "--json", "--aliasing", "--fundamental", choc::json::toString(fundamental, false)};
     std::string error;
     params.getView().visitObjectMembers([&](std::string_view key, const auto& value) {
         if (key == "operation" || key == "file" || key == "fundamental")
@@ -593,10 +593,11 @@ std::string validate_sidebands(const choc::value::Value& params, const std::stri
     if (!audio_number(modulation) || modulation.get<double>() < 0.0)
         return validation_refusal("Sidebands require a finite nonnegative modulation");
 
-    std::vector<std::string> args{"audio", "validate", "doctor", file, "--json",
-                                  "--sidebands", "--carrier",
-                                  choc::json::toString(carrier, false), "--modulation",
-                                  choc::json::toString(modulation, false)};
+    std::vector<std::string> args{"audio",        "validate",
+                                  "doctor",       file,
+                                  "--json",       "--sidebands",
+                                  "--carrier",    choc::json::toString(carrier, false),
+                                  "--modulation", choc::json::toString(modulation, false)};
     std::string error;
     params.getView().visitObjectMembers([&](std::string_view key, const auto& value) {
         if (key == "operation" || key == "file" || key == "carrier" || key == "modulation")
@@ -605,7 +606,8 @@ std::string validate_sidebands(const choc::value::Value& params, const std::stri
             if (!value.isInt() || value.template get<int>() < 0 || value.template get<int>() > 256)
                 error = "max_order must be an integer from 0 to 256";
         } else if (key == "fft_length") {
-            if (!value.isInt() || value.template get<int>() < 16 || value.template get<int>() > (1 << 20) ||
+            if (!value.isInt() || value.template get<int>() < 16 ||
+                value.template get<int>() > (1 << 20) ||
                 (value.template get<int>() & (value.template get<int>() - 1)) != 0)
                 error = "fft_length must be a power of two from 16 through 1048576";
         } else if (key == "max_residual_db") {

@@ -160,10 +160,10 @@ struct DecodedAudio {
     }
 };
 
-std::optional<DecodedAudio> decode(
-    const std::string& path, std::string* error = nullptr,
-    const std::function<bool(const pulp::audio::AudioFileInfo&)>& admit = {},
-    bool refuse_truncated = false) {
+std::optional<DecodedAudio>
+decode(const std::string& path, std::string* error = nullptr,
+       const std::function<bool(const pulp::audio::AudioFileInfo&)>& admit = {},
+       bool refuse_truncated = false) {
     if (error)
         error->clear();
     const auto refuse = [&](const std::string& message) {
@@ -211,8 +211,7 @@ std::optional<DecodedAudio> decode(
         if (truncated) {
             const auto reason = "Audio file is truncated: WAV declares " +
                                 std::to_string(declared_frames) + " frames but contains " +
-                                std::to_string(present_frames) +
-                                "; refusing a partial WAV capture";
+                                std::to_string(present_frames) + "; refusing a partial WAV capture";
             refuse(reason + ": " + path);
             return std::nullopt;
         }
@@ -298,7 +297,8 @@ bool parse_double(const std::string& s, double& out) {
 // underflowed value. strtod reports both "" and tiny ERANGE values as zero,
 // which could otherwise turn an invalid threshold into a clean measurement.
 bool parse_strict_finite_double(const std::string& s, double& out) {
-    if (s.empty()) return false;
+    if (s.empty())
+        return false;
     errno = 0;
     char* end = nullptr;
     const double v = std::strtod(s.c_str(), &end);
@@ -506,8 +506,7 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
     // Recognize JSON before parsing so a malformed option that precedes
     // --json still returns the typed exit-2 envelope.
     bool json_output = std::find(args.begin(), args.end(), "--json") != args.end();
-    const bool requested_aliasing =
-        std::find(args.begin(), args.end(), "--aliasing") != args.end();
+    const bool requested_aliasing = std::find(args.begin(), args.end(), "--aliasing") != args.end();
     const bool requested_sidebands =
         std::find(args.begin(), args.end(), "--sidebands") != args.end();
     std::string file;
@@ -530,8 +529,8 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
             std::cerr << "Cannot measure: " << reason << "\n";
             return kExitCannotMeasure;
         }
-        const bool sideband_family = (do_sidebands || requested_sidebands) &&
-                                     !(do_aliasing || requested_aliasing);
+        const bool sideband_family =
+            (do_sidebands || requested_sidebands) && !(do_aliasing || requested_aliasing);
         if (sideband_family) {
             pulp::test::audio::ModulationSidebandReport empty;
             auto root = choc::json::parse(pulp::test::audio::sideband_report_to_json(
@@ -574,8 +573,7 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
         const auto& value = args[++i];
         int parsed_int = 0;
         if (flag == "--fundamental") {
-            if (!parse_strict_finite_double(value, fundamental) ||
-                fundamental <= 0.0)
+            if (!parse_strict_finite_double(value, fundamental) || fundamental <= 0.0)
                 return refuse("--fundamental must be a finite positive frequency in Hz");
         } else if (flag == "--carrier") {
             if (!parse_strict_finite_double(value, carrier) || carrier <= 0.0)
@@ -584,8 +582,7 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
             if (!parse_strict_finite_double(value, modulation) || modulation < 0.0)
                 return refuse("--modulation must be a finite nonnegative frequency in Hz");
         } else if (flag == "--max-alias-hz") {
-            if (!parse_strict_finite_double(value, max_alias_hz) ||
-                max_alias_hz <= 0.0)
+            if (!parse_strict_finite_double(value, max_alias_hz) || max_alias_hz <= 0.0)
                 return refuse("--max-alias-hz must be a finite positive frequency in Hz");
         } else if (flag == "--max-alias-db") {
             if (!parse_strict_finite_double(value, max_alias_db))
@@ -630,12 +627,12 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
 
     if (do_aliasing == do_sidebands)
         return refuse("Choose exactly one of --aliasing or --sidebands");
-    const std::set<std::string> aliasing_options{
-        "--fundamental", "--harmonics", "--max-alias-hz", "--max-alias-db",
-        "--channel", "--offset", "--length"};
-    const std::set<std::string> sideband_options{
-        "--carrier", "--modulation", "--max-order", "--fft-length",
-        "--max-residual-db", "--channel", "--offset"};
+    const std::set<std::string> aliasing_options{"--fundamental",  "--harmonics", "--max-alias-hz",
+                                                 "--max-alias-db", "--channel",   "--offset",
+                                                 "--length"};
+    const std::set<std::string> sideband_options{"--carrier",    "--modulation",      "--max-order",
+                                                 "--fft-length", "--max-residual-db", "--channel",
+                                                 "--offset"};
     const auto& allowed_options = do_aliasing ? aliasing_options : sideband_options;
     for (const auto& option : seen) {
         if (option == "--json" || option == "--aliasing" || option == "--sidebands")
@@ -682,8 +679,8 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
         options.channel = channel;
         pulp::test::audio::AliasReport report;
         try {
-            report = pulp::test::audio::measure_aliasing(view, fundamental,
-                                                         decoded->sample_rate, options);
+            report = pulp::test::audio::measure_aliasing(view, fundamental, decoded->sample_rate,
+                                                         options);
         } catch (const std::invalid_argument& ex) {
             return refuse(ex.what());
         }
@@ -695,17 +692,18 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
                                        report.worst_alias_db > report.noise_db;
         const bool passed = !unresolved && !threshold_below_floor && !model_limited &&
                             report.worst_alias_db <= max_alias_db;
-        const int code = (unresolved || threshold_below_floor || model_limited)
-                             ? kExitCannotMeasure
-                             : (passed ? 0 : 1);
-        const std::string reason = unresolved
-                                       ? "An in-band alias landing is unresolved; inspect components"
-                                       : (threshold_below_floor
-                                              ? "--max-alias-db is below the supported detection floor"
-                                              : (model_limited
-                                                     ? "Residual noise exceeds the modeled alias limit; increase --harmonics "
-                                                       "or render with --wav-format float32"
-                                                     : (passed ? "" : "Worst in-band alias exceeds --max-alias-db")));
+        const int code = (unresolved || threshold_below_floor || model_limited) ? kExitCannotMeasure
+                                                                                : (passed ? 0 : 1);
+        const std::string reason =
+            unresolved
+                ? "An in-band alias landing is unresolved; inspect components"
+                : (threshold_below_floor
+                       ? "--max-alias-db is below the supported detection floor"
+                       : (model_limited
+                              ? "Residual noise exceeds the modeled alias limit; increase "
+                                "--harmonics "
+                                "or render with --wav-format float32"
+                              : (passed ? "" : "Worst in-band alias exceeds --max-alias-db")));
         auto root = choc::json::parse(pulp::test::audio::alias_report_to_json(
             report, pulp::cli::fsutil::display_input_name(file, false), code,
             code != kExitCannotMeasure, reason));
@@ -734,14 +732,12 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
                              "or render with --wav-format float32\n";
             } else if (!has_resolved_peak) {
                 std::cout << "Aliasing @ " << report.fundamental_hz
-                          << " Hz: no resolved in-band alias peak (residual "
-                          << report.noise_db << " dBc, detection floor "
-                          << report.detection_floor_db << " dBc)\n";
+                          << " Hz: no resolved in-band alias peak (residual " << report.noise_db
+                          << " dBc, detection floor " << report.detection_floor_db << " dBc)\n";
             } else {
-                std::cout << "Aliasing @ " << report.fundamental_hz
-                          << " Hz: worst in-band " << report.worst_alias_db << " dBc at "
-                          << report.worst_alias_hz << " Hz (limit " << max_alias_db
-                          << " dBc)\n";
+                std::cout << "Aliasing @ " << report.fundamental_hz << " Hz: worst in-band "
+                          << report.worst_alias_db << " dBc at " << report.worst_alias_hz
+                          << " Hz (limit " << max_alias_db << " dBc)\n";
             }
         }
         return finish_measurement(root, code, reason, json_output);
@@ -754,8 +750,8 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
     options.channel = channel;
     pulp::test::audio::ModulationSidebandReport report;
     try {
-        report = pulp::test::audio::measure_modulation_sidebands(
-            view, carrier, modulation, decoded->sample_rate, options);
+        report = pulp::test::audio::measure_modulation_sidebands(view, carrier, modulation,
+                                                                 decoded->sample_rate, options);
     } catch (const std::invalid_argument& ex) {
         return refuse(ex.what());
     }
@@ -774,12 +770,11 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
     if (!json_output) {
         std::cout << "Sidebands @ carrier " << report.carrier_hz << " Hz, modulation "
                   << report.modulation_hz << " Hz: sidebands " << report.sideband_db
-                  << " dBc, residual " << report.residual_db << " dBc (limit "
-                  << max_residual_db << " dBc)\n";
+                  << " dBc, residual " << report.residual_db << " dBc (limit " << max_residual_db
+                  << " dBc)\n";
     }
     return finish_measurement(root, code, reason, json_output);
 }
-
 
 struct LoudnessLimits {
     std::optional<double> integrated_min;
