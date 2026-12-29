@@ -43,8 +43,10 @@ The required CTest runs `qualify-a2` on a private copy of the linked probe.
 It checks the bound executable hash before and after execution. The build
 declares both receipt files as link outputs so Ninja can recreate a missing one.
 Catch2 3.16.1 writes unfiltered JSON v2 with `--warn NoAssertions --reporter
-json --out ...`. All 32 cases and 5,385 assertions must pass. Generated
-storage, retention, preparation, fault and slot choices have named sections.
+json --out ...`. All 32 cases, 70 section runs and 5,385 assertions must pass.
+Named sections identify storage, retention, preparation, model tier, fault,
+expiry and slot choices. Each buffer length check in the stateful slot test
+has its own assertion so the sequence remains visible in the report.
 Case counts, per-run totals and the suite totals must agree.
 
 The independent `A2_PATHS_SHA256` pin covers section names and lines, nested

@@ -285,7 +285,7 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
 A2_PROOF_CASES = {
     "Dawn A2 provider executes parallel blocks with ordered causal history": (316, 316),
     "Dawn pops all reset scopes before waiting and caps sleep at the deadline": (20,),
-    "Dawn A2 encoder failures pop every scope within the original reset budget": (114,),
+    "Dawn A2 encoder failures pop every scope within the original reset budget": (28, 28, 29, 29),
     "Dawn A2 host scope-storage failure is separate from device OOM": (13,),
     "Dawn A2 refuses unavailable map storage before enqueuing a diagnostic copy": (13,),
     "Dawn A2 zero-budget position map stays pinned until drain": (22,),
@@ -294,13 +294,13 @@ A2_PROOF_CASES = {
     "Dawn A2 preserves the first convolution history independently across blocks": (280, 280, 280, 280),
     "A Dawn A2 program outlives its provider without using it": (13, 13, 14, 14),
     "Dawn A2 fresh epoch clears history and restarts the stream": (43, 43),
-    "Dawn A2 reset submit errors cannot publish a fresh epoch": (159,),
+    "Dawn A2 reset submit errors cannot publish a fresh epoch": (23, 26, 26, 26, 28, 30),
     "Dawn A2 history fence failure is exercised and fails closed": (11,),
     "Dawn A2 failure reporting includes a validation scope without queue failure": (26,),
     "Dawn A2 failure closes admission before deferred scope consumption": (35,),
     "Dawn A2 drain retires reverse physical slots within one budget": (75,),
-    "Dawn A2 closes admission on delivered queue and map failures before refresh": (194,),
-    "Dawn A2 failed first drain closes admission while retry retires accepted work": (82,),
+    "Dawn A2 closes admission on delivered queue and map failures before refresh": (48, 48, 48, 50),
+    "Dawn A2 failed first drain closes admission while retry retires accepted work": (36, 46),
     "A2 expiry cannot publish clean staged work after the callback deadline": (33,),
     "An ordinary staged terminal cannot publish cached success after device loss": (23,),
     "Dawn A2 device loss after registration closes admission before retirement": (33,),
@@ -311,17 +311,17 @@ A2_PROOF_CASES = {
     "Dawn A2 rejects mismatched logical bytes and revoked slot generations": (53,),
     "Dawn A2 rejects a replaced physical slot without advancing sequence or history": (42,),
     "Dawn A2 teardown waits for a position map after the last slot is gone": (19,),
-    "A2 cannot publish the output of a block that depends on rejected history": (128, 128),
+    "A2 cannot publish the output of a block that depends on rejected history": (31, 31, 31, 31, 33, 33, 33, 33),
     "One failed A2 block stops every later block that is already submitted": (47, 47, 47, 47, 48, 48, 48, 48),
-    "A2 preparation rejects a health transition despite clean scopes": (33,),
-    "Dawn A2 accepted leases survive duplicate submission and late cancellation": (626,),
+    "A2 preparation rejects a health transition despite clean scopes": (16, 17),
+    "Dawn A2 accepted leases survive duplicate submission and late cancellation": (313, 313),
 }
 
 
 # Catch2 reports exactly the same assertion locations for some generators.
 # Pin the named section tree and *ordered* source rows, including repeats in
 # loops. Only case/run order and the checkout prefix vary across invocations.
-A2_PATHS_SHA256 = "93df7dac06ffd7b8ec7994ba3e5eec15594ccb816711577f4d594cd0cb7fd10b"
+A2_PATHS_SHA256 = "933b3c8259556681d55d8a872d3567120a6aa2d94547c79a876f52d259199be5"
 
 
 def _source_line(node: dict[str, Any]) -> int:

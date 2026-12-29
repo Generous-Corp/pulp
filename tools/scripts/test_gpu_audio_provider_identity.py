@@ -201,6 +201,31 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
             reason = "a2_probe_exit_77" if os.name == "posix" else "a2_probe_evidence_unavailable"
             self.assertEqual(json.loads(result.stdout)["reason"], reason)
 
+    def test_equal_size_encoder_fault_variants_must_remain_distinct(self) -> None:
+        # The two encoder failures exercise the same assertions. A row count
+        # alone cannot distinguish one fault twice from both faults once.
+        name = "Dawn A2 encoder failures pop every scope within the original reset budget"
+        loc = {"filename": "test/test_gpu_dawn_shared_io_a2.cpp", "line": 10}
+
+        def totals(count):
+            return {"assertions": {"passed": count, "failed": 0, "fail-but-ok": 0, "skipped": 0}}
+
+        def section(label, path):
+            return {"kind": "section", "name": label, "source-location": loc, "path": path}
+
+        runs = []
+        for fault in ("encoder", "finish"):
+            for expired in (False, True):
+                count = 28 + int(expired)
+                row = {"kind": "assertion", "status": True, "source-location": loc}
+                branch = section(fault, [section(f"expired={expired}", [row] * count)])
+                runs.append({"run-idx": len(runs), "path": [section(name, [branch])], "totals": totals(count)})
+        case = {"runs": runs, "totals": totals(114)}
+        self.assertEqual(identity._check_a2_run(case, name)[0], 114)
+        runs[2]["path"] = runs[0]["path"]
+        with self.assertRaisesRegex(identity.IdentityError, "duplicate_a2_run"):
+            identity._check_a2_run(case, name)
+
     def test_required_a2_probe_rejects_unrun_or_partial_evidence(self) -> None:
         temporary, fixture = self.fixture()
         with temporary:
