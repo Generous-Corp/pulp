@@ -51,16 +51,15 @@ int main() {
         }
         for (std::size_t i = 0; i < count; ++i) {
             const float repeated = volts::voct_to_hz(voltage(i), reference);
-            maximum_partition_error = std::max(maximum_partition_error,
-                                               std::abs(double(whole[i]) - split[i]));
-            maximum_repeat_error = std::max(maximum_repeat_error,
-                                            std::abs(double(whole[i]) - repeated));
+            maximum_partition_error =
+                std::max(maximum_partition_error, std::abs(double(whole[i]) - split[i]));
+            maximum_repeat_error =
+                std::max(maximum_repeat_error, std::abs(double(whole[i]) - repeated));
             check(whole[i] == split[i], "partition equality");
             check(whole[i] == repeated, "repeat equality");
         }
     }
-    check(std::isnan(volts::voct_to_hz(std::numeric_limits<float>::quiet_NaN())),
-          "NaN conversion");
+    check(std::isnan(volts::voct_to_hz(std::numeric_limits<float>::quiet_NaN())), "NaN conversion");
     check(std::isinf(volts::voct_to_hz(std::numeric_limits<float>::infinity())),
           "infinite conversion");
     check(volts::voct_to_hz(0.0f) == volts::kPitchRefHz, "finite conversion after nonfinite");
@@ -69,14 +68,14 @@ int main() {
         ModuleDescriptor descriptor;
         descriptor.hp = hp;
         check(std::abs(descriptor.width_mm() - double(hp) * 5.08) < 1e-12, "module width");
-        check(std::abs(mm_to_px(hp_to_mm(hp)) - double(hp) * 15.0) < 1e-12,
-              "HP pixel width");
+        check(std::abs(mm_to_px(hp_to_mm(hp)) - double(hp) * 15.0) < 1e-12, "HP pixel width");
     }
-    check(volts::kAudioPeak == 5.0f && volts::kCvUnipolar == 10.0f &&
-              volts::kCvBipolar == 5.0f && volts::kGateHigh == 10.0f &&
-              volts::kSchmittLow == 0.1f && volts::kSchmittHigh == 1.0f,
+    check(volts::kAudioPeak == 5.0f && volts::kCvUnipolar == 10.0f && volts::kCvBipolar == 5.0f &&
+              volts::kGateHigh == 10.0f && volts::kSchmittLow == 0.1f &&
+              volts::kSchmittHigh == 1.0f,
           "voltage standards");
-    std::printf("conversions=8194 max_relative_error=%.17g partition_hz=%.17g repeat_hz=%.17g failures=%d\n",
+    std::printf("conversions=8194 max_relative_error=%.17g partition_hz=%.17g repeat_hz=%.17g "
+                "failures=%d\n",
                 maximum_relative_error, maximum_partition_error, maximum_repeat_error, failures);
     return failures == 0 ? 0 : 1;
 }
