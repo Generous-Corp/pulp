@@ -212,6 +212,15 @@ For each checkpoint, read `availability` before using `phase_rad` or
 Read `structuredContent.exit_code` even when `isError` is true. A failed
 assertion (1) keeps its evidence. Unavailable readings (2) carry a reason.
 
+For programme loudness, call the same tool with `operation: "loudness"` and
+the captured `file`. The report includes integrated LUFS, LRA, sample peak and
+oversampled true peak, with an `availability` entry for each reading. Optional
+limits are `integrated_lufs_min`, `integrated_lufs_max`, `lra_max` and
+`true_peak_max`. A partial final hop may be zero-padded for measurement, while
+eligibility always uses the real frame count. Incomplete windows, unsupported
+rates, malformed or truncated WAVs, non-finite samples and over-limit finite
+samples return exit 2 with a reason.
+
 Use `pulp_audio_compare` to get an advisory before/after **judgment** between two
 WAVs (measure → compare → judge) through `pulp audio compare`. It delegates to the
 opt-in Audio Quality Lab tool, level-matches, runs one axis (`profile`), and

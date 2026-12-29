@@ -2399,6 +2399,8 @@ pulp audio waveform <file> --png <out.png> [--start s --end s --channel n --widt
 pulp audio validate summarize <file.wav> [--json] [--absolute-paths]
 pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
 pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase <hz,...> [--channel <n>] [--group-delay-expect <samples> [--group-delay-tolerance <samples>]] [--json]
+pulp audio validate doctor <file.wav> --loudness [--json] [--integrated-lufs-min <lufs>]
+  [--integrated-lufs-max <lufs>] [--lra-max <lu>] [--true-peak-max <dbtp>]
 pulp audio validate compare <a.wav> <b.wav> [--mode null|spectral] [--tolerance <dbfs>]
 pulp audio validate assert <audio-run-dir-or-assertions.json>
 pulp audio compare <reference.wav> <candidate.wav> [--profile tonal-balance|added-hf|noise-roughness|graininess|stereo-width|transient-integrity] [--reference-role peer|golden] [--align none|latency|varispeed:R|stretch:R|pitch:S|ratio:auto] [--threshold <t>] [--json report.json]
@@ -2500,6 +2502,28 @@ seconds is still valid. A failed expectation returns 1 and retains the
 numbers. Missing evidence returns 2 with a reason. Unavailable readings
 are omitted. MCP returns the same report in `structuredContent` and sets
 `isError` for both nonzero outcomes.
+
+`validate doctor --loudness --json` reports `integrated_lufs`, `lra_lu`, and
+`true_peak_dbtp` when each reading is available. It also reports the sample peak
+as `sample_peak_dbfs`. The `availability` object keeps an `available` flag and
+a reason for every reading, including partial results on exit 2.
+`duration_seconds` and `frames` describe the decoded programme. A final partial
+100 ms hop may be zero-padded for the meter, and `padded_frames` records how
+many zeros were used. Eligibility always uses the real frame count, so a file
+one sample below 400 ms cannot produce integrated LUFS and a file one sample
+below 3 s cannot produce LRA. Optional limits are
+`--integrated-lufs-min`, `--integrated-lufs-max`, `--lra-max`, and
+`--true-peak-max`. When all required readings are available, a measured limit
+failure exits 1. If any required reading is unavailable, the command exits 2
+even when another measured limit fails, while preserving the failed limit and
+the unavailable reading in the report. Invalid or mixed flags, non-finite or
+contradictory limits, malformed input, and unreadable files also refuse with
+exit 2. With `--json`, every refusal carries `exit_code`, `available`, `reason`,
+and the per-reading availability map. The `methodology` field records the
+analyzers and padding policy separately from the result reason.
+Finite float samples above the analyzer contract limit of `1e6` are refused
+before measuring, so sample peak, integrated loudness, LRA, and true peak do not
+disagree. Ordinary above-0 dBFS float samples below that limit remain valid.
 
 `sampler-mip build` is an offline asset-production command for strict ranged
 WAV and uncompressed AIFF/AIFF-C sources. It rejects inputs or decoded outputs
