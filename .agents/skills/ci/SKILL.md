@@ -255,8 +255,8 @@ on a real PR. Do them in order.
    the drought alarm. See `docs/guides/release-watchdog.md`.
 
    `release-cli.yml` pins `softprops/action-gh-release` to the full upstream
-   tag commit, currently v3.0.6 at
-   `76df9a0d4636bcedaa4271df5a97749b18adabf5`. Review a pin bump against that
+   tag commit, currently v3.1.1 at
+   `4b16ca36ffa01f3b44351ceb81325d21f48602d5`. Review a pin bump against that
    exact upstream tag commit and add the corresponding Vellum expansion watch
    event before merging.
 
