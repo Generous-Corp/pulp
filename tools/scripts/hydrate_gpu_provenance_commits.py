@@ -409,11 +409,19 @@ def run_windows_fetch(
 
 
 def group_gone(pid: int, end: float) -> bool:
+    inspect_after = 0.0
     while True:
         try:
             os.killpg(pid, 0)
         except ProcessLookupError:
             return True
+        except PermissionError:
+            if sys.platform != "darwin":
+                raise
+            if time.monotonic() >= inspect_after:
+                if contained.group_is_zombie_only(pid) is True:
+                    return True
+                inspect_after = time.monotonic() + contained.PROCESS_INSPECTION_INTERVAL_SECONDS
         remaining = end - time.monotonic()
         if remaining <= 0:
             return False
@@ -444,6 +452,10 @@ def stop_fetch_group(proc: subprocess.Popen[str], grace: float) -> None:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        except PermissionError as error:
+            # Check Darwin group liveness after reaping the leader.
+            if sys.platform != "darwin":
+                pending = contained.primary_failure(pending, error)
         except BaseException as error:
             pending = contained.primary_failure(pending, error)
         try:

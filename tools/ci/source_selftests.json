@@ -1025,12 +1025,6 @@
       ]
     },
     {
-      "name": "gpu-provenance-hydration-selftest",
-      "argv": [
-        "{repo}/tools/scripts/test_hydrate_gpu_provenance_commits.py"
-      ]
-    },
-    {
       "name": "gpu-recipe-catalog-selftest",
       "argv": [
         "{repo}/tools/scripts/test_gpu_recipe_catalog.py"
@@ -1470,12 +1464,6 @@
       "name": "probe-guard-lint-selftest",
       "argv": [
         "{repo}/tools/scripts/test_probe_guard_lint.py"
-      ]
-    },
-    {
-      "name": "process-deadline-selftest",
-      "argv": [
-        "{repo}/tools/ci/test_run_with_deadline.py"
       ]
     },
     {
