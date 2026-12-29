@@ -166,10 +166,12 @@ TEST_CASE("audio doctor recovers transfer phase and rejects a one-sample delay f
         // default 0.01-sample tolerance and pass with an explicit wider one.
         CHECK(check({wet, "--channel", "1", "--reference", dry, "--phase", "750,6000",
                      "--group-delay-expect", "7.5"},
-                    1)["exit_code"].get<int>() == 1);
+                    1)["exit_code"]
+                  .get<int>() == 1);
         CHECK(check({wet, "--channel", "1", "--reference", dry, "--phase", "750,6000",
                      "--group-delay-expect", "7.5", "--group-delay-tolerance", "1"},
-                    0)["exit_code"].get<int>() == 0);
+                    0)["exit_code"]
+                  .get<int>() == 0);
     }
     SECTION("an unwrap gap can leave a valid delay") {
         const auto gapped = fixture("gap.wav", 30, 48000, true);

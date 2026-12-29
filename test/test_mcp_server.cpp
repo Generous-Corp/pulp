@@ -4069,20 +4069,24 @@ TEST_CASE("MCP audio handlers use the matched installed sibling outside a source
     const auto sibling = bin / "pulp-cpp";
     {
         std::ofstream script(sibling);
-        script << "#!/bin/sh\n"
-               << "manifest=''\n"
-               << "out=''\n"
-               << "prev=''\n"
-               << "for arg in \"$@\"; do\n"
-               << "  if [ \"$prev\" = \"--manifest\" ]; then manifest=\"$arg\"; fi\n"
-               << "  if [ \"$prev\" = \"--out\" ]; then out=\"$arg\"; fi\n"
-               << "  prev=\"$arg\"\n"
-               << "done\n"
-               << "case \"$2\" in\n"
-               << "  render) printf '%s\\n' '{\"schema_version\":1,\"source\":\"installed-sibling\"}' > \"$manifest\"; : > \"$out\" ;;\n"
-               << "  validate) printf '%s\\n' '{\"schema_version\":1,\"exit_code\":0,\"available\":true,\"reason\":\"\",\"analyzer\":\"group_delay\",\"source\":\"installed-sibling\"}' ;;\n"
-               << "esac\n"
-               << "exit 0\n";
+        script
+            << "#!/bin/sh\n"
+            << "manifest=''\n"
+            << "out=''\n"
+            << "prev=''\n"
+            << "for arg in \"$@\"; do\n"
+            << "  if [ \"$prev\" = \"--manifest\" ]; then manifest=\"$arg\"; fi\n"
+            << "  if [ \"$prev\" = \"--out\" ]; then out=\"$arg\"; fi\n"
+            << "  prev=\"$arg\"\n"
+            << "done\n"
+            << "case \"$2\" in\n"
+            << "  render) printf '%s\\n' '{\"schema_version\":1,\"source\":\"installed-sibling\"}' "
+               "> \"$manifest\"; : > \"$out\" ;;\n"
+            << "  validate) printf '%s\\n' "
+               "'{\"schema_version\":1,\"exit_code\":0,\"available\":true,\"reason\":\"\","
+               "\"analyzer\":\"group_delay\",\"source\":\"installed-sibling\"}' ;;\n"
+            << "esac\n"
+            << "exit 0\n";
     }
     std::filesystem::permissions(sibling,
                                  std::filesystem::perms::owner_exec |
@@ -4093,7 +4097,9 @@ TEST_CASE("MCP audio handlers use the matched installed sibling outside a source
         explicit ScopedAudioCli(const std::filesystem::path& path) {
             configure_audio_cli_executable(path.string());
         }
-        ~ScopedAudioCli() { configure_audio_cli_executable(""); }
+        ~ScopedAudioCli() {
+            configure_audio_cli_executable("");
+        }
     } configured(mcp);
 
     TempDir folder;
