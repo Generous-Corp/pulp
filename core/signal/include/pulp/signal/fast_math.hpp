@@ -83,7 +83,7 @@ enum class FastTrigProfile : std::uint8_t {
 /// float out = FastMath::tanh(input);       // ~10x faster than std::tanh
 /// float freq = FastMath::exp2(pitch);
 /// float phase = FastMath::sin(angle);       // ~5x faster than std::sin
-/// float db = FastMath::log2(amplitude);     // ~3x faster than std::log2
+/// float octaves = FastMath::log2(ratio);
 /// @endcode
 struct FastMath {
 
@@ -436,20 +436,11 @@ struct FastMath {
         return std::exp2(x);
     }
 
-    /// Fast log2 approximation (max error ~0.007 for x > 0).
+    /// Computes log2 with the platform's standard float semantics.
+    /// Positive subnormals follow the ambient floating-point mode. Zero gives
+    /// negative infinity, negative inputs give NaN, and NaN propagates.
     static float log2(float x) {
-        // Extract exponent and mantissa via IEEE 754
-        uint32_t bits;
-        std::memcpy(&bits, &x, sizeof(bits));
-        int32_t exponent = static_cast<int32_t>((bits >> 23) & 0xFF) - 127;
-        bits = (bits & 0x007FFFFF) | 0x3F800000; // set exponent to 0 (mantissa in [1,2))
-        float m;
-        std::memcpy(&m, &bits, sizeof(m));
-        // Polynomial for log2(m) where m in [1, 2)
-        float result = static_cast<float>(exponent);
-        m -= 1.0f;
-        result += m * (1.4423904f + m * (-0.7210953f + m * 0.4778948f));
-        return result;
+        return std::log2(x);
     }
 
     /// Fast pow(base, exp) via exp2(exp * log2(base)).
@@ -473,8 +464,8 @@ struct FastMath {
     // arithmetic and bit manipulation with no calls and no branches, so a loop
     // over them auto-vectorizes, unlike the libm calls they replace. Accurate
     // enough to keep a compressor's gain within a few parts in 10^7 of the
-    // libm path (a residual below -120 dBFS), unlike the coarse log2-based
-    // db_to_gain() / gain_to_db() above.
+    // libm path (a residual below -120 dBFS). The db_to_gain() and
+    // gain_to_db() helpers above use standard-library exp2 and log2.
 
     /// log10(x) for finite, positive, normal x, within 4 ulps of the correctly
     /// rounded result (3.47 worst measured), with or without fused multiply-add.

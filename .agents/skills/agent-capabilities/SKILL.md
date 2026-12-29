@@ -2392,3 +2392,7 @@ copy support remains available. Accept its fingerprint with
 The half-band and oversampling headers are infrastructure entries with registry
 fingerprints. Their finite-sample and stable-design guards do not add a capability.
 Refresh those literals, then run `--write` and `--check`.
+
+## Fast-math header fingerprint refresh
+
+Changes to `pulp/signal/fast_math.hpp`, including denormal handling or other inline implementation fixes, change its reviewed infrastructure fingerprint. Update the matching `REVIEWED_HEADERS` digest in `tools/scripts/agent_capability_registry.py` and regenerate `docs/status/agent-capability-surface/headers/pulp/signal/fast_math.hpp.json`. Keep capability keys empty because this header is reviewed infrastructure.

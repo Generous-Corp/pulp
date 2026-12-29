@@ -202,9 +202,9 @@ class SourceCutoverRecipe(unittest.TestCase):
             exported = github_env.read_text(encoding="utf-8") if github_env.exists() else ""
         return result, exported
 
-    def test_this_source_declares_the_arm64_cutover(self):
+    def test_this_source_declares_both_mac_cutovers(self):
         data = json.loads((RELEASE_CLI.parents[2] / "tools/scripts/release_product_matrix.json").read_text(encoding="utf-8"))
-        self.assertEqual(data.get("ui_from_vellum_platforms"), ["darwin-arm64"])
+        self.assertEqual(data.get("ui_from_vellum_platforms"), ["darwin-arm64", "darwin-x64"])
 
     def test_recipe_follows_the_source_contract(self):
         cases = [
@@ -212,6 +212,7 @@ class SourceCutoverRecipe(unittest.TestCase):
             ("darwin-arm64", "ON", ["darwin-arm64"], "ON", "0"),   # a post-cutover source
             ("darwin-arm64", "ON", None, "OFF", "1"),              # an older tag: its own recipe
             ("darwin-x64", "OFF", ["darwin-arm64"], "OFF", "0"),   # another leg of a new source
+            ("darwin-x64", "ON", ["darwin-arm64", "darwin-x64"], "ON", "0"),
             ("linux-x64", "OFF", None, "OFF", "1"),
         ]
         for platform, policy, contract, mode, pre in cases:
@@ -317,10 +318,13 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                 'option(PULP_GPU_AUDIO_STAMP_SOURCE "Record the source commit in pulp-gpu-audio" OFF)\n',
             "tools/cmake/PulpSourceStamp.cmake": 'file(WRITE "${OUTPUT}" "")\n',
         }
-        for platform, pre_cutover, older in (("darwin-arm64", "0", {}), ("darwin-arm64", "0", no_stamp),
-                                             ("darwin-arm64", "0", earlier_stamp), ("darwin-arm64", "1", earlier_stamp),
-                                             ("darwin-arm64", "1", {}), ("darwin-x64", "0", {})):
-            with self.subTest(platform=platform, pre_cutover=pre_cutover, older=list(older.values())), tempfile.TemporaryDirectory() as temp:
+        for platform, ui, pre_cutover, older in (
+                ("darwin-arm64", "ON", "0", {}), ("darwin-arm64", "ON", "0", no_stamp),
+                ("darwin-arm64", "ON", "0", earlier_stamp), ("darwin-arm64", "OFF", "1", earlier_stamp),
+                ("darwin-arm64", "OFF", "1", {}),
+                # A source whose contract has no Intel entry keeps Pulp's own UI there.
+                ("darwin-x64", "OFF", "0", {}), ("darwin-x64", "ON", "0", {})):
+            with self.subTest(platform=platform, ui=ui, pre_cutover=pre_cutover, older=list(older.values())), tempfile.TemporaryDirectory() as temp:
                 capture = pathlib.Path(temp) / "configure.args"
                 # The recipe now invokes governed-build.sh.  A shell function
                 # named cmake is not inherited by that child, so provide a
@@ -369,6 +373,7 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                 archive.write_bytes(b"cli")
                 env = dict(os.environ, RELEASE_TAG="v9.8.7", CAPTURE=str(capture),
                            PULP_RELEASE_SOURCE_PRE_CUTOVER=pre_cutover,
+                           PULP_RELEASE_UI_FROM_VELLUM=ui,
                            NUMBER_OF_PROCESSORS="2",
                            HOME=temp, XDG_STATE_HOME=temp, RUNNER_TEMP=temp,
                            GITHUB_ENV=str(pathlib.Path(temp) / "github-env"),
@@ -407,11 +412,15 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                 self.assertEqual(archive.name in at_build, not stamps)
                 self.assertEqual(archive.read_bytes(), b"cli")
                 if platform == "darwin-arm64":
-                    digest = pathlib.Path(f"{capture}.digest").read_text(encoding="utf-8").split()[0]
-                    self.assertIn(digest, (checkout / "pulp.lock").read_text(encoding="utf-8"))
                     self.assertIn("-DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON", args)
+                if arm64_pre or ui == "ON":
+                    digest = pathlib.Path(f"{capture}.digest").read_text(encoding="utf-8").split()[0]
+                    lock = json.loads((checkout / "pulp.lock").read_text(encoding="utf-8"))
+                    self.assertIn(digest, json.dumps(lock["vellum"]["sdk"][platform]))
                     self.assertIn("-DPULP_ENABLE_PULP_VELLUM=ON", args)
-                if platform == "darwin-arm64" and not arm64_pre:
+                else:
+                    self.assertFalse(pathlib.Path(f"{capture}.digest").exists())
+                if ui == "ON":
                     self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", args)
                 else:
                     self.assertNotIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", args)

@@ -7,6 +7,7 @@ import contextlib
 import io
 import os
 import pathlib
+import shlex
 import signal
 import subprocess
 import sys
@@ -481,6 +482,222 @@ class HydrationTests(unittest.TestCase):
             killpg.call_args_list,
             [mock.call(proc.pid, signal.SIGTERM), mock.call(proc.pid, signal.SIGKILL)],
         )
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_group_gone_accepts_only_zombie_members_after_eperm(self) -> None:
+        with (
+            mock.patch.object(hydration.sys, "platform", "darwin"),
+            mock.patch.object(hydration.os, "killpg", side_effect=PermissionError),
+            mock.patch.object(hydration.contained, "group_is_zombie_only", return_value=True),
+        ):
+            self.assertTrue(hydration.group_gone(123, time.monotonic()))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_group_gone_keeps_live_members_as_failure_after_eperm(self) -> None:
+        with (
+            mock.patch.object(hydration.sys, "platform", "darwin"),
+            mock.patch.object(hydration.os, "killpg", side_effect=PermissionError),
+            mock.patch.object(hydration.contained, "group_is_zombie_only", return_value=False),
+        ):
+            self.assertFalse(hydration.group_gone(123, time.monotonic()))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_group_gone_keeps_unreadable_members_as_failure_after_eperm(self) -> None:
+        with (
+            mock.patch.object(hydration.sys, "platform", "darwin"),
+            mock.patch.object(hydration.os, "killpg", side_effect=PermissionError),
+            mock.patch.object(hydration.contained, "group_is_zombie_only", return_value=None),
+        ):
+            self.assertFalse(hydration.group_gone(123, time.monotonic()))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_group_gone_accepts_esrch(self) -> None:
+        with mock.patch.object(
+            hydration.os, "killpg", side_effect=ProcessLookupError
+        ):
+            self.assertTrue(hydration.group_gone(123, time.monotonic()))
+
+    def test_group_gone_limits_inspection_frequency(self) -> None:
+        now = 0.0
+        inspections = []
+
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+
+        def inspect(_pid):
+            inspections.append(now)
+            return False
+
+        with (
+            mock.patch.object(hydration.sys, "platform", "darwin"),
+            mock.patch.object(hydration.os, "killpg", side_effect=PermissionError),
+            mock.patch.object(hydration.time, "monotonic", side_effect=lambda: now),
+            mock.patch.object(hydration.time, "sleep", side_effect=sleep),
+            mock.patch.object(hydration.contained, "group_is_zombie_only", side_effect=inspect),
+        ):
+            self.assertFalse(hydration.group_gone(123, 0.6))
+
+        self.assertEqual(len(inspections), 3)
+        for earlier, later in zip(inspections, inspections[1:]):
+            self.assertGreaterEqual(later - earlier, 0.25)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX ps fixture")
+    def test_post_kill_inspection_can_finish_after_grace(self) -> None:
+        for answers in (True, False):
+            with self.subTest(answers=answers), tempfile.TemporaryDirectory() as tmp:
+                ps_code = (
+                    "import time; time.sleep(1); print('123 123 Z')"
+                    if answers else "import time; time.sleep(60)"
+                )
+                ps = pathlib.Path(tmp) / "ps"
+                ps.write_text(
+                    f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -c {shlex.quote(ps_code)}\n",
+                    encoding="utf-8",
+                )
+                ps.chmod(0o700)
+                proc = mock.Mock(pid=123)
+                proc.wait.side_effect = [subprocess.TimeoutExpired("git", 0), None]
+                with (
+                    mock.patch.dict(os.environ, PATH=tmp),
+                    mock.patch.object(hydration.sys, "platform", "darwin"),
+                    mock.patch.object(
+                        hydration.os, "killpg", side_effect=[None, None, PermissionError]
+                    ) as killpg,
+                ):
+                    started = time.monotonic()
+                    if answers:
+                        hydration.stop_fetch_group(proc, 0)
+                    else:
+                        with self.assertRaisesRegex(
+                            hydration.HydrationError, "survived forced termination"
+                        ):
+                            hydration.stop_fetch_group(proc, 0)
+                    self.assertLess(time.monotonic() - started, 15)
+                self.assertEqual(killpg.call_args_list, [
+                    mock.call(123, signal.SIGTERM), mock.call(123, signal.SIGKILL), mock.call(123, 0)
+                ])
+
+    def test_denied_sigterm_allows_success_when_group_is_gone(self) -> None:
+        proc = mock.Mock(pid=123)
+        for stop, final_probe in (
+            (lambda: hydration.stop_fetch_group(proc, 0), 0),
+            (lambda: hydration.contained.terminate_contained(proc), signal.SIGKILL),
+        ):
+            with (
+                self.subTest(final_probe=final_probe),
+                mock.patch.object(hydration.os, "name", "posix"),
+                mock.patch.object(hydration.sys, "platform", "darwin"),
+                mock.patch.object(
+                    hydration.os, "killpg", side_effect=[PermissionError, ProcessLookupError]
+                ) as killpg,
+                mock.patch.object(hydration.contained, "group_is_zombie_only", return_value=False) as inspect,
+            ):
+                stop()
+            inspect.assert_not_called()
+            self.assertEqual(killpg.call_args_list, [
+                mock.call(123, signal.SIGTERM), mock.call(123, final_probe)
+            ])
+
+    def test_contained_sigkill_eperm_checks_group_after_reaping_on_darwin(self) -> None:
+        helper = hydration.contained
+        for platform, inspected, succeeds in (
+            ("darwin", True, True), ("darwin", None, False), ("linux", True, False)
+        ):
+            with self.subTest(platform=platform, inspected=inspected):
+                proc = mock.Mock(pid=123)
+                proc.poll.return_value = None
+                proc.wait.side_effect = [subprocess.TimeoutExpired("adapter", 2), None]
+
+                def inspect(pid):
+                    self.assertEqual(pid, proc.pid)
+                    proc.wait.assert_called_with(timeout=helper.TERMINATION_FINAL_SECONDS)
+                    self.assertEqual(proc.wait.call_count, 2)
+                    return inspected
+
+                with (
+                    mock.patch.object(helper.os, "name", "posix"),
+                    mock.patch.object(helper.sys, "platform", platform),
+                    mock.patch.object(helper.os, "killpg", side_effect=[None, PermissionError]),
+                    mock.patch.object(helper, "group_is_zombie_only", side_effect=inspect) as probe,
+                ):
+                    if succeeds:
+                        helper.terminate_contained(proc)
+                    else:
+                        with self.assertRaises(helper.ProcessTreeTerminationError):
+                            helper.terminate_contained(proc)
+                if platform == "darwin":
+                    probe.assert_called_once_with(proc.pid)
+                else:
+                    probe.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin process-group behavior")
+    def test_real_zombie_only_group_is_gone_after_eperm(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = pathlib.Path(tmp) / "group"
+            child_code = """
+import os, pathlib, sys, time
+keeper = os.fork()
+if keeper != 0:
+    os._exit(0)
+os.setpgid(0, 0)
+reader, writer = os.pipe()
+zombie = os.fork()
+if zombie == 0:
+    os.close(reader)
+    os.setpgid(0, os.getsid(0))
+    os.write(writer, b'+')
+    os._exit(0)
+os.close(writer)
+joined = os.read(reader, 1)
+os.close(reader)
+marker = pathlib.Path(sys.argv[1])
+ready = marker.with_suffix('.ready')
+ready.write_text(str(os.getpid()))
+ready.replace(marker)
+if joined != b'+':
+    os._exit(1)
+time.sleep(30)
+"""
+            leader = subprocess.Popen(
+                [sys.executable, "-c", child_code, str(marker)], start_new_session=True
+            )
+            keeper_pid: int | None = None
+            try:
+                deadline = time.monotonic() + 3
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue(marker.exists())
+                leader.wait(timeout=3)
+                keeper_pid = int(marker.read_text(encoding="utf-8"))
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    try:
+                        os.killpg(leader.pid, 0)
+                    except PermissionError:
+                        break
+                    time.sleep(0.01)
+                with self.assertRaises(PermissionError):
+                    os.killpg(leader.pid, 0)
+
+                launch = subprocess.Popen
+
+                def launch_ps(*args, **kwargs):
+                    try:
+                        return launch(*args, **kwargs)
+                    except OSError as error:
+                        self.skipTest(f"cannot start ps: {error}")
+
+                with mock.patch.object(subprocess, "Popen", side_effect=launch_ps):
+                    self.assertTrue(hydration.group_gone(leader.pid, time.monotonic()))
+            finally:
+                if keeper_pid is not None:
+                    try:
+                        os.kill(keeper_pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                leader.kill()
+                leader.wait()
 
     @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
     def test_posix_final_wait_error_checks_liveness_before_returning(self) -> None:

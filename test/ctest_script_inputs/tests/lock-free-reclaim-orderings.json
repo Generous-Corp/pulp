@@ -1,0 +1,13 @@
+{
+ "name": "lock-free-reclaim-orderings",
+ "record": {
+  "entry": "test/test_lock_free_reclaim_orderings.py",
+  "inputs": [
+   "core/audio/platform/linux/jack_device.cpp",
+   "core/state/src/store.cpp",
+   "examples/super-convolver/super_convolver.hpp",
+   "test/test_lock_free_reclaim_orderings.py"
+  ],
+  "kind": "python"
+ }
+}

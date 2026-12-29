@@ -337,3 +337,7 @@ universal rows. Edit the allowlist line together with that table.
 
 The M161 closure export maps the explicit Darwin arm64 target to a universal
 archive. Exempt only that mapping so new arm64 asset choices still fail the lint.
+
+### Release matrix changes
+
+When a release matrix adds or enables a Darwin x64 Vellum leg, keep the lock-platform selection and Intel cross-compile flags together in the workflow, then run the Intel release workflow regression test.

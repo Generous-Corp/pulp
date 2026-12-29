@@ -3,10 +3,14 @@
 
 import argparse
 import os
+import pathlib
 import signal
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+import gpu_contained_process as contained
 
 
 def terminate_group(process, grace_seconds=5):
@@ -20,18 +24,29 @@ def terminate_group(process, grace_seconds=5):
     deadline = time.monotonic() + grace_seconds
     while time.monotonic() < deadline:
         process.poll()
+        pause = 0.05
         try:
             os.killpg(process.pid, 0)
         except ProcessLookupError:
             break
         except PermissionError:
-            pass
-        time.sleep(0.05)
+            if sys.platform == "darwin":
+                if contained.group_is_zombie_only(process.pid) is True:
+                    break
+                pause = contained.PROCESS_INSPECTION_INTERVAL_SECONDS
+        time.sleep(pause)
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        except PermissionError as kill_error:
+            if sys.platform != "darwin" or contained.group_is_zombie_only(process.pid) is not True:
+                try:
+                    process.wait(timeout=contained.TERMINATION_FINAL_SECONDS)
+                except (OSError, subprocess.TimeoutExpired) as wait_error:
+                    raise kill_error from wait_error
+                raise
     process.wait()
 
 

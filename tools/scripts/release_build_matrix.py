@@ -67,7 +67,7 @@ BUILD_LEGS: dict[str, dict[str, str]] = {
 # pulp.lock pins a Vellum SDK for it.
 # A platform listed there before its leg has a Vellum recipe is refused here,
 # before any runner starts, instead of failing deep inside the build.
-VELLUM_UI_RECIPE_LEGS: frozenset[str] = frozenset({"darwin-arm64", "linux-x64", "linux-arm64"})
+VELLUM_UI_RECIPE_LEGS: frozenset[str] = frozenset({"darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"})
 
 
 class MatrixLegError(RuntimeError):
