@@ -566,3 +566,36 @@ TEST_CASE("AudioFormatReaderSource preserves prepared playback across block shap
         std::filesystem::remove(path);
     }
 }
+
+TEST_CASE("AudioFormatReaderSource silences an unprepared reader channel change",
+          "[audio][source][format-reader][rt-safety]") {
+    const auto path = fr_tmp_wav();
+    AudioFileData data;
+    data.sample_rate = 48000;
+    data.channels.resize(2);
+    for (auto& channel : data.channels)
+        channel.assign(32, 0.25f);
+    REQUIRE(write_wav_file(path.string(), data));
+
+    // Construct and prepare before opening the reader. Its channel count is
+    // therefore unknown when the source sizes its persistent pointer scratch.
+    auto reader = std::make_shared<MemoryMappedAudioReader>();
+    AudioFormatReaderSource source(reader);
+    source.prepare_to_play(32, 48000.0);
+    REQUIRE(reader->open(path.string()));
+
+    Buffer<float> output(2, 32);
+    for (std::size_t channel = 0; channel < output.num_channels(); ++channel)
+        std::fill(output.channel(channel).begin(), output.channel(channel).end(), -1.0f);
+    {
+        pulp::test::RtAllocationProbe probe;
+        source.get_next_audio_block(output.view(), 0, 32);
+        REQUIRE(probe.allocation_count() == 0);
+    }
+    for (std::size_t channel = 0; channel < output.num_channels(); ++channel)
+        for (float sample : output.channel(channel))
+            REQUIRE(sample == 0.0f);
+
+    reader->close();
+    std::filesystem::remove(path);
+}

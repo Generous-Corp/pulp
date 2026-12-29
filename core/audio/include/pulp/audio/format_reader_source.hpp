@@ -59,7 +59,15 @@ public:
             zero_fill(out, num_channels, start_sample, num_samples);
             return;
         }
-        const auto read_channels = std::min(num_channels, reader_->info().num_channels);
+        const auto requested_read_channels = std::min(num_channels, reader_->info().num_channels);
+        // A reader may be opened or re-opened after prepare_to_play(). Never
+        // grow this vector on the audio thread, and never write past it: the
+        // caller must prepare again before playback with a larger file.
+        if (channel_scratch_.size() < requested_read_channels) {
+            zero_fill(out, num_channels, start_sample, num_samples);
+            return;
+        }
+        const auto read_channels = requested_read_channels;
         // Only file channels need pointer scratch. Extra output lanes are silent.
         for (uint32_t c = read_channels; c < num_channels; ++c)
             std::fill_n(out.channel_ptr(c) + start_sample, num_samples, 0.0f);
