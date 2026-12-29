@@ -24,8 +24,8 @@ The `pulp ship` command handles the full distribution pipeline: code signing, Ap
 For the end-to-end release pipeline that turns a merged PR into a published GitHub Release (auto-release.yml → sign-and-release.yml → release-cli.yml, the 11 published assets, and the failure-mode triage by which asset is missing), see [`docs/guides/release-pipeline.md`](../../../docs/guides/release-pipeline.md). Cross-reference comments at the top of `release-cli.yml` and `sign-and-release.yml` point back to that doc — keep them in sync when either workflow changes ownership of appcast generation, draft creation, or the matrix-tarball upload.
 
 `release-cli.yml` pins `softprops/action-gh-release` to the full upstream tag
-commit, currently v3.0.6 at
-`76df9a0d4636bcedaa4271df5a97749b18adabf5`. Review a pin bump against that
+commit, currently v3.1.1 at
+`4b16ca36ffa01f3b44351ceb81325d21f48602d5`. Review a pin bump against that
 exact upstream tag commit and add the corresponding Vellum expansion watch
 event before merging.
 
