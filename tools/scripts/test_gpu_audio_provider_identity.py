@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
+import copy
 import hashlib
 import json
+import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -11,8 +16,10 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import fetch_skia_for_release as skia_fetch
+import gpu_audio_provider_identity as identity
 
 
 SCRIPT = Path(__file__).with_name("gpu_audio_provider_identity.py")
@@ -133,7 +140,7 @@ class ProviderFixture:
                     str(self.bound),
                 ]
             )
-        elif action == "verify":
+        elif action in ("verify", "qualify-a2"):
             command.extend(
                 [
                     "--configured-receipt",
@@ -170,6 +177,230 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
     def fixture(self) -> tuple[tempfile.TemporaryDirectory[str], ProviderFixture]:
         temporary = tempfile.TemporaryDirectory()
         return temporary, ProviderFixture(Path(temporary.name))
+
+    def test_a2_identity_and_qualification_are_distinct(self) -> None:
+        # The identity fixture checks the binding only. The qualification CLI
+        # must additionally run that executable and reject a skipped probe.
+        cmake = SCRIPT.parents[2] / "test/cmake/render_gpu_surface_tests.cmake"
+        body = cmake.read_text(encoding="utf-8")
+        declarations = re.findall(
+            r"(?m)^\s*add_test\(NAME pulp-gpu-dawn-shared-io-a2-identity\s+COMMAND\s+([^)]+)\)", body)
+        self.assertEqual(len(declarations), 1)
+        for event, output in (("PRE_LINK", "_a2_prelink"), ("POST_BUILD", "_a2_bound")):
+            prefix = "add_custom_command(TARGET ${_a2_probe} " + event
+            self.assertIn(prefix + ' BYPRODUCTS "${' + output + '}"', " ".join(body.split()))
+        command = shlex.split(declarations[0])
+        self.assertEqual(command, ["${Python3_EXECUTABLE}", "${_a2_tool}", "verify",
+                                   "${_a2_linked}", "--receipt", "${_a2_bound}"])
+        temporary, fixture = self.fixture()
+        with temporary:
+            fixture.executable = fixture.root / "pulp-gpu-dawn-shared-io-a2-probe"
+            fixture.executable.write_bytes(b"#!/bin/sh\nexit 77\n")
+            fixture.executable.chmod(0o700)
+            self.assertEqual(fixture.establish_binding().returncode, 0)
+            self.assertEqual(fixture.run(command[2]).returncode, 0)
+            result = fixture.run("qualify-a2")
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            reason = "a2_probe_exit_77" if os.name == "posix" else "a2_probe_evidence_unavailable"
+            self.assertEqual(json.loads(result.stdout)["reason"], reason)
+
+    def test_equal_size_encoder_fault_variants_must_remain_distinct(self) -> None:
+        # The two encoder failures exercise the same assertions. A row count
+        # alone cannot distinguish one fault twice from both faults once.
+        name = "Dawn A2 encoder failures pop every scope within the original reset budget"
+        loc = {"filename": "test/test_gpu_dawn_shared_io_a2.cpp", "line": 10}
+
+        def totals(count):
+            return {"assertions": {"passed": count, "failed": 0, "fail-but-ok": 0, "skipped": 0}}
+
+        def section(label, path):
+            return {"kind": "section", "name": label, "source-location": loc, "path": path}
+
+        runs = []
+        for fault in ("encoder", "finish"):
+            for expired in (False, True):
+                count = 28 + int(expired)
+                row = {"kind": "assertion", "status": True, "source-location": loc}
+                branch = section(fault, [section(f"expired={expired}", [row] * count)])
+                runs.append({"run-idx": len(runs), "path": [section(name, [branch])], "totals": totals(count)})
+        case = {"runs": runs, "totals": totals(114)}
+        self.assertEqual(identity._check_a2_run(case, name)[0], 114)
+        runs[2]["path"] = runs[0]["path"]
+        with self.assertRaisesRegex(identity.IdentityError, "duplicate_a2_run"):
+            identity._check_a2_run(case, name)
+
+    def test_required_a2_probe_rejects_unrun_or_partial_evidence(self) -> None:
+        temporary, fixture = self.fixture()
+        with temporary:
+            fixture.executable = fixture.root / "pulp-gpu-dawn-shared-io-a2-probe"
+            fixture.executable.write_bytes(b"fixture")
+            bound = fixture.establish_binding()
+            self.assertEqual(bound.returncode, 0, bound.stderr)
+            argv = fixture.command("verify")[3:]
+            args = argparse.Namespace(**{k[2:].replace("-", "_"): v for k, v in zip(argv[::2], argv[1::2])})
+
+            def counts(n):
+                return {"passed": n, "failed": 0, "fail-but-ok": 0, "skipped": 0}
+
+            def location(line):
+                return {"source-location": {"filename": "../test/test_gpu_dawn_shared_io_a2.cpp", "line": line}}
+
+            expected = {}
+            assertion_lines = []
+
+            def case(name):
+                sizes = identity.A2_PROOF_CASES[name]
+                runs = []
+                expected[name] = []
+                for index, size in enumerate(reversed(sizes)):
+                    branch = f"variant {index}"
+                    path = [{"kind": "assertion", "status": True, **location(line)} for line in range(3, size + 2)]
+                    path.insert(1, {"kind": "section", "name": branch, **location(2),
+                                    "path": [{"kind": "assertion", "status": True, **location(10)}]})
+                    section = {"kind": "section", "name": name, "path": path, **location(1)}
+                    expected[name].append([name, 1, [3, [branch, 2, [10]], *range(4, size + 2)]])
+                    assertion_lines.extend([3, 10, *range(4, size + 2)])
+                    runs.append({"run-idx": index, "path": [section], "totals": {"assertions": counts(size)}})
+                expected[name].sort(key=lambda row: json.dumps(row, separators=(",", ":")))
+                return {"test-info": {"name": name}, "runs": runs, "totals": {"assertions": counts(sum(sizes))}}
+
+            names = sorted(identity.A2_PROOF_CASES, key=lambda name: -len(identity.A2_PROOF_CASES[name]))
+            self.assertEqual(len(names), 32)
+            self.assertEqual(sum("vectors across two tiles" in name for name in names), 2)
+            actual = {"version": 2, "metadata": {"name": fixture.executable.name, "catch2-version": "3.16.1"},
+                      "test-run": {"test-cases": [case(name) for name in names],
+                                   "totals": {"test-cases": counts(32), "assertions": counts(5385)}}}
+            passing = json.dumps(actual)
+            # The synthetic rows must not pass with the physical pin.
+            with self.assertRaisesRegex(identity.IdentityError, "unexpected_a2_proof_rows"):
+                identity._check_a2_report(actual)
+            pin = hashlib.sha256(json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            replaced = mock.patch.object(identity, "A2_PATHS_SHA256", pin)
+            replaced.start()
+            self.addCleanup(replaced.stop)
+
+            # Identical locations and counts must not hide a different expression.
+            rows = [f"{line}\tCHECK( value_{line} )\n".encode("ascii") for line in assertion_lines]
+            expressions = b"".join(rows)
+            expression_pin = hashlib.sha256(b"".join(sorted(rows))).hexdigest()
+            mock_pin = mock.patch.object(identity, "A2_EXPRESSIONS_SHA256", expression_pin)
+            mock_pin.start()
+            self.addCleanup(mock_pin.stop)
+
+            def run_probe(command, **kwargs):
+                snapshot = Path(command[0])
+                self.assertNotEqual(snapshot, fixture.executable.resolve())
+                self.assertEqual(snapshot.name, fixture.executable.name)
+                self.assertEqual(sha256(snapshot), sha256(fixture.executable))
+                self.assertEqual(command[1:-1], ["--warn", "NoAssertions", "--reporter", "json", "--out"])
+                self.assertEqual(kwargs["timeout"], 90)
+                if expressions is not None and "env" in kwargs:
+                    manifest = Path(kwargs["env"]["PULP_A2_ASSERTION_MANIFEST"])
+                    self.assertEqual(manifest.parent, snapshot.parent)
+                    manifest.write_bytes(expressions)
+                if report is not None:
+                    Path(command[-1]).write_text(report, encoding="utf-8")
+                return subprocess.CompletedProcess(command, rc)
+
+            with mock.patch.object(subprocess, "run", side_effect=run_probe) as run:
+                report, rc = passing, 0
+                receipt = identity.qualify_a2(args)
+                self.assertEqual(receipt["a2_cases_passed"], 32)
+                self.assertEqual(receipt["executable_sha256"], sha256(fixture.executable))
+                run.assert_called_once()
+                self.assertEqual(receipt["a2_assertions_passed"], 5385)
+
+                original_expressions = expressions
+                # Swap two rows across a section boundary. The global count and
+                # sorted digest are unchanged, but the listener order is wrong.
+                swapped = b"".join([rows[1], rows[0], *rows[2:]])
+                self.assertNotEqual(swapped, original_expressions)
+                changed = original_expressions.replace(b"value_3 ", b"value_9 ", 1)
+                for expressions in (None, b"", changed, swapped):
+                    with self.assertRaisesRegex(identity.IdentityError, "a2_(expressions|probe_evidence)"):
+                        identity.qualify_a2(args)
+                expressions = original_expressions
+                self.assertEqual(receipt["a2_expressions_sha256"], expression_pin)
+
+                # All counters agree and other assertions still pass, but one
+                # named case contains no assertion in any run.
+                empty = copy.deepcopy(actual)
+                first = empty["test-run"]["test-cases"][0]
+                for entry in first["runs"]:
+                    entry["path"][0]["path"] = []
+                    entry["totals"]["assertions"] = counts(0)
+                original = first["totals"]["assertions"]["passed"]
+                first["totals"]["assertions"] = counts(0)
+                empty["test-run"]["totals"]["assertions"] = counts(5385 - original)
+                for rc, report in ((77, passing), (3, passing), (0, None), (0, ""), (0, "{}"),
+                                   (0, json.dumps(empty))):
+                    with self.subTest(returncode=rc), self.assertRaises(identity.IdentityError):
+                        identity.qualify_a2(args)
+
+                def bad_report(mutate):
+                    bad = copy.deepcopy(actual)
+                    suite = bad["test-run"]
+                    cases = suite["test-cases"]
+                    runs = cases[0]["runs"]
+                    mutate(bad, suite, cases, runs)
+                    return json.dumps(bad)
+
+                def truncate(d, suite, cases, runs):
+                    # Still nonempty, all tally levels agree, one assertion is absent.
+                    runs[0]["path"][0]["path"].pop()
+                    for row in (runs[0], cases[0], suite):
+                        row["totals"]["assertions"]["passed"] -= 1
+
+                def redistribute(d, suite, cases, runs):
+                    # Preserve every global and case total while hiding one check.
+                    runs[0]["path"][0]["path"].append(runs[1]["path"][0]["path"].pop())
+                    runs[0]["totals"]["assertions"]["passed"] += 1
+                    runs[1]["totals"]["assertions"]["passed"] -= 1
+
+                for change in (
+                    truncate,
+                    redistribute,
+                    # Keep all totals intact while substituting another valid run or passing row.
+                    lambda d, s, c, r: r[1].update(path=r[0]["path"]),
+                    lambda d, s, c, r: r[0]["path"][0]["path"][1].update(name="other"),
+                    lambda d, s, c, r: r[0]["path"][0]["path"].__setitem__(2, r[0]["path"][0]["path"][0]),
+                    lambda d, s, c, r: r[0]["path"][0]["path"][0].pop("source-location"),
+                    lambda d, s, c, r: r[0]["path"][0]["source-location"].update(line=True),
+                    lambda d, s, c, r: r[0]["path"][0]["source-location"].update(filename="wrong.cpp"),
+                    lambda d, s, c, r: d.update(metadata={}),
+                    lambda d, s, c, r: d["metadata"].pop("catch2-version"),
+                    lambda d, s, c, r: d["metadata"].update({"catch2-version": "3.15.0"}),
+                    lambda d, s, c, r: d["metadata"].update(name="other"),
+                    lambda d, s, c, r: d["metadata"].update(filters=["*"]),
+                    lambda d, s, c, r: d.update(version=True),
+                    lambda d, s, c, r: c.pop(),
+                    lambda d, s, c, r: c.__setitem__(0, c[1]),
+                    lambda d, s, c, r: c[0]["test-info"].update(name="replacement"),
+                    lambda d, s, c, r: c[0].update(runs=[]),
+                    lambda d, s, c, r: r[1].update({"run-idx": 0}),
+                    lambda d, s, c, r: r[0]["path"][0].update(name="wrong section"),
+                    lambda d, s, c, r: r[0]["path"][0]["path"][1]["path"][0].update(status=False),
+                    lambda d, s, c, r: r[0]["path"][0]["path"][0].update(kind="skip"),
+                    lambda d, s, c, r: r[0]["totals"]["assertions"].update(passed=0),
+                    lambda d, s, c, r: c[0]["totals"]["assertions"].update(passed=3),
+                    lambda d, s, c, r: s["totals"]["assertions"].update(passed=0),
+                    lambda d, s, c, r: s["totals"]["assertions"].update(failed=1),
+                    lambda d, s, c, r: s["totals"]["assertions"].update({"fail-but-ok": 1}),
+                    lambda d, s, c, r: s["totals"]["test-cases"].update(skipped=1),
+                    lambda d, s, c, r: s["totals"]["test-cases"].update(skipped=False),
+                ):
+                    report = bad_report(change)
+                    with self.subTest(line=change.__code__.co_firstlineno), self.assertRaises(identity.IdentityError):
+                        identity.qualify_a2(args)
+                run.reset_mock()
+                with mock.patch.object(shutil, "copyfile", side_effect=lambda src, dst: dst.write_bytes(b"changed")):
+                    with self.assertRaisesRegex(identity.IdentityError, "a2_probe_changed"):
+                        identity.qualify_a2(args)
+                run.assert_not_called()
+                fixture.executable.write_bytes(b"different binary")
+                with self.assertRaisesRegex(identity.IdentityError, "bound_provider_identity_stale"):
+                    identity.qualify_a2(args)
+                run.assert_not_called()
 
     def test_matching_pinned_generation_passes_and_emits_cmake_identity(self) -> None:
         temporary, fixture = self.fixture()

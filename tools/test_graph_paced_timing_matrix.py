@@ -81,9 +81,20 @@ class ReceiptSchemaTest(unittest.TestCase):
             matrix.validate_receipt(Path(tmp) / "receipt.json")
 
     def test_validator_rejects_tampered_raw_and_resigned_metrics(self):
+        self.check_tampering_is_rejected()
+
+    def test_validator_rejects_tampering_of_a_run_that_missed_deadlines(self):
+        # A busy host misses a few of the eight deadlines, so the tampered count
+        # must differ from whatever the run recorded. A callback that sleeps for
+        # 3.2 periods makes itself and the ones queued behind it late.
+        misses = self.check_tampering_is_rejected(planted_sleep_us=273_000, planted_every=8)
+        self.assertGreater(misses, 0)
+
+    def check_tampering_is_rejected(self, **planted):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            receipt, _ = record(out)
+            receipt, _ = record(out, **planted)
+            misses = receipt["cells"][0]["metrics"]["deadline_misses"]
             path = out / "receipt.json"
             original = path.read_text(encoding="utf-8")
             raw = out / receipt["cells"][0]["raw_stdout"]["path"]
@@ -93,7 +104,7 @@ class ReceiptSchemaTest(unittest.TestCase):
                 matrix.validate_receipt(path)
             raw.write_text(saved, encoding="utf-8")
             for mutate in (
-                lambda r: r["cells"][0]["metrics"].__setitem__("deadline_misses", 3),
+                lambda r: r["cells"][0]["metrics"].__setitem__("deadline_misses", misses + 1),
                 lambda r: r.__setitem__("timing_qualified", True),
                 lambda r: r["cells"].append(copy.deepcopy(r["cells"][0])),
                 lambda r: r["disqualifiers"].remove("short_mode"),
@@ -106,6 +117,7 @@ class ReceiptSchemaTest(unittest.TestCase):
                     matrix.validate_receipt(path)
             path.write_text(original, encoding="utf-8")
             matrix.validate_receipt(path)
+            return misses
 
 
 class RawBindingTest(unittest.TestCase):

@@ -1859,6 +1859,18 @@ add_test(NAME cmake-share-files-no-host-identifiers
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_no_host_identifiers.cmake)
 set_tests_properties(cmake-share-files-no-host-identifiers PROPERTIES
     LABELS "cmake;ship" TIMEOUT 60)
+# The licence texts are generated from NOTICE.md and the dependency manifest, so
+# they are scanned here as well as in the installed tree.
+if(Python3_EXECUTABLE)
+    add_test(NAME cmake-notices-no-host-identifiers
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DPYTHON=${Python3_EXECUTABLE}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/notices-no-host-identifiers
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_notices_no_host_identifiers.cmake)
+    set_tests_properties(cmake-notices-no-host-identifiers PROPERTIES
+        LABELS "cmake;ship" TIMEOUT 60)
+endif()
 
 add_test(NAME cmake-control-shipping-fresh-stamp
     COMMAND ${CMAKE_COMMAND}

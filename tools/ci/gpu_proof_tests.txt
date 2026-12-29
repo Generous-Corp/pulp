@@ -1,5 +1,6 @@
 pulp-gpu-audio-provider-identity
 pulp-gpu-dawn-provider-conformance-receipt-verify
+pulp-gpu-dawn-shared-io-a2-identity
 pulp-gpu-dawn-shared-io-a2-probe
 pulp-gpu-dawn-shared-io-provider-completion-wait-bound
 pulp-gpu-dawn-shared-io-provider-identity
