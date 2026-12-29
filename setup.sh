@@ -113,6 +113,8 @@ step()  { echo ""; echo "── $* ──"; }
 # entry is a symlink. An absent directory may be created by the writer later.
 check_external_directory() {
     local root="$1" physical_root physical_external
+    # A root that does not exist yet has no external entry to follow.
+    [ -e "$root" ] || [ -L "$root" ] || return 0
     physical_root="$(cd "$root" 2>/dev/null && pwd -P)" || return 4
     if [ -L "$physical_root/external" ] || { [ -e "$physical_root/external" ] && [ ! -d "$physical_root/external" ]; }; then
         echo "setup.sh: external must be a real directory inside the checkout" >&2
