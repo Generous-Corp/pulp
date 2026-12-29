@@ -181,6 +181,49 @@ def _generate(*args, **kwargs):
         return P.generate(*args, **kwargs)
 
 
+def test_generation_fixture_isolates_writable_outer_attempt_dir() -> int:
+    with tempfile.TemporaryDirectory() as outer:
+        sentinel = os.path.join(outer, "caller-sentinel.txt")
+        with open(sentinel, "w", encoding="utf-8") as handle:
+            handle.write("leave me alone\n")
+        previous = os.environ.get("FORGE_ATTEMPT_DIR")
+        os.environ["FORGE_ATTEMPT_DIR"] = outer
+        observed = {}
+        old_generate = P._generate
+
+        def reject(*args, **kwargs):
+            observed["dir"] = P.attempts_dir()
+            observed["env"] = os.environ.get("FORGE_ATTEMPT_DIR")
+            raise RuntimeError("fixture rejection")
+
+        P._generate = reject
+        rejected = False
+        try:
+            try:
+                _generate("acid bassline", inventory(), None, retries=0)
+            except RuntimeError as exc:
+                rejected = str(exc) == "fixture rejection"
+        finally:
+            P._generate = old_generate
+            restored = os.environ.get("FORGE_ATTEMPT_DIR")
+            if previous is None:
+                os.environ.pop("FORGE_ATTEMPT_DIR", None)
+            else:
+                os.environ["FORGE_ATTEMPT_DIR"] = previous
+        with open(sentinel, encoding="utf-8") as handle:
+            contents = handle.read()
+        untouched = (os.listdir(outer) == ["caller-sentinel.txt"]
+                     and contents == "leave me alone\n")
+    bad = check(rejected, "the isolation regression reaches the rejection")
+    bad += check(observed.get("dir") and observed["dir"] != outer
+                 and observed.get("env") == observed["dir"],
+                 "fixture generation uses a distinct temporary attempt directory")
+    bad += check(untouched, "the caller's writable attempt directory stays untouched")
+    bad += check(restored == outer,
+                 "the caller's FORGE_ATTEMPT_DIR is restored after rejection")
+    return bad
+
+
 def test_generation_stops_before_quota() -> int:
     inv = inventory()
     del inv["Fixture"]["modules"]["Process"]
@@ -1549,6 +1592,7 @@ def main() -> int:
         test_acid_witness_is_materialized_before_rack,
         test_acid_owns_slide_semantics_but_keeps_independent_sounds,
         test_missing_fit_fails_before_model,
+        test_generation_fixture_isolates_writable_outer_attempt_dir,
         test_generation_stops_before_quota,
         test_malformed_refinement_base_stops_before_model,
         test_build_help_spends_zero_calls,
