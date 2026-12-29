@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import subprocess
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -317,10 +318,31 @@ A2_PROOF_CASES = {
 }
 
 
-def _json_assertions(nodes: Any) -> int:
-    if not isinstance(nodes, list):
+# Catch2 reports exactly the same assertion locations for some generators.
+# Pin the named section tree and *ordered* source rows, including repeats in
+# loops. Only case/run order and the checkout prefix vary across invocations.
+A2_PATHS_SHA256 = "93df7dac06ffd7b8ec7994ba3e5eec15594ccb816711577f4d594cd0cb7fd10b"
+
+
+def _source_line(node: dict[str, Any]) -> int:
+    location = node.get("source-location")
+    if not isinstance(location, dict):
+        raise IdentityError("invalid_a2_location")
+    filename, line = location.get("filename"), location.get("line")
+    if (not isinstance(filename, str)
+            or Path(filename).parts[-2:] != ("test", "test_gpu_dawn_shared_io_a2.cpp")
+            or type(line) is not int or line < 1):
+        raise IdentityError("invalid_a2_location")
+    return line
+
+
+def _section_rows(section: dict[str, Any]) -> tuple[int, tuple]:
+    nodes = section.get("path")
+    name = section.get("name")
+    if not isinstance(nodes, list) or not isinstance(name, str) or not name:
         raise IdentityError("invalid_a2_path")
     count = 0
+    rows = []
     for node in nodes:
         if not isinstance(node, dict):
             raise IdentityError("invalid_a2_path")
@@ -328,12 +350,20 @@ def _json_assertions(nodes: Any) -> int:
         if kind == "assertion":
             if node.get("status") is not True:
                 raise IdentityError("incomplete_a2_assertion")
+            rows.append(_source_line(node))
             count += 1
         elif kind == "section":
-            count += _json_assertions(node.get("path"))
+            child_count, child = _section_rows(node)
+            rows.append(child)
+            count += child_count
         else:
             raise IdentityError("invalid_a2_path")
-    return count
+    return count, (name, _source_line(section), tuple(rows))
+
+
+def _paths_sha256(paths: dict[str, list]) -> str:
+    data = json.dumps(paths, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
 
 
 def _require_totals(row: dict[str, Any], key: str, passed: int) -> None:
@@ -344,11 +374,12 @@ def _require_totals(row: dict[str, Any], key: str, passed: int) -> None:
         raise IdentityError("incomplete_a2_summary")
 
 
-def _check_a2_run(case: dict[str, Any], name: str) -> int:
+def _check_a2_run(case: dict[str, Any], name: str) -> tuple[int, list]:
     runs = case.get("runs")
     if not isinstance(runs, list) or not runs:
         raise IdentityError("incomplete_a2_case")
     per_run = []
+    paths = []
     for index, run in enumerate(runs):
         if (not isinstance(run, dict) or type(run.get("run-idx")) is not int or
                 run["run-idx"] != index):
@@ -357,7 +388,10 @@ def _check_a2_run(case: dict[str, Any], name: str) -> int:
         if (not isinstance(path, list) or len(path) != 1 or not isinstance(path[0], dict)
                 or path[0].get("kind") != "section" or path[0].get("name") != name):
             raise IdentityError("invalid_a2_section")
-        assertions = _json_assertions(path)
+        assertions, rows = _section_rows(path[0])
+        if rows in paths:
+            raise IdentityError("duplicate_a2_run")
+        paths.append(rows)
         if not assertions:
             raise IdentityError("empty_a2_run")
         _require_totals(run, "assertions", assertions)
@@ -366,7 +400,8 @@ def _check_a2_run(case: dict[str, Any], name: str) -> int:
         raise IdentityError("unexpected_a2_assertion_inventory")
     count = sum(per_run)
     _require_totals(case, "assertions", count)
-    return count
+    # For each generator the nested name distinguishes its branches.
+    return count, sorted(paths, key=lambda row: json.dumps(row, separators=(",", ":")))
 
 
 def _check_a2_report(root: dict[str, Any]) -> tuple[int, int]:
@@ -383,6 +418,7 @@ def _check_a2_report(root: dict[str, Any]) -> tuple[int, int]:
     cases = test_run.get("test-cases")
     if not isinstance(cases, list) or len(cases) != len(A2_PROOF_CASES):
         raise IdentityError("incomplete_a2_probe")
+    paths = {}
     remaining = set(A2_PROOF_CASES)
     total = 0
     for case in cases:
@@ -391,7 +427,10 @@ def _check_a2_report(root: dict[str, Any]) -> tuple[int, int]:
         if not isinstance(name, str) or name not in remaining:
             raise IdentityError("unexpected_a2_case")
         remaining.remove(name)
-        total += _check_a2_run(case, name)
+        count, paths[name] = _check_a2_run(case, name)
+        total += count
+    if _paths_sha256(paths) != A2_PATHS_SHA256:
+        raise IdentityError("unexpected_a2_proof_rows")
     _require_totals(test_run, "assertions", total)
     _require_totals(test_run, "test-cases", len(cases))
     return len(cases), total
@@ -405,19 +444,29 @@ def qualify_a2(args: argparse.Namespace) -> dict[str, Any]:
         raise IdentityError("unexpected_a2_probe")
     with tempfile.TemporaryDirectory() as directory:
         report = Path(directory) / "a2.json"
+        # Execute a private snapshot of the verified bytes. A concurrent link
+        # must not change the image between binding verification and launch.
+        snapshot = Path(directory) / executable.name
         try:
+            shutil.copyfile(executable, snapshot)
+            snapshot.chmod(0o500)
+            if sha256_file(snapshot) != receipt["executable_sha256"]:
+                raise IdentityError("a2_probe_changed")
             run = subprocess.run(
-                [str(executable), "--warn", "NoAssertions", "--reporter", "json", "--out", str(report)],
+                [str(snapshot), "--warn", "NoAssertions", "--reporter", "json", "--out", str(report)],
                 check=False, timeout=90,
             )
             if run.returncode != 0:
                 raise IdentityError(f"a2_probe_exit_{run.returncode}")
+            if sha256_file(snapshot) != receipt["executable_sha256"]:
+                raise IdentityError("a2_probe_changed")
             cases, assertions = _check_a2_report(load_json(report, "a2_probe_evidence"))
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise IdentityError("a2_probe_evidence_unavailable") from exc
     if sha256_file(executable) != receipt["executable_sha256"]:
         raise IdentityError("a2_probe_changed")
-    return {**receipt, "a2_cases_passed": cases, "a2_assertions_passed": assertions}
+    return {**receipt, "a2_cases_passed": cases, "a2_assertions_passed": assertions,
+            "a2_paths_sha256": A2_PATHS_SHA256}
 
 
 def add_identity_arguments(parser: argparse.ArgumentParser) -> None:

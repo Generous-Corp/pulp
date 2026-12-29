@@ -39,13 +39,24 @@ Most of the other fault cases use staged memory only.
 Build `pulp-gpu-dawn-shared-io-a2-probe` with the governed build command.
 For an owner-run check on a physical Mac, run
 `ctest --test-dir build -C Release --no-tests=error -R '^pulp-gpu-dawn-shared-io-a2-required$' -V`.
-The identity proof invokes the linked A2 executable once with Catch2 3.16.1 JSON v2
-(`--warn NoAssertions --reporter json --out ...`) and no filter. It checks the exact 32-case
-inventory and the assertion counts for each section run. Each of the 5,385
-assertions must have its own passing row. Per-run, per-case and aggregate
-totals must match. When the suite or the pinned Catch2 version changes,
-review the case names and counts in `A2_PROOF_CASES` against the source
-and a fresh physical run. The verifier never learns expectations from its input.
+The required CTest runs `qualify-a2` on a private copy of the linked probe.
+It checks the bound executable hash before and after execution. The build
+declares both receipt files as link outputs so Ninja can recreate a missing one.
+Catch2 3.16.1 writes unfiltered JSON v2 with `--warn NoAssertions --reporter
+json --out ...`. All 32 cases and 5,385 assertions must pass. Generated
+storage, retention, preparation, fault and slot choices have named sections.
+Case counts, per-run totals and the suite totals must agree.
+
+The independent `A2_PATHS_SHA256` pin covers section names and lines, nested
+paths and every passing assertion's source line in order. Loop visits to one
+line retain their multiplicity. Case order, run order and checkout prefixes
+can vary. Catch2 cannot distinguish two identical visits to the same line.
+To revise the pin, review the changed paths against
+`test/test_gpu_dawn_shared_io_a2.cpp` and the counts in `A2_PROOF_CASES`.
+Compare the sorted trees from two independent physical reports using
+`_check_a2_run(case, name)[1]` for each case, then apply `_paths_sha256` to
+the mapping from case name to those trees. The verifier never updates
+expectations from the evidence under review.
 The ordinary diagnostic may skip when a device is unavailable. Neither
 command measures real-time delivery in an audio host.
 

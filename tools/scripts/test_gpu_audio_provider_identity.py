@@ -6,6 +6,9 @@ import argparse
 import copy
 import hashlib
 import json
+import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -137,7 +140,7 @@ class ProviderFixture:
                     str(self.bound),
                 ]
             )
-        elif action == "verify":
+        elif action in ("verify", "qualify-a2"):
             command.extend(
                 [
                     "--configured-receipt",
@@ -175,6 +178,29 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         return temporary, ProviderFixture(Path(temporary.name))
 
+    def test_required_ctest_launches_the_bound_probe(self) -> None:
+        # Run the action registered by CTest through the real CLI. The same
+        # binding must pass verify but fail qualification on an unavailable GPU.
+        cmake = SCRIPT.parents[2] / "test/cmake/render_gpu_surface_tests.cmake"
+        body = cmake.read_text(encoding="utf-8")
+        declarations = re.findall(
+            r"(?m)^\s*add_test\(NAME pulp-gpu-dawn-shared-io-a2-required\s+COMMAND\s+([^)]+)\)", body)
+        self.assertEqual(len(declarations), 1)
+        command = shlex.split(declarations[0])
+        self.assertEqual(command, ["${Python3_EXECUTABLE}", "${_a2_tool}", "qualify-a2",
+                                   "${_a2_linked}", "--receipt", "${_a2_bound}"])
+        temporary, fixture = self.fixture()
+        with temporary:
+            fixture.executable = fixture.root / "pulp-gpu-dawn-shared-io-a2-probe"
+            fixture.executable.write_bytes(b"#!/bin/sh\nexit 77\n")
+            fixture.executable.chmod(0o700)
+            self.assertEqual(fixture.establish_binding().returncode, 0)
+            self.assertEqual(fixture.run("verify").returncode, 0)
+            result = fixture.run(command[2])
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            reason = "a2_probe_exit_77" if os.name == "posix" else "a2_probe_evidence_unavailable"
+            self.assertEqual(json.loads(result.stdout)["reason"], reason)
+
     def test_required_a2_probe_rejects_unrun_or_partial_evidence(self) -> None:
         temporary, fixture = self.fixture()
         with temporary:
@@ -188,16 +214,24 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
             def counts(n):
                 return {"passed": n, "failed": 0, "fail-but-ok": 0, "skipped": 0}
 
+            def location(line):
+                return {"source-location": {"filename": "../test/test_gpu_dawn_shared_io_a2.cpp", "line": line}}
+
+            expected = {}
+
             def case(name):
                 sizes = identity.A2_PROOF_CASES[name]
                 runs = []
+                expected[name] = []
                 for index, size in enumerate(reversed(sizes)):
-                    assertion = {"kind": "assertion", "status": True}
-                    nested = {"kind": "section", "name": "inner", "path": [assertion]}
-                    path = [assertion.copy() for _ in range(size - 1)]
-                    path.insert(1, nested)
-                    section = {"kind": "section", "name": name, "path": path}
+                    branch = f"variant {index}"
+                    path = [{"kind": "assertion", "status": True, **location(line)} for line in range(3, size + 2)]
+                    path.insert(1, {"kind": "section", "name": branch, **location(2),
+                                    "path": [{"kind": "assertion", "status": True, **location(10)}]})
+                    section = {"kind": "section", "name": name, "path": path, **location(1)}
+                    expected[name].append([name, 1, [3, [branch, 2, [10]], *range(4, size + 2)]])
                     runs.append({"run-idx": index, "path": [section], "totals": {"assertions": counts(size)}})
+                expected[name].sort(key=lambda row: json.dumps(row, separators=(",", ":")))
                 return {"test-info": {"name": name}, "runs": runs, "totals": {"assertions": counts(sum(sizes))}}
 
             names = sorted(identity.A2_PROOF_CASES, key=lambda name: -len(identity.A2_PROOF_CASES[name]))
@@ -207,9 +241,19 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                       "test-run": {"test-cases": [case(name) for name in names],
                                    "totals": {"test-cases": counts(32), "assertions": counts(5385)}}}
             passing = json.dumps(actual)
+            # The synthetic rows must not pass with the physical pin.
+            with self.assertRaisesRegex(identity.IdentityError, "unexpected_a2_proof_rows"):
+                identity._check_a2_report(actual)
+            pin = hashlib.sha256(json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            replaced = mock.patch.object(identity, "A2_PATHS_SHA256", pin)
+            replaced.start()
+            self.addCleanup(replaced.stop)
 
             def run_probe(command, **kwargs):
-                self.assertEqual(Path(command[0]), fixture.executable.resolve())
+                snapshot = Path(command[0])
+                self.assertNotEqual(snapshot, fixture.executable.resolve())
+                self.assertEqual(snapshot.name, fixture.executable.name)
+                self.assertEqual(sha256(snapshot), sha256(fixture.executable))
                 self.assertEqual(command[1:-1], ["--warn", "NoAssertions", "--reporter", "json", "--out"])
                 self.assertEqual(kwargs["timeout"], 90)
                 if report is not None:
@@ -262,6 +306,13 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                 for change in (
                     truncate,
                     redistribute,
+                    # Keep all totals intact while substituting another valid run or passing row.
+                    lambda d, s, c, r: r[1].update(path=r[0]["path"]),
+                    lambda d, s, c, r: r[0]["path"][0]["path"][1].update(name="other"),
+                    lambda d, s, c, r: r[0]["path"][0]["path"].__setitem__(2, r[0]["path"][0]["path"][0]),
+                    lambda d, s, c, r: r[0]["path"][0]["path"][0].pop("source-location"),
+                    lambda d, s, c, r: r[0]["path"][0]["source-location"].update(line=True),
+                    lambda d, s, c, r: r[0]["path"][0]["source-location"].update(filename="wrong.cpp"),
                     lambda d, s, c, r: d.update(metadata={}),
                     lambda d, s, c, r: d["metadata"].pop("catch2-version"),
                     lambda d, s, c, r: d["metadata"].update({"catch2-version": "3.15.0"}),
@@ -288,6 +339,10 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                     with self.subTest(line=change.__code__.co_firstlineno), self.assertRaises(identity.IdentityError):
                         identity.qualify_a2(args)
                 run.reset_mock()
+                with mock.patch.object(shutil, "copyfile", side_effect=lambda src, dst: dst.write_bytes(b"changed")):
+                    with self.assertRaisesRegex(identity.IdentityError, "a2_probe_changed"):
+                        identity.qualify_a2(args)
+                run.assert_not_called()
                 fixture.executable.write_bytes(b"different binary")
                 with self.assertRaisesRegex(identity.IdentityError, "bound_provider_identity_stale"):
                     identity.qualify_a2(args)

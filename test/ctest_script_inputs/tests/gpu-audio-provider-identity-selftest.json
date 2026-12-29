@@ -4,6 +4,7 @@
   "entry": "tools/scripts/test_gpu_audio_provider_identity.py",
   "inputs": [
    "external/skia-build",
+   "test/cmake/render_gpu_surface_tests.cmake",
    "tools/deps",
    "tools/deps/manifest.json",
    "tools/deps/render-toolchain-candidate.json",
