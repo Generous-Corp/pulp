@@ -1055,8 +1055,9 @@ TEST_CASE("Biquad sample and block forms keep finite history", "[signal][biquad]
         using B = BiquadT<T>;
         for (T sr : {T{44100}, T{48000}, T{96000}, T{192000}}) {
             for (T hz : {T{20}, T{1000}}) {
-                for (T bad : {std::numeric_limits<T>::quiet_NaN(),
-                              std::numeric_limits<T>::infinity(), -std::numeric_limits<T>::infinity()}) {
+                for (T bad :
+                     {std::numeric_limits<T>::quiet_NaN(), std::numeric_limits<T>::infinity(),
+                      -std::numeric_limits<T>::infinity()}) {
                     B actual, expected;
                     actual.set_coefficients(B::Type::lowpass, hz, T{0.707}, sr);
                     expected = actual;
@@ -1070,9 +1071,12 @@ TEST_CASE("Biquad sample and block forms keep finite history", "[signal][biquad]
                         for (std::size_t n : {0u, 1u, 63u, 64u, 65u, 129u}) {
                             std::vector<T> l(n, T{0.125}), r(n, T{-0.25});
                             auto el = l, er = r;
-                            if (n) { l[n / 2] = bad; el[n / 2] = T{0}; }
-                            B::process_chain_stereo(left.data(), right.data(), count,
-                                                    l.data(), r.data(), n);
+                            if (n) {
+                                l[n / 2] = bad;
+                                el[n / 2] = T{0};
+                            }
+                            B::process_chain_stereo(left.data(), right.data(), count, l.data(),
+                                                    r.data(), n);
                             B::process_chain(clean_left.data(), count, el.data(), n);
                             B::process_chain(clean_right.data(), count, er.data(), n);
                             CHECK(l == el);

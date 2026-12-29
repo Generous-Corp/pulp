@@ -834,8 +834,8 @@ TEST_CASE("the sample rate only moves the band edge, not the shift accuracy",
 
 TEST_CASE("Hilbert branches keep finite history", "[signal][ssb][finite-history]") {
     const auto check = []<typename T>() {
-        for (T bad : {std::numeric_limits<T>::quiet_NaN(),
-                      std::numeric_limits<T>::infinity(), -std::numeric_limits<T>::infinity()}) {
+        for (T bad : {std::numeric_limits<T>::quiet_NaN(), std::numeric_limits<T>::infinity(),
+                      -std::numeric_limits<T>::infinity()}) {
             HilbertQuadratureNetworkT<T> actual, expected;
             for (int i = 0; i < 4096; ++i) {
                 const T clean = i == 65 ? T{0} : T(0.1 * std::sin(i * 0.17));

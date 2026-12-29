@@ -950,12 +950,16 @@ TEST_CASE("Analog VCF voicings keep finite history", "[signal][analog-vcf][finit
                     initial.set_oversampling(factor);
                     initial.set_cutoff(T{0.5});
                     initial.reset();
-                    for (T bad : {std::numeric_limits<T>::quiet_NaN(),
-                                  std::numeric_limits<T>::infinity(), -std::numeric_limits<T>::infinity()}) {
+                    for (T bad :
+                         {std::numeric_limits<T>::quiet_NaN(), std::numeric_limits<T>::infinity(),
+                          -std::numeric_limits<T>::infinity()}) {
                         auto actual = initial, expected = initial;
                         for (int n : {0, 1, 63, 64, 65, 129}) {
                             std::vector<T> a(n, T{0.125}), b = a;
-                            if (n) { a[n / 2] = bad; b[n / 2] = T{0}; }
+                            if (n) {
+                                a[n / 2] = bad;
+                                b[n / 2] = T{0};
+                            }
                             actual.process(a.data(), n);
                             expected.process(b.data(), n);
                             CHECK(a == b);

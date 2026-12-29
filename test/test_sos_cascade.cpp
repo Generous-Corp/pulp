@@ -669,9 +669,11 @@ TEST_CASE("SOS cascades keep finite history", "[signal][sos][finite-history]") {
         Biquad design;
         design.set_coefficients(Biquad::Type::lowpass, 1000.f, 0.707f, sr);
         const std::array coefficients{design.coefficients(), design.coefficients()};
-        REQUIRE(initial.set_coefficients(std::span(coefficients)) == SosCascadeInstallStatus::installed);
-        for (float bad : {std::numeric_limits<float>::quiet_NaN(),
-                          std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()}) {
+        REQUIRE(initial.set_coefficients(std::span(coefficients)) ==
+                SosCascadeInstallStatus::installed);
+        for (float bad :
+             {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+              -std::numeric_limits<float>::infinity()}) {
             auto actual = initial, expected = initial;
             std::array<float, 256> a{}, b{};
             a.fill(0.125f);

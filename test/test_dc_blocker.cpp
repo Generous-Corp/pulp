@@ -113,8 +113,8 @@ TEST_CASE("DcBlocker preserves state across irregular callback partitions",
 
 TEST_CASE("DcBlocker keeps finite history", "[signal][dc-blocker][finite-history]") {
     const auto check = []<typename T>() {
-        for (T bad : {std::numeric_limits<T>::quiet_NaN(),
-                      std::numeric_limits<T>::infinity(), -std::numeric_limits<T>::infinity()}) {
+        for (T bad : {std::numeric_limits<T>::quiet_NaN(), std::numeric_limits<T>::infinity(),
+                      -std::numeric_limits<T>::infinity()}) {
             DcBlocker<T> actual, expected;
             for (int i = 0; i < 4096; ++i) {
                 const T clean = i == 65 ? T{0} : T(0.1 * std::sin(i * 0.17));
