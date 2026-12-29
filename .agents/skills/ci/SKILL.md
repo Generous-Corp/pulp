@@ -10546,6 +10546,11 @@ What it does:
   row, or absent from three in a row) and comments once on the entry's issue. Remove them,
   and remove an entry when its fix lands. A shard in which every test skipped
   is incomplete. `postsubmit.yml` calls this workflow without the gate.
+- The first shard uploads `nightly-timing-tests` (kept three days): the
+  heritage CPU budget, the audio reader wake-up and the graph pacing tests, with
+  `COMMIT` and `SHA256SUMS`. The runner is a shared virtual Mac, so these timings
+  follow its load; a quiet Mac can rerun them from the archive without a build.
+  Take the archive only from a `schedule` run on `main`.
 - On a **failed** run, opens or updates a single de-duplicated
   tracking issue and auto-closes it on the next green run — the same
   watchdog pattern as `auto-release-watchdog.yml` and
