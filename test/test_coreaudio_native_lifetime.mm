@@ -2,7 +2,10 @@
 #include "harness/rt_allocation_probe.hpp"
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <atomic>
+#include <cmath>
+#include <limits>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -91,17 +94,17 @@ void await(const std::atomic<bool>& flag,
 
 namespace pulp::audio::mac {
 struct CoreAudioLifecycleTestAccess {
-    static std::unique_ptr<CoreAudioDevice> create(Native& native, AudioCallback callback = {}) {
+    static std::unique_ptr<CoreAudioDevice> create(Native& native, AudioCallback callback = {},
+                                                    int channels = 1, double rate = 48000) {
         auto device = std::make_unique<CoreAudioDevice>(41);
         device->native_ops_ = native.operations();
         device->audio_unit_ = reinterpret_cast<AudioUnit>(std::uintptr_t{1});
         device->is_open_ = true;
         device->is_running_ = true;
         device->unit_initialized_ = true;
-        device->config_.sample_rate = 48000;
+        device->config_.sample_rate = rate;
         device->config_.buffer_size = 1;
-        device->config_.output_channels = 1;
-        device->output_ptrs_.resize(1);
+        device->config_.output_channels = channels;
         device->listener_context_ = std::make_unique<CoreAudioCallbackContext>(device.get());
         device->default_output_listener_installed_ = true;
         device->overload_listener_installed_ = true;
@@ -168,6 +171,88 @@ struct CoreAudioLifecycleTestAccess {
     }
 };
 } // namespace pulp::audio::mac
+
+TEST_CASE("CoreAudio output callbacks use prepared pointer storage",
+          "[audio][coreaudio][lifetime]") {
+    REQUIRE(pulp::test::RtAllocationProbe::self_check());
+    for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        Native native;
+        unsigned calls = 0;
+        float value = 0.25f;
+        std::size_t observed_channels = 0, observed_frames = 0;
+        double observed_rate = 0;
+        std::uint64_t observed_position = 0;
+        AudioCallback callback = [&](const auto&, auto& out, const auto& context) {
+            ++calls;
+            observed_channels = out.num_channels();
+            observed_frames = out.num_samples();
+            observed_rate = context.sample_rate;
+            observed_position = context.sample_position;
+            for (std::size_t channel = 0; channel < out.num_channels(); ++channel)
+                for (auto& sample : out.channel(channel))
+                    sample = value;
+        };
+        auto device = CoreAudioLifecycleTestAccess::create(native, callback, 2, rate);
+        REQUIRE(device);
+        std::array<float, 257> left{}, right{};
+        struct {
+            UInt32 count;
+            AudioBuffer buffers[2];
+        } output{2, {{1, sizeof(left), left.data()}, {1, sizeof(right), right.data()}}};
+        AudioUnitRenderActionFlags flags = 0;
+        AudioTimeStamp timestamp{};
+        auto render_block = [&](UInt32 frames) {
+            return native.render.inputProc(native.render.inputProcRefCon, &flags, &timestamp,
+                                           0, frames, reinterpret_cast<AudioBufferList*>(&output));
+        };
+        std::uint64_t position = 0;
+        for (UInt32 frames : {0u, 1u, 257u, 16u}) {
+            std::size_t count = 0;
+            OSStatus status;
+            {
+                pulp::test::RtAllocationProbe allocations;
+                status = render_block(frames);
+                count = allocations.allocation_count();
+            }
+            CHECK(status == noErr);
+            CHECK(count == 0);
+            CHECK(observed_channels == 2);
+            CHECK(observed_frames == frames);
+            CHECK(observed_rate == rate);
+            CHECK(observed_position == position);
+            position += frames;
+            for (UInt32 frame = 0; frame < frames; ++frame) {
+                CHECK(left[frame] == value);
+                CHECK(right[frame] == value);
+            }
+        }
+        CHECK(calls == 4);
+        output.count = 1;
+        render_block(1);
+        CHECK(observed_channels == 1);
+        for (float nonfinite : {std::numeric_limits<float>::quiet_NaN(),
+                                std::numeric_limits<float>::infinity()}) {
+            value = nonfinite;
+            render_block(1);
+            CHECK_FALSE(std::isfinite(left[0]));
+            value = 0.25f;
+            render_block(1);
+            CHECK(left[0] == value);
+        }
+        REQUIRE(device->stop_checked().complete());
+        REQUIRE(device->start(callback));
+        CoreAudioLifecycleTestAccess::no_priority(*device);
+        std::size_t count = 0;
+        {
+            pulp::test::RtAllocationProbe allocations;
+            render_block(1);
+            count = allocations.allocation_count();
+        }
+        CHECK(count == 0);
+        CHECK(observed_position == 0);
+        CHECK(left[0] == value);
+    }
+}
 
 TEST_CASE("CoreAudio failed native stop drains admitted user work before releasing callable",
           "[audio][coreaudio][lifetime]") {
