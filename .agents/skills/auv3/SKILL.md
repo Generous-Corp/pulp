@@ -2005,6 +2005,8 @@ Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
 never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
 the last good payload when `serialize_plugin_state()` throws, and gives a state a
 new instance refused back unchanged until something changes. Ask
-`untouched()` before `[super setFullState:]`, which may already write parameters.
+`untouched()` before `[super setFullState:]`, which writes the
+parameter values the base class saved; the adapter takes those back before it
+loads Pulp's bytes, so a refused state leaves the parameters alone.
 `test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
 "When a save or a load fails" in `docs/guides/formats.md`.

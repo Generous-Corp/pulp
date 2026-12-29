@@ -2556,6 +2556,7 @@ struct PulpWeakUnit {
     // Asked first: the base class may already write parameters.
     const bool untouched =
         _bridge.processor && _bridge.state_keeper.untouched(_bridge.store, *_bridge.processor);
+    const auto before = _bridge.store.serialize();
     [super setFullState:fullState];
     NSData *nsData = fullState[@"pulpState"];
     if (nsData && _bridge.processor) {
@@ -2565,6 +2566,10 @@ struct PulpWeakUnit {
         // with the audio thread stopped. Acquiring the gate proves no render
         // block is inside process().
         auto restore_lock = _bridge.state_restore_gate.lock_for_restore();
+        // The base class writes the parameter values it saved. Take them back, so
+        // that refusing the state leaves the parameters as they were.
+        if (_bridge.store.serialize() != before)
+            _bridge.store.deserialize(before);
         if (!_bridge.state_keeper.load({bytes, nsData.length}, _bridge.store, *_bridge.processor,
                                        untouched)) {
             pulp::runtime::log_warn("AU: failed to restore plugin state");
