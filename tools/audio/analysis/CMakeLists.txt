@@ -14,6 +14,7 @@ add_library(pulp-audio-analysis STATIC
     src/audio_artifacts.cpp
     src/audio_spectrum.cpp
     src/audio_doctor_artifacts.cpp
+    src/audio_aliasing_artifacts.cpp
     src/latency_evidence.cpp
     src/pitch_track.cpp
     src/modal_extraction.cpp

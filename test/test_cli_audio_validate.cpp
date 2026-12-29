@@ -14,9 +14,13 @@
 
 #include <choc/text/choc_JSON.h>
 #include <pulp/audio/audio_file.hpp>
+#include <choc/text/choc_JSON.h>
 
+#include <array>
 #include <cmath>
 #include <numbers>
+#include <span>
+#include <utility>
 
 using namespace pulp_test_cli;
 namespace fs = std::filesystem;
@@ -37,6 +41,45 @@ fs::path write_sine_wav(const fs::path& path, double hz, double sample_rate,
                    std::sin(2.0 * std::numbers::pi * hz * i / sample_rate);
         if (clip) s = std::clamp(s * 4.0, -0.3, 0.3); // hard clip → harmonics
         ch[static_cast<std::size_t>(i)] = static_cast<float>(s);
+    }
+    REQUIRE(pulp::audio::write_wav_file(path.string(), data));
+    return path;
+}
+
+fs::path write_tones_wav(const fs::path& path, double sample_rate, int frames,
+                         std::span<const std::pair<double, double>> tones) {
+    pulp::audio::AudioFileData data;
+    data.sample_rate = static_cast<uint32_t>(sample_rate);
+    data.channels.resize(1);
+    auto& ch = data.channels[0];
+    ch.resize(static_cast<std::size_t>(frames));
+    for (int i = 0; i < frames; ++i) {
+        const double t = static_cast<double>(i) / sample_rate;
+        double value = 0.0;
+        for (const auto& [hz, amplitude] : tones)
+            value += amplitude * std::sin(2.0 * std::numbers::pi * hz * t);
+        ch[static_cast<std::size_t>(i)] = static_cast<float>(value);
+    }
+    REQUIRE(pulp::audio::write_wav_file(path.string(), data,
+                                        pulp::audio::WavBitDepth::Float32));
+    return path;
+}
+
+fs::path write_am_wav(const fs::path& path, double sample_rate, int frames,
+                      double carrier_hz, double modulation_hz,
+                      double depth, double spur_hz, double spur_amplitude) {
+    pulp::audio::AudioFileData data;
+    data.sample_rate = static_cast<uint32_t>(sample_rate);
+    data.channels.resize(1);
+    auto& ch = data.channels[0];
+    ch.resize(static_cast<std::size_t>(frames));
+    for (int i = 0; i < frames; ++i) {
+        const double t = static_cast<double>(i) / sample_rate;
+        const double am = (1.0 + depth * std::sin(2.0 * std::numbers::pi * modulation_hz * t)) *
+                          std::sin(2.0 * std::numbers::pi * carrier_hz * t);
+        const double spur = spur_amplitude *
+                            std::sin(2.0 * std::numbers::pi * spur_hz * t);
+        ch[static_cast<std::size_t>(i)] = static_cast<float>(am + spur);
     }
     REQUIRE(pulp::audio::write_wav_file(path.string(), data));
     return path;
@@ -390,6 +433,205 @@ TEST_CASE("audio validate doctor refuses cleanly when it cannot measure",
         REQUIRE(r.stderr_output.find("non-DC bin") != std::string::npos);
         REQUIRE(r.stderr_output.find("terminating") == std::string::npos);
     }
+}
+
+TEST_CASE("audio validate doctor aliasing reports clean bounds and injected folds",
+          "[cli][shellout][audio-validate][aliasing]") {
+    if (!binary_exists()) {
+        SKIP("pulp not built");
+    }
+    constexpr double sample_rate = 48000.0;
+    constexpr int frames = 48000; // 4.1 kHz is exactly coherent for this length
+    const std::vector<std::pair<double, double>> clean_tones{
+        // Keep the composite below full scale because WAV writing may clamp
+        // integer encodings. Ratios still prove the harmonic fit.
+        {4100.0, 0.25}, {8200.0, 0.125}, {12300.0, 1.0 / 12.0},
+        {16400.0, 0.0625}, {20500.0, 0.05}};
+    const auto clean = write_tones_wav(temp_wav("alias-clean.wav"), sample_rate,
+                                       frames, clean_tones);
+    auto clean_result = run_pulp({"audio", "validate", "doctor", clean.string(),
+                                  "--aliasing", "--fundamental", "4100",
+                                  "--harmonics", "20", "--json"});
+    REQUIRE(clean_result.exit_code == 0);
+    const auto clean_json = choc::json::parse(clean_result.stdout_output);
+    CHECK(clean_json["passed"].getWithDefault<bool>(false));
+    CHECK(clean_json["num_harmonics"].getWithDefault<int64_t>(0) == 20);
+    CHECK_FALSE(clean_json.hasObjectMember("worst_alias_db"));
+    CHECK_FALSE(clean_json.hasObjectMember("worst_alias_hz"));
+    CHECK_FALSE(clean_json.hasObjectMember("worst_alias_index"));
+    CHECK_FALSE(clean_json["availability"]["worst_alias_db"]["available"]
+                    .getWithDefault<bool>(true));
+    CHECK(clean_json.hasObjectMember("max_alias_frequency_hz"));
+    CHECK(clean_json.hasObjectMember("detection_floor_db"));
+    CHECK(clean_json["availability"]["num_harmonics"]["available"]
+              .getWithDefault<bool>(false));
+
+    // A WAV whose data chunk declares one more Float32 frame than the bytes
+    // contain is a partial capture. The analyzer must refuse it before any
+    // harmonic result can be labelled clean, while the complete control above
+    // remains a successful measurement.
+    const auto partial = write_tones_wav(temp_wav("alias-partial.wav"), sample_rate,
+                                         frames, clean_tones);
+    const auto partial_size = fs::file_size(partial);
+    REQUIRE(partial_size > 4u);
+    fs::resize_file(partial, partial_size - 4u);
+    const auto partial_result = run_pulp(
+        {"audio", "validate", "doctor", partial.string(), "--aliasing",
+         "--fundamental", "4100", "--harmonics", "20", "--json"});
+    REQUIRE(partial_result.exit_code == 2);
+    const auto partial_json = choc::json::parse(partial_result.stdout_output);
+    CHECK_FALSE(partial_json["available"].getWithDefault<bool>(true));
+    CHECK(partial_json["reason"].getWithDefault<std::string>("").find("truncated") !=
+          std::string::npos);
+    CHECK(partial_result.stderr_output.find("partial WAV") != std::string::npos);
+
+    auto tones_with_fold = clean_tones;
+    tones_with_fold.emplace_back(19300.0, 0.025); // h=7 of 4.1 kHz folds here
+    const auto folded = write_tones_wav(temp_wav("alias-folded.wav"), sample_rate,
+                                        frames, tones_with_fold);
+    auto folded_result = run_pulp({"audio", "validate", "doctor", folded.string(),
+                                   "--aliasing", "--fundamental", "4100",
+                                   "--harmonics", "20", "--max-alias-db", "-40",
+                                   "--json"});
+    REQUIRE(folded_result.exit_code == 1);
+    const auto folded_json = choc::json::parse(folded_result.stdout_output);
+    CHECK_FALSE(folded_json["passed"].getWithDefault<bool>(true));
+    CHECK(folded_json.hasObjectMember("worst_alias_db"));
+    CHECK(folded_json.hasObjectMember("worst_alias_hz"));
+    CHECK(folded_json["availability"]["worst_alias_db"]["reason"]
+              .getWithDefault<std::string>("x").empty());
+
+    const auto no_sites = run_pulp({"audio", "validate", "doctor", clean.string(),
+                                    "--aliasing", "--fundamental", "4100",
+                                    "--harmonics", "20", "--max-alias-hz", "1000",
+                                    "--json"});
+    REQUIRE(no_sites.exit_code == 2);
+    CHECK(no_sites.stderr_output.find("no modeled fold sites") != std::string::npos);
+
+    const auto below_floor = run_pulp({"audio", "validate", "doctor", clean.string(),
+                                       "--aliasing", "--fundamental", "4100",
+                                       "--harmonics", "20", "--max-alias-db", "-201",
+                                       "--json"});
+    REQUIRE(below_floor.exit_code == 2);
+    const auto below_floor_json = choc::json::parse(below_floor.stdout_output);
+    CHECK_FALSE(below_floor_json["available"].getWithDefault<bool>(true));
+    CHECK(below_floor_json["reason"].getWithDefault<std::string>("")
+          .find("below the supported detection floor") != std::string::npos);
+
+    auto unmodeled_fold = clean_tones;
+    unmodeled_fold.emplace_back(15200.0, 0.025); // H8 of 4.1 kHz, omitted by --harmonics 7
+    const auto model_limited = write_tones_wav(
+        temp_wav("alias-model-limited.wav"), sample_rate, frames, unmodeled_fold);
+    const auto model_limited_result = run_pulp(
+        {"audio", "validate", "doctor", model_limited.string(), "--aliasing",
+         "--fundamental", "4100", "--harmonics", "7", "--max-alias-db", "-40",
+         "--json"});
+    REQUIRE(model_limited_result.exit_code == 2);
+    const auto model_limited_json = choc::json::parse(model_limited_result.stdout_output);
+    CHECK(model_limited_json["model_limited"].getWithDefault<bool>(false));
+    CHECK_FALSE(model_limited_json["passed"].getWithDefault<bool>(true));
+    CHECK(model_limited_json["reason"].getWithDefault<std::string>("")
+              .find("increase --harmonics") != std::string::npos);
+}
+
+TEST_CASE("audio validate doctor aliasing marks the 3 kHz collision inconclusive",
+          "[cli][shellout][audio-validate][aliasing]") {
+    if (!binary_exists()) {
+        SKIP("pulp not built");
+    }
+    const auto wav = write_sine_wav(temp_wav("alias-collision-3000.wav"),
+                                    3000.0, 48000.0, 48000, 1.0f, false);
+    auto result = run_pulp({"audio", "validate", "doctor", wav.string(),
+                            "--aliasing", "--fundamental", "3000",
+                            "--harmonics", "20", "--json"});
+    REQUIRE(result.exit_code == 2);
+    const auto json = choc::json::parse(result.stdout_output);
+    CHECK_FALSE(json["available"].getWithDefault<bool>(true));
+    CHECK(json["has_unresolved_in_band_alias"].getWithDefault<bool>(false));
+    CHECK(json["reason"].getWithDefault<std::string>("").find("unresolved") !=
+          std::string::npos);
+    CHECK_FALSE(json.hasObjectMember("worst_alias_hz"));
+
+    auto human = run_pulp({"audio", "validate", "doctor", wav.string(),
+                           "--aliasing", "--fundamental", "3000",
+                           "--harmonics", "20"});
+    REQUIRE(human.exit_code == 2);
+    CHECK(human.stdout_output.find("inconclusive") != std::string::npos);
+    CHECK(human.stdout_output.find("clean") == std::string::npos);
+}
+
+TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation flags",
+          "[cli][shellout][audio-validate][sidebands]") {
+    if (!binary_exists()) {
+        SKIP("pulp not built");
+    }
+    const auto wav = write_am_wav(temp_wav("sidebands.wav"), 48000.0, 65536,
+                                  1000.0, 64.0, 0.5, 5000.0, 0.1);
+    auto missing_modulation = run_pulp({"audio", "validate", "doctor", wav.string(),
+                                        "--sidebands", "--carrier", "1000", "--json"});
+    REQUIRE(missing_modulation.exit_code == 2);
+    REQUIRE(missing_modulation.stderr_output.find("--modulation") != std::string::npos);
+
+    auto mixed = run_pulp({"audio", "validate", "doctor", wav.string(), "--aliasing",
+                           "--sidebands", "--fundamental", "3000", "--carrier", "1000",
+                           "--modulation", "64", "--json"});
+    REQUIRE(mixed.exit_code == 2);
+    REQUIRE(mixed.stderr_output.find("exactly one") != std::string::npos);
+
+    auto fault = run_pulp({"audio", "validate", "doctor", wav.string(), "--sidebands",
+                           "--carrier", "1000", "--modulation", "64",
+                           "--max-residual-db", "-60", "--fft-length", "65536", "--json"});
+    REQUIRE(fault.exit_code == 1);
+    const auto fault_json = choc::json::parse(fault.stdout_output);
+    CHECK_FALSE(fault_json["passed"].getWithDefault<bool>(true));
+    CHECK(fault_json["availability"]["residual_db"]["reason"]
+              .getWithDefault<std::string>("x").empty());
+
+    const auto unresolved_lines = run_pulp(
+        {"audio", "validate", "doctor", wav.string(), "--sidebands", "--carrier", "9000",
+         "--modulation", "6000", "--fft-length", "64", "--json"});
+    REQUIRE(unresolved_lines.exit_code == 2);
+    CHECK(unresolved_lines.stderr_output.find("unresolved") != std::string::npos);
+
+    const auto no_residual_bins = run_pulp(
+        {"audio", "validate", "doctor", wav.string(), "--sidebands", "--carrier", "9000",
+         "--modulation", "0", "--fft-length", "16", "--json"});
+    REQUIRE(no_residual_bins.exit_code == 2);
+    CHECK(no_residual_bins.stderr_output.find("no residual bins") != std::string::npos);
+
+    const auto off_carrier = write_tones_wav(
+        temp_wav("sidebands-off-carrier.wav"), 48000.0, 65536,
+        std::array<std::pair<double, double>, 1>{{{1100.0, 1.0}}});
+    const auto off_carrier_result = run_pulp(
+        {"audio", "validate", "doctor", off_carrier.string(), "--sidebands",
+         "--carrier", "1000", "--modulation", "0", "--json"});
+    REQUIRE(off_carrier_result.exit_code == 2);
+    CHECK(off_carrier_result.stderr_output.find("no resolvable energy at the carrier") !=
+          std::string::npos);
+
+    const auto explicit_zero = write_tones_wav(
+        temp_wav("sidebands-unmodulated.wav"), 48000.0, 65536,
+        std::array<std::pair<double, double>, 1>{{{1000.0, 0.5}}});
+    const auto explicit_zero_result = run_pulp(
+        {"audio", "validate", "doctor", explicit_zero.string(), "--sidebands",
+         "--carrier", "1000", "--modulation", "0", "--json"});
+    REQUIRE(explicit_zero_result.exit_code == 0);
+    const auto explicit_zero_json = choc::json::parse(explicit_zero_result.stdout_output);
+    CHECK(explicit_zero_json["modulation_hz"].getWithDefault<double>(-1.0) == 0.0);
+
+    const auto malformed_before_json = run_pulp(
+        {"audio", "validate", "doctor", wav.string(), "--sidebands", "--carrier", "1000",
+         "--max-order", "oops", "--json"});
+    REQUIRE(malformed_before_json.exit_code == 2);
+    const auto malformed_json = choc::json::parse(malformed_before_json.stdout_output);
+    CHECK(malformed_json["exit_code"].getWithDefault<int64_t>(-1) == 2);
+    CHECK_FALSE(malformed_json["available"].getWithDefault<bool>(true));
+
+    const auto oversized = run_pulp(
+        {"audio", "validate", "doctor", wav.string(), "--sidebands", "--carrier", "1000",
+         "--modulation", "64", "--fft-length", "1048577", "--json"});
+    REQUIRE(oversized.exit_code == 2);
+    CHECK(oversized.stderr_output.find("supported analysis limit") != std::string::npos);
 }
 
 TEST_CASE("audio validate reports errors and exits nonzero on bad input",

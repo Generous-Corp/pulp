@@ -14,6 +14,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "support/audio_doctor.hpp"
+#include <pulp/audio/analysis/audio_aliasing_artifacts.hpp>
 #include <pulp/audio/analysis/audio_doctor_artifacts.hpp>
 
 #include "pulp_effect.hpp"
@@ -2197,4 +2198,114 @@ TEST_CASE("Doctor: modulation sidebands separate a faithful modulation from a bl
         measure_modulation_sidebands(std::as_const(fast).view(), 1000.0, 2048.0, 48000.0, opts);
     CHECK_THAT(true_am.sideband_db, Catch::Matchers::WithinAbs(-9.0, 0.5));
     CHECK(true_am.residual_db < -80.0);
+}
+
+TEST_CASE("Doctor: alias and sideband artifacts preserve availability",
+          "[audio][doctor][artifacts]") {
+    AliasOptions alias_options;
+    alias_options.num_harmonics = 20;
+    constexpr int kCleanLength = 48000;
+    constexpr double kCleanF0 = 4100.0; // exactly 4100 cycles in 48000 samples
+    alias_options.analysis_length = kCleanLength;
+    const std::vector<ToneSpec> clean_tones{{kCleanF0, 1.0},
+                                            {kCleanF0 * 2.0, 0.5},
+                                            {kCleanF0 * 3.0, 1.0 / 3.0},
+                                            {kCleanF0 * 4.0, 0.25},
+                                            {kCleanF0 * 5.0, 0.2}};
+    const auto clean = make_series(kCleanLength, kSampleRate, clean_tones);
+    const auto alias_report = measure_aliasing(std::as_const(clean).view(),
+                                               kCleanF0, kSampleRate,
+                                               alias_options);
+    const auto alias_json = choc::json::parse(
+        alias_report_to_json(alias_report, "doctor.alias-artifact"));
+    REQUIRE(alias_json.isObject());
+    CHECK(alias_json["exit_code"].getWithDefault<int64_t>(-1) == 0);
+    CHECK(alias_json["available"].getWithDefault<bool>(false));
+    CHECK(alias_json["reason"].getWithDefault<std::string>("").empty());
+    // A clean series has no resolved peak. The silence-floor value is a
+    // detection bound, not a measured alias at a sentinel Hz or index.
+    CHECK_FALSE(alias_json["availability"]["worst_alias_db"]["available"]
+                    .getWithDefault<bool>(true));
+    CHECK_FALSE(alias_json.hasObjectMember("worst_alias_db"));
+    CHECK_FALSE(alias_json.hasObjectMember("worst_alias_hz"));
+    CHECK_FALSE(alias_json.hasObjectMember("worst_alias_index"));
+    CHECK_FALSE(alias_json.hasObjectMember("full_band_worst_alias_hz"));
+    CHECK(alias_json["availability"]["max_alias_frequency_hz"]["available"]
+              .getWithDefault<bool>(false));
+    CHECK(alias_json["availability"]["detection_floor_db"]["available"]
+              .getWithDefault<bool>(false));
+    CHECK(alias_json["availability"]["num_harmonics"]["available"]
+              .getWithDefault<bool>(false));
+    CHECK(alias_json["availability"]["num_harmonics"]["reason"]
+              .getWithDefault<std::string>("x").empty());
+    REQUIRE(alias_json["components"].isArray());
+    CHECK(alias_json["components"].size() == 20);
+    CHECK(alias_json["components"][0]["availability"]["source_hz"]["available"]
+              .getWithDefault<bool>(false));
+    CHECK(alias_json["components"][0]["availability"]["amplitude"]["reason"]
+              .getWithDefault<std::string>("x").empty());
+
+    // The analyzer reports an unresolved collision rather than a clean
+    // number. The artifact omits the affected scalar and explains why.
+    const std::array<ToneSpec, 1> collision_tones{{{kSampleRate / 4.0, 1.0}}};
+    const auto collision = make_series(kAliasFft, kSampleRate, collision_tones);
+    alias_options.num_harmonics = 4;
+    const auto collision_report = measure_aliasing(
+        std::as_const(collision).view(), kSampleRate / 4.0, kSampleRate,
+        alias_options);
+    const auto collision_json = choc::json::parse(alias_report_to_json(
+        collision_report, "doctor.alias-collision", 2, false,
+        "an in-band alias landing was unresolved"));
+    CHECK(collision_json["exit_code"].getWithDefault<int64_t>(-1) == 2);
+    CHECK_FALSE(collision_json["available"].getWithDefault<bool>(true));
+    CHECK(collision_json["reason"].getWithDefault<std::string>("") ==
+          "an in-band alias landing was unresolved");
+
+    // The serializer itself must fail closed when a caller uses its default
+    // exit code and availability arguments. An unresolved collision can never
+    // be emitted as a clean exit-0 artifact.
+    const auto default_collision_json = choc::json::parse(
+        alias_report_to_json(collision_report, "doctor.alias-collision"));
+    CHECK(default_collision_json["exit_code"].getWithDefault<int64_t>(-1) == 2);
+    CHECK_FALSE(default_collision_json["available"].getWithDefault<bool>(true));
+    CHECK(default_collision_json["reason"].getWithDefault<std::string>("") ==
+          "an in-band alias landing was unresolved");
+    // Calibration and component readings remain available on the refusal.
+    CHECK(collision_json["availability"]["fundamental_hz"]["available"]
+              .getWithDefault<bool>(false));
+    CHECK(collision_json["availability"]["fundamental_hz"]["reason"]
+              .getWithDefault<std::string>("x").empty());
+    CHECK(collision_json.hasObjectMember("fundamental_hz"));
+    CHECK(collision_json.hasObjectMember("detection_floor_db"));
+    CHECK_FALSE(collision_json["availability"]["worst_alias_db"]["available"]
+                    .getWithDefault<bool>(true));
+    CHECK_FALSE(collision_json.hasObjectMember("worst_alias_db"));
+    CHECK(collision_json["reason"].getWithDefault<std::string>("") ==
+          "an in-band alias landing was unresolved");
+
+    ModulationSidebandOptions sideband_options;
+    sideband_options.fft_length = kAliasFft;
+    const auto am = modulated_tone(1000.0, 64.0, 0.5, kAliasFft, 0);
+    const auto sideband_report = measure_modulation_sidebands(
+        std::as_const(am).view(), 1000.0, 64.0, kSampleRate,
+        sideband_options);
+    const auto sideband_json = choc::json::parse(
+        sideband_report_to_json(sideband_report, "doctor.sideband-artifact"));
+    REQUIRE(sideband_json.isObject());
+    CHECK(sideband_json["exit_code"].getWithDefault<int64_t>(-1) == 0);
+    CHECK(sideband_json["available"].getWithDefault<bool>(false));
+    CHECK(sideband_json["availability"]["residual_db"]["available"]
+              .getWithDefault<bool>(false));
+    CHECK(sideband_json["sideband_db"].getWithDefault<double>(0.0) < 0.0);
+
+    const auto unavailable_json = choc::json::parse(sideband_report_to_json(
+        {}, "doctor.sideband-unavailable", 2, false, "carrier is absent"));
+    REQUIRE(unavailable_json.isObject());
+    CHECK(unavailable_json["exit_code"].getWithDefault<int64_t>(-1) == 2);
+    CHECK_FALSE(unavailable_json["available"].getWithDefault<bool>(true));
+    CHECK(unavailable_json["reason"].getWithDefault<std::string>("") ==
+          "carrier is absent");
+    CHECK_FALSE(unavailable_json.hasObjectMember("carrier_hz"));
+    CHECK_FALSE(unavailable_json["availability"]["carrier_hz"]["available"]
+                    .getWithDefault<bool>(true));
 }

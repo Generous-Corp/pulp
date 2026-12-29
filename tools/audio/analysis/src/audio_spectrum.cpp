@@ -1098,6 +1098,7 @@ AliasReport measure_aliasing(const pulp::audio::BufferView<const float>& signal,
     report.components.reserve(static_cast<std::size_t>(options.num_harmonics));
     std::vector<double> cycles;   // Fitted sites, in cycles/sample.
     std::vector<int> fit_of;      // cycles index -> components index.
+    int modeled_in_band_aliases = 0;
     for (int h = 1; h <= options.num_harmonics; ++h) {
         AliasComponent c;
         c.index = h;
@@ -1109,6 +1110,8 @@ AliasReport measure_aliasing(const pulp::audio::BufferView<const float>& signal,
                    : fold_frequency(c.source_hz, sample_rate);
         c.in_band = c.component_class == ComponentClass::harmonic ||
                     c.hz <= options.max_alias_frequency_hz;
+        if (c.component_class == ComponentClass::alias && c.in_band)
+            ++modeled_in_band_aliases;
 
         bool separable = c.hz > min_separation_hz &&
                          c.hz < nyquist - min_separation_hz;
@@ -1127,6 +1130,9 @@ AliasReport measure_aliasing(const pulp::audio::BufferView<const float>& signal,
         }
         report.components.push_back(c);
     }
+    require(modeled_in_band_aliases > 0,
+            "the selected alias band contains no modeled fold sites — raise "
+            "max_alias_frequency_hz or num_harmonics");
     require(!cycles.empty(),
             "no component of this series is separable over the supplied "
             "segment");
@@ -1206,6 +1212,8 @@ ModulationSidebandReport
 measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal, double carrier_hz,
                              double modulation_hz, double sample_rate,
                              const ModulationSidebandOptions& options) {
+    constexpr int kMaxSidebandFftLength = 1 << 20;
+    constexpr int kMaxSidebandOrder = 256;
     require(sample_rate > 0.0, "sample rate must be positive");
     require(carrier_hz > 0.0 && carrier_hz < 0.5 * sample_rate,
             "carrier must lie strictly between 0 and Nyquist");
@@ -1215,28 +1223,86 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
             "the band must lie within (0, Nyquist]");
     require(options.fft_length >= 16 && (options.fft_length & (options.fft_length - 1)) == 0,
             "fft_length must be a power of two");
+    require(options.fft_length <= kMaxSidebandFftLength,
+            "fft_length exceeds the supported analysis limit");
     require(options.max_order >= 0, "max_order must not be negative");
+    require(options.max_order <= kMaxSidebandOrder,
+            "max_order exceeds the supported analysis limit");
+    require(std::isfinite(options.tolerance_bins) && options.tolerance_bins > 0.0 &&
+                options.tolerance_bins <= 64.0,
+            "tolerance_bins must be finite and in (0, 64]");
     require(options.channel >= 0 && options.channel < static_cast<int>(signal.num_channels()),
             "channel out of range");
 
     const int N = options.fft_length;
-    const auto win = window_coefficients(options.window, N, options.kaiser_beta);
     const auto chan = signal.channel(static_cast<std::size_t>(options.channel));
+    require(options.analysis_offset >= 0 &&
+                static_cast<std::int64_t>(options.analysis_offset) + N <=
+                    static_cast<std::int64_t>(chan.size()),
+            "fft_length and analysis_offset must fit inside the captured signal");
+    require(carrier_hz >= options.band_low_hz && carrier_hz <= options.band_high_hz,
+            "the carrier must lie inside the measured band");
+
+    const double bin_hz = sample_rate / N;
+    const double half = options.tolerance_bins * bin_hz;
+    require(std::isfinite(half) && half > 0.0,
+            "the sideband tolerance must produce a finite positive span");
+
+    std::vector<double> expected_lines{carrier_hz};
+    int modeled_sideband_lines = 0;
+    if (modulation_hz > 0.0) {
+        for (int k = 1; k <= options.max_order; ++k) {
+            const double upper = carrier_hz + k * modulation_hz;
+            const double lower = std::fabs(carrier_hz - k * modulation_hz);
+            for (const double line : {lower, upper}) {
+                if (line >= options.band_low_hz && line <= options.band_high_hz &&
+                    line < sample_rate * 0.5) {
+                    expected_lines.push_back(line);
+                    ++modeled_sideband_lines;
+                }
+            }
+        }
+        require(modeled_sideband_lines > 0,
+                "no modeled sideband lines fall inside the measured band");
+    }
+    std::sort(expected_lines.begin(), expected_lines.end());
+    for (std::size_t i = 1; i < expected_lines.size(); ++i)
+        require(expected_lines[i] - expected_lines[i - 1] > 2.0 * half,
+                "sideband lines are unresolved at this FFT length and tolerance");
+
+    const int bins = N / 2 + 1;
+    int residual_bins = 0;
+    for (int bin = 1; bin < bins - 1; ++bin) {
+        const double hz = bin * bin_hz;
+        if (hz < options.band_low_hz || hz > options.band_high_hz)
+            continue;
+        bool claimed = false;
+        for (const double line : expected_lines) {
+            if (std::fabs(hz - line) <= half) {
+                claimed = true;
+                break;
+            }
+        }
+        if (!claimed)
+            ++residual_bins;
+    }
+    require(residual_bins > 0,
+            "the sideband tolerance claims every in-band bin, leaving no residual bins");
+
+    const auto win = window_coefficients(options.window, N, options.kaiser_beta);
     const auto segment = windowed_segment(std::span<const float>(chan.data(), chan.size()),
                                           options.analysis_offset, N, win, true);
     const auto mag = spectrum_magnitude(segment);
 
-    const double bin_hz = sample_rate / N;
-    const double half = options.tolerance_bins * bin_hz;
     const auto near = [&](double hz, double line) { return std::fabs(hz - line) <= half; };
 
-    double carrier = 0.0, sidebands = 0.0, residual = 0.0;
-    const int bins = N / 2 + 1;
+    double carrier = 0.0, sidebands = 0.0, residual = 0.0, band_power = 0.0;
     for (int bin = 1; bin < bins - 1; ++bin) {
         const double hz = bin * bin_hz;
         if (hz < options.band_low_hz || hz > options.band_high_hz)
             continue;
         const double p = mag[static_cast<std::size_t>(bin)] * mag[static_cast<std::size_t>(bin)];
+        band_power += p;
         if (near(hz, carrier_hz)) {
             carrier += p;
             continue;
@@ -1250,7 +1316,8 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
                       near(hz, std::fabs(carrier_hz - k * modulation_hz));
         (own ? sidebands : residual) += p;
     }
-    require(carrier > 0.0, "the signal has no energy at the carrier");
+    require(carrier > 0.0 && band_power > 0.0 && carrier >= band_power * 1.0e-4,
+            "the signal has no resolvable energy at the carrier");
 
     ModulationSidebandReport report;
     report.carrier_hz = carrier_hz;

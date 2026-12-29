@@ -543,6 +543,10 @@
                 "kind": "option"
               },
               {
+                "name": "--channel",
+                "kind": "option"
+              },
+              {
                 "name": "--phase",
                 "kind": "option"
               },
@@ -556,6 +560,46 @@
               },
               {
                 "name": "--group-delay-tolerance",
+                "kind": "option"
+              },
+              {
+                "name": "--aliasing",
+                "kind": "flag"
+              },
+              {
+                "name": "--sidebands",
+                "kind": "flag"
+              },
+              {
+                "name": "--harmonics",
+                "kind": "option"
+              },
+              {
+                "name": "--max-alias-hz",
+                "kind": "option"
+              },
+              {
+                "name": "--max-alias-db",
+                "kind": "option"
+              },
+              {
+                "name": "--carrier",
+                "kind": "option"
+              },
+              {
+                "name": "--modulation",
+                "kind": "option"
+              },
+              {
+                "name": "--max-order",
+                "kind": "option"
+              },
+              {
+                "name": "--fft-length",
+                "kind": "option"
+              },
+              {
+                "name": "--max-residual-db",
                 "kind": "option"
               },
               {

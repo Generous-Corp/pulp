@@ -160,14 +160,14 @@ tools:
 - name: audio-validate
   path: tools/cli/cmd_audio_validate.cpp
   category: audio
-  use_when: Measure transfer phase and group delay with --phase and --reference, or MCP pulp_audio_validate (operation phase). Also summarize, compare or gate offline audio.
-  invocation: pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase 750,6000 --json
-  inputs: A rendered WAV or an artifact bundle. Phase needs matching dry input and wet output files.
-  outputs: Metrics, Audio Doctor measurements, comparison or assertion verdicts. Check exit_code and per-reading availability for phase and delay.
+  use_when: Prove what a plugin emitted, including transfer phase and group delay, modeled alias folds and modulation sidebands, or summarize and compare a WAV.
+  invocation: pulp audio validate doctor tone.wav --aliasing --fundamental 4100 --harmonics 20 --json
+  inputs: A rendered WAV (see `pulp run --audio-capture-rolling` for steady-state capture) or an artifact bundle. Phase needs matching dry and wet files. Aliasing requires a modeled fold order. Sidebands require an in-band carrier and explicit modulation frequency.
+  outputs: 'summarize: metrics; doctor: phase/group delay, response/THD, alias components with detection floor and residual/model-limit evidence, or sideband/residual dBc; compare: deterministic pass/fail null/spectral gate; assert: assertions.json verdicts.'
   availability: always
   skill: audio-harness
   docs: reference/cli.md
-  blind_spots: A spectral gap interrupts unwrapped phase. Group delay can remain valid at later bins.
+  blind_spots: A spectral gap interrupts unwrapped phase. Group delay can remain valid at later bins. Aliasing gates only modeled harmonic orders. A strong unmodeled fold is model-limited and exits 2. Sideband windows must leave residual bins and resolve expected lines; explicit modulation 0 is the unmodulated control.
 - name: gpu-audio-evidence
   path: tools/scripts/gpu_audio_p4_evidence.py
   category: audio

@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -4045,6 +4046,55 @@ TEST_CASE("MCP phase keeps measured failures distinct from missing evidence",
     call(R"({"operation":"phase","file":"dry.wav","reference":"dry.wav","frequencies_hz":[]})", 2);
     call(R"({"operation":"phase","file":"dry.wav","reference":"dry.wav","frequencies_hz":["750"]})",
          2);
+}
+
+TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
+          "[mcp][tools][audio][aliasing][sidebands]") {
+    const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
+    require_contains(tools, R"("required":["operation","file"])");
+    require_contains(tools, R"("enum":["phase","aliasing","sidebands"])");
+
+    CliProjectRoot project(built_cli());
+    ScopedCurrentPath cwd(project.path());
+    using namespace pulp_test::wav;
+    const auto write_tone = [](const std::string& path, double hz, int frames) {
+        Bytes samples;
+        for (int i = 0; i < frames; ++i) {
+            const double value = 0.25 * std::sin(2.0 * std::numbers::pi * hz * i / 48000.0);
+            append_sample(samples, static_cast<std::int16_t>(std::lround(value * 32767.0)));
+        }
+        const auto bytes = make_wav(make_format(1u, 1u, 48000u, 16u), samples);
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(out.good());
+    };
+    write_tone("alias.wav", 4100.0, 48000);
+
+    const auto call = [&](const std::string& args) {
+        const auto response = handle_request(tool_call("74", "pulp_audio_validate", args));
+        INFO(response);
+        const auto doc = choc::json::parse(response);
+        REQUIRE(doc["result"].hasObjectMember("structuredContent"));
+        return choc::value::Value(doc["result"]["structuredContent"]);
+    };
+    const auto alias = call(
+        R"({"operation":"aliasing","file":"alias.wav","fundamental":4100,"harmonics":20})");
+    CHECK(alias["exit_code"].get<int>() == 0);
+    CHECK(alias["available"].getBool());
+    CHECK(alias["num_harmonics"].get<int>() == 20);
+    CHECK(alias["availability"]["detection_floor_db"]["available"].getBool());
+
+    const auto missing_fundamental = call(R"({"operation":"aliasing","file":"alias.wav"})");
+    CHECK(missing_fundamental["exit_code"].get<int>() == 2);
+    CHECK_FALSE(missing_fundamental["available"].getBool());
+    CHECK(missing_fundamental["reason"].getString().find("fundamental") != std::string::npos);
+
+    const auto missing_modulation = call(
+        R"({"operation":"sidebands","file":"alias.wav","carrier":4100})");
+    CHECK(missing_modulation["exit_code"].get<int>() == 2);
+    CHECK_FALSE(missing_modulation["available"].getBool());
+    CHECK(missing_modulation["reason"].getString().find("modulation") != std::string::npos);
 }
 
 TEST_CASE("MCP render accepts offline stimulus requests outside a source tree",
