@@ -17,6 +17,7 @@
 #include <charconv>
 #include <cmath>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -28,9 +29,17 @@ namespace pulp_mcp {
 
 namespace {
 
+std::mutex audio_cli_executable_mutex;
+fs::path audio_cli_executable;
+
 // The installed pair works from an ordinary audio directory. Inside a source
 // tree keep the existing project-local binary selection and missing-CLI error.
 fs::path audio_cli_path() {
+    {
+        std::lock_guard lock(audio_cli_executable_mutex);
+        if (!audio_cli_executable.empty())
+            return sibling_pulp_cpp_path(audio_cli_executable);
+    }
     const auto root = find_project_root();
     return root.empty() ? sibling_pulp_cpp_path(current_process_executable_path())
                         : source_build_cli_path(root);
@@ -56,6 +65,11 @@ std::string missing_artifact_result(const ExecResult& run, const std::string& la
 }
 
 } // namespace
+
+void configure_audio_cli_executable(std::string executable_path) {
+    std::lock_guard lock(audio_cli_executable_mutex);
+    audio_cli_executable = std::move(executable_path);
+}
 
 std::string handle_audio_model_status(const std::string& /*params_json*/) {
     auto status = pulp::tools::audio::query_model_status();

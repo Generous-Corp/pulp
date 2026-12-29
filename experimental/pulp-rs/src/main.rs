@@ -596,7 +596,9 @@ fn maybe_reconcile_control_broker_on_startup() -> Result<(), CliError> {
 fn command_may_reconcile_control_broker(command: Option<&std::ffi::OsStr>) -> bool {
     !matches!(
         command.and_then(std::ffi::OsStr::to_str),
-        None | Some("__control-broker-reconcile" | "doctor" | "help" | "status" | "upgrade")
+        None | Some(
+            "__control-broker-reconcile" | "audio" | "doctor" | "help" | "status" | "upgrade"
+        )
     )
 }
 
@@ -1064,6 +1066,7 @@ mod control_broker_startup_tests {
             None,
             Some("__control-broker-reconcile"),
             Some("doctor"),
+            Some("audio"),
             Some("help"),
             Some("status"),
             Some("upgrade"),

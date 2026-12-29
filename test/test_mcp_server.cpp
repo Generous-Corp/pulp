@@ -4031,6 +4031,14 @@ TEST_CASE("MCP phase keeps measured failures distinct from missing evidence",
     }
 
     write("wet take.wav", 16);
+    const auto fractional =
+        R"({"operation":"phase","file":"wet take.wav","reference":"dry.wav","frequencies_hz":[750,3000],"group_delay_expect":7.5})";
+    const auto narrow = call(fractional, 1);
+    CHECK(narrow["exit_code"].get<int>() == 1);
+    const auto wide = call(
+        R"({"operation":"phase","file":"wet take.wav","reference":"dry.wav","frequencies_hz":[750,3000],"group_delay_expect":7.5,"group_delay_tolerance":1})",
+        0);
+    CHECK(wide["exit_code"].get<int>() == 0);
     for (const auto& bad : {R"("channel":0.5)", R"("channel":"0")", R"("group_delay_expet":7)"})
         call(args.substr(0, args.size() - 1) + "," + bad + "}", 2);
     call(R"({"operation":"phase","file":"dry.wav","frequencies_hz":[3000]})", 2);
@@ -4047,6 +4055,68 @@ TEST_CASE("MCP render accepts offline stimulus requests outside a source tree",
     const auto response = handle_request(tool_call(
         "74", "pulp_audio_render", R"({"plugin":"unused.clap","input_signal":"impulse:0"})"));
     require_contains(response, "exactly one of duration_ms / duration_frames");
+}
+
+TEST_CASE("MCP audio handlers use the matched installed sibling outside a source tree",
+          "[mcp][tools][audio][phase-doctor]") {
+#if defined(_WIN32)
+    SKIP("fake extensionless pulp-cpp is only executable on POSIX");
+#else
+    TempDir install;
+    const auto bin = install.path / "bin";
+    std::filesystem::create_directories(bin);
+    const auto mcp = bin / "pulp-mcp";
+    const auto sibling = bin / "pulp-cpp";
+    {
+        std::ofstream script(sibling);
+        script << "#!/bin/sh\n"
+               << "manifest=''\n"
+               << "out=''\n"
+               << "prev=''\n"
+               << "for arg in \"$@\"; do\n"
+               << "  if [ \"$prev\" = \"--manifest\" ]; then manifest=\"$arg\"; fi\n"
+               << "  if [ \"$prev\" = \"--out\" ]; then out=\"$arg\"; fi\n"
+               << "  prev=\"$arg\"\n"
+               << "done\n"
+               << "case \"$2\" in\n"
+               << "  render) printf '%s\\n' '{\"schema_version\":1,\"source\":\"installed-sibling\"}' > \"$manifest\"; : > \"$out\" ;;\n"
+               << "  validate) printf '%s\\n' '{\"schema_version\":1,\"exit_code\":0,\"available\":true,\"reason\":\"\",\"analyzer\":\"group_delay\",\"source\":\"installed-sibling\"}' ;;\n"
+               << "esac\n"
+               << "exit 0\n";
+    }
+    std::filesystem::permissions(sibling,
+                                 std::filesystem::perms::owner_exec |
+                                     std::filesystem::perms::owner_read |
+                                     std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::add);
+    struct ScopedAudioCli {
+        explicit ScopedAudioCli(const std::filesystem::path& path) {
+            configure_audio_cli_executable(path.string());
+        }
+        ~ScopedAudioCli() { configure_audio_cli_executable(""); }
+    } configured(mcp);
+
+    TempDir folder;
+    ScopedCurrentPath cwd(folder.path);
+    const auto render = handle_request(tool_call(
+        "90", "pulp_audio_render",
+        R"JSON({"plugin":"unused.clap","duration_frames":8,"input_signal":"impulse:0"})JSON"));
+    require_contains(render, "installed-sibling");
+    REQUIRE(render.find("\"isError\":true") == std::string::npos);
+
+    const auto phase = handle_request(tool_call(
+        "91", "pulp_audio_validate",
+        R"JSON({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750]})JSON"));
+    require_contains(phase, "installed-sibling");
+    REQUIRE(phase.find("\"isError\":true") == std::string::npos);
+
+    std::filesystem::remove(sibling);
+    const auto missing = handle_request(tool_call(
+        "92", "pulp_audio_validate",
+        R"JSON({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750]})JSON"));
+    require_contains(missing, "binary-missing");
+    require_contains(missing, "was not found");
+#endif
 }
 
 TEST_CASE("pulp_audio_render preserves a rejected stimulus as a typed measurement error",
