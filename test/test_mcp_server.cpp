@@ -1789,7 +1789,7 @@ TEST_CASE("MCP trace analyzer leaves time and output headroom for CLI-owned clea
     ScopedEnvVar delay_env("PULP_TEST_GPU_PROBE_DELAY_MS", "150");
     ScopedEnvVar flood_env("PULP_TEST_GPU_PROBE_STDERR_BYTES", "131072");
     // The copied CLI waits 150 ms. The rest is for starting a new program,
-    // which is slow for an x86_64 build under Rosetta.
+    // which may be slow for an x86_64 build under Rosetta.
     ScopedTraceAnalyzeProcessLimits scaled_limits({10000, 256 * 1024});
 
     const auto response = handle_request(tool_call(
