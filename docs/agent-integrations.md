@@ -63,7 +63,7 @@ The server's tool list is the source of truth: ask your client for it, or read
 
 - **Project tools**: `pulp_create`, `pulp_build`, `pulp_test`,
   `pulp_validate` and `pulp_status`.
-- **Audio tools**: `pulp_audio_render`, `pulp_audio_compare`,
+- **Audio tools**: `pulp_audio_render`, `pulp_audio_validate`, `pulp_audio_compare`,
   `pulp_audio_scope` and related tools render a plugin offline and inspect the
   result.
 - **Timeline tools**: 14 `pulp_timeline_*` tools open, edit, validate,
