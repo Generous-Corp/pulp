@@ -4103,7 +4103,7 @@ TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
     CHECK(alias["available"].getBool());
     CHECK(alias["num_harmonics"].get<int>() == 20);
     CHECK(alias["availability"]["detection_floor_db"]["available"].getBool());
-
+    const auto nyquist = call(
         R"({"operation":"sidebands","file":"sidebands-nyquist.wav","carrier":5000,"modulation":0,"fft_length":16384,"max_residual_db":-22})");
     CHECK(nyquist["exit_code"].get<int>() == 1);
     CHECK_FALSE(nyquist["passed"].getBool());
