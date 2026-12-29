@@ -529,6 +529,12 @@ def test_dual_vca_abstains_without_a_unique_matching_channel():
     doc["cables"].append(cable(1, 0, 2, 2))
     unchanged("occupied signal jack", doc, inv, ambiguous=False)
     doc, inv = dual_vca()
+    inv["Toy"]["modules"]["UNKNOWN"] = {
+        "outputs": ["Unclassified"], "roles_out": []}
+    doc["modules"].append(mod(4, "UNKNOWN"))
+    doc["cables"].append(cable(4, 0, 2, 0))
+    unchanged("additional unclassified source", doc, inv)
+    doc, inv = dual_vca()
     inv["Toy"]["modules"]["VCA"] = inv["Fundamental"]["modules"]["VCA"]
     doc["modules"][1]["plugin"] = "Toy"
     unchanged("same layout from another vendor", doc, inv)
@@ -538,6 +544,46 @@ def test_dual_vca_abstains_without_a_unique_matching_channel():
         doc, inv = dual_vca()
         inv["Fundamental"]["modules"]["VCA"][key][index] = value
         unchanged(f"inconsistent {key}", doc, inv)
+    return checks
+
+
+def test_dual_vca_uses_the_weakest_routing_evidence():
+    checks = []
+    for label, change in [
+            ("carrier output", lambda inv: inv["Toy"]["modules"]["VCO"].update(
+                roles_out_inferred=True)),
+            ("destination output", lambda inv: inv["Fundamental"]["modules"][
+                "VCA"].update(roles_out_inferred=True))]:
+        doc, inv = dual_vca()
+        inv["Fundamental"]["modules"]["VCA"].pop("roles_in_inferred", None)
+        baseline = SP.findings(doc, inv)
+        checks.append((f"cartographed {label} baseline is blocking",
+                       len(baseline) == 1 and baseline[0]["verdict"] == SP.FAIL,
+                       str(baseline)))
+        change(inv)
+        found = SP.findings(doc, inv)
+        checks.append((f"mixed {label} evidence stays advisory",
+                       len(found) == 1 and found[0]["verdict"] == SP.ADVISORY,
+                       str(found)))
+        notes = SP.route_carriers_to_signal_inputs(doc, inv)
+        checks.append((f"mixed {label} evidence still routes the carrier",
+                       len(notes) == 1 and doc["cables"][0]["inputId"] == 2,
+                       f"{doc} {notes}"))
+    doc, inv = dual_vca()
+    inv["Fundamental"]["modules"]["VCA"].pop("roles_in_inferred", None)
+    inv["Toy"]["modules"]["MOD"] = {
+        "outputs": ["Modulation"], "roles_out": ["Cv"],
+        "roles_out_inferred": True}
+    doc["modules"].append(mod(4, "MOD"))
+    doc["cables"].append(cable(4, 0, 2, 0))
+    found = SP.findings(doc, inv)
+    checks.append(("inferred modulation source keeps the route advisory",
+                   len(found) == 1 and found[0]["verdict"] == SP.ADVISORY,
+                   str(found)))
+    notes = SP.route_carriers_to_signal_inputs(doc, inv)
+    checks.append(("inferred modulation source does not block routing",
+                   len(notes) == 1 and doc["cables"][0]["inputId"] == 2,
+                   f"{doc} {notes}"))
     return checks
 
 
@@ -797,6 +843,7 @@ CASES = [
     test_two_audio_inputs_are_an_abstention,
     test_dual_vca_uses_the_channel_shared_by_cv_and_output,
     test_dual_vca_abstains_without_a_unique_matching_channel,
+    test_dual_vca_uses_the_weakest_routing_evidence,
     test_two_carriers_are_an_abstention,
     test_a_fed_signal_jack_stops_the_rule,
     test_a_dangling_processor_is_not_repaired,

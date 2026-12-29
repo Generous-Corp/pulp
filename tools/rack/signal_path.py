@@ -524,6 +524,51 @@ def _dual_vca_target(mod: dict, outputs: set, cv: int) -> int | None:
     return None
 
 
+def _cv_sources_classified(patch: dict, inv: dict, module: dict) -> bool:
+    """Require a known output role for every cable into a CV jack.
+
+    `_carrier_cables` intentionally omits modulation sources, so an unknown
+    source there must not disappear from the uniqueness decision. A classified
+    non-Audio source remains ordinary modulation and is allowed through.
+    """
+    mod = _module(inv, module.get("plugin"), module.get("model"))
+    mods = {m.get("id"): m for m in patch.get("modules") or []
+            if isinstance(m, dict)}
+    cv = set(cv_inputs(mod))
+    for cable in patch.get("cables") or []:
+        if (not isinstance(cable, dict)
+                or cable.get("inputModuleId") != module.get("id")
+                or cable.get("inputId") not in cv):
+            continue
+        source = mods.get(cable.get("outputModuleId"))
+        if source is None or not isinstance(cable.get("outputId"), int):
+            return False
+        smod = _module(inv, source.get("plugin"), source.get("model"))
+        if not _role_set(smod.get("roles_out"), cable["outputId"]):
+            return False
+    return True
+
+
+def _routing_evidence(patch: dict, inv: dict, module: dict) -> str:
+    """Use the weakest role evidence that established a routing decision."""
+    mod = _module(inv, module.get("plugin"), module.get("model"))
+    evidence = [role_evidence(mod, "in"), role_evidence(mod, "out")]
+    mods = {m.get("id"): m for m in patch.get("modules") or []
+            if isinstance(m, dict)}
+    cv = set(cv_inputs(mod))
+    for cable in patch.get("cables") or []:
+        if (not isinstance(cable, dict)
+                or cable.get("inputModuleId") != module.get("id")
+                or cable.get("inputId") not in cv):
+            continue
+        source = mods.get(cable.get("outputModuleId"))
+        if source is None:
+            continue
+        smod = _module(inv, source.get("plugin"), source.get("model"))
+        evidence.append(role_evidence(smod, "out"))
+    return INFERRED if INFERRED in evidence else CARTOGRAPHED
+
+
 def _misrouted(patch: dict, inv: dict, module: dict):
     """This module's misrouted-carrier state, or None when not live.
 
@@ -554,11 +599,12 @@ def _misrouted(patch: dict, inv: dict, module: dict):
     target = None
     if len(carriers) == 1:
         if (plugin, model) == ("Fundamental", "VCA"):
-            if fed_in <= cv_inputs(mod).keys():
+            if (fed_in <= cv_inputs(mod).keys()
+                    and _cv_sources_classified(patch, inv, module)):
                 target = _dual_vca_target(mod, out_cabled, carriers[0]["inputId"])
         elif len(unfed) == 1:
             target = next(iter(unfed))
-    return sorted(unfed), carriers, role_evidence(mod, "in"), target
+    return sorted(unfed), carriers, _routing_evidence(patch, inv, module), target
 
 
 def route_carriers_to_signal_inputs(patch: dict, inv: dict) -> list[str]:
