@@ -2721,8 +2721,10 @@ def prepare_and_lint(patch: dict, inv: dict,
     # inaudible: a level of 0 multiplies it away, and a modulation jack
     # never carried it in the first place. Both are legal files that make
     # no sound, so they are repaired here rather than judged later.
-    signal_path.open_gain_stages(patch, inv)
+    # The gain check needs the final carrier path. An oscillator on the CV
+    # jack looks like intentional gain modulation until routing moves it.
     signal_path.route_carriers_to_signal_inputs(patch, inv)
+    signal_path.open_gain_stages(patch, inv)
     patch = reflow(patch, inv)
     return patch, list(dict.fromkeys(physical_errs + lint(patch, inv)))
 
