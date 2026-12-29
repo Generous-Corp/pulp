@@ -211,6 +211,10 @@ public:
     SampleType process(SampleType input) {
         input = std::isfinite(input) ? input : SampleType{0};
         SampleType output = b0_ * input + s1_;
+        if (!std::isfinite(output)) {
+            reset();
+            return output;
+        }
         // Snap the recursive state to keep denormals out of the DF2T feedback
         // path where subnormals are slow and no FTZ guard applies (see
         // snap_recursion_state()). No-op for any state >= 1e-15.
@@ -543,6 +547,29 @@ public:
             simd::set_lane(v, lane, snap_to_zero(simd::get_lane(v, lane)));
     }
 
+    // Match BiquadT::process()'s finite-input guard between sections of a
+    // cascade. The final section's output remains untouched so the caller can
+    // observe and recover from a non-finite result exactly as the sample path
+    // does.
+    template <typename V> static void sanitize_lanes(V& v) noexcept {
+        for (std::size_t lane = 0; lane < simd::lane_count<V>; ++lane) {
+            const auto value = simd::get_lane(v, lane);
+            const auto sample_limit =
+                static_cast<decltype(value)>(std::numeric_limits<SampleType>::max());
+            simd::set_lane(v, lane, std::isfinite(value) && std::abs(value) <= sample_limit
+                                           ? value
+                                           : decltype(value){0});
+        }
+    }
+
+    template <typename V> static void sanitize_nonfinite_lanes(V& v) noexcept {
+        for (std::size_t lane = 0; lane < simd::lane_count<V>; ++lane) {
+            const auto value = simd::get_lane(v, lane);
+            if (!std::isfinite(value))
+                simd::set_lane(v, lane, decltype(value){0});
+        }
+    }
+
     // A sample-major pass of Count sections over Width channels, coefficients
     // and state in local arrays the compiler keeps in registers (separate
     // arrays per field measured faster than an array of per-section structs
@@ -586,9 +613,25 @@ public:
                     simd::set_lane(v, lane,
                                    static_cast<E>(std::isfinite(input) ? input : SampleType{0}));
                 }
-                for (std::size_t k = 0; k < Count; ++k)
+                for (std::size_t k = 0; k < Count; ++k) {
                     v = step<Form>(v, b0[k], b1[k], b2[k], a1[k], a2[k], z0[k], z1[k], z2[k],
                                    z3[k]);
+                    for (std::size_t lane = 0; lane < Width; ++lane) {
+                        const auto value = simd::get_lane(v, lane);
+                        if (!std::isfinite(value)) {
+                            simd::set_lane(z0[k], lane, E{0});
+                            simd::set_lane(z1[k], lane, E{0});
+                            simd::set_lane(z2[k], lane, E{0});
+                            simd::set_lane(z3[k], lane, E{0});
+                        }
+                    }
+                    if (k + 1 < Count) {
+                        if constexpr (Form == BlockForm::wide_df1)
+                            sanitize_nonfinite_lanes(v);
+                        else
+                            sanitize_lanes(v);
+                    }
+                }
                 for (std::size_t lane = 0; lane < Width; ++lane)
                     buffers[lane][i] = static_cast<SampleType>(simd::get_lane(v, lane));
             }

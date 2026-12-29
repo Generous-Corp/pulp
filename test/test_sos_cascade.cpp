@@ -223,6 +223,60 @@ TEST_CASE("SOS cascade installation is whole-cascade transactional",
         REQUIRE(cascade.process(0.0f) == unchanged.process(0.0f));
 }
 
+TEST_CASE("SOS cascade sanitizes non-finite intermediate lanes without hiding final faults",
+          "[signal][sos-cascade][faults]") {
+    const std::array<BiquadCoefficients, 2> intermediate_fault{{
+        {2.0f, 1.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 1.0f, 0.0f, 0.0f, 0.0f},
+    }};
+    const float huge = std::numeric_limits<float>::max();
+
+    SosCascadeT<float, 2> scalar;
+    REQUIRE(scalar.prepare(2));
+    REQUIRE(scalar.set_coefficients(intermediate_fault) == SosCascadeInstallStatus::installed);
+    REQUIRE(scalar.process(huge) == 0.0f);
+    REQUIRE(std::isfinite(scalar.process(1.0f)));
+
+    SosCascadeT<float, 8> left;
+    SosCascadeT<float, 8> right;
+    REQUIRE(left.prepare(2));
+    REQUIRE(right.prepare(2));
+    REQUIRE(left.set_coefficients(intermediate_fault) == SosCascadeInstallStatus::installed);
+    const std::array<BiquadCoefficients, 5> identity{{
+        {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    }};
+    REQUIRE(right.set_coefficients(identity) == SosCascadeInstallStatus::installed);
+    std::array<float, 2> left_buffer{huge, 1.0f};
+    std::array<float, 2> right_buffer{0.25f, 0.5f};
+    SosCascadeT<float, 2>::process_stereo(left, right, left_buffer.data(), right_buffer.data(),
+                                          left_buffer.size());
+    REQUIRE(left_buffer[0] == 0.0f);
+    REQUIRE(std::isfinite(left_buffer[1]));
+    REQUIRE(right_buffer[0] == 0.25f);
+    REQUIRE(right_buffer[1] == 0.5f);
+
+    SosCascadeT<float, 2> finite_wide;
+    REQUIRE(finite_wide.prepare(2));
+    const std::array<BiquadCoefficients, 2> compensating{{
+        {2.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+        {0.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    }};
+    REQUIRE(finite_wide.set_coefficients(compensating) == SosCascadeInstallStatus::installed);
+    std::array<float, 1> finite_buffer{huge};
+    finite_wide.process(finite_buffer.data(), finite_buffer.size());
+    REQUIRE(finite_buffer[0] == huge);
+
+    SosCascadeT<float, 1> final_fault;
+    REQUIRE(final_fault.prepare(1));
+    const std::array<BiquadCoefficients, 1> gain{{{2.0f, 0.0f, 0.0f, 0.0f, 0.0f}}};
+    REQUIRE(final_fault.set_coefficients(gain) == SosCascadeInstallStatus::installed);
+    REQUIRE_FALSE(std::isfinite(final_fault.process(huge)));
+}
+
 TEST_CASE("SOS cascade stability validation preserves strict numeric boundaries",
           "[signal][sos-cascade][stability]") {
     SECTION("float") {
