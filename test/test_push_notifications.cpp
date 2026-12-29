@@ -105,6 +105,36 @@ private:
     std::string last_id_;
 };
 
+std::atomic<bool> retired_backend_destroyed{false};
+
+class RetainedBackend final : public PushNotifications {
+  public:
+    ~RetainedBackend() override {
+        retired_backend_destroyed = true;
+    }
+    bool is_available() const override {
+        return true;
+    }
+    std::string backend_id() const override {
+        return "retained";
+    }
+    void request_authorization(AuthorizationCallback callback) override {
+        if (callback)
+            callback(NotificationAuthorization::Granted);
+    }
+    NotificationAuthorization current_authorization() const override {
+        return NotificationAuthorization::Granted;
+    }
+    uint64_t post_local_notification(const LocalNotification&) override {
+        return 1;
+    }
+    void set_handler(NotificationHandler) override {}
+    bool cancel_notification(const std::string&) override {
+        return true;
+    }
+    void cancel_all() override {}
+};
+
 // Restore the default backend after each test so we don't leak state
 // between cases. The stub is the safe default.
 struct ScopedDefaultBackend {
@@ -231,4 +261,16 @@ TEST_CASE("PushNotifications nullptr install restores stub", "[push-notification
     // backend bootstrap would install, but during this test run only the
     // stub fallback is exercised because we cleared the slot).
     REQUIRE(PushNotifications::instance().backend_id() == "none");
+}
+
+TEST_CASE("replacing a backend keeps existing singleton references valid", "[push-notifications]") {
+    ScopedDefaultBackend scope;
+    retired_backend_destroyed = false;
+    install_push_notifications_backend(std::make_unique<RetainedBackend>());
+    auto& retained = PushNotifications::instance();
+    install_push_notifications_backend(std::make_unique<MockBackend>());
+
+    CHECK_FALSE(retired_backend_destroyed.load());
+    CHECK(retained.backend_id() == "retained");
+    CHECK(retained.post_local_notification({"title", "body", "", ""}) == 1);
 }
