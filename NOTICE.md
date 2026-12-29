@@ -2744,7 +2744,7 @@ its platforms. ICU and zlib above are listed again with their exact revisions.
 
 gpu-runtime, the GPU device layer Pulp's macOS device targets forward to: a
 self-contained subproject of the Vellum repository (`gpu-runtime/`), pinned to
-commit `c9a05abaebc79a7f26c1f8990b7ec7b4faee3a8f`. It adds no third-party code to a Pulp build; its Dawn is
+commit `4f9b307a6b957877cef51d8df9247e3cad0e5024`. It adds no third-party code to a Pulp build; its Dawn is
 the Skia toolchain's, covered under Dawn and Skia above.
 
 MIT License
