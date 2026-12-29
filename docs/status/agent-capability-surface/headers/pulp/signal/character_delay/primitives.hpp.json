@@ -1,7 +1,7 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/character_delay/primitives.hpp",
-  "fingerprint": "sha256:b74e5341c8a98ebeee1f14fa585bcdd33168227148cdc45bc2b51d270f58da7f",
+  "fingerprint": "sha256:8f6d360cc5ff62363b96182a1bc32fec9f17dd16e6ebc2a2b6369285f94c8851",
   "include": "pulp/signal/character_delay/primitives.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],
