@@ -635,8 +635,18 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
+        "include": "pulp/audio/audio_boundary_report.hpp",
+        "fingerprint": "sha256:c67aa3c67cccb76511675269f39d10ed56012c3dd803a37ef948704ea2202725",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Report of where standalone audio was lost, built from probe and device "
+            "readings; a developer diagnosis, not a generator-facing DSP capability."
+        ),
+    },
+    {
         "include": "pulp/audio/async_block_worker.hpp",
-        "fingerprint": "sha256:1b91118a46365bbfc75a00a7676897e8552f6880593911839cd4ec94af340cc2",
+        "fingerprint": "sha256:2ba9d6c9c42ee5f623ec69e5ab1c2bef277facec58f56e1ad2354a1e3d598fae",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
