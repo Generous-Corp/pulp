@@ -1215,7 +1215,8 @@ class ClapSlot final : public detail::RequestDrivenSlot {
         // the cached bit alone rather than calling into the plugin illegally —
         // it is re-read on the next open.
         if (!self->gui_created_.load() || self->gui_destroy_pending_.load() ||
-            !self->on_editor_thread()) return;
+            !self->on_editor_thread())
+            return;
         // The only hint acted on today is whether the editor is resizable at
         // all; the concrete hints are re-read on the next resize negotiation.
         self->editor_resizable_ =

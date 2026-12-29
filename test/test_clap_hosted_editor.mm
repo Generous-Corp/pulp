@@ -116,7 +116,8 @@ bool CLAP_ABI fake_gui_get_size(const clap_plugin_t* p, uint32_t* w, uint32_t* h
 
 bool CLAP_ABI fake_gui_can_resize(const clap_plugin_t* p) {
     auto* f = fake_from(p);
-    if (!f->gui_created) ++f->invalid_resize_queries;
+    if (!f->gui_created)
+        ++f->invalid_resize_queries;
     f->calls.push_back("can_resize");
     return f->resizable;
 }
