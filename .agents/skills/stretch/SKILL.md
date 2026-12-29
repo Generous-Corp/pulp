@@ -297,6 +297,11 @@ INVISIBLE to peak/RMS/clip/AM metrics — output can sit at ~0.8 full-scale and 
 
 ## Gotchas
 
+- Realtime pitch processing interleaves synthesis and readout within one
+  analysis hop. Keep that bound independent of the host callback size so the
+  reader retains its frame-map entries. Control smoothing uses offsets from
+  the original callback and advances once after that callback.
+
 - `RealtimePitchTimeProcessor` sets
   `SpectralFrameEngineConfig::full_overlap_stream_start = false`. Its stretched
   frame map and `input_priming_samples()` assume analysis frame k covers input

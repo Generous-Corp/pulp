@@ -222,10 +222,6 @@ public:
         assert(config_.mode == PitchTimeMode::realtime_pitch);
         assert(num_samples <= config_.max_block);
 
-        feed_engine(in, num_samples);
-        pitch_smoother_.advance(num_samples);
-        formant_smoother_.advance(num_samples);
-
         // Catmull-Rom read of the stretched stream, positioned through
         // the producer's own frame map: frame f covers input starting at
         // f * hop and was synthesized starting at stretched position
@@ -240,27 +236,36 @@ public:
         // covers in realtime use.
         const auto lat = static_cast<std::int64_t>(latency_samples());
         const auto hop = static_cast<std::int64_t>(analysis_hop_);
-        for (int i = 0; i < num_samples; ++i) {
-            if (out_count_ < lat) {
-                for (int ch = 0; ch < config_.channels; ++ch) out[ch][i] = SampleType{0};
-            } else {
-                const std::int64_t target_in = out_count_ - lat;
-                const std::int64_t f = target_in / hop;
-                if (f + 1 < frames_done_) {
-                    const std::int64_t s0 = frame_starts_[static_cast<size_t>(f & kFrameMapMask)];
-                    const std::int64_t s1 =
-                        frame_starts_[static_cast<size_t>((f + 1) & kFrameMapMask)];
-                    const double frac =
-                        static_cast<double>(target_in - f * hop) / static_cast<double>(hop);
-                    read_pos_ = static_cast<double>(s0)
-                              + frac * static_cast<double>(s1 - s0);
-                    read_fractional(out, i);
-                } else {
+        // Keep synthesis close to readout so every referenced frame-map entry
+        // remains live, independently of the host callback size.
+        for (int done = 0; done < num_samples;) {
+            const int run = std::min(num_samples - done, analysis_hop_);
+            feed_engine(in, run, done);
+            for (int i = done; i < done + run; ++i) {
+                if (out_count_ < lat) {
                     for (int ch = 0; ch < config_.channels; ++ch) out[ch][i] = SampleType{0};
+                } else {
+                    const std::int64_t target_in = out_count_ - lat;
+                    const std::int64_t f = target_in / hop;
+                    if (f + 1 < frames_done_) {
+                        const std::int64_t s0 = frame_starts_[static_cast<size_t>(f & kFrameMapMask)];
+                        const std::int64_t s1 =
+                            frame_starts_[static_cast<size_t>((f + 1) & kFrameMapMask)];
+                        const double frac =
+                            static_cast<double>(target_in - f * hop) / static_cast<double>(hop);
+                        read_pos_ = static_cast<double>(s0)
+                                  + frac * static_cast<double>(s1 - s0);
+                        read_fractional(out, i);
+                    } else {
+                        for (int ch = 0; ch < config_.channels; ++ch) out[ch][i] = SampleType{0};
+                    }
                 }
+                ++out_count_;
             }
-            ++out_count_;
+            done += run;
         }
+        pitch_smoother_.advance(num_samples);
+        formant_smoother_.advance(num_samples);
     }
 
     /// time_stretch mode: atomically push one bounded input block. The call
@@ -431,15 +436,16 @@ private:
     // Push input through analysis; per frame: phase-propagate, apply the
     // formant correction, synthesize at the accumulated hop, and drain
     // the engine's final samples into the stretched ring.
-    void feed_engine(const SampleType* const* in, int num_samples) {
-        int done = 0;
-        while (done < num_samples) {
+    void feed_engine(const SampleType* const* in, int num_samples, int block_offset = 0) {
+        int done = block_offset;
+        const int end = block_offset + num_samples;
+        while (done < end) {
             // Chunk exactly to the next analysis-frame boundary so offset_in_block_
             // is the true in-block offset at which the frame completes. handle_frame
             // evaluates the smoothed pitch/formant ratio at offset_in_block_, so a
             // boundary-aligned chunk makes that per-frame control offset exact.
             const int until = std::max(1, engine_.samples_until_next_frame());
-            const int run = std::min(num_samples - done, until);
+            const int run = std::min(end - done, until);
             offset_in_block_ = done + run;
             engine_.analyze(advance_ptrs(in, done), run,
                             [this](std::complex<SampleType>* const* frames, int bins) {
