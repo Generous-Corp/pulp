@@ -151,6 +151,15 @@ What the layout does not change: a capability row still lives in a shared
 still commits the installed `counts`, so two branches adding capabilities can
 still meet there.
 
+## Convolver lifecycle review
+
+`pulp/signal/convolver.hpp` is reviewed infrastructure. Its synchronous IR
+load starts a cold stream, while staged swaps preserve input history for a
+crossfade. Review those lifecycle contracts separately when refreshing its
+registry fingerprint. A synchronous load must own only the newly loaded IR;
+retained fade state is released off the audio thread. Keep the fingerprint
+change limited to this header and regenerate its surface fragment.
+
 ## Probe-contract comments still change binding fingerprints
 
 Clarifying consumed-edge probe semantics in a public binding header changes its
