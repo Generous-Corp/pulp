@@ -40,6 +40,13 @@ The API 28 cases are positive controls for the original compiler failure.
 This is compile/link evidence; the existing aligned-buffer tests cover runtime
 alignment, initialization, and resizing.
 
+## Demo synth oscillator phase
+
+The demo synth wraps saw phase from +1 to -1. One cycle spans two phase
+units, so advance by `2 * frequency / sample_rate` per sample. The square
+oscillator uses the same phase. `pulp-test-frame-fill` checks the requested
+pitch at four sample rates without opening an Oboe stream.
+
 ## Hand-listed signal include directories need `core/simd/include`
 
 Signal headers (`fir_filter.hpp`, `oversampling*.hpp`, `zero_latency_convolver.hpp`,
