@@ -58,6 +58,14 @@ revision/program generation in separate provenance.
 Compiler work-block size is scheduling only and must change neither key nor
 output. Never route `Stretch` through `Resample`, pad/trim a length mismatch, or
 fall back to `None`.
+Nested child tracks can produce overlapping audio clips whose ends are not
+ordered by start. `AudioTrackRendererProgram` prepares separate sample-end and
+host-end ordering flags. Use binary lookup only when its flag is true; otherwise
+scan for the first clip that has not ended. Preserve the stored clip order and
+sample kernels. The nested-tail regression in
+`test_playback_audio_renderer_conversion.cpp` compares full and partitioned
+renders at four sample rates, including singleton reads after a shorter clip.
+
 Gain and anchor-native fade durations live on the immutable Clip. Missing,
 mismatched, or over-capacity assets fail compilation instead of creating a
 silent placeholder.
