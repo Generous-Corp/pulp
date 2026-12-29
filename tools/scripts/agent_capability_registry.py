@@ -2120,6 +2120,16 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             "makes no installed agent capability claim of its own."
         ),
     },
+    {
+        "include": "pulp/signal/character_delay.hpp",
+        "fingerprint": "sha256:c84b0b1138dfadf6d945bb9ea204fc4237f14b4602e56b2fe1b69a44e1e0d1f5",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Character delay audio boundary sanitizes non-finite host samples before recursive "
+            "state; this is a bounded DSP infrastructure contract and advertises no generator capability."
+        ),
+    },
 ]
 SURFACE_TOMBSTONES: list[dict[str, Any]] = []
 CAPABILITY_TOMBSTONES: list[dict[str, Any]] = []
