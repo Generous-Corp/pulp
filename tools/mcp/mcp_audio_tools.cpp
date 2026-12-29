@@ -34,15 +34,17 @@ fs::path audio_cli_executable;
 
 // The installed pair works from an ordinary audio directory. Inside a source
 // tree keep the existing project-local binary selection and missing-CLI error.
+// Tests may provide the launch identity, but the project-root decision must
+// still run through the same production path.
 fs::path audio_cli_path() {
+    fs::path process_executable;
     {
         std::lock_guard lock(audio_cli_executable_mutex);
-        if (!audio_cli_executable.empty())
-            return sibling_pulp_cpp_path(audio_cli_executable);
+        process_executable = audio_cli_executable.empty() ? current_process_executable_path()
+                                                          : fs::path(audio_cli_executable);
     }
     const auto root = find_project_root();
-    return root.empty() ? sibling_pulp_cpp_path(current_process_executable_path())
-                        : source_build_cli_path(root);
+    return root.empty() ? sibling_pulp_cpp_path(process_executable) : source_build_cli_path(root);
 }
 
 // A run that was meant to write an artifact and did not. A non-zero exit keeps

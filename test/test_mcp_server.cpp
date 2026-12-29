@@ -4104,6 +4104,9 @@ TEST_CASE("MCP audio handlers use the matched installed sibling outside a source
 
     TempDir folder;
     ScopedCurrentPath cwd(folder.path);
+    // This must exercise the production empty-project-root fallback. The
+    // staged path supplies only the MCP launch identity, not a pre-resolved CLI.
+    REQUIRE(find_project_root().empty());
     const auto render = handle_request(tool_call(
         "90", "pulp_audio_render",
         R"JSON({"plugin":"unused.clap","duration_frames":8,"input_signal":"impulse:0"})JSON"));
