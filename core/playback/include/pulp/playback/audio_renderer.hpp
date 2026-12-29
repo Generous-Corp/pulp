@@ -189,6 +189,8 @@ class AudioTrackRendererProgram {
     std::span<const AudioClipRendererProgram> clips() const noexcept {
         return clips_;
     }
+    bool sample_ends_ordered() const noexcept { return sample_ends_ordered_; }
+    bool host_ends_ordered() const noexcept { return host_ends_ordered_; }
 
   private:
     friend class ProgramCompilerTask;
@@ -197,9 +199,23 @@ class AudioTrackRendererProgram {
                              const AudioRendererLimits&);
     AudioTrackRendererProgram(timeline::ItemId id,
                               std::vector<AudioClipRendererProgram> clips) noexcept
-        : id_(id), clips_(std::move(clips)) {}
+        : id_(id), clips_(std::move(clips)) {
+        // Nested tracks can contain a long clip followed by a shorter one.
+        // End-based binary searches require a separate ordering guarantee.
+        for (std::size_t i = 1; i < clips_.size(); ++i) {
+            const auto& previous = clips_[i - 1];
+            const auto& current = clips_[i];
+            sample_ends_ordered_ &= previous.timeline_end() <= current.timeline_end();
+            host_ends_ordered_ &= previous.time_domain == current.time_domain &&
+                (current.time_domain == AudioClipRendererProgram::TimeDomain::Musical
+                     ? previous.musical_tick_end <= current.musical_tick_end
+                     : previous.timeline_end() <= current.timeline_end());
+        }
+    }
     timeline::ItemId id_;
     std::vector<AudioClipRendererProgram> clips_;
+    bool sample_ends_ordered_ = true;
+    bool host_ends_ordered_ = true;
 };
 
 runtime::Result<AudioClipRendererProgram, AudioRendererError>

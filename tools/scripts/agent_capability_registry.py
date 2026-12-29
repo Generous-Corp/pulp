@@ -1251,13 +1251,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/audio_renderer.hpp",
-        "fingerprint": "sha256:30d828065840260d373f642721a9d1b35a87b12279fc5b38a1f9be529d09a7d3",
+        "fingerprint": "sha256:72e4f11eb91a87189330470e380b42689485dabef86fca7f052a3c305b354592",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
             "Bounded timeline media decode and playback rendering feed the playback "
-            "compiler and its immutable asset pool. The operations run off the audio "
-            "thread and are infrastructure for timeline rendering."
+            "compiler and its immutable asset pool. Clip-end ordering is prepared off "
+            "the audio thread for allocation-free render lookup."
         ),
     },
     {

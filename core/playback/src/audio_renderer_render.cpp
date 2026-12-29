@@ -240,10 +240,12 @@ void render_track(const AudioTrackRendererProgram& track, const TransportRange& 
     const auto range_start = range.timeline_sample_start.value;
     const auto range_end = range_start + static_cast<std::int64_t>(range.frame_count);
     const auto clips = track.clips();
-    auto clip = std::lower_bound(clips.begin(), clips.end(), range_start,
-                                 [](const AudioClipRendererProgram& candidate, std::int64_t value) {
-                                     return candidate.timeline_end() <= value;
-                                 });
+    const auto ended = [range_start](const AudioClipRendererProgram& candidate) {
+        return candidate.timeline_end() <= range_start;
+    };
+    auto clip = track.sample_ends_ordered()
+                    ? std::partition_point(clips.begin(), clips.end(), ended)
+                    : std::find_if_not(clips.begin(), clips.end(), ended);
     for (; clip != clips.end() && clip->timeline_start < range_end; ++clip) {
         if (absolute_only && clip->time_domain != AudioClipRendererProgram::TimeDomain::Absolute)
             continue;
@@ -358,16 +360,17 @@ void render_host_beat_mapped_track(const AudioTrackRendererProgram& track,
         const auto document_tick =
             range_tick_start + (range_tick_end - range_tick_start) * fraction;
         const auto document_position = tempo_map.fractional_ticks_to_samples(document_tick);
-        auto clip = std::lower_bound(
-            clips.begin(), clips.end(), document_position,
-            [&tempo_map](const AudioClipRendererProgram& candidate, long double position) {
-                const auto end =
-                    candidate.time_domain == AudioClipRendererProgram::TimeDomain::Musical
-                        ? tempo_map.fractional_ticks_to_samples(
-                              static_cast<long double>(candidate.musical_tick_end.value))
-                        : static_cast<long double>(candidate.timeline_end());
-                return end <= position;
-            });
+        const auto ended = [&tempo_map, document_position](const AudioClipRendererProgram& candidate) {
+            const auto end =
+                candidate.time_domain == AudioClipRendererProgram::TimeDomain::Musical
+                    ? tempo_map.fractional_ticks_to_samples(
+                          static_cast<long double>(candidate.musical_tick_end.value))
+                    : static_cast<long double>(candidate.timeline_end());
+            return end <= document_position;
+        };
+        auto clip = track.host_ends_ordered()
+                        ? std::partition_point(clips.begin(), clips.end(), ended)
+                        : std::find_if_not(clips.begin(), clips.end(), ended);
         for (; clip != clips.end(); ++clip) {
             if (clip->time_domain != AudioClipRendererProgram::TimeDomain::Musical)
                 continue;
