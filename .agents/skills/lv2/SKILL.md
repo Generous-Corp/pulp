@@ -245,9 +245,10 @@ that computes those itself will disagree with every other format.
 
 LV2 has no bar-start property. `bar_start_beats` is `beat - barBeat` from a
 single `time:Position`; mixing values from two Positions can name a bar line
-that never existed. The latch drops it when a later Position moves the beat or
-bar or changes the meter without restating both, and the adapter publishes it
-only while the advanced beat is still inside that bar. A host that sends
+that never existed. The latch drops it at every later Position that does not
+restate both, even one with no property Pulp reads; a block with no Position
+keeps it. The adapter publishes it only while the advanced beat is still inside
+that bar. A host that sends
 `bar` and `barBeat` but no `time:beat` yields no bar start.
 
 ## Block size: LV2 tells you nothing, and then tells you a hint

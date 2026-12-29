@@ -7,6 +7,7 @@
 // assertion here is about what the plugin itself saw or did.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <pulp/format/process_block.hpp>
@@ -928,4 +929,58 @@ TEST_CASE("LV2 slot resends time:Position when the host bar start moves",
     ctx.transport_validity.set(F::TimeSignature, false);
     REQUIRE_THAT(play(8.9), WithinAbs(6.0f, 1e-6f));
     REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(-1.0f, 1e-4f));
+}
+
+TEST_CASE("LV2 slot resends time:Position when time:barBeat changes its source",
+          "[host][lv2][slot][lilv][transport][bar-start]") {
+    using F = fmt::TransportField;
+    const bool playing = GENERATE(false, true);
+    CAPTURE(playing);
+    auto slot = load();
+    REQUIRE(slot->prepare(kRate, kFrames));
+    Block block;
+    std::int64_t frame = 48000;
+    // 6/8 at quarter 7.5 (eighth 15), 3 into the bar counted from beat 0.
+    auto ctx = transport(7.5, playing, frame);
+    // Stopped, or playing on from the last block: nothing else asks for a send.
+    const auto run = [&] {
+        ctx.position_samples = frame;
+        block.run(*slot, ctx);
+        if (playing)
+            frame += kFrames;
+        return slot->get_parameter(kTimeMessages);
+    };
+    const auto mask = [&](bool bar_start) {
+        ctx.transport_validity = {};
+        for (auto field :
+             {F::Playing, F::Tempo, F::BeatPosition, F::TimeSignature, F::SamplePosition})
+            ctx.transport_validity.set(field);
+        ctx.transport_validity.set(F::BarStart, bar_start);
+    };
+
+    // No mask: counted.
+    REQUIRE_THAT(run(), WithinAbs(1.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(3.0f, 1e-4f));
+    REQUIRE_THAT(run(), WithinAbs(1.0f, 1e-6f));
+
+    // A mask without a bar start: left out, and the plug-in is told so.
+    mask(false);
+    REQUIRE_THAT(run(), WithinAbs(2.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(-1.0f, 1e-4f));
+    REQUIRE_THAT(run(), WithinAbs(2.0f, 1e-6f));
+
+    // Back to no mask.
+    ctx.transport_validity = {};
+    REQUIRE_THAT(run(), WithinAbs(3.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(3.0f, 1e-4f));
+
+    // The host's own bar start, at the 0 that is also recorded for a counted
+    // one: only the source tells them apart.
+    ctx.bar_start_beats = 0.0;
+    mask(true);
+    REQUIRE_THAT(run(), WithinAbs(4.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(15.0f, 1e-4f));
+    ctx.transport_validity = {};
+    REQUIRE_THAT(run(), WithinAbs(5.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(3.0f, 1e-4f));
 }

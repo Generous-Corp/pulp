@@ -756,6 +756,20 @@ TEST_CASE("host bar start survives projection back into a ProcessContext",
     REQUIRE(nested.has_transport(format::TransportField::BarStart));
     REQUIRE(nested.bar_start_beats == 4.0);
 
+    // The playhead (5.0, in 3/4) is not in the bar the host names: a stale
+    // line, the next one, and the exact end of the bar.
+    for (const double outside : {1.0, 2.0, 5.5, 7.0}) {
+        CAPTURE(outside);
+        context.bar_start_beats = outside;
+        context.position_samples += 64;
+        CHECK_FALSE(project().has_transport(format::TransportField::BarStart));
+    }
+    // Rounded a hair past the playhead, the line is still this bar's.
+    context.bar_start_beats = 5.0 + 1.0e-6;
+    context.position_samples += 64;
+    CHECK(project().has_transport(format::TransportField::BarStart));
+    context.bar_start_beats = 4.0;
+
     // No tempo, so no host beat clock: the nested position comes from the
     // session tempo map and the host's bar start is on another timeline.
     context.transport_validity.set(format::TransportField::Tempo, false);

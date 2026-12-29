@@ -1356,11 +1356,12 @@ class Lv2Slot final : public PluginSlot {
     }
 
     // time:Position goes out on the first block, when the play state, tempo,
-    // or meter changes, when the host's bar start appears or moves, and when
-    // the position is not where the previous block left it (a locate or a loop
-    // wrap). A plug-in cannot count on to the next bar line by itself: the host
-    // may have changed meter there. A bar start that goes away sends nothing: a
-    // message then would carry a bar counted from beat 0 as if the host gave it.
+    // or meter changes, when the source of time:barBeat changes or the host's
+    // bar start moves, and when the position is not where the previous block
+    // left it (a locate or a loop wrap). A plug-in cannot count on to the next
+    // bar line by itself: the host may have changed meter there. When a bar
+    // start goes away the message leaves time:barBeat out, so the plug-in drops
+    // the one it had.
     bool transport_needs_send(const format::ProcessContext& t) const {
         if (!transport_sent_ || t.transport_jump || t.transport_changed || t.tempo_changed ||
             t.time_sig_changed)
@@ -1368,18 +1369,32 @@ class Lv2Slot final : public PluginSlot {
         if (t.is_playing != last_playing_ || t.tempo_bpm != last_tempo_ ||
             t.time_sig_numerator != last_num_ || t.time_sig_denominator != last_den_)
             return true;
-        if (has_host_bar_start(t) != last_has_bar_start_)
+        const BarBeat source = bar_beat_source(t);
+        if (source != last_bar_beat_)
             return true;
-        if (has_host_bar_start(t) && std::abs(t.bar_start_beats - last_bar_start_) > 1.0e-6)
+        if (source == BarBeat::Host && std::abs(t.bar_start_beats - last_bar_start_) > 1.0e-6)
             return true;
         return t.position_samples != expected_frame_;
     }
 
-    static bool has_host_bar_start(const format::ProcessContext& t) {
-        return t.has_transport(format::TransportField::BarStart) &&
-               t.has_transport(format::TransportField::BeatPosition) &&
-               t.has_transport(format::TransportField::TimeSignature) && t.time_sig_numerator > 0 &&
-               t.time_sig_denominator > 0 && std::isfinite(t.bar_start_beats);
+    // Where the time:barBeat of a message comes from. The resend decision, the
+    // record of what was sent and the encoder all read it from here, so they
+    // cannot disagree about what the plug-in was told.
+    enum class BarBeat {
+        Omitted, // the host has a validity mask but gave no usable bar start
+        Counted, // no validity mask: counted from beat 0 at the current meter
+        Host,    // the host's own bar start
+    };
+
+    static BarBeat bar_beat_source(const format::ProcessContext& t) {
+        if (t.transport_validity.empty())
+            return BarBeat::Counted;
+        const bool host = t.has_transport(format::TransportField::BarStart) &&
+                          t.has_transport(format::TransportField::BeatPosition) &&
+                          t.has_transport(format::TransportField::TimeSignature) &&
+                          t.time_sig_numerator > 0 && t.time_sig_denominator > 0 &&
+                          std::isfinite(t.bar_start_beats);
+        return host ? BarBeat::Host : BarBeat::Omitted;
     }
 
     void note_transport_sent(const format::ProcessContext& t, int num_samples) {
@@ -1388,8 +1403,8 @@ class Lv2Slot final : public PluginSlot {
         last_tempo_ = t.tempo_bpm;
         last_num_ = t.time_sig_numerator;
         last_den_ = t.time_sig_denominator;
-        last_has_bar_start_ = has_host_bar_start(t);
-        last_bar_start_ = last_has_bar_start_ ? t.bar_start_beats : 0.0;
+        last_bar_beat_ = bar_beat_source(t);
+        last_bar_start_ = last_bar_beat_ == BarBeat::Host ? t.bar_start_beats : 0.0;
         expected_frame_ = t.position_samples + (t.is_playing ? num_samples : 0);
     }
 
@@ -1408,9 +1423,11 @@ class Lv2Slot final : public PluginSlot {
         // beat unit, so a 6/8 bar holds six eighth-note beats.
         const double unit_beats = t.position_beats * static_cast<double>(den) / 4.0;
         const double bar = std::floor(unit_beats / num);
+        const BarBeat source = bar_beat_source(t);
         const double bar_beat =
-            has_host_bar_start(t) ? unit_beats - t.bar_start_beats * static_cast<double>(den) / 4.0
-                                  : unit_beats - bar * num;
+            source == BarBeat::Host
+                ? unit_beats - t.bar_start_beats * static_cast<double>(den) / 4.0
+                : unit_beats - bar * num;
         LV2_Atom_Forge_Frame obj;
         if (!lv2_atom_forge_frame_time(&forge, 0) ||
             !lv2_atom_forge_object(&forge, &obj, 0, urids_.time_position))
@@ -1437,7 +1454,7 @@ class Lv2Slot final : public PluginSlot {
                 // counted bars from beat 0. Once a host has an explicit mask,
                 // an unavailable bar start must be omitted so the receiver
                 // can clear a previously supplied time:barBeat.
-                if (legacy || has_host_bar_start(t)) {
+                if (source != BarBeat::Omitted) {
                     key(urids_.time_bar_beat);
                     ok = ok && lv2_atom_forge_float(&forge, static_cast<float>(bar_beat));
                 }
@@ -1579,7 +1596,7 @@ class Lv2Slot final : public PluginSlot {
     double last_tempo_ = 0.0;
     int last_num_ = 0;
     int last_den_ = 0;
-    bool last_has_bar_start_ = false;
+    BarBeat last_bar_beat_ = BarBeat::Omitted;
     double last_bar_start_ = 0.0;
     std::int64_t expected_frame_ = 0;
 };

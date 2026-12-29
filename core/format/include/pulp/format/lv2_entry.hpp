@@ -214,8 +214,10 @@ inline bool decode_time_position(const LV2_Atom_Object* obj, const lv2_adapter::
 /// `block_start()` is what the block publishes: positions (`time:frame`,
 /// `time:beat`) supplied mid-block are moved back to the first frame along
 /// that piecewise path, and the speed is the one in effect at the first frame.
-/// Fields a Position omits keep their retained, advanced values. Tempo, bar and
-/// time signature are not positions and take the last value delivered.
+/// Fields a Position omits keep their retained, advanced values, except the bar
+/// start: a Position without both `time:beat` and `time:barBeat` drops it, while
+/// a block without a Position keeps it. Tempo, bar and time signature are not
+/// positions and take the last value delivered.
 /// `next_block_start()` is the latch for the following block, advanced over
 /// the whole host block.
 ///
@@ -274,8 +276,8 @@ class Lv2BlockTransport {
             start_.frame = frame.value_or(0);
         }
         // LV2 has no bar-start property. The bar line is `beat - barBeat` only
-        // when one Position states both; any other update that moves the bar
-        // or changes the meter drops the retained one.
+        // when one Position states both; any other Position drops the retained
+        // one.
         if (fresh.has_beat && fresh.has_bar_beat) {
             const double bar_start = fresh.beat - fresh.bar_beat;
             start_.has_bar_start = std::isfinite(bar_start);

@@ -3882,9 +3882,14 @@ data member for it. Reference: `docs/reference/runtime-environment.md`.
 
 ## Forwarding the bar start to a hosted plug-in
 
-Each slot sends `bar_start_beats` when `TransportField::BarStart` is set, and
-otherwise keeps counting bars of the current meter from beat 0. The formats
-have no way to say which it was, so a Pulp plug-in nested in a Pulp host marks
-either one as host-supplied. LV2 sends `time:Position` only on a change, so
-`transport_needs_send` must count a moved bar start as one; otherwise the
-plug-in loses it at the next bar line.
+Each slot sends `bar_start_beats` when `TransportField::BarStart` is set.
+Without it the CLAP, VST3 and AU v3 slots count bars of the current meter from
+beat 0. Those formats have no way to say which it was, so a Pulp plug-in nested
+in a Pulp host marks either one as host-supplied. The LV2 slot counts from beat
+0 only for a context with no validity mask; with a mask and no bar start it
+leaves `time:barBeat` out.
+
+LV2 sends `time:Position` only on a change, so `transport_needs_send` must count
+a moved bar start as one, and also a change between a host, counted and omitted
+`time:barBeat`; otherwise the plug-in keeps an old bar line. `bar_beat_source()`
+is the one place that decides which of the three a context gets.
