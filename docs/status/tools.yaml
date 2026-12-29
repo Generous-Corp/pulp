@@ -160,14 +160,14 @@ tools:
 - name: audio-validate
   path: tools/cli/cmd_audio_validate.cpp
   category: audio
-  use_when: Measure transfer phase/group delay, loudness (LUFS/LRA/sample and true peak), or summarize, compare and gate offline audio.
-  invocation: pulp audio validate doctor <out.wav> --loudness [--json]
-  inputs: A rendered WAV (see `pulp run --audio-capture-rolling` for steady-state capture) or an artifact bundle. Phase additionally needs a matching dry input.
-  outputs: 'summarize: metrics; doctor: response/THD, phase/group-delay, or loudness JSON (integrated LUFS, LRA LU, sample peak dBFS, true peak dBTP, per-reading availability, duration, padding and methodology); loudness refusals use exit 2 with JSON reasons; compare: deterministic pass/fail null/spectral gate; assert: assertions.json verdicts.'
+  use_when: Measure phase and group delay with --phase and --reference or check WAVs with compare --mode spectral. MCP pulp_audio_validate supports phase and compare. Also summarize or gate offline audio.
+  invocation: pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase 750,6000 --json
+  inputs: WAV or artifact bundle. For phase or comparison, match rates, channels and lengths. Pass the reference first to compare.
+  outputs: Metrics, Audio Doctor readings or verdicts. Compare reports the worst null peak or spectral RMS difference in dBFS. Read exit_code and per-reading availability.
   availability: always
   skill: audio-harness
   docs: reference/cli.md
-  blind_spots: Loudness refuses incomplete windows, unsupported rates, non-finite samples and finite samples above 1e6 before returning numbers. Phase gaps can interrupt unwrapped phase while later group delay remains valid.
+  blind_spots: A gap interrupts unwrapped phase but can leave group delay valid. Spectral comparison ignores phase, requires signal and can reflect truncation.
 - name: gpu-audio-evidence
   path: tools/scripts/gpu_audio_p4_evidence.py
   category: audio

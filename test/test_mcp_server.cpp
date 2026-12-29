@@ -4048,6 +4048,123 @@ TEST_CASE("MCP phase keeps measured failures distinct from missing evidence",
          2);
 }
 
+TEST_CASE("MCP advertises comparison on the shared validator", "[mcp][tools][audio][spectral]") {
+    const auto list =
+        choc::json::parse(handle_request(R"({"jsonrpc":"2.0","id":5,"method":"tools/list"})"));
+    const auto contains = [](const auto& array, std::string_view item) {
+        for (const auto value : array)
+            if (value.getString() == item)
+                return true;
+        return false;
+    };
+    int count = 0;
+    for (const auto tool : list["result"]["tools"]) {
+        if (tool["name"].getString() != "pulp_audio_validate")
+            continue;
+        ++count;
+        const auto schema = tool["inputSchema"];
+        const auto required = schema["required"];
+        REQUIRE(required.size() == 2);
+        CHECK(contains(required, "operation"));
+        CHECK(contains(required, "file"));
+        const auto props = schema["properties"];
+        CHECK(contains(props["operation"]["enum"], "phase"));
+        CHECK(contains(props["operation"]["enum"], "compare"));
+        CHECK(contains(props["mode"]["enum"], "spectral"));
+        CHECK(contains(props["mode"]["enum"], "null"));
+        CHECK(props["tolerance"]["type"].getString() == "number");
+        CHECK(props["reference"]["type"].getString() == "string");
+    }
+    REQUIRE(count == 1);
+}
+
+TEST_CASE("MCP spectral compare preserves evidence, operand order and threshold",
+          "[mcp][tools][audio][spectral]") {
+    CliProjectRoot project(built_cli());
+    ScopedCurrentPath cwd(project.path());
+    using namespace pulp_test::wav;
+    const auto write = [](const std::string& path, const std::vector<std::int16_t>& values,
+                          unsigned rate = 48000) {
+        Bytes samples;
+        for (auto value : values)
+            append_sample(samples, value);
+        const auto bytes = make_wav(make_format(1u, 1u, rate, 16u), samples);
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(out.good());
+    };
+    const auto call = [&](const std::string& args, int code) {
+        const auto response = handle_request(tool_call("75", "pulp_audio_validate", args));
+        INFO(response);
+        const auto doc = choc::json::parse(response);
+        const auto result = doc["result"];
+        CHECK(result["isError"].getWithDefault<bool>(false) == (code != 0));
+        REQUIRE(result.hasObjectMember("structuredContent"));
+        const auto report = result["structuredContent"];
+        CHECK(report["exit_code"].get<int>() == code);
+        CHECK(report["reason"].getString().empty() == (code == 0));
+        CHECK(report["available"].getBool() == (code != 2));
+        CHECK(report.hasObjectMember("residual_dbfs") == (code != 2));
+        const auto text = choc::json::parse(result["content"][0]["text"].getString());
+        CHECK(choc::json::toString(text) == choc::json::toString(report));
+        return choc::value::Value(report);
+    };
+    const std::string pair = R"({"operation":"compare","file":"take 2.wav","reference":"ref.wav")";
+    const auto spectral = pair + R"(,"mode":"spectral")";
+    write("ref.wav", std::vector<std::int16_t>(1000, 16384));
+    write("take 2.wav", std::vector<std::int16_t>(1000, 16547));
+    for (const auto& [limit, code] :
+         std::vector<std::pair<int, int>>{{-40, 0}, {-70, 1}, {-200, 2}, {-201, 2}, {1, 2}}) {
+        const auto r = call(spectral + R"(,"tolerance":)" + std::to_string(limit) + "}", code);
+        CHECK(r["method"].getString() == "spectral");
+        CHECK(r["reference"].getString() == "ref.wav");
+        CHECK(r["candidate"].getString() == "take 2.wav");
+        CHECK(r["tolerance_dbfs"].get<double>() == limit);
+        if (code != 2)
+            CHECK(std::abs(r["residual_dbfs"].get<double>() - 20 * std::log10(163.0 / 32768)) <
+                  1e-9);
+    }
+    for (const auto* invalid : {R"(,"tolerance":"abc"})", R"(,"tolerance":false})",
+                                R"(,"frequencies_hz":[750]})", R"(,"channel":0})"})
+        call(spectral + invalid, 2);
+    call(pair + R"(,"mode":"unknown"})", 2);
+    call(R"({"operation":"compare","file":"take 2.wav"})", 2);
+    call(R"({"operation":"compare","reference":"ref.wav"})", 2);
+
+    for (const bool impulse : {true, false}) {
+        std::vector<std::int16_t> a(impulse ? 1000 : 1024), b(a.size());
+        if (impulse) {
+            a.front() = b.back() = 16384;
+        } else {
+            for (std::size_t i = 0; i < a.size(); i += 4) {
+                a[i] = b[i + 1] = 16384;
+                a[i + 2] = b[i + 3] = -16384;
+            }
+        }
+        write("ref.wav", a);
+        write("take 2.wav", b);
+        const auto spectrum = call(spectral + "}", 0);
+        CHECK(spectrum["residual_dbfs"].get<double>() < -180);
+        const auto null = call(pair + "}", 1);
+        CHECK(null["method"].getString() == "null");
+        CHECK(std::abs(null["residual_dbfs"].get<double>() + 6.020599913279624) < 1e-10);
+    }
+    write("ref.wav", {8192, 0});
+    write("take 2.wav", {8192, 0, 0});
+    std::filesystem::resize_file("take 2.wav", std::filesystem::file_size("take 2.wav") - 2);
+    call(spectral + "}", 2);
+    write("ref.wav", {0, 0});
+    write("take 2.wav", {0, 0});
+    const auto silent = call(spectral + "}", 2);
+    CHECK_FALSE(silent["channels"][0].hasObjectMember("magnitude_difference_dbfs"));
+    CHECK_FALSE(silent["availability"]["residual_dbfs"]["available"].getBool());
+    write("take 2.wav", {16384, 0}, 44100);
+    call(spectral + "}", 2);
+    std::ofstream("take 2.wav") << "invalid WAV";
+    call(spectral + "}", 2);
+}
+
 TEST_CASE("MCP render accepts offline stimulus requests outside a source tree",
           "[mcp][tools][audio][phase-doctor]") {
     TempDir folder;

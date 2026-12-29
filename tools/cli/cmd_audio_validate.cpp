@@ -13,8 +13,9 @@
 #include <pulp/audio/analysis/audio_spectrum.hpp>
 #include <pulp/audio/audio_file.hpp>
 #include <pulp/audio/audio_file_layout.hpp>
-#include <pulp/audio/format_registry.hpp>
 #include <pulp/audio/buffer.hpp>
+#include <pulp/audio/format_registry.hpp>
+#include <pulp/audio/wav_decoder.hpp>
 
 #include <choc/text/choc_JSON.h>
 
@@ -25,11 +26,12 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
-#include <set>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -67,19 +69,18 @@ void print_validate_usage() {
            "  Keep absolute delay below half the FFT size. Weak bins, including those more than\n"
            "  60 dB below peak transfer, can break the phase unwrap from DC. Check availability\n"
            "  per reading, even on exit 2. Delay can remain usable above a gap.\n";
-    std::cout << "  pulp audio validate doctor <file.wav> --loudness [--json] "
-                 "[--integrated-lufs-min <lufs>] [--integrated-lufs-max <lufs>] "
-                 "[--lra-max <lu>] [--true-peak-max <dbtp>]\n";
-    std::cout << "      Example: pulp audio validate doctor capture.wav --loudness --json "
-                 "--integrated-lufs-max -14\n"
-                 "      Reports integrated LUFS, LRA in LU, sample peak in dBFS and true peak in dBTP.\n"
-                 "      Integrated LUFS needs at least 0.4 s and four rounded 100 ms hops of real audio.\n"
-                 "      LRA needs at least 3.0 s and thirty rounded hops. A final partial hop may be zero-padded,\n"
-                 "      but padding never grants eligibility. Read availability and the reason for each reading.\n"
-                 "      Default channel order is L/R/C/LFE/Ls/Rs/Lrs/Rrs; LFE is excluded from loudness.\n"
-                 "      A measured limit failure exits 1. An unavailable or short reading exits 2 with a remedy.\n";
-    std::cout << "  pulp audio validate compare <a.wav> <b.wav> "
-                 "[--mode null|spectral] [--tolerance <dbfs>]\n";
+    std::cout
+        << "  pulp audio validate compare <reference.wav> <candidate.wav>\n"
+           "      [--mode null|spectral] [--tolerance dBFS] [--json]\n"
+           "  pulp audio validate compare reference.wav candidate.wav --mode spectral --tolerance "
+           "-60 --json\n"
+           "  Default null checks the peak sample difference (-120 dBFS). Spectral compares\n"
+           "  whole-record FFT magnitudes, retaining gain and DC. Use complete WAVs with equal\n"
+           "  rates, channels and lengths (1..4194304 frames). No taper. Zero padding preserves\n"
+           "  the original RMS scale. A shift that clips a tail can change magnitudes.\n"
+           "  The worst channel must be strictly below the limit (spectral default -60 dBFS,\n"
+           "  allowed range -200 < dBFS <= 0). Equality fails. Spectral skips channel pairs\n"
+           "  both at or below -200 dBFS RMS. If all are silent, supply an active capture.\n";
     std::cout << "  pulp audio validate assert <dir-or-assertions.json>\n";
     std::cout << "\nExit codes: 0 = success / pass; 1 = error or a check that "
                  "ran and failed;\n"
@@ -103,12 +104,9 @@ struct DecodedAudio {
     }
 };
 
-std::optional<DecodedAudio> decode(const std::string& path, std::string* error = nullptr) {
-    const auto refuse = [&](const std::string& message) {
-        if (error != nullptr)
-            *error = message;
-        std::cerr << "Error: " << message << "\n";
-    };
+std::optional<DecodedAudio>
+decode(const std::string& path,
+       const std::function<bool(const pulp::audio::AudioFileInfo&)>& admit = {}) {
     std::error_code ec;
     if (!fs::exists(path, ec)) {
         refuse("audio file not found: " + path);
@@ -139,7 +137,10 @@ std::optional<DecodedAudio> decode(const std::string& path, std::string* error =
                + ". `pulp audio inspect` reports the header without decoding.");
         return std::nullopt;
     }
-    auto file = pulp::audio::read_audio_file(path);
+    auto file =
+        admit ? pulp::audio::read_audio_file(path, admit) : pulp::audio::read_audio_file(path);
+    if (!file && admit)
+        return std::nullopt; // The comparison reports the refusal with the operand name.
     if (!file) {
         // The layout read already ran the decoder's own acceptance check, so
         // when it names why the file cannot decode, say that instead of a
@@ -824,75 +825,161 @@ int run_doctor(const std::vector<std::string>& args) {
 // ── compare ──────────────────────────────────────────────────────────────
 
 int run_compare(const std::vector<std::string>& args) {
-    std::string a_path, b_path;
-    std::string mode = "null";
-    double tolerance_dbfs = -120.0;
-    bool tolerance_set = false;
-
-    for (std::size_t i = 0; i < args.size(); ++i) {
-        const auto& a = args[i];
-        auto next = [&](const char* flag) -> const std::string* {
-            if (i + 1 >= args.size()) {
-                std::cerr << "Error: " << flag << " requires a value.\n";
-                return nullptr;
-            }
-            return &args[++i];
-        };
-        if (a == "--mode") {
-            auto* v = next("--mode");
-            if (!v) return 1;
-            mode = *v;
-            if (mode != "null" && mode != "spectral") {
-                std::cerr << "Error: --mode must be null or spectral.\n";
-                return 1;
-            }
-        } else if (a == "--tolerance") {
-            auto* v = next("--tolerance");
-            if (!v) return 1;
-            if (!parse_double(*v, tolerance_dbfs)) {
-                std::cerr << "Error: invalid --tolerance: " << *v << "\n";
-                return 1;
-            }
-            tolerance_set = true;
-        } else if (!a.empty() && a[0] != '-') {
-            if (a_path.empty()) a_path = a;
-            else if (b_path.empty()) b_path = a;
-            else {
-                std::cerr << "Unknown argument: " << a << "\n";
-                return 1;
-            }
-        } else {
-            std::cerr << "Unknown option: " << a << "\n";
+    // A bad argument can precede --json. Always honor the requested output format.
+    const bool json = std::find(args.begin(), args.end(), "--json") != args.end();
+    std::string reference, candidate, mode = "null";
+    auto root = choc::value::createObject("AudioCompare");
+    root.setMember("schema_version", 1);
+    auto readings = choc::value::createObject("Availability");
+    const auto finish = [&](int code, const std::string& reason) {
+        const auto status = reading_status(code != kExitCannotMeasure, reason);
+        readings.setMember("residual_dbfs", status);
+        readings.setMember("worst_channel", status);
+        if (mode == "null")
+            readings.setMember("worst_frame", status);
+        root.setMember("availability", readings);
+        return finish_measurement(root, code, reason, json);
+    };
+    const auto refuse = [&](const std::string& why) {
+        if (!json && mode == "null") {
+            std::cerr << "Error: " << why << "\n";
             return 1;
         }
+        return finish(kExitCannotMeasure, why);
+    };
+    std::set<std::string> seen;
+    double tolerance = -120.0;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const auto& token = args[i];
+        if (!token.empty() && token.front() != '-') {
+            if (reference.empty())
+                reference = token;
+            else if (candidate.empty())
+                candidate = token;
+            else
+                return refuse("Pass exactly two WAV files, reference then candidate");
+            continue;
+        }
+        if (!seen.insert(token).second)
+            return refuse("Duplicate option: " + token);
+        if (token == "--json")
+            continue;
+        if (token != "--mode" && token != "--tolerance")
+            return refuse("Unknown compare option: " + token);
+        if (i + 1 == args.size() || args[i + 1].starts_with("--"))
+            return refuse(token + " requires a value");
+        const auto& value = args[++i];
+        if (token == "--mode") {
+            if (value != "null" && value != "spectral")
+                return refuse("--mode must be null or spectral");
+            mode = value;
+        } else if (value.empty() || !parse_double(value, tolerance) || !std::isfinite(tolerance)) {
+            return refuse("--tolerance must be a finite dBFS number");
+        }
+    }
+    if (mode == "spectral" && !seen.contains("--tolerance"))
+        tolerance = -60.0;
+    root.setMember("method", mode);
+    root.setMember("tolerance_dbfs", tolerance);
+    if (reference.empty() || candidate.empty())
+        return refuse("Pass two WAV files, reference then candidate");
+    root.setMember("reference", pulp::cli::fsutil::display_input_name(reference, false));
+    root.setMember("candidate", pulp::cli::fsutil::display_input_name(candidate, false));
+
+    // Preserve the original human null test, including its shape diagnostics.
+    const bool legacy_null = !json && mode == "null";
+    if (!legacy_null && (tolerance <= audio::kSilenceFloorDb || tolerance > 0.0))
+        return refuse("Use --tolerance greater than -200 and at most 0 dBFS");
+    // Check the same open that supplies the samples. A short WAV can otherwise
+    // decode to a prefix that exactly matches the other capture.
+    auto limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
+    limits.refuse_truncated = true;
+    if (mode == "spectral")
+        limits.max_frames = audio::kMaxSpectralComparisonFrames;
+    std::string issue = " cannot be decoded. Check it with pulp audio inspect";
+    const auto read = [&](const std::string& path) {
+        if (legacy_null)
+            return decode(path);
+        return decode(path, [&](const pulp::audio::AudioFileInfo& info) {
+            if (pulp::audio::wav_decode_admits(info, limits))
+                return true;
+            if (info.truncated)
+                issue = " is truncated. Supply the complete WAV";
+            else if (info.num_frames > limits.max_frames)
+                issue = " exceeds " + std::to_string(limits.max_frames) +
+                        " frames. Use a shorter capture";
+            else
+                issue = " exceeds decode limits. Check it with pulp audio inspect";
+            return false;
+        });
+    };
+    const auto a = read(reference);
+    if (!a)
+        return legacy_null ? 1 : refuse("Reference" + issue);
+    const auto b = read(candidate);
+    if (!b)
+        return legacy_null ? 1 : refuse("Candidate" + issue);
+
+    const auto report = [&](bool passed, const std::string& message) {
+        if (!json) {
+            std::cout << "compare (" << mode << "): " << message << "\n";
+            if (passed)
+                std::cout << "PASS: " << reference << " matches " << candidate
+                          << " within tolerance.\n";
+            else
+                std::cout << "FAIL: " << reference << " differs from " << candidate << ".\n";
+            return passed ? 0 : 1;
+        }
+        root.setMember("passed", passed);
+        return finish(passed ? 0 : 1, passed ? std::string{} : message);
+    };
+    if (mode == "null") {
+        if (!legacy_null && (a->sample_rate <= 0 || a->sample_rate != b->sample_rate ||
+                             a->view().num_samples() != b->view().num_samples() ||
+                             a->view().num_channels() != b->view().num_channels()))
+            return refuse("Match the sample rates, channel counts and frame counts");
+        for (const auto* capture : {&*a, &*b})
+            for (const auto& channel : capture->data.channels)
+                if (std::any_of(channel.begin(), channel.end(),
+                                [](float sample) { return !std::isfinite(sample); }))
+                    return refuse("Use finite samples in both captures");
+        const auto result = audio::compare_null(a->view(), b->view(), tolerance);
+        root.setMember("residual_dbfs", result.peak_dbfs);
+        root.setMember("worst_channel", static_cast<int>(result.worst_channel));
+        root.setMember("worst_frame", static_cast<std::int64_t>(result.worst_frame));
+        return report(result.check.passed, result.check.message);
     }
 
-    if (a_path.empty() || b_path.empty()) {
-        std::cerr << "Error: compare requires two WAV files.\n";
-        return 1;
+    audio::SpectralComparisonResult result;
+    try {
+        result = audio::compare_magnitude_spectra(a->view(), b->view(), a->sample_rate,
+                                                  b->sample_rate, tolerance);
+    } catch (const std::invalid_argument& e) {
+        return refuse(e.what());
     }
-
-    auto da = decode(a_path);
-    if (!da) return 1;
-    auto db = decode(b_path);
-    if (!db) return 1;
-
-    if (mode == "spectral" && !tolerance_set)
-        tolerance_dbfs = -60.0; // spectral diffs tolerate more than a null
-
-    // Both modes use the null-residual check; spectral mode just applies a
-    // looser default tolerance (a full spectral-distance metric is a later
-    // slice — the null residual is the deterministic, shared primitive today).
-    const auto result =
-        audio::assert_null_near(da->view(), db->view(), tolerance_dbfs);
-    std::cout << "compare (" << mode << "): " << result.message << "\n";
-    if (result.passed) {
-        std::cout << "PASS: " << a_path << " matches " << b_path
-                  << " within tolerance.\n";
-        return 0;
+    root.setMember("frames", static_cast<std::int64_t>(a->view().num_samples()));
+    root.setMember("sample_rate", a->sample_rate);
+    root.setMember("fft_length", static_cast<std::int64_t>(result.fft_length));
+    auto channels = choc::value::createEmptyArray();
+    for (const auto& channel : result.channels) {
+        auto item = reading_status(channel.available, channel.reason);
+        auto status = choc::value::createObject("Availability");
+        status.setMember("magnitude_difference_dbfs",
+                         reading_status(channel.available, channel.reason));
+        item.setMember("availability", status);
+        if (channel.available)
+            item.setMember("magnitude_difference_dbfs", channel.magnitude_difference_dbfs);
+        channels.addArrayElement(item);
     }
-    std::cout << "FAIL: " << a_path << " differs from " << b_path << ".\n";
-    return 1;
+    root.setMember("channels", channels);
+    if (!result.available)
+        return refuse(result.reason);
+    root.setMember("residual_dbfs", result.worst_difference_dbfs);
+    root.setMember("worst_channel", static_cast<int>(result.worst_channel));
+    std::ostringstream message;
+    message << "magnitude RMS difference " << result.worst_difference_dbfs << " dBFS on channel "
+            << result.worst_channel << " must be below " << tolerance << " dBFS";
+    return report(result.passed, message.str());
 }
 
 // ── assert ───────────────────────────────────────────────────────────────

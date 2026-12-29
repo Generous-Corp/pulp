@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261229-audio-spectral-comparison-watch",
+  "created_at": "2026-12-29T11:28:47Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging",
+    "design-source-ingest"
+  ],
+  "rationale": "Pulp adds spectral WAV comparison to offline audio validation. Only the audio help text and audio registry entries touch the shared design surfaces. Design import, rendering and packaging are unchanged.",
+  "tests": [
+    "build/test/pulp-test-audio-doctor \"[spectral]\"",
+    "build/test/pulp-test-cli-audio-validate",
+    "build/test/pulp-test-mcp-server \"[mcp][tools][audio]\"",
+    "cargo test --release --locked --manifest-path experimental/pulp-rs/Cargo.toml --test help_parity_test",
+    "python3 tools/scripts/vellum_watch_preflight.py --base origin/main --inventories --enforce"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

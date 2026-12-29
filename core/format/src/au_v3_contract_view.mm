@@ -55,7 +55,8 @@
     hooks.keys_after_native_pass = true;
 #endif
     // The view owns the session, so it outlives every hook call.
-    hooks.request_resize = [view](const pulp::format::EditorSize& requested) {
+    // BOOL is not bool on Intel Macs, so the return type is stated.
+    hooks.request_resize = [view](const pulp::format::EditorSize& requested) -> bool {
         if (view->_resizeRequest == nil)
             return false;
         // The host may drop the view, or close it, while it resizes.
