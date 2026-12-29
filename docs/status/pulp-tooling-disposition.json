@@ -543,10 +543,6 @@
                 "kind": "option"
               },
               {
-                "name": "--channel",
-                "kind": "option"
-              },
-              {
                 "name": "--phase",
                 "kind": "option"
               },

@@ -2522,7 +2522,8 @@ classified as aliases. `--max-alias-hz` qualifies the audible band and defaults 
 sentinel. Colliding or edge landings, silence, an invalid band, or a series with no
 fold site return exit 2. `--harmonics` must include at least one harmonic at or above
 Nyquist. Thresholds are maximum dBc values, so `--max-alias-db -80` fails a component
-above -80 dBc.
+above -80 dBc. For low-level renders, use `--wav-format float32` so file
+quantization does not become the residual-noise floor.
 
 `doctor --sidebands` expects a steady carrier and modulation frequency. It reports
 the carrier's own power, the combined carrier ± k·modulation sidebands through
@@ -2544,7 +2545,9 @@ unmodulated control, and residual bins stay available for the negative control.
 Aliasing gates cover modeled harmonic orders only. For example, an injected 15.2 kHz
 fold from H8 at -20 dBc is outside `--harmonics 7`. The residual then exposes a
 model-limited measurement and the command returns exit 2 with `model_limited: true`.
-It must not call the capture alias-free. Increase the modeled order and rerun. A
+It must not call the capture alias-free. Increase the modeled order and rerun. If the
+refusal is caused by quantization residual, render the capture with
+`--wav-format float32` and rerun. A
 clean coherent 4.1 kHz fixture omits `worst_alias_*` scalars when no resolved peak
 clears the residual, while retaining `detection_floor_db`, `noise_db`, and
 per-component availability.

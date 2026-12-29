@@ -110,24 +110,29 @@ pulp_test_cli::ProcessResult run_doctor(const fs::path& file,
     return run_doctor(file, std::vector<std::string>(options));
 }
 
-pulp_test_cli::ProcessResult run_aliasing(const fs::path& file, const char* fundamental,
-                                          const char* harmonics,
-                                          std::initializer_list<std::string> extra = {}) {
-    std::vector<std::string> options{"--aliasing", "--fundamental", fundamental,
-                                     "--harmonics", harmonics};
+pulp_test_cli::ProcessResult run_operation(const fs::path& file, const char* operation,
+                                           const char* first_flag, const char* first_value,
+                                           const char* second_flag, const char* second_value,
+                                           std::initializer_list<std::string> extra = {}) {
+    std::vector<std::string> options{operation, first_flag, first_value,
+                                     second_flag, second_value};
     options.insert(options.end(), extra.begin(), extra.end());
     options.emplace_back("--json");
     return run_doctor(file, options);
 }
 
+pulp_test_cli::ProcessResult run_aliasing(const fs::path& file, const char* fundamental,
+                                          const char* harmonics,
+                                          std::initializer_list<std::string> extra = {}) {
+    return run_operation(file, "--aliasing", "--fundamental", fundamental,
+                         "--harmonics", harmonics, extra);
+}
+
 pulp_test_cli::ProcessResult run_sidebands(const fs::path& file, const char* carrier,
                                            const char* modulation,
                                            std::initializer_list<std::string> extra = {}) {
-    std::vector<std::string> options{"--sidebands", "--carrier", carrier,
-                                     "--modulation", modulation};
-    options.insert(options.end(), extra.begin(), extra.end());
-    options.emplace_back("--json");
-    return run_doctor(file, options);
+    return run_operation(file, "--sidebands", "--carrier", carrier,
+                         "--modulation", modulation, extra);
 }
 
 choc::value::Value expect_refusal(const pulp_test_cli::ProcessResult& result) {
@@ -203,6 +208,7 @@ TEST_CASE("audio help leads to a runnable paired phase measurement",
             CHECK(r.stdout_output.find("at least 40 kHz") != std::string::npos);
             CHECK(r.stdout_output.find("--offset 0 frames") != std::string::npos);
             CHECK(r.stdout_output.find("--length is aliasing-only") != std::string::npos);
+            CHECK(r.stdout_output.find("--wav-format float32") != std::string::npos);
             CHECK(r.stdout_output.find("Example: pulp audio validate doctor tone.wav --sidebands") !=
                   std::string::npos);
         }
@@ -515,9 +521,8 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
     const auto clean_json = choc::json::parse(clean_result.stdout_output);
     CHECK(clean_json["passed"].getWithDefault<bool>(false));
     CHECK(clean_json["num_harmonics"].getWithDefault<int64_t>(0) == 20);
-    CHECK_FALSE(clean_json.hasObjectMember("worst_alias_db"));
-    CHECK_FALSE(clean_json.hasObjectMember("worst_alias_hz"));
-    CHECK_FALSE(clean_json.hasObjectMember("worst_alias_index"));
+    for (const auto* key : {"worst_alias_db", "worst_alias_hz", "worst_alias_index"})
+        CHECK_FALSE(clean_json.hasObjectMember(key));
     CHECK_FALSE(clean_json["availability"]["worst_alias_db"]["available"]
                     .getWithDefault<bool>(true));
     CHECK(clean_json.hasObjectMember("max_alias_frequency_hz"));
@@ -594,6 +599,8 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
     CHECK_FALSE(model_limited_json["passed"].getWithDefault<bool>(true));
     CHECK(model_limited_json["reason"].getWithDefault<std::string>("")
               .find("increase --harmonics") != std::string::npos);
+    CHECK(model_limited_json["reason"].getWithDefault<std::string>("")
+              .find("--wav-format float32") != std::string::npos);
 
     const auto foreign_alias = run_doctor(
         clean, {"--max-residual-db", "-200", "--aliasing", "--fundamental", "4100",

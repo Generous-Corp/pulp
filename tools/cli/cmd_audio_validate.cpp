@@ -86,7 +86,9 @@ void print_validate_usage() {
                  "  Only modeled harmonic orders are gated. If the selected band has "
                  "no modeled fold sites, raise --max-alias-hz or --harmonics. If a "
                  "landing is unresolved, use a longer capture or increase --length, "
-                 "then rerun. Residual noise and the detection floor stay separate.\n"
+                 "then rerun. Residual noise and the detection floor stay separate. "
+                 "For low-level renders, use --wav-format float32 so file quantization "
+                 "does not become the residual-noise floor.\n"
                  "  Example: pulp audio validate doctor tone.wav --aliasing "
                  "--fundamental 4100 --harmonics 20 --max-alias-db -80 --json\n"
                  "Sidebands operation guidance:\n"
@@ -678,7 +680,8 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
                                        : (threshold_below_floor
                                               ? "--max-alias-db is below the supported detection floor"
                                               : (model_limited
-                                                     ? "Residual noise exceeds the modeled alias limit; increase --harmonics"
+                                                     ? "Residual noise exceeds the modeled alias limit; increase --harmonics "
+                                                       "or render with --wav-format float32"
                                                      : (passed ? "" : "Worst in-band alias exceeds --max-alias-db")));
         auto root = choc::json::parse(pulp::test::audio::alias_report_to_json(
             report, pulp::cli::fsutil::display_input_name(file, false), code,
@@ -704,7 +707,8 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
             } else if (model_limited) {
                 std::cout << "Aliasing @ " << report.fundamental_hz
                           << " Hz: inconclusive, residual noise " << report.noise_db
-                          << " dBc exceeds the modeled alias limit; increase --harmonics\n";
+                          << " dBc exceeds the modeled alias limit; increase --harmonics "
+                             "or render with --wav-format float32\n";
             } else if (!has_resolved_peak) {
                 std::cout << "Aliasing @ " << report.fundamental_hz
                           << " Hz: no resolved in-band alias peak (residual "

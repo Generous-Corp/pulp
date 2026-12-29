@@ -2278,6 +2278,12 @@ TEST_CASE("Doctor: alias and sideband artifacts preserve availability",
                                                alias_options);
     const auto alias_json = choc::json::parse(
         alias_report_to_json(alias_report, "doctor.alias-artifact"));
+    const auto check_unavailable = [](const choc::value::Value& json,
+                                      std::string_view reason) {
+        CHECK(json["exit_code"].getWithDefault<int64_t>(-1) == 2);
+        CHECK_FALSE(json["available"].getWithDefault<bool>(true));
+        CHECK(json["reason"].getWithDefault<std::string>("") == reason);
+    };
     REQUIRE(alias_json.isObject());
     CHECK(alias_json["exit_code"].getWithDefault<int64_t>(-1) == 0);
     CHECK(alias_json["available"].getWithDefault<bool>(false));
@@ -2286,9 +2292,8 @@ TEST_CASE("Doctor: alias and sideband artifacts preserve availability",
     // detection bound, not a measured alias at a sentinel Hz or index.
     CHECK_FALSE(alias_json["availability"]["worst_alias_db"]["available"]
                     .getWithDefault<bool>(true));
-    CHECK_FALSE(alias_json.hasObjectMember("worst_alias_db"));
-    CHECK_FALSE(alias_json.hasObjectMember("worst_alias_hz"));
-    CHECK_FALSE(alias_json.hasObjectMember("worst_alias_index"));
+    for (const auto* key : {"worst_alias_db", "worst_alias_hz", "worst_alias_index"})
+        CHECK_FALSE(alias_json.hasObjectMember(key));
     CHECK_FALSE(alias_json.hasObjectMember("full_band_worst_alias_hz"));
     CHECK(alias_json["availability"]["max_alias_frequency_hz"]["available"]
               .getWithDefault<bool>(false));
@@ -2316,20 +2321,14 @@ TEST_CASE("Doctor: alias and sideband artifacts preserve availability",
     const auto collision_json = choc::json::parse(alias_report_to_json(
         collision_report, "doctor.alias-collision", 2, false,
         "an in-band alias landing was unresolved"));
-    CHECK(collision_json["exit_code"].getWithDefault<int64_t>(-1) == 2);
-    CHECK_FALSE(collision_json["available"].getWithDefault<bool>(true));
-    CHECK(collision_json["reason"].getWithDefault<std::string>("") ==
-          "an in-band alias landing was unresolved");
+    check_unavailable(collision_json, "an in-band alias landing was unresolved");
 
     // The serializer itself must fail closed when a caller uses its default
     // exit code and availability arguments. An unresolved collision can never
     // be emitted as a clean exit-0 artifact.
     const auto default_collision_json = choc::json::parse(
         alias_report_to_json(collision_report, "doctor.alias-collision"));
-    CHECK(default_collision_json["exit_code"].getWithDefault<int64_t>(-1) == 2);
-    CHECK_FALSE(default_collision_json["available"].getWithDefault<bool>(true));
-    CHECK(default_collision_json["reason"].getWithDefault<std::string>("") ==
-          "an in-band alias landing was unresolved");
+    check_unavailable(default_collision_json, "an in-band alias landing was unresolved");
     // Calibration and component readings remain available on the refusal.
     CHECK(collision_json["availability"]["fundamental_hz"]["available"]
               .getWithDefault<bool>(false));
@@ -2361,10 +2360,7 @@ TEST_CASE("Doctor: alias and sideband artifacts preserve availability",
     const auto unavailable_json = choc::json::parse(sideband_report_to_json(
         {}, "doctor.sideband-unavailable", 2, false, "carrier is absent"));
     REQUIRE(unavailable_json.isObject());
-    CHECK(unavailable_json["exit_code"].getWithDefault<int64_t>(-1) == 2);
-    CHECK_FALSE(unavailable_json["available"].getWithDefault<bool>(true));
-    CHECK(unavailable_json["reason"].getWithDefault<std::string>("") ==
-          "carrier is absent");
+    check_unavailable(unavailable_json, "carrier is absent");
     CHECK_FALSE(unavailable_json.hasObjectMember("carrier_hz"));
     CHECK_FALSE(unavailable_json["availability"]["carrier_hz"]["available"]
                     .getWithDefault<bool>(true));

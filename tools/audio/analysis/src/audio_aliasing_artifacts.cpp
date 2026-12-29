@@ -108,20 +108,18 @@ std::string alias_report_to_json(const AliasReport& report,
         root.setMember("full_band_worst_alias_db", report.full_band_worst_alias_db);
         root.setMember("full_band_worst_alias_hz", report.full_band_worst_alias_hz);
     }
-    root.setMember("num_harmonics", static_cast<std::int64_t>(report.num_harmonics));
     root.setMember("has_unresolved_in_band_alias", report.has_unresolved_in_band_alias);
 
     auto components = choc::value::createEmptyArray();
     for (const auto& component : report.components) {
         auto item = choc::value::createObject("AliasComponent");
         auto child_availability = choc::value::createObject("AvailabilityMap");
-        set_availability(child_availability, "index", true, {});
-        set_availability(child_availability, "source_hz", true, {});
-        set_availability(child_availability, "hz", true, {});
-        set_availability(child_availability, "amplitude", component.resolved,
-                         component.resolved ? std::string_view{} : "component landing unresolved");
-        set_availability(child_availability, "db_below_fundamental", component.resolved,
-                         component.resolved ? std::string_view{} : "component landing unresolved");
+        for (const auto* key : {"index", "source_hz", "hz"})
+            set_availability(child_availability, key, true, {});
+        for (const auto* key : {"amplitude", "db_below_fundamental"})
+            set_availability(child_availability, key, component.resolved,
+                             component.resolved ? std::string_view{}
+                                                : "component landing unresolved");
         item.setMember("availability", child_availability);
         item.setMember("index", static_cast<std::int64_t>(component.index));
         item.setMember("class", component.component_class == ComponentClass::alias
