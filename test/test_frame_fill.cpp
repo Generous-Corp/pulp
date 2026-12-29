@@ -4,6 +4,7 @@
 // tail so downstream code sees a deterministic, full-sized buffer.
 
 #include <pulp/audio/frame_fill.hpp>
+#include "../core/audio/platform/android/demo_synth.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -101,4 +102,39 @@ TEST_CASE("zero_fill_short_read: negative total_frames is a no-op",
     float buf[4] = {0.5f, 0.5f, 0.5f, 0.5f};
     zero_fill_short_read(buf, 0, /*total=*/-1, 2);
     for (float v : buf) REQUIRE(v == 0.5f);
+}
+
+TEST_CASE("Android demo saw tracks requested pitch at every supported rate",
+          "[audio][android][demo-synth][numeric]") {
+    constexpr float frequency = 440.0f;
+    for (const float sample_rate : {44100.0f, 48000.0f, 96000.0f, 192000.0f}) {
+        auto measure_period = [sample_rate](int block_size) {
+            float phase = 0.0f;
+            int samples = 0;
+            float previous = pulp::demo::advance_saw_phase(phase, 440.0f, sample_rate);
+            for (;;) {
+                for (int i = 1; i < block_size; ++i) {
+                    previous = pulp::demo::advance_saw_phase(phase, 440.0f, sample_rate);
+                    ++samples;
+                }
+                const float current =
+                    pulp::demo::advance_saw_phase(phase, 440.0f, sample_rate);
+                ++samples;
+                if (previous < 0.0f && current >= 0.0f)
+                    return samples;
+            }
+        };
+
+        const int expected = static_cast<int>(sample_rate / frequency + 0.5f);
+        CHECK(measure_period(1) == expected);
+        CHECK(measure_period(37) == expected);
+
+        float phase = 0.0f;
+        for (int i = 0; i < 113; ++i)
+            (void)pulp::demo::advance_saw_phase(phase, frequency, sample_rate);
+        const float first_after_reset =
+            pulp::demo::advance_saw_phase(phase = 0.0f, frequency, sample_rate);
+        CHECK(first_after_reset ==
+              pulp::demo::advance_saw_phase(phase = 0.0f, frequency, sample_rate));
+    }
 }

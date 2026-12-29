@@ -129,9 +129,7 @@ private:
 
     // Band-limited saw via naive with mild rolloff
     float saw(float& phase, float freq) {
-        phase += freq / sample_rate_;
-        if (phase >= 1.0f) phase -= 2.0f;
-        return phase;
+        return advance_saw_phase(phase, freq, sample_rate_);
     }
 
     // Square from saw
