@@ -1,9 +1,9 @@
 {
   "domain": "audio",
   "source": "core/audio/include/pulp/audio/audio_focus.hpp",
-  "fingerprint": "sha256:50180461d91f1e615d6a3390ddb865a5858a658b1e5022dee7ebe042406b0874",
+  "fingerprint": "sha256:004466d5c1dce7b104ba1593ea0b0d064b4bd54297c1da3e01615b3ab8a5ec30",
   "include": "pulp/audio/audio_focus.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Cross-platform control-thread audio-focus observer registry with atomic current-state reads and bounded subscription lifetime; infrastructure rather than an audio generator capability."
 }
