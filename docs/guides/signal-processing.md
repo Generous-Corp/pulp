@@ -388,6 +388,10 @@ PolyBLEP anti-aliasing reduces aliasing artifacts on saw, square, and triangle w
 
 ## 4. Filters
 
+Biquad, SOS cascade, DC blocker, TPT, and Hilbert quadrature processing replace
+nonfinite input samples with zero before updating recursive history. Finite input
+samples retain the existing filter response and state progression.
+
 ### Biquad
 
 Standard second-order IIR filter (biquad). Supports 8 filter types. Uses Direct Form II Transposed implementation.

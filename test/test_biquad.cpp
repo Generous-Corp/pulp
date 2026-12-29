@@ -1049,3 +1049,40 @@ TEST_CASE("Biquad design below the Nyquist ceiling is unchanged by the clamp", "
     REQUIRE(a.a1 == b.a1);
     REQUIRE(a.a2 == b.a2);
 }
+
+TEST_CASE("Biquad sample and block forms keep finite history", "[signal][biquad][finite-history]") {
+    const auto check = []<typename T>() {
+        using B = BiquadT<T>;
+        for (T sr : {T{44100}, T{48000}, T{96000}, T{192000}}) {
+            for (T hz : {T{20}, T{1000}}) {
+                for (T bad : {std::numeric_limits<T>::quiet_NaN(),
+                              std::numeric_limits<T>::infinity(), -std::numeric_limits<T>::infinity()}) {
+                    B actual, expected;
+                    actual.set_coefficients(B::Type::lowpass, hz, T{0.707}, sr);
+                    expected = actual;
+                    for (int i = 0; i < 256; ++i) {
+                        const T clean = i == 65 ? T{0} : T(0.1 * std::sin(i * 0.17));
+                        CHECK(actual.process(i == 65 ? bad : clean) == expected.process(clean));
+                    }
+                    for (std::size_t count : {1u, 4u, 5u, 17u}) {
+                        std::vector<B> left(count, expected), right = left;
+                        auto clean_left = left, clean_right = right;
+                        for (std::size_t n : {0u, 1u, 63u, 64u, 65u, 129u}) {
+                            std::vector<T> l(n, T{0.125}), r(n, T{-0.25});
+                            auto el = l, er = r;
+                            if (n) { l[n / 2] = bad; el[n / 2] = T{0}; }
+                            B::process_chain_stereo(left.data(), right.data(), count,
+                                                    l.data(), r.data(), n);
+                            B::process_chain(clean_left.data(), count, el.data(), n);
+                            B::process_chain(clean_right.data(), count, er.data(), n);
+                            CHECK(l == el);
+                            CHECK(r == er);
+                        }
+                    }
+                }
+            }
+        }
+    };
+    check.template operator()<float>();
+    check.template operator()<double>();
+}

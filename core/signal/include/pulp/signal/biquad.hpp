@@ -209,6 +209,7 @@ public:
 
     // Process a single sample (Direct Form II Transposed)
     SampleType process(SampleType input) {
+        input = std::isfinite(input) ? input : SampleType{0};
         SampleType output = b0_ * input + s1_;
         // Snap the recursive state to keep denormals out of the DF2T feedback
         // path where subnormals are slow and no FTZ guard applies (see
@@ -580,10 +581,11 @@ public:
         for (const auto [begin, end] : snap_chunks(num_samples)) {
             for (std::size_t i = begin; i < end; ++i) {
                 V v;
-                if constexpr (Width == 1)
-                    v = static_cast<E>(buffers[0][i]);
-                else
-                    v = V{static_cast<E>(buffers[0][i]), static_cast<E>(buffers[1][i])};
+                for (std::size_t lane = 0; lane < Width; ++lane) {
+                    const SampleType input = buffers[lane][i];
+                    simd::set_lane(v, lane,
+                                   static_cast<E>(std::isfinite(input) ? input : SampleType{0}));
+                }
                 for (std::size_t k = 0; k < Count; ++k)
                     v = step<Form>(v, b0[k], b1[k], b2[k], a1[k], a2[k], z0[k], z1[k], z2[k],
                                    z3[k]);

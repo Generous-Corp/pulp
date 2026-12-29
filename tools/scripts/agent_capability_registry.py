@@ -192,6 +192,27 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # Public headers can leave the frozen legacy bucket only through one of these
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
+    {
+        "include": "pulp/signal/dc_blocker.hpp",
+        "fingerprint": "sha256:da3409d6883d50cdf79ac7c55b9d3eb6d78ed3d9f43cdd1a13629227f62745b8",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "One-pole DC removal used by audio processors; a bounded DSP primitive with finite recursive history and no separate installed agent capability.",
+    },
+    {
+        "include": "pulp/signal/ota_cascade_filter.hpp",
+        "fingerprint": "sha256:a31baec757274f5400c713214d0611d96a3fdc00c5247ff5e080aa24aa945e19",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Fixed-storage nonlinear cascade and oversampling engine for analog filter voicings; a shared DSP implementation without a separate installed agent capability.",
+    },
+    {
+        "include": "pulp/signal/frequency_shifter_ssb.hpp",
+        "fingerprint": "sha256:fa54920051204da5562dc32c689c8c818df9765afabc76d00de39dfd68e2cd1c",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Hilbert quadrature and single-sideband frequency-shift primitives with prepared delay storage; no separate installed agent capability claim.",
+    },
     {'include': 'pulp/audio/audio_focus.hpp', 'fingerprint': 'sha256:caaf1e488668a0e65baa2eb6f54775663f8b0f27c48ad47e71a8ea51d4356ce8', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Cross-platform control-thread audio-focus observer registry with atomic current-state reads and bounded subscription lifetime; infrastructure rather than an audio generator capability.'},
     {'include': 'pulp/audio/performance_gesture.hpp', 'fingerprint': 'sha256:22e56bff24ed6c7f9bd2a8c9d1d10edfe72cc41f1b54d9c99d095213d3aa00f7', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Allocation-free normalized physical-performance gesture and deterministic voice variation contract used by plugin, offline, and Forge adapters.'},
     {'include': 'pulp/audio/performance_gesture_adapter.hpp', 'fingerprint': 'sha256:384bc883ce28dbbeb04cda1d9deb56bf914271e0dfaedaac1f4205b78b80cdbc', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Stable control-identity mapping into the shared performance gesture contract; adapter infrastructure, not an independent generator capability.'},
@@ -1179,7 +1200,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/biquad.hpp",
-        "fingerprint": "sha256:6a885b8c54ff3ba32c66b3647036e7e12d6aeec763d751e967611917a364c396",
+        "fingerprint": "sha256:ac3d269359fce1563d531515d2d28dd7758ef0343c97ba2ef1559b3a775e3bc7",
         "disposition": "capability_support",
         "capability_keys": ["signal.sos-cascade"],
         "rationale": (
@@ -2089,7 +2110,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/tpt_filter.hpp",
-        "fingerprint": "sha256:44621a5e2035d72cce3ef0c62d3a334c913ef7059780d2c7475834df4dfce04f",
+        "fingerprint": "sha256:cd609986cb32e4bc84723559661f3f60497f95644c1975d734abbd6aeea0669e",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (

@@ -831,3 +831,24 @@ TEST_CASE("the sample rate only moves the band edge, not the shift accuracy",
     REQUIRE_THAT(Network::band_low_hz(kHighRate),
                  WithinRel(2.0 * Network::band_low_hz(kSr), 1e-12));
 }
+
+TEST_CASE("Hilbert branches keep finite history", "[signal][ssb][finite-history]") {
+    const auto check = []<typename T>() {
+        for (T bad : {std::numeric_limits<T>::quiet_NaN(),
+                      std::numeric_limits<T>::infinity(), -std::numeric_limits<T>::infinity()}) {
+            HilbertQuadratureNetworkT<T> actual, expected;
+            for (int i = 0; i < 4096; ++i) {
+                const T clean = i == 65 ? T{0} : T(0.1 * std::sin(i * 0.17));
+                const auto a = actual.process(i == 65 ? bad : clean);
+                const auto e = expected.process(clean);
+                CHECK(a.in_phase == e.in_phase);
+                CHECK(a.quadrature == e.quadrature);
+            }
+            actual.reset();
+            expected.reset();
+            CHECK(actual.process(T{0.25}).in_phase == expected.process(T{0.25}).in_phase);
+        }
+    };
+    check.template operator()<float>();
+    check.template operator()<double>();
+}
