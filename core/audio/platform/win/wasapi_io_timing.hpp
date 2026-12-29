@@ -3,6 +3,8 @@
 #include <pulp/audio/audio_io_timing.hpp>
 
 #include <atomic>
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -14,6 +16,26 @@
 #endif
 
 namespace pulp::audio::win {
+
+/// Write planar callback channels into WASAPI's interleaved engine buffer.
+/// Extra engine channels are explicitly silenced.
+inline void interleave_render_buffer(float* destination, std::size_t frames,
+                                     int engine_channels,
+                                     const float* const* channels,
+                                     int actual_channels) noexcept {
+    if (!destination || !channels || frames == 0 || engine_channels <= 0)
+        return;
+    const auto stride = static_cast<std::size_t>(engine_channels);
+    const auto copied = static_cast<std::size_t>(
+        actual_channels > 0 ? std::min(actual_channels, engine_channels) : 0);
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+        auto* out = destination + frame * stride;
+        for (std::size_t channel = 0; channel < stride; ++channel)
+            out[channel] = channel < copied && channels[channel]
+                               ? channels[channel][frame]
+                               : 0.0f;
+    }
+}
 
 enum class WasapiTimingDirection : std::uint8_t {
     render,
