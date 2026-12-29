@@ -4300,6 +4300,11 @@ WITHOUT opening a real audio device — `prepare_render_state()` then
 under the RT trap build). Keep the extraction behavior-preserving — the full
 standalone suite (start/apply-config/transport) is the regression gate.
 
+Direct test-signal output must reuse the block generated for processor input.
+Keep the processor call so MIDI and transport still arrive. The callback test
+in `test/test_standalone_rt.cpp` compares a known sine against uneven blocks
+and a repeated generator reset at 44.1, 48, 96 and 192 kHz.
+
 ## A CTest case that shells out to a CLI command must not require `planning/`
 
 The `planning` submodule is private and optional — a public clone, a fresh
