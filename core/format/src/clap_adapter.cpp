@@ -304,6 +304,9 @@ bool clap_init(const clap_plugin_t* plugin) {
         state::ListenerThread::Audio);
     self->processor->set_state_store(&self->store);
     self->processor->define_parameters(self->store);
+    // The host discovers initial labels in its first parameter enumeration.
+    self->reported_display_revision.store(self->store.parameter_display_revision(),
+                                          std::memory_order_relaxed);
     self->editor_factory = self->processor->editor_factory();
     request_editor_prewarm(*self->processor);
 
@@ -1388,6 +1391,9 @@ static void clap_phase_run_processor(
         } else {
             self->processor->process(process_buffers, midi_in, midi_out, ctx);
         }
+        // Tracking must use the same sample-ordered stream that is emitted
+        // below. A processor may append events in a different order.
+        midi_out.sort();
         if (self->panic_state)
             self->panic_state->observe_midi_out(midi_out);
         if (!native_f64 && main_output_f64 && process->audio_outputs_count > 0 &&
@@ -1793,8 +1799,8 @@ static void clap_phase_request_callback(PulpClapPlugin* self) {
     // RT-safe by contract and defaults to false, so plugins that don't need it
     // pay one non-virtual-dispatch-free false per block.
     if (self->host && self->host->request_callback && self->processor &&
-        (self->processor->latency_change_pending() || self->processor->tail_change_pending() ||
-         self->processor->note_names_change_pending() ||
+        (self->request_display_callback() || self->processor->latency_change_pending() ||
+         self->processor->tail_change_pending() || self->processor->note_names_change_pending() ||
          self->processor->non_realtime_tick_pending() || self->processor->state_dirty_pending() ||
          self->program_router.has_pending())) {
         self->host->request_callback(self->host);
@@ -2284,6 +2290,10 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
         clap_phase_bypass_passthrough(self, process, in_channels, out_channels,
                                       main_output_f64, original_num_samples);
         self->timing_block_skipped = true;
+        // The processor cannot end what it left sounding while it is bypassed.
+        // Not on a block merely held up by a state restore.
+        if (bypassed && self->panic_state)
+            self->panic_state->release_held(self->midi_out);
     } else {
         clap_phase_run_processor(self, process, process_buffers, process_buffers64,
                                  ctx, native_f64, out_channels, main_output_f64,
@@ -2521,6 +2531,7 @@ void clap_on_main_thread(const clap_plugin_t* plugin) {
     // (SuperConvolver rebuilds the impulse response its `Size` parameter asked
     // for). Default no-op, so nothing changes for processors that don't opt in.
     self->processor->on_non_realtime_tick();
+    self->rescan_parameters_on_main_thread();
 }
 
 } // namespace pulp::format::clap_adapter

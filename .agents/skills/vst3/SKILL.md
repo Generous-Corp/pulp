@@ -849,6 +849,13 @@ that check runs before `has_editor()`. Things to keep straight:
 
 ## Gotchas
 
+### A bypassed block must still end what the plug-in left held
+
+The bypass short-circuit never calls the Processor, so it calls
+`PanicState::release_held` and writes the result to the output events: the
+note-offs and sustain/sostenuto pedal-ups for what the plug-in itself put
+down. Not channel-wide messages, which would cut other sources downstream.
+
 ### A processor with no output bus must still be processed
 
 `main_output_active` stays true when the processor declares no output, with zero

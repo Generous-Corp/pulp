@@ -4414,6 +4414,12 @@ call for different responses, and collapsing both into 1 destroys the
 distinction the analyzers went to some trouble to draw. New verbs that wrap a
 refusing analyzer should follow the same mapping.
 
+For paired measurements, keep `audio validate doctor --phase` and
+`pulp_audio_validate` on the same Doctor report. Preserve `exit_code` and
+each reading's availability on failures. A gap can invalidate unwrapped
+phase while leaving usable group delay. Test both gates, the top-level help
+path and MCP from a directory outside the checkout.
+
 Catch the refusal narrowly. The spectral analyzers throw `std::invalid_argument`
 from `require()` and nothing else — no other exception type reaches the CLI from
 that layer. Catching every `std::exception` would relabel a genuine bug, or a

@@ -157,6 +157,8 @@ public:
             data = data.first(data.size() - sizeof(gain));
         }
         plugin_state.assign(data.begin(), data.end());
+        if (plugin_state.starts_with("display="))
+            state().set_parameter_display_name(1, plugin_state.substr(8));
         return true;
     }
 
@@ -408,6 +410,7 @@ struct ParamFlushHost {
     clap_host_t host{};
     clap_host_params_t params{};
     int flush_requests = 0;
+    int callback_requests = 0;
     int rescan_requests = 0;
     clap_param_rescan_flags last_rescan_flags = 0;
 
@@ -415,6 +418,9 @@ struct ParamFlushHost {
         host.clap_version = CLAP_VERSION;
         host.host_data = this;
         host.name = "Pulp parameter flush test host";
+        host.request_callback = [](const clap_host_t* host) {
+            ++static_cast<ParamFlushHost*>(host->host_data)->callback_requests;
+        };
         host.vendor = "Pulp";
         host.url = "https://pulp.audio";
         host.version = "1";
@@ -1115,6 +1121,118 @@ TEST_CASE("CLAP GUI extension is hidden under automation env",
     clap_entry.deinit();
 }
 #endif // PULP_FORMAT_LEGACY_VIEW
+
+TEST_CASE("CLAP publishes generated parameter labels without changing automation",
+          "[clap][entry][display-names]") {
+    REQUIRE(clap_entry.init("test"));
+    auto* factory =
+        static_cast<const clap_plugin_factory_t*>(clap_entry.get_factory(CLAP_PLUGIN_FACTORY_ID));
+    REQUIRE(factory);
+    ParamFlushHost host;
+    const auto* plugin =
+        factory->create_plugin(factory, &host.host, factory->get_plugin_descriptor(factory, 0)->id);
+    REQUIRE(plugin);
+    REQUIRE(plugin->init(plugin));
+    auto* proc = test_clap::g_last_processor;
+    REQUIRE(proc);
+    const auto* params =
+        static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
+    REQUIRE(params);
+    const auto read_info = [&] {
+        clap_param_info_t info{};
+        REQUIRE(params->get_info(plugin, 0, &info));
+        return info;
+    };
+    const auto original = read_info();
+    REQUIRE(original.id == 1);
+    REQUIRE(std::string(original.name) == "Gain");
+    proc->state().set_value(1, -12.5f);
+    SECTION("a live retarget requests one main-thread information refresh") {
+        REQUIRE(plugin->activate(plugin, 48000, 1, 64));
+        REQUIRE(plugin->start_processing(plugin));
+        float left[64]{}, right[64]{}, out_left[64]{}, out_right[64]{};
+        float* inputs[]{left, right};
+        float* outputs[]{out_left, out_right};
+        clap_audio_buffer_t input{.data32 = inputs, .channel_count = 2};
+        clap_audio_buffer_t output{.data32 = outputs, .channel_count = 2};
+        EventList list;
+        clap_input_events_t in{.ctx = &list, .size = events_size, .get = events_get};
+        CapturedOutputEvents out;
+        clap_process_t block{};
+        block.frames_count = 64;
+        block.audio_inputs = &input;
+        block.audio_inputs_count = 1;
+        block.audio_outputs = &output;
+        block.audio_outputs_count = 1;
+        block.in_events = &in;
+        block.out_events = &out.api;
+        const auto run = [&] {
+            REQUIRE(plugin->process(plugin, &block) != CLAP_PROCESS_ERROR);
+            block.steady_time += 64;
+        };
+        run();
+        out.events.clear();
+        const int initial_callbacks = host.callback_requests;
+        REQUIRE(proc->state().set_parameter_display_name(1, "Draft"));
+        REQUIRE(proc->state().set_parameter_display_name(1, "Wow Depth"));
+        REQUIRE_FALSE(proc->state().set_parameter_display_name(1, "Wow Depth"));
+        run();
+        run();
+        CHECK(host.callback_requests == initial_callbacks + 1);
+        CHECK(host.rescan_requests == 0);
+        plugin->on_main_thread(plugin);
+        CHECK(host.rescan_requests == 1);
+        CHECK(host.last_rescan_flags == CLAP_PARAM_RESCAN_INFO);
+        const auto info = read_info();
+        CHECK(std::string(info.name) == "Wow Depth");
+        CHECK(proc->state().info(1)->name == "Gain");
+        CHECK(std::string(info.module) == original.module);
+        CHECK(info.id == original.id);
+        CHECK(info.flags == original.flags);
+        CHECK(info.min_value == original.min_value);
+        CHECK(info.max_value == original.max_value);
+        CHECK(info.default_value == original.default_value);
+        double current = 0;
+        REQUIRE(params->get_value(plugin, info.id, &current));
+        CHECK(current == -12.5);
+        CHECK(out.events.empty());
+        run();
+        plugin->on_main_thread(plugin);
+        CHECK(host.rescan_requests == 1);
+        REQUIRE(proc->state().set_parameter_display_name(1, ""));
+        run();
+        plugin->on_main_thread(plugin);
+        CHECK(host.rescan_requests == 2);
+        CHECK(std::string(read_info().name) == "Gain");
+        plugin->stop_processing(plugin);
+        plugin->deactivate(plugin);
+    }
+    SECTION("a stopped restore refreshes values and only changed labels") {
+        const auto* state =
+            static_cast<const clap_plugin_state_t*>(plugin->get_extension(plugin, CLAP_EXT_STATE));
+        REQUIRE(state);
+        proc->plugin_state = "display=Flutter Depth";
+        MemoryStream bytes;
+        clap_ostream_t out{.ctx = &bytes, .write = stream_write};
+        REQUIRE(state->save(plugin, &out));
+        const auto restore = [&] {
+            MemoryStream source{.bytes = bytes.bytes};
+            clap_istream_t input{.ctx = &source, .read = stream_read};
+            REQUIRE(state->load(plugin, &input));
+        };
+        restore();
+        CHECK(host.rescan_requests == 1);
+        CHECK(host.last_rescan_flags == (CLAP_PARAM_RESCAN_INFO | CLAP_PARAM_RESCAN_VALUES));
+        CHECK(std::string(read_info().name) == "Flutter Depth");
+        plugin->on_main_thread(plugin);
+        CHECK(host.rescan_requests == 1);
+        restore();
+        CHECK(host.rescan_requests == 2);
+        CHECK(host.last_rescan_flags == CLAP_PARAM_RESCAN_VALUES);
+    }
+    plugin->destroy(plugin);
+    clap_entry.deinit();
+}
 
 TEST_CASE("CLAP state extension round-trips plugin-owned payload", "[clap][entry][state]") {
     REQUIRE(clap_entry.init("test"));

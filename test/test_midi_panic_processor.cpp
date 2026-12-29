@@ -265,6 +265,53 @@ TEST_CASE("PanicState keeps the harder of two pending requests", "[format][panic
     CHECK(mode == PanicMode::immediate);
 }
 
+TEST_CASE("PanicState retries every bypass release after a full output buffer",
+          "[format][panic][bypass][overflow]") {
+    format::PanicState state;
+    state.attach(true);
+    midi::MidiBuffer observed;
+    observed.add(midi::MidiEvent::note_on(0, 60, 100));
+    observed.add(midi::MidiEvent::cc(0, 64, 127));
+    observed.add(midi::MidiEvent::cc(0, 66, 127));
+    state.observe_midi_out(observed);
+
+    midi::MidiBuffer out;
+    out.reserve(1);
+    out.set_realtime_capacity_limit(true);
+    state.release_held(out);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].is_note_off());
+    CHECK(state.emitted_notes().total_notes_held() == 0);
+    out.clear();
+    state.release_held(out);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].is_cc());
+    CHECK(out[0].message.getControllerNumber() == 64);
+    out.clear();
+    state.release_held(out);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].message.getControllerNumber() == 66);
+    out.clear();
+    state.release_held(out);
+    CHECK(out.empty());
+}
+
+TEST_CASE("PanicState reset-all-controllers clears pedals per channel", "[format][panic][bypass]") {
+    format::PanicState state;
+    state.attach(true);
+    midi::MidiBuffer observed;
+    observed.add(midi::MidiEvent::cc(0, 64, 127));
+    observed.add(midi::MidiEvent::cc(0, 66, 127));
+    observed.add(midi::MidiEvent::cc(1, 64, 127));
+    observed.add(midi::MidiEvent::cc(0, 121, 0));
+    state.observe_midi_out(observed);
+    midi::MidiBuffer out;
+    state.release_held(out);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].channel() == 1);
+    CHECK(out[0].message.getControllerNumber() == 64);
+}
+
 TEST_CASE("service_panic does nothing and writes nothing when no request is pending",
           "[format][panic]") {
     PanicSynth synth(true);
