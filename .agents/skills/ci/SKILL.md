@@ -321,8 +321,8 @@ silently builds without VST3 and AU, which a late `PULP_HAS_AUSDK not TRUE`
 failure then exposes. `.githooks/post-checkout` runs `./setup.sh
 --link-cached-sdks` on a fresh worktree: offline, never a download, never fails
 the checkout, and prints one line naming `./setup.sh --deps-only` when the cache
-lacks a pinned SDK. A commit whose `setup.sh` predates that option gets one line
-instead, and its `setup.sh` is not started. A script that creates its own worktree with
+lacks a pinned SDK. It runs the `setup.sh` beside the hook, never the new
+checkout's own: an old one ignores the option and builds everything. A script that creates its own worktree with
 `git worktree add` gets this for free, but must still run `./setup.sh
 --deps-only` (or `pulp build`) before configuring if that line appears. A git
 checkout configured without the SDKs and without

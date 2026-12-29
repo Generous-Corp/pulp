@@ -1350,12 +1350,15 @@ refuse_full_setup_on_gate_host
 # It only symlinks SDKs the shared cache already holds at the pinned refs (from
 # tools/deps/shared-source-contract.txt); it never downloads, audits the host,
 # or touches any other dependency. Exit 3 means the cache lacks a pinned SDK
-# and `./setup.sh --deps-only` is needed.
+# and `./setup.sh --deps-only` is needed. PULP_LINK_SDKS_ROOT names another
+# checkout to read the pins from and link into, so that the hook never has to
+# run that checkout's own setup.sh.
 if $LINK_CACHED_SDKS; then
+    LINK_ROOT="${PULP_LINK_SDKS_ROOT:-$REPO_ROOT}"
     case "$(uname -s)" in Darwin) PLATFORM=macOS ;; Linux) PLATFORM=Linux ;; MINGW*|MSYS*|CYGWIN*) PLATFORM=Windows ;; *) PLATFORM=Unknown ;; esac
     FETCHCONTENT_CACHE_ROOT="$(fetchcontent_cache_root)"
     link_contract_ref() {
-        tr ';' '\n' < "$REPO_ROOT/tools/deps/shared-source-contract.txt" | sed -n "s/^$1=//p" | sed -n 1p
+        tr ';' '\n' < "$LINK_ROOT/tools/deps/shared-source-contract.txt" | sed -n "s/^$1=//p" | sed -n 1p
     }
     link_cached_sdk() {
         local label="$1" base="$2" ref="$3" local_dir="$4" marker_path="$5" dir_name
@@ -1369,10 +1372,10 @@ if $LINK_CACHED_SDKS; then
     }
     LINK_RC=0
     link_cached_sdk "VST3 SDK" "vst3sdk" "$(link_contract_ref vst3)" \
-        "$REPO_ROOT/external/vst3sdk" "pluginterfaces" || LINK_RC=3
+        "$LINK_ROOT/external/vst3sdk" "pluginterfaces" || LINK_RC=3
     if [ "$PLATFORM" = "macOS" ]; then
         link_cached_sdk "AudioUnitSDK" "AudioUnitSDK" "$(link_contract_ref ausdk)" \
-            "$REPO_ROOT/external/AudioUnitSDK" "include/AudioUnitSDK/AUBase.h" || LINK_RC=3
+            "$LINK_ROOT/external/AudioUnitSDK" "include/AudioUnitSDK/AUBase.h" || LINK_RC=3
     fi
     exit "$LINK_RC"
 fi

@@ -16,26 +16,30 @@
 # external/AudioUnitSDK, which are symlinks into the shared FetchContent cache.
 # A raw CMake configure without them silently drops the VST3 and AU formats, so
 # the hook links them with `setup.sh --link-cached-sdks`: offline, never a
-# download. If the cache lacks a pinned SDK it prints one line naming
-# `./setup.sh --deps-only`; any other failure is one line too. A setup.sh without
-# that option is never started. Never fails the checkout.
+# download. It runs the setup.sh beside this hook and only reads the pins from
+# the new checkout. The new checkout's own setup.sh is never started: one from
+# before that option would run the full setup, a build of everything outside the
+# host's build lease. What cannot be linked is one line; the checkout never fails.
 null_sha=0000000000000000000000000000000000000000
 case "${1:-}" in "$null_sha"|"$null_sha"000000000000000000000000) ;; *) exit 0 ;; esac
 [ "${3:-}" = 1 ] || exit 0
 dir="$(pwd -P)" || exit 0
+sdks="VST3 SDK" formats=VST3
+[ "$(uname -s)" != Darwin ] || { sdks="VST3 and AudioUnit SDKs"; formats=VST3/AU; }
+own="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd -P)/setup.sh"
 if [ -f "$dir/setup.sh" ] && { [ ! -e "$dir/external/vst3sdk" ] \
     || { [ "$(uname -s)" = Darwin ] && [ ! -e "$dir/external/AudioUnitSDK" ]; }; }; then
-  # An older setup.sh ignores options it does not know and would run the full
-  # setup: a build of everything, outside the host's build lease.
-  if grep -q -e '--link-cached-sdks)' "$dir/setup.sh"; then
-    out="$(bash "$dir/setup.sh" --link-cached-sdks 2>&1)"; rc=$?
+  if [ ! -f "$own" ]; then
+    echo "post-checkout: no setup.sh beside this hook, so the $sdks were not linked; raw CMake builds silently lack $formats" >&2
+  elif [ ! -f "$dir/tools/deps/shared-source-contract.txt" ]; then
+    echo "post-checkout: this commit has no tools/deps/shared-source-contract.txt to read the pins from, so the $sdks were not linked; raw CMake builds silently lack $formats" >&2
+  else
+    out="$(PULP_LINK_SDKS_ROOT="$dir" bash "$own" --link-cached-sdks 2>&1)"; rc=$?
     case "$rc" in
       0) ;;
-      3) echo "post-checkout: VST3/AudioUnit SDKs are not in the shared cache; run ./setup.sh --deps-only before configuring, or raw CMake builds silently lack VST3/AU" >&2 ;;
+      3) echo "post-checkout: the $sdks are not all in the shared cache; run ./setup.sh --deps-only before configuring, or raw CMake builds silently lack $formats" >&2 ;;
       *) echo "post-checkout: setup.sh --link-cached-sdks failed (exit $rc): $(printf '%s\n' "$out" | grep . | tail -n 1)" >&2 ;;
     esac
-  else
-    echo "post-checkout: this commit's setup.sh cannot link the cached SDKs, so it was not started; VST3/AU stay off until external/vst3sdk and external/AudioUnitSDK exist" >&2
   fi
 fi
 config="$dir/.mise.toml"
