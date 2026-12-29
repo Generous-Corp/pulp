@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "20261229-pulp-contrib-ordering",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-29T12:42:59Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/state/src/store.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "The raw listener snapshot protocol now uses sequentially consistent operations. Vellum has its own copy of this file with the same protocol and takes the change there.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1801",
+  "covers_commits": [
+    "94990136bff072c459716e88d522f1b1748dc7c3",
+    "b5cf6d60b731e1f86bceef5cf48acad515e1846c"
+  ]
+}

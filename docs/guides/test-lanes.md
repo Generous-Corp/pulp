@@ -332,7 +332,8 @@ stopped compiling and no Pulp check noticed.
   failed, and the steps after that point have no result: read which step was
   running before calling the run green or red.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the
-  `vellum-gpu-macos-arm64-evidence` artifact with `github.token` (Vellum is
+  `vellum-gpu-macos-arm64-evidence-attempt-N` artifact of the newest attempt
+  (runs from before the suffix carry the bare name) with `github.token` (Vellum is
   public, but artifact downloads still need a token), checks the archive against
   the artifact's `SHA256SUMS`, and records the run id, head sha, artifact id and
   archive sha256 in the step summary and a `vellum-sdk-consumer-receipt`
