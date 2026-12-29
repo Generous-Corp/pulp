@@ -155,12 +155,6 @@
       "issue": "https://github.com/Generous-Corp/pulp/issues/14447",
       "added": "2026-12-28",
       "until": "2027-01-11"
-    },
-    {
-      "test": "heritage-performance::Representative chain stays within the shipping CPU budget",
-      "issue": "https://github.com/Generous-Corp/pulp/issues/14154",
-      "added": "2026-12-28",
-      "until": "2027-01-05"
     }
   ]
 }

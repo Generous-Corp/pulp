@@ -17,6 +17,9 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
+import tarfile
+import tempfile
 import unittest
 
 import yaml
@@ -123,6 +126,57 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertEqual(upload["if"], "always()")
         self.assertEqual(upload["with"]["name"], "nightly-ctest-junit-shard-${{ matrix.shard }}")
         self.assertEqual(upload["with"]["path"], "ctest-junit-shard-${{ matrix.shard }}.xml")
+
+    def test_the_timing_tests_are_packed_whole_and_run_from_the_archive(self):
+        names = list(self.steps)
+        step, upload = self.steps["Pack the timing tests"], self.steps["Upload the timing tests"]
+        # After the suite, so that a renamed program cannot cost the night its test run.
+        self.assertLess(names.index("Record shard result"), names.index("Pack the timing tests"))
+        self.assertEqual(step["if"], upload["if"])
+        self.assertIn("steps.build.outputs.status == 'pass'", step["if"])
+        self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/timing-tests.tar.gz")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        targets = re.findall(r"\$\{BUILD_DIR\}/test/([a-z-]+)", step["run"])
+        self.assertEqual(len(targets), 2)
+        cmake = "\n".join(f.read_text(encoding="utf-8") for f in (ROOT / "test" / "cmake").glob("*.cmake"))
+        with tempfile.TemporaryDirectory() as tmp:
+            work, unpacked = pathlib.Path(tmp, "work"), pathlib.Path(tmp, "unpacked")
+            (work / "b" / "test").mkdir(parents=True)
+            unpacked.mkdir()
+            (work / "tools").symlink_to(ROOT / "tools")
+            for target in targets:
+                self.assertRegex(cmake, rf"pulp_add_test_suite\({target}\s")
+                program = work / "b" / "test" / target
+                program.write_text("#!/bin/sh\n", encoding="utf-8")
+                program.chmod(0o755)
+                if sys.platform == "darwin":
+                    subprocess.run(["xattr", "-w", "com.example.note", "x", program], check=True)
+            env = {"PATH": "/usr/bin:/bin", "RUNNER_TEMP": tmp, "BUILD_DIR": "b", "GITHUB_SHA": "c" * 40}
+            pack = lambda: subprocess.run(["/bin/bash", "-c", step["run"]], cwd=work, env=env, capture_output=True,
+                                          text=True, encoding="utf-8")
+            proc = pack()
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            subprocess.run(["tar", "-xzf", pathlib.Path(tmp, "timing-tests.tar.gz"), "-C", unpacked], check=True)
+            pack_dir = unpacked / "timing-tests"
+            # macOS tar writes a `._` file beside each file that has an extended attribute.
+            with tarfile.open(pathlib.Path(tmp, "timing-tests.tar.gz")) as archive:
+                self.assertEqual([n for n in archive.getnames() if "._" in n], [])
+            self.assertEqual((pack_dir / "COMMIT").read_text(encoding="utf-8").strip(), "c" * 40)
+            sums = subprocess.run(["shasum", "-a", "256", "-c", "SHA256SUMS"], cwd=pack_dir, capture_output=True,
+                                  text=True, encoding="utf-8")
+            self.assertEqual(sums.returncode, 0, sums.stdout + sums.stderr)
+            files = {str(f.relative_to(pack_dir)) for f in pack_dir.rglob("*") if f.is_file()}
+            self.assertEqual({line.split("./", 1)[1] for line in sums.stdout.replace(": OK", "").splitlines()},
+                             files - {"SHA256SUMS"})
+            for target in targets:
+                subprocess.run([pack_dir / "bin" / target], check=True)
+            # The paced test finds its modules inside the archive.
+            paced = subprocess.run([sys.executable, "-I", "tools/test_graph_paced_timing_matrix.py", "--help"],
+                                   cwd=pack_dir, capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(paced.returncode, 0, paced.stderr)
+            # A program the build no longer makes stops the step.
+            (work / "b" / "test" / targets[0]).unlink()
+            self.assertNotEqual(pack().returncode, 0)
 
     def test_the_shard_summary_reports_skip_reasons_and_unlisted_failures(self):
         summary = self.steps["Record shard result"]["run"]
