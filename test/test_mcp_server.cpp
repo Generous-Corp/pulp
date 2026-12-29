@@ -4179,7 +4179,7 @@ TEST_CASE("MCP loudness uses one operation route and preserves CLI evidence",
           "[mcp][tools][audio][loudness-doctor]") {
     const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
     require_contains(tools, R"("name":"pulp_audio_validate")");
-    require_contains(tools, R"("enum":["phase","loudness"])");
+    require_contains(tools, R"("enum":["phase","loudness","compare"])");
     require_contains(tools, "integrated_lufs_max");
 
     CliProjectRoot project(built_cli());

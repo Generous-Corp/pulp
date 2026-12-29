@@ -284,7 +284,8 @@ TEST_CASE("audio doctor recovers transfer phase and rejects a one-sample delay f
         CHECK(std::abs(above["group_delay_samples"].get<double>() - 7.5) < 1e-6);
     }
     SECTION("refuse unusable captures and invalid inputs") {
-        for (const auto freq : {"", "nan", "inf", "24001", "-1", "44,", "12,,41"}) {
+        for (const auto freq : {"", "nan", "inf", "1e-400", "-1e-400", "24001", "-1",
+                               "44,", "12,,41"}) {
             check({wet, "--phase", freq, "--reference", dry, "--channel", "1"}, 2);
         }
         for (const auto ch : {"0", "2", "1.1", "nan", "-1"})
@@ -303,6 +304,10 @@ TEST_CASE("audio doctor recovers transfer phase and rejects a one-sample delay f
         check({wet, "--phase", "750", "--reference", dry, "--channel", "1",
                "--group-delay-tolerance", "0.1"},
               2);
+        const auto mixed = run_pulp({"audio", "validate", "doctor", "--json", wet,
+                                    "--phase", "750", "--reference", dry, "--channel", "1",
+                                    "--loudness"});
+        CHECK(mixed.exit_code == 2);
     }
     fs::remove_all(dir);
 }
@@ -444,8 +449,11 @@ TEST_CASE("audio validate compare refuses invalid pairs and malformed options ev
         write_comparison_wav(dir / "nan.wav", {{0.5f, std::numeric_limits<float>::quiet_NaN()}});
     for (const auto& file : {short_file, stereo, nan, (dir / "missing.wav").string()})
         compare_json({ref, file, "--mode", "spectral"}, 2);
-    for (const auto* bad : {"abc", "NaN", "inf", "", "-30dB"})
+    for (const auto* bad : {"abc", "NaN", "inf", "1e-400", "-1e-400", "", "-30dB"})
         compare_json({ref, ref, "--mode", "spectral", "--tolerance", bad}, 2);
+    // The plain null comparator retains its legacy strtod behavior, including
+    // an underflow token that becomes an explicit zero tolerance.
+    compare_json({ref, ref, "--mode", "null", "--tolerance", "1e-400"}, 0);
     for (const auto& args : std::vector<std::vector<std::string>>{
              {ref},
              {ref, ref, "--mode", "bad"},

@@ -51,6 +51,10 @@ static void print_audio_usage() {
         << "  pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json\n"
            "      Measure transfer phase and group delay. See audio validate --help for limits.\n";
     std::cout
+        << "  pulp audio validate doctor capture.wav --loudness --json\n"
+           "      Measure integrated LUFS, LRA, sample peak and true peak.\n"
+           "      Use availability reasons for short or unsupported captures.\n";
+    std::cout
         << "  pulp audio validate compare reference.wav candidate.wav --mode spectral --tolerance "
            "-60 --json\n"
            "      Check whole-record magnitudes in dBFS. See audio validate compare --help.\n";

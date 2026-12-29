@@ -69,6 +69,17 @@ void print_validate_usage() {
            "  Keep absolute delay below half the FFT size. Weak bins, including those more than\n"
            "  60 dB below peak transfer, can break the phase unwrap from DC. Check availability\n"
            "  per reading, even on exit 2. Delay can remain usable above a gap.\n";
+    std::cout << "  pulp audio validate doctor <file.wav> --loudness [--json] "
+                 "[--integrated-lufs-min <lufs>] [--integrated-lufs-max <lufs>] "
+                 "[--lra-max <lu>] [--true-peak-max <dbtp>]\n";
+    std::cout << "      Example: pulp audio validate doctor capture.wav --loudness --json "
+                 "--integrated-lufs-max -14\n"
+                 "      Reports integrated LUFS, LRA in LU, sample peak in dBFS and true peak in dBTP.\n"
+                 "      Integrated LUFS needs at least 0.4 s and four rounded 100 ms hops of real audio.\n"
+                 "      LRA needs at least 3.0 s and thirty rounded hops. A final partial hop may be zero-padded,\n"
+                 "      but padding never grants eligibility. Read availability and the reason for each reading.\n"
+                 "      Default channel order is L/R/C/LFE/Ls/Rs/Lrs/Rrs; LFE is excluded from loudness.\n"
+                 "      A measured limit failure exits 1. An unavailable or short reading exits 2 with a remedy.\n";
     std::cout
         << "  pulp audio validate compare <reference.wav> <candidate.wav>\n"
            "      [--mode null|spectral] [--tolerance dBFS] [--json]\n"
@@ -105,8 +116,13 @@ struct DecodedAudio {
 };
 
 std::optional<DecodedAudio>
-decode(const std::string& path,
+decode(const std::string& path, std::string* error = nullptr,
        const std::function<bool(const pulp::audio::AudioFileInfo&)>& admit = {}) {
+    const auto refuse = [&](const std::string& message) {
+        if (error != nullptr)
+            *error = message;
+        std::cerr << "Error: " << message << "\n";
+    };
     std::error_code ec;
     if (!fs::exists(path, ec)) {
         refuse("audio file not found: " + path);
@@ -124,12 +140,12 @@ decode(const std::string& path,
     pulp::audio::LayoutInspectOptions layout_options;
     layout_options.decode_limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
     const auto layout = pulp::audio::inspect_audio_file_layout(fs::path(path), layout_options);
-    if (layout.decode && layout.decode->truncated) {
+    if (layout.decode && layout.decode->truncated && !admit) {
         refuse("audio file is truncated: " + path + " declares more frames than are present; "
                "loudness validation requires the complete WAV");
         return std::nullopt;
     }
-    if (layout.decode_limits && layout.decode_limits->exceeds() && layout.stream) {
+    if (!admit && layout.decode_limits && layout.decode_limits->exceeds() && layout.stream) {
         refuse("audio file exceeds the in-memory decode limit: " + path + " holds "
                + std::to_string(layout.stream->frames) + " frames x "
                + std::to_string(layout.stream->channels) + " channels; "
@@ -288,7 +304,7 @@ int run_phase(const std::vector<std::string>& args) {
             std::istringstream list(value);
             for (std::string token; std::getline(list, token, ',');) {
                 double hz = 0;
-                if (token.empty() || !parse_double(token, hz) || !std::isfinite(hz) || hz < 0)
+                if (token.empty() || !parse_strict_finite_double(token, hz) || hz < 0)
                     return refuse("Pass finite nonnegative frequencies in Hz to --phase");
                 if (frequencies.size() >= 128)
                     return refuse("Pass at most 128 phase checkpoints");
@@ -301,7 +317,7 @@ int run_phase(const std::vector<std::string>& args) {
                 return refuse("--channel must be a nonnegative integer");
         } else if (flag == "--group-delay-expect" || flag == "--group-delay-tolerance") {
             double samples = 0;
-            if (value.empty() || !parse_double(value, samples) || !std::isfinite(samples))
+            if (!parse_strict_finite_double(value, samples))
                 return refuse(flag + " needs a finite number of samples");
             (flag == "--group-delay-expect" ? expected : tolerance) = samples;
         } else {
@@ -849,6 +865,7 @@ int run_compare(const std::vector<std::string>& args) {
     };
     std::set<std::string> seen;
     double tolerance = -120.0;
+    std::optional<std::string> tolerance_token;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const auto& token = args[i];
         if (!token.empty() && token.front() != '-') {
@@ -873,9 +890,18 @@ int run_compare(const std::vector<std::string>& args) {
             if (value != "null" && value != "spectral")
                 return refuse("--mode must be null or spectral");
             mode = value;
-        } else if (value.empty() || !parse_double(value, tolerance) || !std::isfinite(tolerance)) {
-            return refuse("--tolerance must be a finite dBFS number");
+        } else {
+            tolerance_token = value;
         }
+    }
+    if (tolerance_token) {
+        // Spectral tolerance is a new numeric surface and must reject ERANGE
+        // underflow such as 1e-400. Preserve the legacy plain-null parser.
+        const bool parsed = mode == "spectral"
+                                ? parse_strict_finite_double(*tolerance_token, tolerance)
+                                : parse_double(*tolerance_token, tolerance);
+        if (!parsed || !std::isfinite(tolerance))
+            return refuse("--tolerance must be a finite dBFS number");
     }
     if (mode == "spectral" && !seen.contains("--tolerance"))
         tolerance = -60.0;
@@ -900,7 +926,7 @@ int run_compare(const std::vector<std::string>& args) {
     const auto read = [&](const std::string& path) {
         if (legacy_null)
             return decode(path);
-        return decode(path, [&](const pulp::audio::AudioFileInfo& info) {
+        return decode(path, nullptr, [&](const pulp::audio::AudioFileInfo& info) {
             if (pulp::audio::wav_decode_admits(info, limits))
                 return true;
             if (info.truncated)

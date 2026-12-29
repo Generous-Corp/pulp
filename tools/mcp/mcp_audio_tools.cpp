@@ -546,6 +546,32 @@ std::string validate_phase(const choc::value::Value& params, const std::string& 
     return run_audio_validation(args);
 }
 
+std::string validate_loudness(const choc::value::Value& params, const std::string& file) {
+    std::vector<std::string> args{"audio", "validate", "doctor", file,
+                                  "--loudness", "--json"};
+    std::string error;
+    params.getView().visitObjectMembers([&](std::string_view key, const auto& value) {
+        if (key == "operation" || key == "file")
+            return;
+        if (key != "integrated_lufs_min" && key != "integrated_lufs_max" &&
+            key != "lra_max" && key != "true_peak_max") {
+            error = "Unknown loudness option: " + std::string(key);
+            return;
+        }
+        if (!audio_number(value)) {
+            error = "Expected a finite numeric value for " + std::string(key);
+            return;
+        }
+        auto flag = "--" + std::string(key);
+        std::replace(flag.begin(), flag.end(), '_', '-');
+        args.push_back(std::move(flag));
+        args.push_back(choc::json::toString(value, false));
+    });
+    if (!error.empty())
+        return validation_refusal(error);
+    return run_audio_validation(args);
+}
+
 std::string validate_compare(const choc::value::Value& params, const std::string& file) {
     const auto ref = params["reference"];
     if (!ref.isString() || ref.getString().empty() || ref.getString().front() == '-' ||
@@ -598,6 +624,8 @@ std::string handle_audio_validate(const std::string& params_json) {
     const auto operation = params["operation"].getString();
     if (operation == "phase")
         return validate_phase(params, file);
+    if (operation == "loudness")
+        return validate_loudness(params, file);
     if (operation == "compare")
         return validate_compare(params, file);
     return validation_refusal("Unsupported operation. See pulp_audio_validate in tools/list");
