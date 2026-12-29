@@ -35,7 +35,7 @@
 #      not move HEAD, so the merge proof above cannot see one.
 #   4. IDLE — nothing under the build directory modified in the last
 #      PULP_WORKTREE_BUILD_IDLE_HOURS hours (default 2).
-#   4b. HAND-MADE — no document or other file in it that no build can make
+#   4b. HAND-MADE: no document or other file in it that no build can make
 #      again (build_hand_made.py). An ignore rule hides such a file from git.
 #      The kept directory and the file are listed, so commit or move the file.
 #   5. QUIET — the shared build-directory exclusion lock is held by this
