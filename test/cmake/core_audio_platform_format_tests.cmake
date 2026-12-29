@@ -823,8 +823,9 @@ if(PULP_HAS_CLAP)
 endif()
 
 # Includes the legacy view's header first, which builds without the old view
-# layer do not have.
-if(PULP_HAS_VST3 AND NOT (PULP_UI_FROM_VELLUM_IN_TREE OR PULP_ANDROID_UI_OFF))
+# layer do not have. PulpVellumUiInTreeTests.cmake retires it when the UI comes
+# from Vellum, so this site must ask there too.
+if(PULP_HAS_VST3 AND NOT PULP_ANDROID_UI_OFF)
     add_executable(pulp-test-vst3-plug-view-header test_vst3_plug_view_header.cpp)
     target_link_libraries(pulp-test-vst3-plug-view-header PRIVATE
         pulp::format Catch2::Catch2WithMain)

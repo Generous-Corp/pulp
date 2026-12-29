@@ -55,6 +55,8 @@ set(_patterns
 # Each entry: path-regex @@ allowed-text-regex @@ reason (no `;` in any part).
 set(_allow
     "threejs/@@.*@@vendored third-party three.js, where m1 to m5 are matrix element names"
+    "notices/(licenses/v8[.]txt|notices[.]json)$@@\\[danielraffel/v8-builder\\]\\(https://github[.]com/danielraffel/v8-builder\\)@@the licence text links the public repository that builds the shipped libv8"
+    "notices/notices[.]json$@@\"https://github[.]com/danielraffel/choc\"@@the public fork choc is pinned to, given as its source"
     ".*@@https://github[.]com/danielraffel/(pulp|Shipyard|skia-builder|v8-builder)[/#\"')]@@public repositories: the framework's former home and its tool repos (pulp-planning does not match)"
     "gpu-validation-checklist[.]md$@@(--expected-host-id|--host-id) m5@@the guide's logical host alias example, which it recommends over a real name"
     "gpu-validation-checklist[.]md$@@gpu-health/a1/m5/@@the same alias in the guide's example output paths"

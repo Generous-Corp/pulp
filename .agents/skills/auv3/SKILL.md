@@ -1127,6 +1127,9 @@ factory keeps the ViewBridge editor untouched.
   attach, and the editor's `request_resize` publishes the new size (resizing
   the controller's view on macOS) and returns true. The view sets its own
   frame under a guard, so the editor is never echoed its own request.
+- The host may drop the view, or destroy the plug-in, while it resizes. The
+  `request_resize` hook therefore keeps the view until the caller's autorelease
+  pool drains, and the session checks that it still exists after the hook.
 - **The audio unit closes what the view still holds.** `PulpAudioUnit` owns a
   `ContractSessionRegistry` (`-pulpContractSessions`), declared after the
   bridge, and the controller registers each session. A host that releases the

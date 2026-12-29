@@ -69,8 +69,25 @@ class VellumVersionGateTests(unittest.TestCase):
             self.assertIn(path, result.stdout)
 
     def test_other_versions_are_not_flagged(self) -> None:
-        self.write("docs/guides/ui.md", "Vellum v4.5.60 and v14.5.6 are not the pin.\n")
+        self.write("tools/cmake/PulpVellumThing.cmake", "# Vellum v4.5.60 and v14.5.6 are not the pin.\n")
         self.assertEqual(self.run_gate().returncode, 0)
+
+    def test_prose_may_not_name_any_vellum_release(self) -> None:
+        for path in ("README.md", "docs/guides/ui.md", ".agents/skills/x/SKILL.md"):
+            for version in ("v4.5.7", "4.6.0", "v4.5.5"):
+                with self.subTest(path=path, version=version):
+                    self.write(path, f"Vellum {version} cannot take text input.\n")
+                    result = self.run_gate()
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn(f"{path}:1: names a Vellum version", result.stdout)
+            self.write(path, "Vellum vX.Y.Z needs CMake 3.24.0.\n")
+            self.assertEqual(self.run_gate().returncode, 0)
+
+    def test_history_and_code_may_name_another_release(self) -> None:
+        self.write("docs/reports/bench.md", "Measured with Vellum v4.5.7.\n")
+        self.write("CHANGELOG.md", "- pin vellum v4.5.7\n")
+        self.write("tools/cmake/PulpVellumThing.cmake", "# Vellum 4.5.5 shipped this first.\n")
+        self.assertEqual(self.run_gate().returncode, 0, self.run_gate().stdout)
 
     def test_same_version_of_another_dependency_is_not_flagged(self) -> None:
         for pin, line in (("v3.2.1", "    GIT_TAG v3.2.1  # yoga\n"),

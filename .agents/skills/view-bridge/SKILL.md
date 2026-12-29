@@ -2738,6 +2738,12 @@ is `docs/guides/editor-host-contract.md`. Things that are easy to get wrong:
 - **`detach()` and `invalidate()` differ.** `detach()` runs while the parent is
   valid; `invalidate()` means the host already destroyed (or is destroying) the
   window, so the editor must not touch it or call the host again.
+- **A host may destroy an editor from inside one of its calls.** In
+  `pulp::vellum::Editor`, open an `EditorCallScope` first in every function that
+  runs the root's code, and after that code returns check a copy of `alive_`
+  before using `this`. `~Editor()` cuts the model, the feed and the session off
+  and hands the tree over; the case is `[close-in-call]` in
+  `integrations/pulp-vellum/tests/test_scripted_editor_wiring.cpp`.
 - **`Editor` and `EditorContext` are implemented across a binary boundary.**
   Appending a virtual later is not free for a prebuilt editor or host. A new
   host capability goes through `EditorContext::query_extension(id)` (a stable,

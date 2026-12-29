@@ -1078,6 +1078,9 @@ proves they are still there:
   plug-in for as long as it runs.
 - `HostParameterEditBridge` checks `lifetime_` between its own callbacks, and
   `StateStoreParamPort` checks `Link::connected()` between its store calls.
+- `terminate_contract_views()` holds a reference to every contract view while it
+  closes their editors: closing ends a gesture, and a host may release a view in
+  that `endEdit`.
 - Code that calls a `StateStore` and may reach the host keeps
   `StateStore::lifetime()` and checks it before the next use of the store.
 

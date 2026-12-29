@@ -594,6 +594,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-virtual-list-sample-manager|pulp-ui"
     "pulp-test-visual|pulp-ui"
     "pulp-test-visualization|pulp-ui"
+    "pulp-test-vst3-plug-view-header|view-seam|PULP_HAS_VST3"
     "pulp-test-w3c-tokens|pulp-ui"
     "pulp-test-waveform-editor|pulp-ui"
     "pulp-test-waveform-gpu-primitives|pulp-ui"

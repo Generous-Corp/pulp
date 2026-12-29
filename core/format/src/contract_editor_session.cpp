@@ -179,7 +179,13 @@ class ContractEditorSession::Context final : public EditorContext {
         const auto request_id = ++resize_request_id_;
         pending_resize_ = size;
         session_.cancel_snap_request();
-        const bool accepted = hooks_.request_resize(size);
+        // The host may close the editor in the hook, and this context goes with
+        // it, also when the session stays.
+        const std::weak_ptr<const bool> alive = alive_;
+        const auto request = hooks_.request_resize;
+        const bool accepted = request(size);
+        if (alive.expired())
+            return false;
         if (!accepted && resize_request_id_ == request_id)
             pending_resize_ = previous_request;
         return accepted;
@@ -205,12 +211,14 @@ class ContractEditorSession::Context final : public EditorContext {
     bool request_correction(const EditorSize& size) {
         // The editor already took this size. A correction is not a new
         // editor-origin request and must not grant a future resize exemption.
-        return !owner_gone_.load() && hooks_.request_resize && hooks_.request_resize(size);
+        const auto request = hooks_.request_resize;
+        return !owner_gone_.load() && request && request(size);
     }
     bool host_action(const HostActionRequest& request) override {
         if (owner_gone_.load())
             return false;
-        return hooks_.host_action ? hooks_.host_action(request) : false;
+        const auto act = hooks_.host_action;
+        return act ? act(request) : false;
     }
     void owner_gone() {
         owner_gone_.store(true);
@@ -245,6 +253,7 @@ class ContractEditorSession::Context final : public EditorContext {
     NativeSurfaceHostState native_surface_;
     std::unique_ptr<SessionVisualPort> visuals_;
     std::atomic<bool> owner_gone_{false};
+    std::shared_ptr<const bool> alive_ = std::make_shared<const bool>(true);
 };
 
 ContractSessionRegistry::~ContractSessionRegistry() {
@@ -388,6 +397,8 @@ bool ContractEditorSession::attach(const NativeParent& parent) {
         return false;
     if (parent.handle == nullptr && parent.window_id == 0)
         return false;
+    if (port_)
+        port_->refuse_edits(false);
     if (!editor_->attach(parent)) {
         runtime::log_error("editor host: the editor did not attach to the host window");
         return false;
@@ -396,7 +407,11 @@ bool ContractEditorSession::attach(const NativeParent& parent) {
     // and a host that attaches a hidden editor says so with visibility_changed.
     visible_ = true;
     attached_ = true;
+    // Placing the view lays the editor out, and the host may close it there.
+    const std::weak_ptr<const bool> alive = alive_;
     fill_parent();
+    if (alive.expired() || !editor_)
+        return false;
     start_idle();
     return true;
 }
@@ -452,6 +467,12 @@ void ContractEditorSession::detach() {
         return;
     if (editor_ && attached_)
         editor_->detach();
+    if (alive.expired())
+        return;
+    // The editor may write while it detaches, as a control does whose press is
+    // cancelled. Input that was already queued comes later and edits nothing.
+    if (port_ && attached_)
+        port_->refuse_edits(true);
     visible_ = true;
     attached_ = false;
 }
@@ -478,6 +499,8 @@ void ContractEditorSession::invalidate() {
         return;
     if (editor_)
         editor_->invalidate();
+    if (alive.expired())
+        return;
     visible_ = true;
     attached_ = false;
     destroy_editor();
@@ -498,10 +521,12 @@ void ContractEditorSession::tick() {
     const auto open = [this] { return editor_ && attached_ && !owner_gone_.load(); };
     if (!open())
         return;
-    fill_parent();
-    // A listener below can end in a host callback that closes this editor, or
-    // destroys the plug-in with its store.
+    // Placing the view, or a listener below, can end in a host callback that
+    // closes this editor, or destroys the plug-in with its store.
     const std::weak_ptr<const bool> alive = alive_;
+    fill_parent();
+    if (alive.expired() || !open())
+        return;
     // Audio-thread writes and state restores reach the port's listeners only
     // when the main thread drains them.
     {
@@ -525,6 +550,8 @@ void ContractEditorSession::tick() {
     if (alive.expired() || !open())
         return;
     fill_parent();
+    if (alive.expired() || !open())
+        return;
     if (const auto after = size(); after.width != before.width || after.height != before.height)
         place_in_parent();
 }
@@ -616,6 +643,9 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
     snapped = false;
     if (!editor_ || width == 0 || height == 0)
         return false;
+    // The host may close the editor, or destroy this session, while the editor
+    // takes a size.
+    const std::weak_ptr<const bool> alive = alive_;
     // The parent rectangle is the host's, whatever the editor makes of it.
     has_host_size_ = true;
     host_width_ = width;
@@ -627,8 +657,10 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
         if (fill_)
             fill_->set_larger_than_host(false);
         const bool accepted = set_size(width, height);
+        if (alive.expired() || !editor_)
+            return false;
         place_in_parent();
-        if (!accepted)
+        if (alive.expired() || !editor_ || !accepted)
             return false;
         // The editor may have clamped its own request: report what it is, and
         // ask the host to take its window back to that.
@@ -660,7 +692,7 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
         else
             cancel_snap_request();
         place_in_parent();
-        return true;
+        return !alive.expired() && editor_ != nullptr;
     }
     // The editor always gets the constrained size, even a pixel outside its
     // limits; the tolerance only decides whether the host is asked for it back.
@@ -674,8 +706,10 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
     if (fill_)
         fill_->set_larger_than_host(w > width + 1 || h > height + 1);
     const bool accepted = set_size(w, h);
+    if (alive.expired() || !editor_)
+        return false;
     place_in_parent();
-    if (!accepted)
+    if (alive.expired() || !editor_ || !accepted)
         return false;
     if (const auto applied = size(); applied.width != 0 && applied.height != 0) {
         w = applied.width;
@@ -732,8 +766,11 @@ void ContractEditorSession::visibility_changed(bool visible) {
     // last, so the tick that follows finds the editor ready.
     if (!visible)
         visible_ = false;
+    const std::weak_ptr<const bool> alive = alive_;
     if (editor_)
         editor_->visibility_changed(visible);
+    if (alive.expired())
+        return;
     if (visible)
         visible_ = true;
     // Showing ticks at once: whatever changed while hidden (parameters, size,

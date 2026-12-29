@@ -388,8 +388,14 @@ void PulpVst3Processor::forget_contract_view(ContractPlugView* view) {
 void PulpVst3Processor::terminate_contract_views() {
     auto views = std::move(contract_views_);
     contract_views_.clear();
+    // Closing an editor ends its gestures, and the host may release any of
+    // these views in that callback.
+    for (auto* view : views)
+        view->addRef();
     for (auto* view : views)
         view->owner_terminated();
+    for (auto* view : views)
+        view->release();
 }
 
 bool PulpVst3Processor::contract_host_action(const HostActionRequest& request) {

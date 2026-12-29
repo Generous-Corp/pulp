@@ -1254,6 +1254,10 @@
    "disposition": "split-pending",
    "note": "not in Vellum: pulp/view/visualization_bridge.hpp, pulp/view/visualizers.hpp"
   },
+  "pulp-test-vst3-plug-view-header": {
+   "disposition": "not-shipping",
+   "note": "checks vst3_plug_view.hpp, the VST3 editor of Pulp's own UI; with Vellum's UI the contract editor takes its place"
+  },
   "pulp-test-w3c-tokens": {
    "disposition": "lane"
   },

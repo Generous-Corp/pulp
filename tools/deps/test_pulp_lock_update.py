@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tarfile
@@ -715,6 +716,25 @@ class UpdaterTests(unittest.TestCase):
         fetcher.tag_object = {"type": "commit", "sha": OLD_LOCK["vellum"]["sha"]}
         fetcher.raw = lambda *_: renderer_lock()  # type: ignore[method-assign]
         self.assertRefused(fetcher, "no longer matches", tag=OLD_TAG)
+
+
+class DependencyRecordTests(unittest.TestCase):
+    def test_the_records_name_only_fields_the_lock_has(self) -> None:
+        # The updater moves versions and commits, not this wording, so a field
+        # the lock dropped would stay in the records through every bump.
+        vellum = OLD_LOCK["vellum"]
+        named = 0
+        for record_file in (DEPENDENCIES, NOTICE, MANIFEST):
+            text = record_file.read_text(encoding="utf-8")
+            for field, entry in re.findall(r"\bvellum\.([a-z_]+)(?:\[platform\]\.([a-z_]+))?", text):
+                if not field.startswith(("sdk", "gpu_runtime", "tag", "sha")):
+                    continue
+                named += 1
+                with self.subTest(file=record_file.name, field=field, entry=entry):
+                    self.assertIn(field, vellum)
+                    for record in vellum[field].values() if entry else ():
+                        self.assertIn(entry, record)
+        self.assertGreater(named, 2)
 
 
 class CommandLineTests(unittest.TestCase):

@@ -31,9 +31,7 @@ on:
           - namespace
 
 concurrency:
-  # An edit of only the description gets a group of its own: GitHub keeps one
-  # waiting run per group, so here it would replace a push's waiting run.
-  group: version-skill-check-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && '-description' || '' }}
+  group: version-skill-check-${{ github.ref }}
   # cancel-in-progress FALSE for a REQUIRED gate: this workflow posts the
   # required `Enforce version & skill sync` check. Under a churning main a
   # cancelled in-flight run leaves that required check stuck at `cancelled` —
@@ -42,14 +40,12 @@ concurrency:
   # on github-hosted) and guarantees the gate reaches a terminal state.
   cancel-in-progress: false
 
-# The checks read the title, the base branch and the commits, never the
-# description. So an edit of only the description skips every job, and the
-# required job then takes another name, so the result the head already has
-# stays in force. A skipped job under the required name would count as green.
-# The event must say that the description changed; without that, the checks run.
+# Every event runs every job, an edit of only the description too. The merge
+# queue looks for the required check in the newest run at the head. A run that
+# skips its jobs hides an earlier success, and approved pull requests cannot
+# enter the queue (2026-12-28).
 jobs:
   version-skill-check:
-    if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
     # Automatic same-repository and merge-group runs may use the organization
     # pool restricted to this workflow's protected default-branch ref. The
     # retired MacPro selector is ignored; fork PRs and unset selectors fall
@@ -441,7 +437,6 @@ jobs:
             --manifest tools/ci/wide_non_native_checks.json --min-count 7
 
   exclusive-selftests:
-    if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
     # The manifest entries with PROCESSORS > 1 fan out their own subprocesses
     # and were calibrated to have the machine to themselves, so the shared
     # part runs them one at a time after everything else; that serial tail
@@ -510,9 +505,9 @@ jobs:
     # and passes only when both succeeded: a failed, cancelled or skipped part
     # fails it, so splitting the work cannot turn a part that did not run
     # into a green check. It checks out and runs no repository code.
-    name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && 'version-check-description-edit' || 'Enforce version & skill sync' }}
+    name: Enforce version & skill sync
     needs: [version-skill-check, exclusive-selftests]
-    if: ${{ always() && !(github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
