@@ -286,6 +286,11 @@ surface inventory advances and the append-only history gains a full snapshot.
 Keep that generated history transaction; its size does not make it unrelated
 to the header change.
 
+`pulp/signal/realtime_pitch_time_processor.hpp` is a support header for
+`signal.source-filter-analysis`. Format it before hashing its bytes. Update its
+`REVIEWED_HEADERS` fingerprint and run `--write` to regenerate the surface
+record. The binding fingerprint changes only if the binding header changes.
+
 Maintain three related artifacts:
 
 - `agent-capabilities.json` is the installed consumer contract: curated keys,
@@ -2372,3 +2377,7 @@ caller owns sidecars and selects the range and poly-pressure policies.
 ## Commit IDs are 40 or 64 hex
 
 `agent_capability_history.py`, `sdk_capability_handoff.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+## Fast-math header fingerprint refresh
+
+Changes to `pulp/signal/fast_math.hpp`, including denormal handling or other inline implementation fixes, change its reviewed infrastructure fingerprint. Update the matching `REVIEWED_HEADERS` digest in `tools/scripts/agent_capability_registry.py` and regenerate `docs/status/agent-capability-surface/headers/pulp/signal/fast_math.hpp.json`. Keep capability keys empty because this header is reviewed infrastructure.

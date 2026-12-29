@@ -202,6 +202,22 @@ TEST_CASE("latency composition rejects unspecified timing authority") {
     CHECK(make_latency_snapshot(timing, 4, 48000.0).has_value());
 }
 
+TEST_CASE("WASAPI render interleave silences undisclosed engine channels",
+          "[audio][timing][wasapi][render]") {
+    const float left[] = {1.0f, 2.0f};
+    const float* channels[] = {left};
+    float destination[] = {-9.0f, -9.0f, -9.0f, -9.0f, -9.0f, -9.0f};
+
+    pulp::audio::win::interleave_render_buffer(destination, 2, 3, channels, 1);
+
+    CHECK(destination[0] == 1.0f);
+    CHECK(destination[1] == 0.0f);
+    CHECK(destination[2] == 0.0f);
+    CHECK(destination[3] == 2.0f);
+    CHECK(destination[4] == 0.0f);
+    CHECK(destination[5] == 0.0f);
+}
+
 TEST_CASE("WASAPI timing reconstructs the reported render maximum exactly",
           "[audio][timing][wasapi]") {
     win::WasapiTimingValues values{};

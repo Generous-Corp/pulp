@@ -898,7 +898,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         }
         for include, fingerprint in [
             ("pulp/signal/realtime_pitch_time_geometry.hpp", "sha256:236b802fc225c39fc7ffc40d7861db34bf3ba21952033a7d831dbdbafed2a3c8"),
-            ("pulp/signal/realtime_pitch_time_processor.hpp", "sha256:519987d3e9742d2be9fcab3289808ed58b8f1fe5e245e92885c900726ad15809"),
+            ("pulp/signal/realtime_pitch_time_processor.hpp", "sha256:daae2d9cf608511d4e53b2fdc669c5696374a8f877288ac1c4affabbbbe69f14"),
             ("pulp/signal/spectral_envelope_shifter.hpp", "sha256:7b5faef1b77c5bf406357f58c8988c5fc4d2e769ec5882d17f053f672f24fe42"),
         ]
     ],
@@ -1137,7 +1137,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/fast_math.hpp",
-        "fingerprint": "sha256:1ec60855acbc4b9fd41b37161c308bc3bf499c231be901222b11bfb1bf75a73e",
+        "fingerprint": "sha256:bff989f1fb76d2fe31073adbee2fe74a31a1e06a7177bed254cbb6ddab22a4d0",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (

@@ -9,6 +9,7 @@
 #include <pulp/signal/windowing.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -348,6 +349,93 @@ ResponseCurve magnitude_spectrum_curve(
     for (double hz : checkpoints_hz)
         curve.checkpoints.push_back({hz, curve.magnitude_db_at(hz)});
     return curve;
+}
+
+SpectralComparisonResult
+compare_magnitude_spectra(const pulp::audio::BufferView<const float>& reference,
+                          const pulp::audio::BufferView<const float>& candidate,
+                          double reference_sample_rate, double candidate_sample_rate,
+                          double tolerance_dbfs) {
+    require(std::isfinite(reference_sample_rate) && reference_sample_rate > 0.0 &&
+                reference_sample_rate == candidate_sample_rate,
+            "use matching positive sample rates");
+    require(std::isfinite(tolerance_dbfs) && tolerance_dbfs > kSilenceFloorDb &&
+                tolerance_dbfs <= 0.0,
+            "use a tolerance greater than -200 and at most 0 dBFS");
+    require(reference.num_channels() > 0 && reference.num_channels() == candidate.num_channels(),
+            "use matching nonzero channel counts");
+    const auto frames = reference.num_samples();
+    require(frames > 0 && frames == candidate.num_samples() &&
+                frames <= kMaxSpectralComparisonFrames,
+            "use matched captures of 1 to 4194304 frames");
+
+    SpectralComparisonResult result;
+    const auto n = std::bit_ceil(frames);
+    result.fft_length = n;
+    result.channels.resize(reference.num_channels());
+
+    // The portable double transform keeps roundoff well below the default limit.
+    // Reuse its plan and scratch across channels. The zero tail never changes.
+    pulp::signal::Fft64 fft(static_cast<int>(n));
+    std::vector<double> padded(n);
+    std::vector<std::complex<double>> bins(n / 2 + 1);
+    std::vector<double> baseline(bins.size());
+    const auto transform = [&](std::span<const float> samples) {
+        std::copy(samples.begin(), samples.end(), padded.begin());
+        if (n == 1)
+            bins[0] = padded[0];
+        else
+            fft.forward_real_half(padded.data(), bins.data());
+    };
+    const auto rms = [](std::span<const float> samples) {
+        double energy = 0;
+        for (double sample : samples)
+            energy += sample * sample;
+        require(std::isfinite(energy), "use finite samples in both captures");
+        return std::sqrt(energy / samples.size());
+    };
+    const double floor = from_dbfs(kSilenceFloorDb);
+    for (std::size_t ch = 0; ch < reference.num_channels(); ++ch) {
+        const auto a = reference.channel(ch);
+        const auto b = candidate.channel(ch);
+        auto& channel = result.channels[ch];
+        const auto ref_rms = rms(a);
+        const auto candidate_rms = rms(b);
+        if (ref_rms <= floor && candidate_rms <= floor) {
+            channel.reason = "Both inputs are silent at or below -200 dBFS RMS";
+            continue;
+        }
+        transform(a);
+        for (std::size_t k = 0; k < bins.size(); ++k)
+            baseline[k] = std::abs(bins[k]);
+        transform(b);
+        double energy = 0;
+        for (std::size_t k = 0; k < bins.size(); ++k) {
+            const double delta = baseline[k] - std::abs(bins[k]);
+            // All positive frequencies except Nyquist have a negative partner.
+            const double weight = (k == 0 || k == n / 2) ? 1.0 : 2.0;
+            energy += weight * delta * delta;
+        }
+        // Parseval contributes 1/N. Average over the captured frames so padding
+        // cannot reduce the reported level of a gain error.
+        channel.available = true;
+        channel.magnitude_difference_dbfs =
+            to_dbfs(std::sqrt(energy / (static_cast<double>(n) * frames)));
+        if (!result.available || channel.magnitude_difference_dbfs > result.worst_difference_dbfs) {
+            result.worst_channel = ch;
+            result.worst_difference_dbfs = channel.magnitude_difference_dbfs;
+        }
+        result.available = true;
+    }
+    if (!result.available) {
+        result.reason = "All channels are silent. Supply at least one signal above -200 dBFS RMS";
+        return result;
+    }
+    result.passed = result.worst_difference_dbfs < tolerance_dbfs;
+    if (!result.passed)
+        result.reason = "Spectral magnitude RMS reaches or exceeds tolerance on channel " +
+                        std::to_string(result.worst_channel);
+    return result;
 }
 
 // ── Phase / group delay ───────────────────────────────────────────────────

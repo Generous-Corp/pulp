@@ -2164,6 +2164,10 @@ The non-obvious parts:
   nullptr for every extension before editors existed, so a plugin could not call
   back at all. `request_show`/`request_hide` are denied — Pulp only creates
   embedded editors. Deny rather than pretend.
+- **Ask a CLAP plug-in `can_resize` only while its GUI exists.** The answer
+  belongs to a created GUI, so discovery checks the window API alone, and
+  `resize_hints_changed` is ignored before `create`, after `destroy`, and while
+  an off-thread close waits to be acknowledged.
 - **The thread rules are ASYMMETRIC, and getting this backwards is the easy
   mistake.** Every `clap_plugin_gui` call (`create`, `hide`, `destroy`,
   `can_resize`, `set_size`…) is `[main-thread]`. But the `clap_host_gui`

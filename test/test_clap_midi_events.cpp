@@ -377,6 +377,7 @@ public:
 class NoOutputBusProcessor : public ProcessBuffersCapturingProcessor {
   public:
     bool declares_input = false;
+    bool reverse_output = false;
 
     PluginDescriptor descriptor() const override {
         auto d = ProcessBuffersCapturingProcessor::descriptor();
@@ -395,8 +396,13 @@ class NoOutputBusProcessor : public ProcessBuffersCapturingProcessor {
                  const audio::BufferView<const float>& audio_input, midi::MidiBuffer& midi_in,
                  midi::MidiBuffer& midi_out, const ProcessContext& context) override {
         CapturingProcessor::process(audio_output, audio_input, midi_in, midi_out, context);
-        for (const auto& event : midi_in)
-            midi_out.add(event);
+        if (reverse_output) {
+            for (std::size_t i = midi_in.size(); i > 0; --i)
+                midi_out.add(midi_in[i - 1]);
+        } else {
+            for (const auto& event : midi_in)
+                midi_out.add(event);
+        }
     }
 };
 
@@ -1045,14 +1051,17 @@ std::unique_ptr<Processor> make_capturing() {
 
 NoOutputBusProcessor* g_no_output = nullptr;
 bool g_pending_no_output_input = false;
+bool g_pending_no_output_reverse = false;
 
 std::unique_ptr<Processor> make_no_output_bus() {
     auto up = std::make_unique<NoOutputBusProcessor>();
     g_capturing = up.get();
     g_no_output = up.get();
     up->declares_input = g_pending_no_output_input;
+    up->reverse_output = g_pending_no_output_reverse;
     up->declares_bypass = g_pending_capturing_bypass;
     g_pending_no_output_input = false;
+    g_pending_no_output_reverse = false;
     g_pending_capturing_bypass = false;
     return up;
 }
@@ -1498,6 +1507,118 @@ TEST_CASE("CLAP resets MPE sidecar ownership across reset and reactivation",
         REQUIRE(h.plugin.mpe.tracker.pending_note_off_count() == 0);
     }
     REQUIRE(g_capturing->release_count == 3);
+}
+
+TEST_CASE("CLAP bypass releases the notes and pedals the processor left held",
+          "[clap][midi][bypass]") {
+    g_pending_capturing_bypass = true;
+    Harness h(make_no_output_bus);
+    REQUIRE(g_capturing != nullptr);
+
+    InputEventList down;
+    clap_event_note_t note{};
+    note.header = make_header(sizeof(note), CLAP_EVENT_NOTE_ON, 0);
+    note.note_id = -1;
+    note.channel = 2;
+    note.key = 60;
+    note.velocity = 0.8;
+    down.push(note);
+    clap_event_midi_t pedal{};
+    pedal.header = make_header(sizeof(pedal), CLAP_EVENT_MIDI, 1);
+    pedal.data[0] = 0xB2;
+    pedal.data[1] = 64;
+    pedal.data[2] = 127;
+    down.push(pedal);
+    OutputEventList sent;
+    REQUIRE(h.run_custom(&down, &sent, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
+    REQUIRE(sent.size() == 2);
+
+    InputEventList bypass;
+    clap_event_param_value_t value{};
+    value.header = make_header(sizeof(value), CLAP_EVENT_PARAM_VALUE, 0);
+    value.param_id = CapturingProcessor::kBypassParamId;
+    value.value = 1.0;
+    value.note_id = -1;
+    value.port_index = -1;
+    value.channel = -1;
+    value.key = -1;
+    bypass.push(value);
+    OutputEventList released;
+    REQUIRE(h.run_custom(&bypass, &released, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
+    const auto midi = released.by_type<clap_event_midi_t>(CLAP_EVENT_MIDI);
+    REQUIRE(released.size() == 2);
+    REQUIRE(midi.size() == 2);
+    CHECK(midi.front()->data[0] == 0x82);
+    CHECK(midi.front()->data[1] == 60);
+    CHECK(midi.front()->data[2] == 0);
+    CHECK(midi.front()->header.time == 0);
+    CHECK(midi.back()->data[0] == 0xB2);
+    CHECK(midi.back()->data[1] == 64);
+    CHECK(midi.back()->data[2] == 0);
+    CHECK(midi.back()->header.time == 0);
+
+    InputEventList empty;
+    OutputEventList after;
+    REQUIRE(h.run_custom(&empty, &after, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
+    CHECK(after.size() == 0);
+    g_pending_capturing_bypass = false;
+}
+
+TEST_CASE("CLAP tracks bypass releases in sample order", "[clap][midi][bypass][ordering]") {
+    g_pending_capturing_bypass = true;
+    g_pending_no_output_reverse = true;
+    Harness h(make_no_output_bus);
+    bool ends_held = true;
+    SECTION("pedal ends held") {}
+    SECTION("pedal ends released") {
+        ends_held = false;
+    }
+
+    InputEventList pedals;
+    clap_event_midi_t early{};
+    early.header = make_header(sizeof(early), CLAP_EVENT_MIDI, 5);
+    early.data[0] = 0xB0;
+    early.data[1] = 64;
+    early.data[2] = ends_held ? 0 : 127;
+    pedals.push(early);
+    auto late = early;
+    late.header.time = 20;
+    late.data[2] = ends_held ? 127 : 0;
+    pedals.push(late);
+    OutputEventList sent;
+    REQUIRE(h.run_custom(&pedals, &sent, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
+    REQUIRE(sent.size() == 2);
+    const auto sent_midi = sent.by_type<clap_event_midi_t>(CLAP_EVENT_MIDI);
+    REQUIRE(sent_midi.size() == 2);
+    CHECK(sent_midi[0]->header.time == early.header.time);
+    CHECK(std::equal(std::begin(early.data), std::end(early.data), sent_midi[0]->data));
+    CHECK(sent_midi[1]->header.time == late.header.time);
+    CHECK(std::equal(std::begin(late.data), std::end(late.data), sent_midi[1]->data));
+
+    InputEventList bypass;
+    clap_event_param_value_t value{};
+    value.header = make_header(sizeof(value), CLAP_EVENT_PARAM_VALUE, 0);
+    value.param_id = CapturingProcessor::kBypassParamId;
+    value.value = 1.0;
+    value.note_id = value.port_index = value.channel = value.key = -1;
+    bypass.push(value);
+    OutputEventList released;
+    REQUIRE(h.run_custom(&bypass, &released, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
+    REQUIRE(released.size() == (ends_held ? 1u : 0u));
+    if (ends_held) {
+        const auto midi = released.by_type<clap_event_midi_t>(CLAP_EVENT_MIDI);
+        REQUIRE(midi.size() == 1);
+        CHECK(midi.front()->data[0] == 0xB0);
+        CHECK(midi.front()->data[1] == 64);
+        CHECK(midi.front()->data[2] == 0);
+        CHECK(midi.front()->header.time == 0);
+    }
+
+    InputEventList empty;
+    OutputEventList after;
+    REQUIRE(h.run_custom(&empty, &after, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
+    CHECK(after.size() == 0);
+    g_pending_capturing_bypass = false;
 }
 
 TEST_CASE("CLAP bypass does not reconcile non-MPE channel controls",

@@ -168,6 +168,9 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         cli = sdk.parent / "vellum_cli.py"
         cli.write_text("print('vellum')\n", encoding="utf-8")
         cli.chmod(0o644)
+        # Simulate the CMake install, independent of the test runner's umask.
+        for here, _, _ in os.walk(sdk):
+            os.chmod(here, 0o755)
         archive = Path(self.tmp.name) / "vellum-sdk.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
             tar.add(sdk, arcname="sdk")
@@ -296,6 +299,7 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
 
     def test_release_passes_the_pinned_archive_and_the_built_mode_to_the_gate(self) -> None:
         self.assertIn('check_vellum_sdk_staging.py sdk-staging --lock pulp.lock \\\n'
+                      '              --platform "$MATRIX_PLATFORM" \\\n'
                       '              --expect-ui-from-vellum "$UI_FROM_VELLUM" \\\n'
                       '              --archive "$RUNNER_TEMP/vellum-sdk.tar.gz"', WORKFLOW)
         self.assertIn("s/^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=//p' build-sdk/CMakeCache.txt", WORKFLOW)
@@ -509,6 +513,25 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         errors = checker.bundled_tree_errors(prefix, lock, archive)
         self.assertTrue(any("sdk/share/extra is not part of" in e for e in errors), errors)
 
+    @unittest.skipUnless(os.name == "posix", "Unix directory modes")
+    def test_private_verification_uses_install_directory_modes(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        root = prefix / "share/pulp/vellum-sdk/0.2.2"
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        installed = checker.bundle_vellum_sdk.installed_tree_error
+        original = os.umask(0o077)
+        try:
+            self.assertIsNone(installed(root, archive, digest))
+            self.assertEqual(checker.bundled_tree_errors(prefix, lock, archive), [])
+            (root / "sdk/bin").chmod(0o700)
+            self.assertIn("sdk/bin differs", installed(root, archive, digest) or "")
+            errors = checker.bundled_tree_errors(prefix, lock, archive)
+            self.assertTrue(any("sdk/bin has mode 0700" in e for e in errors), errors)
+            self.assertEqual((root / "sdk/bin").stat().st_mode & 0o777, 0o700)
+        finally:
+            after = os.umask(original)
+        self.assertEqual(after, 0o077)
+
     def test_a_changed_directory_mode_is_refused(self) -> None:
         prefix, lock, archive = self.make_archive_with_empty_dir()
         os.chmod(prefix / "share/pulp/vellum-sdk/0.2.2/sdk/share/empty", 0o700)
@@ -608,7 +631,8 @@ class ReleaseWorkflowWiringTests(unittest.TestCase):
         # and bundle_vellum_sdk.py then refuses the SDK.
         # Only the pre-cutover recipe (no Vellum UI mode) passes the extracted
         # archive as a prefix; the Vellum-mode branch never does.
-        vellum_mode = WORKFLOW.index('elif [ "${{ matrix.platform }}" = "darwin-arm64" ]; then')
+        vellum_mode = WORKFLOW.index(
+            'elif [[ "${{ matrix.platform }}" == darwin-* ]] && [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then')
         configure_at = WORKFLOW.index("cmake -S . -B build-sdk", vellum_mode)
         self.assertNotIn("-DCMAKE_PREFIX_PATH=$VELLUM_ROOT", WORKFLOW[vellum_mode:configure_at])
         self.assertEqual(WORKFLOW.count("-DCMAKE_PREFIX_PATH=$VELLUM_ROOT"), 1)
@@ -629,16 +653,38 @@ class ReleaseWorkflowWiringTests(unittest.TestCase):
         self.assertIn('-DCMAKE_PREFIX_PATH="$PWD/sdk-staging"', WORKFLOW[smoke:smoke + 2500])
         self.assertIn("find_package(Vellum CONFIG REQUIRED PATHS", WORKFLOW[smoke:smoke + 2500])
 
-    def test_matrix_lists_all_bridge_archives_for_darwin_arm64(self) -> None:
+    def test_mac_recipe_never_takes_linux_or_an_old_intel_source(self) -> None:
+        # Each macOS condition is run in bash for every platform and source age.
+        import itertools
+
+        start = WORKFLOW.index("          VELLUM_FLAGS=(-DPULP_UI_FROM_VELLUM_IN_TREE=OFF)")
+        fetch = re.search(r"          if (.+?); then\n", WORKFLOW[start:], re.S)
+        bundle = re.search(r"          elif (\{ \[ \"\$MATRIX_PLATFORM\" = \"darwin-arm64\".+?); then\n", WORKFLOW, re.S)
+        for condition in (fetch, bundle):
+            self.assertIsNotNone(condition)
+            for platform, mode, old in itertools.product(
+                    ("darwin-arm64", "darwin-x64", "linux-x64"), ("ON", "OFF"), ("0", "1")):
+                script = condition.group(1).replace("${{ matrix.platform }}", platform)
+                took = subprocess.run(
+                    ["bash", "-c", f"if {script}; then exit 0; else exit 9; fi"],
+                    env={"MATRIX_PLATFORM": platform, "PULP_RELEASE_UI_FROM_VELLUM": mode,
+                         "SOURCE_PRE_CUTOVER": old, "PULP_RELEASE_SOURCE_PRE_CUTOVER": old},
+                    capture_output=True, encoding="utf-8")
+                self.assertIn(took.returncode, (0, 9), took.stderr)
+                expected = (platform.startswith("darwin-") and mode == "ON") or (
+                    platform == "darwin-arm64" and old == "1")
+                with self.subTest(platform=platform, mode=mode, old=old):
+                    self.assertEqual(took.returncode == 0, expected)
+
+    def test_matrix_lists_all_bridge_archives_for_both_macos_architectures(self) -> None:
         import json
 
         matrix = json.loads(
             (REPO / "tools/scripts/release_product_matrix.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(
-            sorted(matrix["platform_library_stems"]["darwin-arm64"]),
-            ["pulp-vellum", "pulp-vellum-audio", "pulp-vellum-components", "pulp-vellum-scripted"],
-        )
+        expected = ["pulp-vellum", "pulp-vellum-audio", "pulp-vellum-components", "pulp-vellum-scripted"]
+        self.assertEqual(sorted(matrix["platform_library_stems"]["darwin-arm64"]), expected)
+        self.assertEqual(sorted(matrix["platform_library_stems"]["darwin-x64"]), expected)
 
     def test_config_hints_staged_vellum_and_stays_optional(self) -> None:
         text = (REPO / "tools/cmake/PulpConfig.cmake.in").read_text(encoding="utf-8")
