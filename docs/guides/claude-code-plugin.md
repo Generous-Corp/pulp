@@ -200,7 +200,9 @@ and tail. Feed those IDs to `pulp_audio_render`, which performs a second isolate
 offline run (no DAW or audio device) and returns audio-analysis metrics. It can
 warm up asynchronous plugins, apply one initial parameter and settle before
 capture, drive one sample-timed `param`/`midi` event, append a tail, and retain a
-high-resolution WAV. Use the CLI when a scenario needs repeatable parameters or
+high-resolution WAV. Set `input_signal` to any `pulp audio render --help`
+stimulus, including `stepped-levels:1000,-36,-6,-36` or `pink-noise:42`.
+Use the CLI when a scenario needs repeatable parameters or
 MIDI events.
 
 Use `pulp_audio_compare` to get an advisory before/after **judgment** between two

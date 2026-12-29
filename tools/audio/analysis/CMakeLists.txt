@@ -5,9 +5,10 @@
 # Depends only on core/audio (BufferView + WAV decode via FormatRegistry),
 # core/signal (FFT), and choc::json. This is a tool/test-tier target: the heavy
 # FFT lives here and is NEVER pulled into a runtime/plugin build — the target
-# boundary makes a violation a link error. The scenario/contract/generator
+# boundary makes a violation a link error. The scenario/contract/event
 # helpers that need a Processor stay test-only in test/support and link THIS lib.
 add_library(pulp-audio-analysis STATIC
+    src/audio_signal_generators.cpp
     src/audio_metrics.cpp
     src/audio_assertions.cpp
     src/audio_artifacts.cpp

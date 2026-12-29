@@ -1074,6 +1074,8 @@ TEST_CASE("MCP tool listing and unknown dispatch stay stable", "[mcp][tools]") {
     require_contains(tools, R"JSON("name":"pulp_audio_waveform")JSON");
     require_contains(tools, R"JSON("name":"pulp_audio_plugin_inspect")JSON");
     require_contains(tools, R"JSON("name":"pulp_audio_render")JSON");
+    require_contains(tools, "stepped-levels:<Hz>");
+    require_contains(tools, "pink-noise:<uint64 seed>");
     require_contains(tools, R"JSON("name":"pulp_audio_compare")JSON");
     require_contains(tools, R"JSON("name":"pulp_gpu_doctor")JSON");
     require_contains(tools, R"JSON("name":"pulp_gpu_probe")JSON");
@@ -3973,6 +3975,18 @@ TEST_CASE("pulp_inspect_pending_requests returns a project's unconsumed queue",
     REQUIRE(resp.find("already handled") == std::string::npos); // consumed → filtered
 
     fs::remove_all(dir, ec);
+}
+
+TEST_CASE("pulp_audio_render preserves a rejected stimulus as a typed measurement error",
+          "[mcp][tools][audio][stimuli]") {
+    CliProjectRoot project(built_cli());
+    ScopedCurrentPath cwd(project.path());
+    const auto response = handle_request(tool_call(
+        "89", "pulp_audio_render",
+        R"JSON({"plugin":"unused.clap","duration_frames":4800,"input_signal":"pink-noise:"})JSON"));
+    require_contains(response, R"JSON("isError":true)JSON");
+    require_contains(response, R"JSON("exit_code":2)JSON");
+    require_contains(response, "invalid --input-signal");
 }
 
 TEST_CASE("pulp_audio_render validates its latency arguments before shelling out",

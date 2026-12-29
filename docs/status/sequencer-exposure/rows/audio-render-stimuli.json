@@ -1,0 +1,74 @@
+{
+  "id": "audio-render-stimuli",
+  "title": "Generate offline measurement signals alongside existing MIDI scripts",
+  "classification": "public_sdk",
+  "delivery_state": "pending",
+  "claim_id": "audio-render-stimuli-20261229",
+  "owned_paths": [
+    "tools/cli/cmd_audio_render.hpp",
+    "tools/cli/cmd_audio_render_parse.cpp",
+    "tools/cli/cmd_audio_render.cpp",
+    "tools/audio/analysis/include/pulp/audio/analysis/audio_signal_generators.hpp",
+    "test/test_cli_audio_latency.cpp",
+    "docs/status/sequencer-exposure/rows/audio-render-stimuli.json"
+  ],
+  "evidence": [
+    {
+      "path": "tools/cli/cmd_audio_render.hpp",
+      "needles": [
+        "AudioRenderStimulus"
+      ]
+    },
+    {
+      "path": "tools/cli/cmd_audio_render_parse.cpp",
+      "needles": [
+        "parse_stimulus",
+        "stepped-levels"
+      ]
+    },
+    {
+      "path": "test/test_cli_audio_latency.cpp",
+      "needles": [
+        "render measurement stimuli survive an offline half-gain fixture"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "exposed",
+      "rationale": "Offline analysis consumers can generate audio buffers without MIDI or a host.",
+      "evidence": [
+        {
+          "kind": "sdk_header",
+          "path": "tools/audio/analysis/include/pulp/audio/analysis/audio_signal_generators.hpp",
+          "needles": [
+            "make_stepped_tone",
+            "make_tone_burst"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "in_process",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "The audio render command generates input samples. It leaves Timeline commands unchanged."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "Only the existing pulp_audio_render input_signal grammar changes. Timeline tools are unchanged."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "Offline stimulus generation does not write live parameters or schedule transport."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "The audio renderer consumes existing plug-in bundles. Authoring descriptors are unchanged."
+    }
+  }
+}

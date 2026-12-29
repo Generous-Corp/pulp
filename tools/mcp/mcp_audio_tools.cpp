@@ -584,12 +584,11 @@ std::string handle_audio_render(const std::string& params_json) {
     std::error_code ec;
     fs::remove_all(temp_dir, ec);
 
-    if (manifest_json.empty()) {
-        std::string message = "Error: pulp audio render did not write a metrics manifest";
-        if (!output.empty())
-            message += "\n" + output;
-        return arg_error(message);
-    }
+    // Invalid stimuli stop before a manifest exists. Preserve CLI status 2
+    // and the diagnostic in the same typed error as other audio probes.
+    if (manifest_json.empty())
+        return missing_artifact_result(run, "pulp audio render", "did not write a metrics manifest",
+                                       source_build_cli_path(root));
 
     std::string normalized_json;
     std::string parse_error;

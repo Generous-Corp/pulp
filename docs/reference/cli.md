@@ -2497,7 +2497,25 @@ Routing tools should read `PluginSlot::info()` after loading. Even when the ID m
 
 `plugin-inspect` and `render` load arbitrary vendor code only in disposable child processes with bounded timeouts. This is crash/hang containment, not a security sandbox for malicious software. `plugin-inspect` is the discovery step; its parameter IDs and plain-domain ranges feed `render`.
 
-`render` takes an explicit `--plugin <bundle>`, drives it through `pulp::host::PluginSlot` block-by-block, writes a WAV, and emits the same `pulp::audio-analysis` metrics JSON as `validate summarize --json` (`--manifest <file>` to a file, `--json` to stdout). Drive it with `--input-signal silence|sine:<hz>[,<dbfs>]|noise[:<seed>]|impulse[:<frame>]` or `--input <file.wav>`, `--param <id>=<value>[@frame]`, and `--midi note:<note>,<vel>,<on>[,<off>]`. Use `--warmup-ms`, repeatable `--initial-param <id>=<value>`, and `--settle-ms` when asynchronous initialization or parameter smoothing must finish before capture; AU defaults are conservative but configurable. `--tail-ms` continues with silent input, and `--wav-format float32` avoids analysis quantization.
+`render` takes an explicit `--plugin <bundle>`, drives it through `pulp::host::PluginSlot` block-by-block, writes a WAV, and emits the same `pulp::audio-analysis` metrics JSON as `validate summarize --json` (`--manifest <file>` to a file, `--json` to stdout). Drive it with `--input-signal` (below) or `--input <file.wav>`, `--param <id>=<value>[@frame]`, and `--midi note:<note>,<vel>,<on>[,<off>]`. Use `--warmup-ms`, repeatable `--initial-param <id>=<value>`, and `--settle-ms` when asynchronous initialization or parameter smoothing must finish before capture; AU defaults are conservative but configurable. `--tail-ms` continues with silent input, and `--wav-format float32` avoids analysis quantization.
+
+Choose one `--input-signal` or the identical MCP `pulp_audio_render.input_signal`.
+The original choices are `silence`, `sine:<hz>[,<dbfs>]`, `noise[:<seed>]` and
+`impulse[:<frame>]`. For the following inputs use zero-based frame positions,
+frequencies above zero and below Nyquist, and −200 to 0 dBFS peak per component.
+
+| Example | What reaches the plug-in |
+|---|---|
+| `step:240,-12` | DC starting at frame 240 |
+| `burst:1000,240,480,-12` | 1 kHz sine from phase zero for 480 frames starting at 240. Fit at least two frames inside the render. |
+| `stepped-levels:1000,-36,-6,-36` | Phase-continuous sine across 2–127 levels. The stimulus frame count must divide evenly among levels. |
+| `log-sweep:20,18000,-18` | Exponential sine over the stimulus, at least two frames, distinct endpoints |
+| `multitone:250,-20,1000,-20,4000,-20` | Raw sum of 2–64 distinct frequency and level pairs. Leave headroom. |
+| `twin-tone:60,-12,7000,-24` | Exactly two distinct tones, individually scaled |
+| `pink-noise:42` | Filtered noise, scale 0.5, independent channel streams from a required unsigned 64-bit seed. Peak is unbounded by the scale. |
+
+Use `--duration-frames` for exact boundaries. Tail frames are silent at the
+input. The latency proof still uses the original noise or impulse policies.
 
 **`--param` and `--initial-param` values are in the PLAIN parameter domain** (the parameter's native `min..max`), **not normalized `[0,1]`**. An `@frame` suffix on `--param` delivers the change sample-accurately (LV2 control ports remain block-rate by format contract). For CLAP instruments without an audio input, `render` selects zero input channels automatically when the input signal is silence. This includes MIDI-only renders. An explicit `--in-channels` or an audio source still has to match the plug-in. Use `--in-channels 0` to request a zero-input render explicitly.
 
