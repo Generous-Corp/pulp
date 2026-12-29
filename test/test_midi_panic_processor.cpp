@@ -296,8 +296,7 @@ TEST_CASE("PanicState retries every bypass release after a full output buffer",
     CHECK(out.empty());
 }
 
-TEST_CASE("PanicState reset-all-controllers clears pedals per channel",
-          "[format][panic][bypass]") {
+TEST_CASE("PanicState reset-all-controllers clears pedals per channel", "[format][panic][bypass]") {
     format::PanicState state;
     state.attach(true);
     midi::MidiBuffer observed;

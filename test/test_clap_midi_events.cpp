@@ -1565,8 +1565,7 @@ TEST_CASE("CLAP bypass releases the notes and pedals the processor left held",
     g_pending_capturing_bypass = false;
 }
 
-TEST_CASE("CLAP tracks bypass releases in sample order",
-          "[clap][midi][bypass][ordering]") {
+TEST_CASE("CLAP tracks bypass releases in sample order", "[clap][midi][bypass][ordering]") {
     g_pending_capturing_bypass = true;
     g_pending_no_output_reverse = true;
     Harness h(make_no_output_bus);
