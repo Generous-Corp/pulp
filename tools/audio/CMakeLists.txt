@@ -1,4 +1,4 @@
-include(${CMAKE_SOURCE_DIR}/tools/cmake/PulpVellumRuntime.cmake)
+include(${PULP_ROOT_DIR}/tools/cmake/PulpVellumRuntime.cmake)
 add_library(pulp-tool-audio)
 add_library(pulp::tool-audio ALIAS pulp-tool-audio)
 

@@ -1,4 +1,4 @@
-include(${CMAKE_SOURCE_DIR}/tools/cmake/PulpVellumRuntime.cmake)
+include(${PULP_ROOT_DIR}/tools/cmake/PulpVellumRuntime.cmake)
 # pulp-scan-worker — isolation binary for out-of-process plugin scanning.
 #
 # The parent PluginScanner launches this binary per plugin bundle; if the

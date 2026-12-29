@@ -1,3 +1,5 @@
+include(GNUInstallDirs)
+
 # The Vellum shared libraries pulp-cpp loads in a tree whose UI comes from
 # Vellum, staged for an installed CLI. See tools/cli/CMakeLists.txt.
 
@@ -41,6 +43,7 @@ endfunction()
 # when they are missing (a CLI-only install; the full SDK install has already
 # copied the whole SDK, which this leaves untouched).
 function(pulp_set_vellum_runtime_rpath target bindir)
+    include(GNUInstallDirs)
     file(RELATIVE_PATH _lib_rel "/prefix/${bindir}" "/prefix/${CMAKE_INSTALL_LIBDIR}")
     if(APPLE)
         set_target_properties(${target} PROPERTIES
@@ -67,7 +70,9 @@ function(pulp_set_vellum_runtime_rpath target bindir)
     endif()
 endfunction()
 
+# Stages the Vellum provider and its bundled runtime closure for an installed CLI.
 function(pulp_cli_stage_vellum_provider target bindir)
+    include(GNUInstallDirs)
     get_property(_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
     get_property(_sdk_dir GLOBAL PROPERTY PULP_VELLUM_SDK_DIR)
     if(NOT _version OR NOT _sdk_dir)

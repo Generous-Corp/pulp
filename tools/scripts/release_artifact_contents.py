@@ -2109,16 +2109,16 @@ def require_member_modes(archive: Archive, platform: str) -> None:
 _MACHO_MAGICS = {0xFEEDFACE, 0xFEEDFACF, 0xCEFAEDFE, 0xCFFAEDFE}
 _MACHO_FAT_MAGICS = {0xCAFEBABE, 0xCAFEBABF, 0xBEBAFECA, 0xBFBAFECA}
 _LC_RPATH = 0x1C | 0x80000000
-_LC_DYLIB_COMMANDS = {0xC, 0x18, 0x1F, 0x20, 0x23}
+_LC_DYLIB_COMMANDS = {0xC, 0x8000001F, 0x80000023, 0x20}
+_LC_WEAK_DYLIB = 0x80000018
 
 
-def _macho_load_paths(data: bytes) -> tuple[set[str], set[str]]:
+def _macho_load_paths(data: bytes) -> list[tuple[set[str], set[str]]]:
     """Read dylib and rpath load commands without executing the Mach-O."""
-    import struct
 
     def slice_paths(offset: int) -> tuple[set[str], set[str]]:
         if offset + 4 > len(data):
-            return set(), set()
+            raise ContentError("truncated Mach-O header")
         magic = struct.unpack_from("<I", data, offset)[0]
         if magic not in _MACHO_MAGICS:
             return set(), set()
@@ -2126,28 +2126,34 @@ def _macho_load_paths(data: bytes) -> tuple[set[str], set[str]]:
         endian = "<" if magic in (0xFEEDFACE, 0xFEEDFACF) else ">"
         header_size = 32 if is64 else 28
         if offset + header_size > len(data):
-            return set(), set()
+            raise ContentError("truncated Mach-O header")
         _, _, _, _, ncmds, sizeofcmds, _ = struct.unpack_from(
             endian + ("IIIIIII" if is64 else "IIIIIII"), data, offset
         )
         cursor = offset + header_size
-        end = min(cursor + sizeofcmds, len(data))
+        end = cursor + sizeofcmds
+        if end > len(data):
+            raise ContentError("truncated Mach-O load commands")
         deps: set[str] = set()
         rpaths: set[str] = set()
         for _ in range(ncmds):
             if cursor + 8 > end:
-                break
+                raise ContentError("truncated Mach-O load command")
             cmd, cmdsize = struct.unpack_from(endian + "II", data, cursor)
             if cmdsize < 8 or cursor + cmdsize > end:
-                break
+                raise ContentError("malformed Mach-O load command")
             if cmd in _LC_DYLIB_COMMANDS or cmd == _LC_RPATH:
+                if cmdsize < 12:
+                    raise ContentError("malformed Mach-O path command")
                 name_offset = struct.unpack_from(endian + "I", data, cursor + 8)[0]
                 start = cursor + name_offset
-                if cursor <= start < cursor + cmdsize:
-                    finish = data.find(b"\0", start, cursor + cmdsize)
-                    if finish >= 0:
-                        value = data[start:finish].decode("utf-8", "replace")
-                        (rpaths if cmd == _LC_RPATH else deps).add(value)
+                if not cursor <= start < cursor + cmdsize:
+                    raise ContentError("malformed Mach-O path command")
+                finish = data.find(b"\0", start, cursor + cmdsize)
+                if finish < 0:
+                    raise ContentError("unterminated Mach-O path command")
+                value = data[start:finish].decode("utf-8", "replace")
+                (rpaths if cmd == _LC_RPATH else deps).add(value)
             cursor += cmdsize
         return deps, rpaths
 
@@ -2155,49 +2161,67 @@ def _macho_load_paths(data: bytes) -> tuple[set[str], set[str]]:
     if magic in _MACHO_FAT_MAGICS:
         endian = ">" if magic in (0xCAFEBABE, 0xCAFEBABF) else "<"
         is64 = magic in (0xCAFEBABF, 0xBFBAFECA)
+        if len(data) < 8:
+            raise ContentError("truncated Mach-O fat header")
         count = struct.unpack_from(endian + "I", data, 4)[0]
         entry_size = 32 if is64 else 20
-        deps: set[str] = set()
-        rpaths: set[str] = set()
+        slices = []
         for index in range(min(count, 64)):
             at = 8 + index * entry_size
             if at + entry_size > len(data):
-                break
+                raise ContentError("truncated Mach-O fat header")
             offset = struct.unpack_from(endian + ("Q" if is64 else "I"), data, at + 8)[0]
-            found_deps, found_rpaths = slice_paths(offset)
-            deps.update(found_deps)
-            rpaths.update(found_rpaths)
-        return deps, rpaths
-    return slice_paths(0)
+            if offset >= len(data):
+                raise ContentError("truncated Mach-O fat slice")
+            slices.append(slice_paths(offset))
+        if count > 64:
+            raise ContentError("too many Mach-O fat slices")
+        return slices
+    if magic in _MACHO_MAGICS:
+        return [slice_paths(0)]
+    return []
 
 
 def require_sdk_rpath_closure(archive: Archive, platform: str) -> None:
-    """Ensure every @rpath dylib loaded by an SDK bin executable is in-tree."""
+    """Ensure every SDK executable and its bundled @rpath dylib closure is in-tree."""
     if not platform.startswith("darwin-"):
         return
     names = set(archive.members)
-    for member in sorted(name for name in names if name.startswith("pulp-sdk/bin/")):
-        data = archive.read(member, limit=256 * 1024 * 1024)
-        deps, rpaths = _macho_load_paths(data)
-        for dep in sorted(dep for dep in deps if dep.startswith("@rpath/")):
-            library = dep.removeprefix("@rpath/")
-            resolved = False
-            for rpath in rpaths:
-                if rpath.startswith("@executable_path/") or rpath.startswith("@loader_path/"):
-                    base = PurePosixPath(member).parent / rpath.split("/", 1)[1]
-                elif rpath.startswith("/"):
+    roots = sorted(name for name in names if name.startswith(("pulp-sdk/bin/", "pulp-sdk/libexec/")))
+    pending = [(member, member, ()) for member in roots]
+    seen = set()
+    failures = []
+    while pending:
+        member, executable, inherited = pending.pop()
+        if (member, executable, inherited) in seen:
+            continue
+        seen.add((member, executable, inherited))
+        slices = _macho_load_paths(archive.read(member, limit=256 * 1024 * 1024))
+        for deps, own_rpaths in slices:
+            rpaths = inherited + tuple(sorted(own_rpaths))
+            for dep in sorted(dep for dep in deps if dep.startswith("@rpath/")):
+                library = dep.removeprefix("@rpath/")
+                resolved = None
+                for rpath in rpaths:
+                    if rpath.startswith("@executable_path/"):
+                        base = PurePosixPath(executable).parent / rpath.split("/", 1)[1]
+                    elif rpath.startswith("@loader_path/"):
+                        base = PurePosixPath(member).parent / rpath.split("/", 1)[1]
+                    else:
+                        continue
+                    candidate = posixpath.normpath(str(PurePosixPath(base, library)))
+                    if candidate in names:
+                        resolved = candidate
+                        break
+                if resolved is None:
+                    failures.append(
+                        f"{archive.path.name}:{member}: {dep} has no rpath resolving inside the archive"
+                    )
                     continue
-                else:
-                    base = PurePosixPath(rpath)
-                candidate = str(PurePosixPath(base, library))
-                normalized = posixpath.normpath(candidate)
-                if normalized in names:
-                    resolved = True
-                    break
-            if not resolved:
-                raise ContentError(
-                    f"{archive.path.name}:{member}: {dep} has no rpath resolving inside the archive"
-                )
+                if resolved.endswith(".dylib"):
+                    pending.append((resolved, executable, rpaths))
+    if failures:
+        raise ContentError("\n".join(failures))
 
 
 def bundled_runtime_members(expected: frozenset[str] | set[str]) -> frozenset[str]:

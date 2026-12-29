@@ -1,4 +1,4 @@
-include(${CMAKE_SOURCE_DIR}/tools/cmake/PulpVellumRuntime.cmake)
+include(${PULP_ROOT_DIR}/tools/cmake/PulpVellumRuntime.cmake)
 # The production companion is installed; the hostile fixture is test-only.
 if(IOS OR ANDROID)
     return()

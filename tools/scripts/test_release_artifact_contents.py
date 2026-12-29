@@ -5455,9 +5455,6 @@ class ActivePlatformsContract(unittest.TestCase):
             self.assertNotIn("windows", stderr.getvalue())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class SdkRpathClosure(unittest.TestCase):
     @staticmethod
     def macho(*, rpath: str | None) -> bytes:
@@ -5500,3 +5497,14 @@ class SdkRpathClosure(unittest.TestCase):
         archive = self.archive(self.macho(rpath="@executable_path/../lib"))
         with self.assertRaisesRegex(rac.ContentError, "no rpath resolving"):
             rac.require_sdk_rpath_closure(archive, "darwin-arm64")
+
+    def test_non_macho_script_is_ignored(self) -> None:
+        self.assertEqual(rac._macho_load_paths(b"#!/bin/sh\n"), [])
+
+    def test_truncated_macho_is_refused(self) -> None:
+        with self.assertRaisesRegex(rac.ContentError, "truncated Mach-O"):
+            rac._macho_load_paths(struct.pack("<I", 0xFEEDFACF))
+
+
+if __name__ == "__main__":
+    unittest.main()

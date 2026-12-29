@@ -1,4 +1,4 @@
-include(${CMAKE_SOURCE_DIR}/tools/cmake/PulpVellumRuntime.cmake)
+include(${PULP_ROOT_DIR}/tools/cmake/PulpVellumRuntime.cmake)
 # pulp-import-design — design file import tool
 # Translates Figma/Stitch/v0/Pencil designs to Pulp web-compat JS.
 # The versioned detect-only surface is intentionally self-contained so it can

@@ -1,4 +1,4 @@
-include(${CMAKE_SOURCE_DIR}/tools/cmake/PulpVellumRuntime.cmake)
+include(${PULP_ROOT_DIR}/tools/cmake/PulpVellumRuntime.cmake)
 # pulp-mcp — MCP server for Pulp
 #
 # Generates pulp_mcp_version.h from project(VERSION ...) so the MCP
