@@ -1297,7 +1297,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     separate_arguments(_pulp_claim_cxx_arg1 UNIX_COMMAND "${CMAKE_CXX_COMPILER_ARG1}")
     add_test(NAME gpu-shared-io-claim-x86-64
         COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/test_shared_io_claim_x86_64.sh"
-            "${CMAKE_SOURCE_DIR}"
+            "${CMAKE_SOURCE_DIR}/core/gpu_audio/src/detail/shared_io_convolution_executor.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/shared_io_claim_x86_64.cpp"
             "${CMAKE_CXX_COMPILER}" ${_pulp_claim_cxx_arg1})
     set_tests_properties(gpu-shared-io-claim-x86-64 PROPERTIES

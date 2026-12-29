@@ -1,0 +1,11 @@
+{
+ "name": "gpu-shared-io-claim-x86-64",
+ "record": {
+  "entry": "test/test_shared_io_claim_x86_64.sh",
+  "inputs": [
+   "test/shared_io_claim_x86_64.cpp",
+   "test/test_shared_io_claim_x86_64.sh"
+  ],
+  "kind": "shell"
+ }
+}
