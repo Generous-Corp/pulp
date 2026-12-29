@@ -2667,7 +2667,7 @@ commands:
             kind: flag
             description: Report the input path as given instead of its basename
       - name: validate doctor
-        summary: Measure THD/THD+N or spectrum magnitude, use --phase with a matched dry reference for phase and group delay, or analyze aliasing folds and modulation sidebands (MCP pulp_audio_validate). Aliasing gates modeled orders only and reports residual noise and model limits. Sidebands refuse unresolved lines, missing residual bins, missing carrier energy, and unsupported analysis sizes.
+        summary: Measure THD/THD+N or spectrum magnitude, use --phase with a matched dry reference for phase and group delay, analyze aliasing folds and modulation sidebands, or measure BS.1770 loudness with integrated LUFS, LRA, sample peak and true peak (MCP pulp_audio_validate). Aliasing gates modeled orders only and reports residual noise and model limits. Sidebands refuse unresolved lines, missing residual bins, missing carrier energy, and unsupported analysis sizes.
         args:
           - name: --thd
             kind: flag
@@ -2675,6 +2675,7 @@ commands:
             kind: option
           - name: --fundamental
             kind: option
+            description: Fundamental frequency in Hz for aliasing model fitting (required with --aliasing)
           - name: --channel
             kind: option
             description: Zero-based channel in each file (default 0)
@@ -2705,6 +2706,12 @@ commands:
           - name: --max-alias-db
             kind: option
             description: Maximum modeled alias level in dBc, default -80; thresholds below the measured detection floor return exit 2
+          - name: --offset
+            kind: option
+            description: Starting frame offset for the analyzed capture region
+          - name: --length
+            kind: option
+            description: Aliasing-only frame count from --offset; zero uses the remaining capture and a positive value must fit the file
           - name: --carrier
             kind: option
             description: Carrier frequency in Hz for --sidebands
@@ -2722,14 +2729,29 @@ commands:
             description: Maximum residual energy in dBc, default -60
           - name: --json
             kind: flag
-            description: Preserve typed exit-2 evidence and per-reading availability
+            description: Return typed evidence, phase checkpoints, loudness availability and reasons, including when the command exits 1 or 2
+          - name: --loudness
+            kind: flag
+          - name: --integrated-lufs-min
+            kind: option
+          - name: --integrated-lufs-max
+            kind: option
+          - name: --lra-max
+            kind: option
+          - name: --true-peak-max
+            kind: option
       - name: validate compare
-        summary: Sample-residual (null) verdict between two WAVs; exits nonzero past tolerance. --mode spectral currently reuses the null residual with a looser default tolerance (true spectral distance is a later slice)
+        summary: Compare matched reference and candidate WAVs by worst channel. The shared MCP tool pulp_audio_validate takes operation compare, reference and file.
         args:
           - name: --mode
             kind: option
+            description: Choose null (default, peak sample difference) or spectral (whole-record FFT magnitude RMS, no gain matching, 1 to 4194304 frames)
           - name: --tolerance
             kind: option
+            description: Require a residual strictly below the dBFS limit, default -120 for null or -60 for spectral. Spectral and JSON limits must exceed -200 and be at most 0.
+          - name: --json
+            kind: flag
+            description: Return the method, verdict, residual and availability. Exit 1 retains measured failures. Exit 2 gives a reason and omits unavailable readings.
       - name: validate assert
         summary: Re-check a stored assertions.json (or an audio-run dir containing one); exits nonzero on any failing assertion
       - name: compare

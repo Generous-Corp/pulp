@@ -1,5 +1,4 @@
-# The Vellum shared libraries pulp-cpp loads in a tree whose UI comes from
-# Vellum, staged for an installed CLI. See tools/cli/CMakeLists.txt.
+include(GNUInstallDirs)
 
 # Sets `out` to the Vellum dylibs `library` loads through @rpath, itself
 # included, each as a path under `sdk_root`, found by following otool -L from
@@ -36,17 +35,48 @@ function(_pulp_cli_vellum_runtime_closure library sdk_root out)
     set(${out} "${_seen}" PARENT_SCOPE)
 endfunction()
 
-# Adds an install rpath from the CLI to the bundled Vellum SDK's lib/, and an
-# install step that copies the provider and the Vellum libraries it loads there
-# when they are missing (a CLI-only install; the full SDK install has already
-# copied the whole SDK, which this leaves untouched).
+# Adds install rpaths from a CLI target to the Pulp libraries and bundled Vellum
+# SDK libraries.
+function(pulp_set_vellum_runtime_rpath target bindir)
+    include(GNUInstallDirs)
+    file(RELATIVE_PATH _lib_rel "/prefix/${bindir}" "/prefix/${CMAKE_INSTALL_LIBDIR}")
+    if(APPLE)
+        set_target_properties(${target} PROPERTIES
+            INSTALL_RPATH "@executable_path/${_lib_rel}"
+            BUILD_WITH_INSTALL_RPATH FALSE
+            MACOSX_RPATH TRUE)
+    elseif(UNIX)
+        set_target_properties(${target} PROPERTIES
+            INSTALL_RPATH "$ORIGIN/${_lib_rel}"
+            BUILD_WITH_INSTALL_RPATH FALSE)
+    endif()
+
+    get_property(_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
+    get_property(_sdk_dir GLOBAL PROPERTY PULP_VELLUM_SDK_DIR)
+    if(NOT _version OR NOT _sdk_dir)
+        return()
+    endif()
+    set(_installed "${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${_version}/sdk")
+    file(RELATIVE_PATH _rel "/prefix/${bindir}" "/prefix/${_installed}/lib")
+    if(APPLE)
+        set_property(TARGET ${target} APPEND PROPERTY INSTALL_RPATH "@executable_path/${_rel}")
+    elseif(UNIX)
+        set_property(TARGET ${target} APPEND PROPERTY INSTALL_RPATH "$ORIGIN/${_rel}")
+    endif()
+endfunction()
+
+# Stages the Vellum provider and its bundled runtime closure for an installed CLI.
 function(pulp_cli_stage_vellum_provider target bindir)
+    # The Vellum shared libraries pulp-cpp loads in a tree whose UI comes from
+    # Vellum are staged for an installed CLI. See tools/cli/CMakeLists.txt.
+    include(GNUInstallDirs)
     get_property(_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
     get_property(_sdk_dir GLOBAL PROPERTY PULP_VELLUM_SDK_DIR)
     if(NOT _version OR NOT _sdk_dir)
         message(FATAL_ERROR "pulp-cli: the Vellum SDK version or location is unknown, so "
             "the installed CLI cannot find Vellum's provider library")
     endif()
+    set(_installed "${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${_version}/sdk")
     get_filename_component(_sdk_root "${_sdk_dir}/../../.." ABSOLUTE)
     file(GLOB _provider "${_sdk_root}/lib/libvellum-skia-dawn-provider-*.dylib")
     list(LENGTH _provider _n)
@@ -55,9 +85,7 @@ function(pulp_cli_stage_vellum_provider target bindir)
     endif()
     _pulp_cli_vellum_runtime_closure("${_provider}" "${_sdk_root}" _closure)
 
-    set(_installed "${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${_version}/sdk")
-    file(RELATIVE_PATH _rel "/prefix/${bindir}" "/prefix/${_installed}/lib")
-    set_property(TARGET ${target} APPEND PROPERTY INSTALL_RPATH "@executable_path/${_rel}")
+    pulp_set_vellum_runtime_rpath(${target} "${bindir}")
 
     set(_copies "")
     foreach(_lib IN LISTS _closure)

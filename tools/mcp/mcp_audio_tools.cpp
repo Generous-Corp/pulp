@@ -629,6 +629,66 @@ std::string validate_sidebands(const choc::value::Value& params, const std::stri
     return run_audio_validation(args);
 }
 
+std::string validate_loudness(const choc::value::Value& params, const std::string& file) {
+    std::vector<std::string> args{"audio", "validate", "doctor", file, "--loudness", "--json"};
+    std::string error;
+    params.getView().visitObjectMembers([&](std::string_view key, const auto& value) {
+        if (key == "operation" || key == "file")
+            return;
+        if (key != "integrated_lufs_min" && key != "integrated_lufs_max" && key != "lra_max" &&
+            key != "true_peak_max") {
+            error = "Unknown loudness option: " + std::string(key);
+            return;
+        }
+        if (!audio_number(value)) {
+            error = "Expected a finite numeric value for " + std::string(key);
+            return;
+        }
+        auto flag = "--" + std::string(key);
+        std::replace(flag.begin(), flag.end(), '_', '-');
+        args.push_back(std::move(flag));
+        args.push_back(choc::json::toString(value, false));
+    });
+    if (!error.empty())
+        return validation_refusal(error);
+    return run_audio_validation(args);
+}
+
+std::string validate_compare(const choc::value::Value& params, const std::string& file) {
+    const auto ref = params["reference"];
+    if (!ref.isString() || ref.getString().empty() || ref.getString().front() == '-' ||
+        ref.getString().find('\0') != std::string_view::npos)
+        return validation_refusal("Compare requires reference as the baseline WAV path");
+
+    std::string mode = "null";
+    if (params.hasObjectMember("mode")) {
+        const auto value = params["mode"];
+        if (!value.isString() || (value.getString() != "null" && value.getString() != "spectral"))
+            return validation_refusal("mode must be null or spectral");
+        mode = std::string(value.getString());
+    }
+    std::string error;
+    params.getView().visitObjectMembers([&](std::string_view key, const auto&) {
+        if (key == "operation" || key == "file" || key == "reference" || key == "mode" ||
+            key == "tolerance")
+            return;
+        error = "Unknown compare option: " + std::string(key);
+    });
+    if (!error.empty())
+        return validation_refusal(error);
+
+    std::vector<std::string> args{"audio", "validate", "compare", std::string(ref.getString()),
+                                  file,    "--mode",   mode,      "--json"};
+    if (params.hasObjectMember("tolerance")) {
+        const auto value = params["tolerance"];
+        if (!audio_number(value))
+            return validation_refusal("tolerance must be a finite dBFS number");
+        args.push_back("--tolerance");
+        args.push_back(choc::json::toString(value, false));
+    }
+    return run_audio_validation(args);
+}
+
 } // namespace
 
 std::string handle_audio_validate(const std::string& params_json) {
@@ -650,6 +710,10 @@ std::string handle_audio_validate(const std::string& params_json) {
         return validate_aliasing(params, file);
     if (operation == "sidebands")
         return validate_sidebands(params, file);
+    if (operation == "loudness")
+        return validate_loudness(params, file);
+    if (operation == "compare")
+        return validate_compare(params, file);
     return validation_refusal("Unsupported operation. See pulp_audio_validate in tools/list");
 }
 

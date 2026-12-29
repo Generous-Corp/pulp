@@ -898,7 +898,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         }
         for include, fingerprint in [
             ("pulp/signal/realtime_pitch_time_geometry.hpp", "sha256:236b802fc225c39fc7ffc40d7861db34bf3ba21952033a7d831dbdbafed2a3c8"),
-            ("pulp/signal/realtime_pitch_time_processor.hpp", "sha256:519987d3e9742d2be9fcab3289808ed58b8f1fe5e245e92885c900726ad15809"),
+            ("pulp/signal/realtime_pitch_time_processor.hpp", "sha256:daae2d9cf608511d4e53b2fdc669c5696374a8f877288ac1c4affabbbbe69f14"),
             ("pulp/signal/spectral_envelope_shifter.hpp", "sha256:7b5faef1b77c5bf406357f58c8988c5fc4d2e769ec5882d17f053f672f24fe42"),
         ]
     ],
@@ -1137,7 +1137,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/fast_math.hpp",
-        "fingerprint": "sha256:1ec60855acbc4b9fd41b37161c308bc3bf499c231be901222b11bfb1bf75a73e",
+        "fingerprint": "sha256:bff989f1fb76d2fe31073adbee2fe74a31a1e06a7177bed254cbb6ddab22a4d0",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -2118,6 +2118,16 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             "Static waveshaping curves (soft, hard, tanh, fold, sine fold) with a drive, as "
             "per-sample and buffer paths that agree bit for bit. A bounded DSP primitive; it "
             "makes no installed agent capability claim of its own."
+        ),
+    },
+    {
+        "include": "pulp/signal/character_delay.hpp",
+        "fingerprint": "sha256:c84b0b1138dfadf6d945bb9ea204fc4237f14b4602e56b2fe1b69a44e1e0d1f5",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Character delay engine shared by delay effects. Input samples that are not finite "
+            "enter the loop as silence; the header advertises no generator capability."
         ),
     },
 ]

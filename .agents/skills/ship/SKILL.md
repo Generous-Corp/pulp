@@ -270,6 +270,10 @@ default `pulp build`), not to reach for `--allow-tracing`. The scanner lives in
 
 ## Release-artifact scan at ship time
 
+Use `otool -m` when reading a macOS bundle payload. A binary name ending in
+parentheses otherwise looks like an archive member to Apple's `otool`. An
+unreadable Mach-O stops the scan and the combined installer build.
+
 `sign`, `package` and `check` run `tools/cmake/PulpReleaseArtifactScan.cmake`
 (the one forbidden-marker list, see "Release-artifact forbidden-marker list"
 below) over the **native binaries of the artifacts they are about to vouch
@@ -2608,3 +2612,7 @@ reuse or mutate source artifacts during signing retries. Keep
 `tools/scripts/test_build_combined_installer.py` coverage for provider mutation,
 content providers, signing retries, manifest shape, overlap rejection, and
 private dSYM staging.
+
+### Darwin x64 release packaging
+
+A Darwin x64 release SDK uses the platform-specific Vellum lock entry. The staging verifier must receive `--platform "$MATRIX_PLATFORM"` so it does not default to the arm64 digest.

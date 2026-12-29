@@ -11,14 +11,19 @@
 // not disturb the existing `pulp audio model/excerpt-find/read-bundle` surface.
 
 #include "test_cli_shellout_helpers.hpp"
+#include "support/wav_fixture_builders.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <choc/text/choc_JSON.h>
 #include <pulp/audio/audio_file.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <fstream>
 #include <initializer_list>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <utility>
@@ -94,6 +99,38 @@ fs::path write_nyquist_sideband_wav(const fs::path& path, double sample_rate,
     });
 }
 
+std::string write_comparison_wav(const fs::path& path, std::vector<std::vector<float>> channels,
+                                 unsigned rate = 48000) {
+    pulp::audio::AudioFileData data;
+    data.sample_rate = rate;
+    data.channels = std::move(channels);
+    REQUIRE(pulp::audio::write_wav_file(path.string(), data, pulp::audio::WavBitDepth::Float32));
+    return path.string();
+}
+
+choc::value::Value compare_json(std::vector<std::string> args, int code) {
+    args.insert(args.begin(), {"audio", "validate", "compare"});
+    args.emplace_back("--json");
+    const auto r = run_pulp(args);
+    INFO(r.stderr_output);
+    INFO(r.stdout_output);
+    REQUIRE(r.exit_code == code);
+    const auto report = choc::json::parse(r.stdout_output);
+    CHECK(report["exit_code"].get<int>() == code);
+    CHECK(report["available"].getBool() == (code != 2));
+    CHECK(report["reason"].getString().empty() == (code == 0));
+    CHECK(report.hasObjectMember("residual_dbfs") == (code != 2));
+    CHECK(report.hasObjectMember("worst_channel") == (code != 2));
+    const auto status = report["availability"]["residual_dbfs"];
+    CHECK(status["available"].getBool() == (code != 2));
+    CHECK(status["reason"].getString().empty() == (code != 2));
+    if (code != 2)
+        CHECK(report["passed"].getBool() == (code == 0));
+    else
+        CHECK(r.stderr_output.find("Cannot measure") != std::string::npos);
+    return report;
+}
+
 fs::path temp_wav(const std::string& name) {
     return fs::temp_directory_path() / ("pulp-cli-audio-validate-" + name);
 }
@@ -167,6 +204,51 @@ std::string json_escape(const std::string& value) {
     return out;
 }
 
+fs::path write_channels_wav(const fs::path& path, double sample_rate,
+                            const std::vector<std::vector<float>>& channels) {
+    REQUIRE(!channels.empty());
+    const auto frames = channels.front().size();
+    for (const auto& channel : channels)
+        REQUIRE(channel.size() == frames);
+    pulp::audio::AudioFileData data;
+    data.sample_rate = static_cast<std::uint32_t>(sample_rate);
+    data.channels = channels;
+    REQUIRE(pulp::audio::write_wav_file(path.string(), data));
+    return path;
+}
+
+fs::path write_float_wav(const fs::path& path, double sample_rate,
+                         const std::vector<float>& samples) {
+    pulp_test::wav::Bytes bytes;
+    bytes.reserve(samples.size() * sizeof(float));
+    for (const auto sample : samples)
+        pulp_test::wav::append_sample(bytes, sample);
+    const auto wav = pulp_test::wav::make_wav(
+        pulp_test::wav::make_format(3u, 1u, static_cast<std::uint32_t>(sample_rate), 32u), bytes);
+    std::ofstream out(path, std::ios::binary);
+    REQUIRE(out.good());
+    out.write(reinterpret_cast<const char*>(wav.data()), static_cast<std::streamsize>(wav.size()));
+    REQUIRE(out.good());
+    out.close();
+    return path;
+}
+
+std::vector<float> sine_samples(double hz, double sample_rate, std::size_t frames, double amplitude,
+                                double phase = 0.0) {
+    std::vector<float> samples(frames);
+    for (std::size_t i = 0; i < frames; ++i)
+        samples[i] = static_cast<float>(
+            amplitude *
+            std::sin(2.0 * std::numbers::pi * hz * static_cast<double>(i) / sample_rate + phase));
+    return samples;
+}
+
+choc::value::Value loudness_json(const ProcessResult& result) {
+    INFO("stdout: " << result.stdout_output);
+    INFO("stderr: " << result.stderr_output);
+    return choc::json::parse(result.stdout_output);
+}
+
 } // namespace
 
 TEST_CASE("audio validate summarize reports pitch and level on a sine",
@@ -199,6 +281,7 @@ TEST_CASE("audio help leads to a runnable paired phase measurement",
         CHECK(r.stdout_output.find("--reference") != std::string::npos);
         CHECK(r.stdout_output.find("--aliasing") != std::string::npos);
         CHECK(r.stdout_output.find("--sidebands") != std::string::npos);
+        CHECK(r.stdout_output.find("--loudness") != std::string::npos);
         if (args.size() > 1 && args[1] == "validate") {
             CHECK(r.stdout_output.find("--harmonics 64") != std::string::npos);
             CHECK(r.stdout_output.find("--max-order 8") != std::string::npos);
@@ -214,6 +297,16 @@ TEST_CASE("audio help leads to a runnable paired phase measurement",
         }
         CHECK(r.stderr_output.find("Unknown") == std::string::npos);
     }
+    const auto doctor_help = run_pulp({"audio", "validate", "doctor", "--help"});
+    REQUIRE(doctor_help.exit_code == 0);
+    CHECK(doctor_help.stdout_output.find("LUFS") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("LRA") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("dBTP") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("0.4 s") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("3.0 s") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("channel order") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("LFE") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("exits 1") != std::string::npos);
 }
 
 TEST_CASE("audio doctor recovers transfer phase and rejects a one-sample delay fault",
@@ -303,7 +396,8 @@ TEST_CASE("audio doctor recovers transfer phase and rejects a one-sample delay f
         CHECK(std::abs(above["group_delay_samples"].get<double>() - 7.5) < 1e-6);
     }
     SECTION("refuse unusable captures and invalid inputs") {
-        for (const auto freq : {"", "nan", "inf", "24001", "-1", "44,", "12,,41"}) {
+        for (const auto freq :
+             {"", "nan", "inf", "1e-400", "-1e-400", "24001", "-1", "44,", "12,,41"}) {
             check({wet, "--phase", freq, "--reference", dry, "--channel", "1"}, 2);
         }
         for (const auto ch : {"0", "2", "1.1", "nan", "-1"})
@@ -322,7 +416,227 @@ TEST_CASE("audio doctor recovers transfer phase and rejects a one-sample delay f
         check({wet, "--phase", "750", "--reference", dry, "--channel", "1",
                "--group-delay-tolerance", "0.1"},
               2);
+        const auto mixed = run_pulp({"audio", "validate", "doctor", "--json", wet, "--phase", "750",
+                                     "--reference", dry, "--channel", "1", "--loudness"});
+        CHECK(mixed.exit_code == 2);
     }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("audio help leads to a spectral comparison example",
+          "[cli][shellout][audio-validate][spectral]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    for (const auto& args :
+         std::vector<std::vector<std::string>>{{"--help"},
+                                               {"audio", "--help"},
+                                               {"audio", "validate", "--help"},
+                                               {"audio", "validate", "compare", "--help"}}) {
+        const auto r = run_pulp(args);
+        REQUIRE(r.exit_code == 0);
+        CHECK(r.stdout_output.find("spectral") != std::string::npos);
+        if (args.size() > 1)
+            CHECK(r.stdout_output.find("compare reference.wav candidate.wav --mode spectral "
+                                       "--tolerance -60 --json") != std::string::npos);
+    }
+}
+
+TEST_CASE("audio validate compare distinguishes whole-record magnitudes from a null",
+          "[cli][shellout][audio-validate][spectral]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-compare-shifts");
+    fs::create_directories(dir);
+    for (const bool impulse : {true, false}) {
+        // A single impulse moved between edges, or a quarter-cycle shift at Fs/4.
+        std::vector<float> a(impulse ? 1000 : 1024), b(a.size());
+        if (impulse) {
+            a.front() = b.back() = 0.5f;
+        } else {
+            for (std::size_t i = 0; i < a.size(); i += 4) {
+                a[i] = b[i + 1] = 0.5f;
+                a[i + 2] = b[i + 3] = -0.5f;
+            }
+        }
+        const auto ref = write_comparison_wav(dir / "reference.wav", {a});
+        const auto file = write_comparison_wav(dir / "shifted take.wav", {b});
+        const auto spectrum = compare_json({ref, file, "--mode", "spectral"}, 0);
+        CHECK(spectrum["method"].getString() == "spectral");
+        CHECK(spectrum["tolerance_dbfs"].get<double>() == -60.0);
+        CHECK(spectrum["residual_dbfs"].get<double>() < -180);
+        CHECK(spectrum["fft_length"].get<int>() == 1024);
+        CHECK(spectrum["channels"][0]["reason"].getString().empty());
+        const auto null = compare_json({ref, file}, 1);
+        CHECK(null["method"].getString() == "null");
+        CHECK(null["tolerance_dbfs"].get<double>() == -120.0);
+        CHECK(std::abs(null["residual_dbfs"].get<double>() + 6.020599913279624) < 1e-10);
+        const auto human = run_pulp({"audio", "validate", "compare", ref, file});
+        CHECK(human.exit_code == 1);
+        CHECK(human.stdout_output.find("FAIL: " + ref + " differs from " + file + ".\n") !=
+              std::string::npos);
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("audio validate compare honors thresholds and reports the second channel",
+          "[cli][shellout][audio-validate][spectral]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-compare-limits");
+    fs::create_directories(dir);
+    const std::vector<float> quiet(1000), dc(1000, 0.5f);
+    auto gain = dc;
+    for (auto& sample : gain)
+        sample += 1.0f / 256;
+    const auto ref = write_comparison_wav(dir / "ref.wav", {quiet, dc});
+    const auto file = write_comparison_wav(dir / "gain.wav", {quiet, gain});
+    for (const auto& [threshold, code] :
+         std::vector<std::pair<int, int>>{{-40, 0}, {-70, 1}, {-200, 2}, {-201, 2}, {1, 2}}) {
+        auto r = compare_json(
+            {ref, file, "--tolerance", std::to_string(threshold), "--mode", "spectral"}, code);
+        CHECK(r["tolerance_dbfs"].get<double>() == threshold);
+        if (code == 2)
+            continue;
+        CHECK(r["worst_channel"].get<int>() == 1);
+        CHECK(std::abs(r["residual_dbfs"].get<double>() - 20 * std::log10(1.0 / 256)) < 1e-9);
+        REQUIRE(r["channels"].size() == 2);
+        CHECK_FALSE(r["channels"][0].hasObjectMember("magnitude_difference_dbfs"));
+        CHECK_FALSE(
+            r["channels"][0]["availability"]["magnitude_difference_dbfs"]["available"].getBool());
+        CHECK(r["channels"][1]["availability"]["magnitude_difference_dbfs"]["available"].getBool());
+    }
+    gain[37] = 0.75f;
+    const auto spike = write_comparison_wav(dir / "spike.wav", {quiet, gain});
+    const auto null = compare_json({ref, spike, "--mode", "null"}, 1);
+    CHECK(null["worst_channel"].get<int>() == 1);
+    CHECK(null["worst_frame"].get<int>() == 37);
+    CHECK(std::abs(null["residual_dbfs"].get<double>() - 20 * std::log10(0.25)) < 1e-10);
+
+    const auto empty = write_comparison_wav(dir / "empty.wav", {{0.0f}});
+    const auto full = write_comparison_wav(dir / "full.wav", {{1.0f}});
+    const auto equal = compare_json({empty, full, "--mode", "spectral", "--tolerance", "0"}, 1);
+    CHECK(equal["residual_dbfs"].get<double>() == 0.0);
+    compare_json({full, full, "--mode", "spectral", "--tolerance", "-200"}, 2);
+    compare_json({full, full, "--mode", "spectral", "--tolerance", "-199.99"}, 0);
+    const auto silent = compare_json({empty, empty, "--mode", "spectral"}, 2);
+    CHECK_FALSE(silent["channels"][0].hasObjectMember("magnitude_difference_dbfs"));
+    CHECK_FALSE(silent["channels"][0]["reason"].getString().empty());
+    compare_json({empty, empty}, 0);
+    fs::remove_all(dir);
+}
+
+TEST_CASE("audio validate compare refuses invalid pairs and malformed options even before json",
+          "[cli][shellout][audio-validate][spectral]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-compare-invalid");
+    fs::create_directories(dir);
+    const auto ref = write_comparison_wav(dir / "ref.wav", {{0.5f, 0.25f}});
+    const auto fault = write_comparison_wav(dir / "fault.wav", {{0.5f, 0.25f + 1.0f / 256.0f}});
+    const auto rate = write_comparison_wav(dir / "rate.wav", {{0.5f, 0.25f}}, 44100);
+    const auto corrupt = (dir / "corrupt.wav").string();
+    std::ofstream(corrupt) << "broken";
+    for (const auto& file : {rate, corrupt}) {
+        const auto r = compare_json({ref, file, "--mode", "spectral"}, 2);
+        CHECK(r["method"].getString() == "spectral");
+        const auto human =
+            run_pulp({"audio", "validate", "compare", ref, file, "--mode", "spectral"});
+        CHECK(human.exit_code == 2);
+        CHECK_FALSE(human.stderr_output.empty());
+    }
+    // A permissive WAV decoder recovers two frames which exactly match ref.
+    const auto cut = write_comparison_wav(dir / "cut.wav", {{0.5f, 0.25f, 0.125f}});
+    fs::resize_file(cut, fs::file_size(cut) - sizeof(float));
+    const auto partial = compare_json({ref, cut, "--mode", "spectral"}, 2);
+    CHECK(partial["reason"].getString().find("truncated") != std::string_view::npos);
+    const auto missing_tail = compare_json({cut, ref, "--mode", "null"}, 2);
+    CHECK(missing_tail["reason"].getString().find("Reference is truncated") !=
+          std::string_view::npos);
+    const auto human = run_pulp({"audio", "validate", "compare", ref, cut, "--mode", "spectral"});
+    CHECK(human.exit_code == 2);
+    CHECK(human.stderr_output.find("Candidate is truncated") != std::string::npos);
+    const auto short_file = write_comparison_wav(dir / "short.wav", {{0.5f}});
+    const auto stereo = write_comparison_wav(dir / "stereo.wav", {{0.5f, 0.25f}, {0.0f, 0.0f}});
+    const auto nan =
+        write_comparison_wav(dir / "nan.wav", {{0.5f, std::numeric_limits<float>::quiet_NaN()}});
+    for (const auto& file : {short_file, stereo, nan, (dir / "missing.wav").string()})
+        compare_json({ref, file, "--mode", "spectral"}, 2);
+    for (const auto* bad : {"abc", "NaN", "inf", "1e-400", "-1e-400", "", "-30dB"}) {
+        compare_json({ref, ref, "--mode", "spectral", "--tolerance", bad}, 2);
+        compare_json({ref, ref, "--mode", "null", "--tolerance", bad}, 2);
+        compare_json({ref, ref, "--tolerance", bad}, 2);
+    }
+    compare_json({ref, ref, "--mode", "null", "--tolerance", "0"}, 0);
+    const auto ordered = compare_json({ref, fault, "--tolerance", "-70", "--mode", "null"}, 1);
+    CHECK(ordered["tolerance_dbfs"].get<double>() == -70.0);
+    for (const auto& bad : {std::string{}, std::string{"1e-400"}}) {
+        const auto human = run_pulp({"audio", "validate", "compare", ref, ref, "--tolerance", bad});
+        CHECK(human.exit_code == 1);
+        CHECK(human.stderr_output.find("finite dBFS") != std::string::npos);
+    }
+    for (const auto& args : std::vector<std::vector<std::string>>{
+             {ref},
+             {ref, ref, "--mode", "bad"},
+             {ref, ref, "--mode"},
+             {ref, ref, "--mode", "spectral", "--tolerance"},
+             {ref, ref, "--mode", "spectral", "--mode", "null"},
+             {ref, ref, "--tolerance", "-70", "--tolerance", "-40"},
+             {ref, ref, "--json"},
+             {ref, ref, "--unknown"}})
+        compare_json(args, 2);
+    fs::remove_all(dir);
+}
+
+TEST_CASE("audio validate preserves prefix decoding for human null comparisons",
+          "[cli][shellout][audio-validate][compare]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-compare-truncated-prefix");
+    fs::create_directories(dir);
+    std::vector<float> samples(4801, 0.0f);
+    samples.back() = 1.0f;
+    const auto reference = write_comparison_wav(dir / "reference.wav", {samples}, 48000);
+    const auto candidate = dir / "candidate.wav";
+    fs::copy_file(reference, candidate, fs::copy_options::overwrite_existing);
+    // Keep the bytes and decoded frame count unchanged, while making the
+    // candidate header claim one additional frame. The shared reader reports
+    // this as truncated without changing the legacy decoded prefix.
+    {
+        std::fstream io(candidate, std::ios::in | std::ios::out | std::ios::binary);
+        REQUIRE(io.good());
+        for (const std::streamoff offset : {std::streamoff{4}, std::streamoff{40}}) {
+            std::uint32_t value = 0;
+            io.seekg(offset);
+            io.read(reinterpret_cast<char*>(&value), sizeof(value));
+            REQUIRE(io.good());
+            value += static_cast<std::uint32_t>(sizeof(float));
+            io.seekp(offset);
+            io.write(reinterpret_cast<const char*>(&value), sizeof(value));
+            REQUIRE(io.good());
+        }
+    }
+
+    const auto summary = run_pulp({"audio", "validate", "summarize", candidate.string()});
+    CHECK(summary.exit_code == 0);
+    CHECK(summary.stderr_output.empty());
+
+    const auto human = run_pulp({"audio", "validate", "compare", reference, candidate.string()});
+    CHECK(human.exit_code == 0);
+    CHECK(human.stdout_output.find("PASS: ") != std::string::npos);
+
+    const auto strict = compare_json({reference, candidate.string()}, 2);
+    CHECK(strict["reason"].getString().find("truncated") != std::string_view::npos);
+    const auto loudness =
+        run_pulp({"audio", "validate", "doctor", candidate.string(), "--loudness", "--json"});
+    CHECK(loudness.exit_code == 2);
+    CHECK(loudness_json(loudness)["reason"].getString().find("truncated") !=
+          std::string_view::npos);
+
+    const auto shorter =
+        write_comparison_wav(dir / "complete-short.wav", {std::vector<float>(4800, 0.0f)}, 48000);
+    const auto mismatched = run_pulp({"audio", "validate", "compare", reference, shorter});
+    CHECK(mismatched.exit_code == 1);
+    CHECK(mismatched.stdout_output.find("shape mismatch") != std::string::npos);
     fs::remove_all(dir);
 }
 
@@ -776,6 +1090,334 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
     const auto valid_json = choc::json::parse(valid_limit.stdout_output);
     CHECK(valid_json["passed"].getWithDefault<bool>(false));
     CHECK(valid_json["threshold_db"].getWithDefault<double>(0.0) == -10.0);
+}
+
+TEST_CASE("audio validate doctor --loudness reports calibrated LUFS, LRA and true peak",
+          "[cli][shellout][audio-validate][loudness]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+
+    constexpr double sample_rate = 48000.0;
+    const auto tone = sine_samples(997.0, sample_rate, static_cast<std::size_t>(sample_rate * 3.0),
+                                   std::pow(10.0, -23.0 / 20.0));
+    const auto wav =
+        write_channels_wav(temp_wav("loudness-calibrated.wav"), sample_rate, {tone, tone});
+    const auto result =
+        run_pulp({"audio", "validate", "doctor", wav.string(), "--loudness", "--json"});
+    REQUIRE(result.exit_code == 0);
+    const auto report = loudness_json(result);
+    REQUIRE(report["available"].getBool());
+    REQUIRE(report["schema_version"].getInt64() == 1);
+    REQUIRE(report["analyzer"].getString() == "loudness");
+    REQUIRE(report["scenario"].getString() == wav.filename().string());
+    for (const auto field : {"integrated_lufs", "lra_lu", "sample_peak_dbfs", "true_peak_dbtp"})
+        REQUIRE(report["availability"][field]["available"].getBool());
+    REQUIRE(report["availability"]["integrated_lufs"]["reason"].getString().empty());
+    REQUIRE(report["availability"]["lra_lu"]["reason"].getString().empty());
+    REQUIRE(report["integrated_lufs"].get<double>() == Catch::Approx(-23.0).margin(0.15));
+    REQUIRE(report["lra_lu"].get<double>() == Catch::Approx(0.0).margin(0.05));
+    REQUIRE(report["duration_seconds"].get<double>() == Catch::Approx(3.0).margin(1.0e-9));
+    REQUIRE(report["padding_policy"].getString().find("eligibility uses real frames") !=
+            std::string::npos);
+    REQUIRE(report["methodology"].getString().find("MultiChannelMeter") != std::string::npos);
+}
+
+TEST_CASE("audio validate doctor --loudness measures a non-zero loudness range",
+          "[cli][shellout][audio-validate][loudness]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+
+    constexpr double sample_rate = 48000.0;
+    constexpr std::size_t segment = static_cast<std::size_t>(sample_rate * 5.0);
+    auto loud = sine_samples(997.0, sample_rate, segment, 0.2);
+    auto quiet = sine_samples(997.0, sample_rate, segment, 0.02);
+    loud.insert(loud.end(), quiet.begin(), quiet.end());
+    const auto wav = write_channels_wav(temp_wav("loudness-step.wav"), sample_rate, {loud});
+    const auto result =
+        run_pulp({"audio", "validate", "doctor", wav.string(), "--loudness", "--json"});
+    REQUIRE(result.exit_code == 0);
+    const auto report = loudness_json(result);
+    REQUIRE(report["lra_lu"].get<double>() > 10.0);
+    REQUIRE(report["integrated_lufs"].get<double>() > -30.0);
+}
+
+TEST_CASE("audio validate doctor --loudness excludes the LFE from LUFS",
+          "[cli][shellout][audio-validate][loudness]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+
+    constexpr double sample_rate = 48000.0;
+    constexpr std::size_t frames = 144'000;
+    const auto programme = sine_samples(997.0, sample_rate, frames, 0.1);
+    const auto lfe = sine_samples(997.0, sample_rate, frames, 1.0);
+    const std::vector<float> silence(frames, 0.0f);
+    const auto without_lfe =
+        write_channels_wav(temp_wav("loudness-51-without-lfe.wav"), sample_rate,
+                           {programme, programme, silence, silence, silence, silence});
+    const auto with_lfe =
+        write_channels_wav(temp_wav("loudness-51-with-lfe.wav"), sample_rate,
+                           {programme, programme, silence, lfe, silence, silence});
+    const auto a =
+        run_pulp({"audio", "validate", "doctor", without_lfe.string(), "--loudness", "--json"});
+    const auto b =
+        run_pulp({"audio", "validate", "doctor", with_lfe.string(), "--loudness", "--json"});
+    REQUIRE(a.exit_code == 0);
+    REQUIRE(b.exit_code == 0);
+    const auto report_a = loudness_json(a);
+    const auto report_b = loudness_json(b);
+    REQUIRE(report_a["integrated_lufs"].get<double>() ==
+            Catch::Approx(report_b["integrated_lufs"].get<double>()).margin(0.1));
+    REQUIRE(report_b["true_peak_dbtp"].get<double>() >
+            report_a["true_peak_dbtp"].get<double>() + 10.0);
+}
+
+TEST_CASE("audio validate doctor --loudness distinguishes sample and true peak",
+          "[cli][shellout][audio-validate][loudness]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+
+    constexpr double sample_rate = 48000.0;
+    const auto tone =
+        sine_samples(0.49 * sample_rate, sample_rate, static_cast<std::size_t>(sample_rate * 3.0),
+                     0.8, std::numbers::pi / 2.0);
+    const auto wav = write_channels_wav(temp_wav("loudness-intersample.wav"), sample_rate, {tone});
+    const auto result =
+        run_pulp({"audio", "validate", "doctor", wav.string(), "--loudness", "--json"});
+    REQUIRE(result.exit_code == 0);
+    const auto report = loudness_json(result);
+    REQUIRE(report["true_peak_dbtp"].get<double>() >
+            report["sample_peak_dbfs"].get<double>() + 0.5);
+}
+
+TEST_CASE("audio validate doctor --loudness accepts ordinary above-0 dBFS floats",
+          "[cli][shellout][audio-validate][loudness]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto wav = write_float_wav(temp_wav("loudness-above-zero-dbfs.wav"), 48000.0,
+                                     sine_samples(997.0, 48000.0, 144'000, 2.0));
+    const auto result =
+        run_pulp({"audio", "validate", "doctor", wav.string(), "--loudness", "--json"});
+    REQUIRE(result.exit_code == 0);
+    const auto report = loudness_json(result);
+    REQUIRE(report["availability"]["integrated_lufs"]["available"].getBool());
+    REQUIRE(report["sample_peak_dbfs"].get<double>() > 0.0);
+}
+
+TEST_CASE("audio validate doctor --loudness refuses over-limit and non-finite float samples",
+          "[cli][shellout][audio-validate][loudness]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto wav = write_float_wav(temp_wav("loudness-over-limit-samples.wav"), 48000.0,
+                                     sine_samples(997.0, 48000.0, 144'000, 1.0e7));
+    const auto result =
+        run_pulp({"audio", "validate", "doctor", wav.string(), "--loudness", "--json"});
+    REQUIRE(result.exit_code == 2);
+    const auto report = loudness_json(result);
+    REQUIRE(!report.hasObjectMember("sample_peak_dbfs"));
+    REQUIRE(!report.hasObjectMember("integrated_lufs"));
+    REQUIRE(!report.hasObjectMember("true_peak_dbtp"));
+    REQUIRE(!report["availability"]["sample_peak_dbfs"]["available"].getBool());
+    REQUIRE(report["availability"]["sample_peak_dbfs"]["reason"].getString().find("1e6") !=
+            std::string::npos);
+    auto nonfinite = sine_samples(997.0, 48000.0, 144'000, 0.1);
+    nonfinite[123] = std::numeric_limits<float>::quiet_NaN();
+    const auto nonfinite_wav =
+        write_float_wav(temp_wav("loudness-nonfinite-samples.wav"), 48000.0, nonfinite);
+    const auto nonfinite_result =
+        run_pulp({"audio", "validate", "doctor", nonfinite_wav.string(), "--loudness", "--json"});
+    REQUIRE(nonfinite_result.exit_code == 2);
+    const auto nonfinite_report = loudness_json(nonfinite_result);
+    REQUIRE(!nonfinite_report.hasObjectMember("sample_peak_dbfs"));
+    REQUIRE(nonfinite_report["reason"].getString().find("non-finite") != std::string::npos);
+}
+
+TEST_CASE("audio validate doctor --loudness keeps eligibility tied to real duration",
+          "[cli][shellout][audio-validate][loudness]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    constexpr double sample_rate = 48000.0;
+    const auto exact_integrated = sine_samples(997.0, sample_rate, 19'200, 0.1);
+    const auto short_integrated = sine_samples(997.0, sample_rate, 19'199, 0.1);
+    const auto exact_lra = sine_samples(997.0, sample_rate, 144'000, 0.1);
+    const auto short_lra = sine_samples(997.0, sample_rate, 143'999, 0.1);
+    const auto exact_i =
+        write_channels_wav(temp_wav("loudness-exact-400ms.wav"), sample_rate, {exact_integrated});
+    const auto short_i =
+        write_channels_wav(temp_wav("loudness-short-400ms.wav"), sample_rate, {short_integrated});
+    const auto exact_l =
+        write_channels_wav(temp_wav("loudness-exact-3s.wav"), sample_rate, {exact_lra});
+    const auto short_l =
+        write_channels_wav(temp_wav("loudness-short-3s.wav"), sample_rate, {short_lra});
+    const auto exact_i_result =
+        run_pulp({"audio", "validate", "doctor", exact_i.string(), "--loudness", "--json"});
+    const auto short_i_result =
+        run_pulp({"audio", "validate", "doctor", short_i.string(), "--loudness", "--json"});
+    const auto exact_l_result =
+        run_pulp({"audio", "validate", "doctor", exact_l.string(), "--loudness", "--json"});
+    const auto short_l_result =
+        run_pulp({"audio", "validate", "doctor", short_l.string(), "--loudness", "--json"});
+    REQUIRE(exact_i_result.exit_code == 2);
+    REQUIRE(
+        loudness_json(exact_i_result)["availability"]["integrated_lufs"]["available"].getBool());
+    const auto short_i_report = loudness_json(short_i_result);
+    REQUIRE(short_i_result.exit_code == 2);
+    REQUIRE(!short_i_report["availability"]["integrated_lufs"]["available"].getBool());
+    REQUIRE(short_i_report["availability"]["integrated_lufs"]["reason"].getString().find(
+                "0.400000 s minimum") != std::string::npos);
+    REQUIRE(exact_l_result.exit_code == 0);
+    REQUIRE(loudness_json(exact_l_result)["availability"]["lra_lu"]["available"].getBool());
+    const auto short_l_report = loudness_json(short_l_result);
+    REQUIRE(short_l_result.exit_code == 2);
+    REQUIRE(!short_l_report["availability"]["lra_lu"]["available"].getBool());
+    REQUIRE(short_l_report["availability"]["lra_lu"]["reason"].getString().find(
+                "3.000000 s minimum") != std::string::npos);
+}
+
+TEST_CASE("audio validate doctor --loudness reports final partial-hop padding and true peak tail",
+          "[cli][shellout][audio-validate][loudness]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    constexpr double sample_rate = 48000.0;
+    auto samples = sine_samples(997.0, sample_rate, 144'001, 0.1);
+    samples.back() = 0.8f;
+    const auto wav =
+        write_channels_wav(temp_wav("loudness-final-partial.wav"), sample_rate, {samples});
+    const auto result =
+        run_pulp({"audio", "validate", "doctor", wav.string(), "--loudness", "--json"});
+    REQUIRE(result.exit_code == 0);
+    const auto report = loudness_json(result);
+    REQUIRE(report["frames"].getInt64() == 144'001);
+    REQUIRE(report["duration_seconds"].get<double>() ==
+            Catch::Approx(144'001.0 / sample_rate).margin(1.0e-9));
+    REQUIRE(report["padded_frames"].getInt64() == 4'799);
+    REQUIRE(report["true_peak_dbtp"].get<double>() > -2.0);
+}
+
+TEST_CASE("audio validate doctor --loudness applies rounded-hop minima at odd rates",
+          "[cli][shellout][audio-validate][loudness]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    constexpr double sample_rate = 11025.0;
+    const auto one_short = write_channels_wav(temp_wav("loudness-11025-one-short.wav"), sample_rate,
+                                              {sine_samples(997.0, sample_rate, 4'411, 0.1)});
+    const auto exact = write_channels_wav(temp_wav("loudness-11025-exact-hops.wav"), sample_rate,
+                                          {sine_samples(997.0, sample_rate, 4'412, 0.1)});
+    const auto short_result =
+        run_pulp({"audio", "validate", "doctor", one_short.string(), "--loudness", "--json"});
+    const auto exact_result =
+        run_pulp({"audio", "validate", "doctor", exact.string(), "--loudness", "--json"});
+    REQUIRE(short_result.exit_code == 2);
+    const auto short_report = loudness_json(short_result);
+    REQUIRE(!short_report["availability"]["integrated_lufs"]["available"].getBool());
+    REQUIRE(short_report["availability"]["integrated_lufs"]["reason"].getString().find(
+                "rounded 100 ms hops") != std::string::npos);
+    REQUIRE(exact_result.exit_code == 2);
+    REQUIRE(loudness_json(exact_result)["availability"]["integrated_lufs"]["available"].getBool());
+}
+
+TEST_CASE("audio validate doctor --loudness rejects rates outside true-peak support",
+          "[cli][shellout][audio-validate][loudness]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto tone = write_channels_wav(temp_wav("loudness-unsupported-rate.wav"), 4000.0,
+                                         {sine_samples(440.0, 4000.0, 12'000, 0.1)});
+    const auto result =
+        run_pulp({"audio", "validate", "doctor", tone.string(), "--loudness", "--json"});
+    REQUIRE(result.exit_code == 2);
+    const auto report = loudness_json(result);
+    REQUIRE(!report["availability"]["true_peak_dbtp"]["available"].getBool());
+    REQUIRE(report["availability"]["true_peak_dbtp"]["reason"].getString().find(
+                "outside the true-peak detector range") != std::string::npos);
+}
+
+TEST_CASE("audio validate doctor --loudness preserves failed limits on incomplete readings",
+          "[cli][shellout][audio-validate][loudness]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto tone = sine_samples(997.0, 48000.0, 19'200, 0.1);
+    const auto wav =
+        write_channels_wav(temp_wav("loudness-limit-with-unavailable-lra.wav"), 48000.0, {tone});
+    const auto result = run_pulp({"audio", "validate", "doctor", wav.string(), "--loudness",
+                                  "--integrated-lufs-max", "-40", "--json"});
+    REQUIRE(result.exit_code == 2);
+    const auto report = loudness_json(result);
+    REQUIRE(!report["available"].getBool());
+    REQUIRE(!report["availability"]["lra_lu"]["available"].getBool());
+    REQUIRE(!report["limits"]["integrated_lufs_max"]["passed"].getBool());
+    REQUIRE(report["reason"].getString().find("3.000000 s minimum") != std::string::npos);
+}
+
+TEST_CASE("audio validate doctor --loudness refuses invalid and malformed requests with JSON",
+          "[cli][shellout][audio-validate][loudness]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto tone = write_channels_wav(temp_wav("loudness-invalid-request.wav"), 48000.0,
+                                         {sine_samples(997.0, 48000.0, 144'000, 0.1)});
+    const auto check_refusal = [&](const std::vector<std::string>& args,
+                                   const std::string& fragment) {
+        const auto result = run_pulp(args);
+        REQUIRE(result.exit_code == 2);
+        const auto report = loudness_json(result);
+        REQUIRE(report["exit_code"].getInt64() == 2);
+        REQUIRE(!report["available"].getBool());
+        REQUIRE(report["reason"].getString().find(fragment) != std::string::npos);
+    };
+    check_refusal({"audio", "validate", "doctor", tone.string(), "--loudness", "--json", "--thd"},
+                  "invalid or mixed");
+    check_refusal(
+        {"audio", "validate", "doctor", tone.string(), "--loudness", "--json", "--loudness"},
+        "duplicate option");
+    check_refusal({"audio", "validate", "doctor", tone.string(), "--loudness", "--json",
+                   "--true-peak-max", "nan"},
+                  "invalid --true-peak-max");
+    check_refusal({"audio", "validate", "doctor", tone.string(), "--loudness", "--json",
+                   "--true-peak-max", ""},
+                  "invalid --true-peak-max");
+    check_refusal({"audio", "validate", "doctor", tone.string(), "--loudness", "--json",
+                   "--integrated-lufs-max", "1e-400"},
+                  "invalid --integrated-lufs-max");
+    check_refusal({"audio", "validate", "doctor", tone.string(), "--loudness", "--json",
+                   "--integrated-lufs-min", "-10", "--integrated-lufs-max", "-20"},
+                  "cannot exceed");
+    const auto missing = run_pulp({"audio", "validate", "doctor",
+                                   "/nonexistent/loudness-request.wav", "--loudness", "--json"});
+    REQUIRE(missing.exit_code == 2);
+    const auto missing_report = loudness_json(missing);
+    REQUIRE(missing_report["reason"].getString().find("not found") != std::string::npos);
+    REQUIRE(missing_report["reason"].getString().find("/nonexistent") == std::string::npos);
+    REQUIRE(missing_report["reason"].getString().find("loudness-request.wav") != std::string::npos);
+    const auto malformed = temp_wav("loudness-malformed.wav");
+    {
+        std::ofstream out(malformed, std::ios::binary);
+        REQUIRE(out.good());
+        out << "not a WAV";
+    }
+    check_refusal({"audio", "validate", "doctor", malformed.string(), "--loudness", "--json"},
+                  "decode");
+}
+
+TEST_CASE("audio validate doctor --loudness refuses a recoverable truncated WAV",
+          "[cli][shellout][audio-validate][loudness]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto samples = sine_samples(997.0, 48000.0, 144'001, 0.1);
+    const auto clean = write_float_wav(temp_wav("loudness-truncated-clean.wav"), 48000.0, samples);
+    const auto partial = temp_wav("loudness-truncated-partial.wav");
+    std::filesystem::copy_file(clean, partial, std::filesystem::copy_options::overwrite_existing);
+    const auto full_size = std::filesystem::file_size(partial);
+    REQUIRE(full_size > sizeof(float));
+    std::filesystem::resize_file(partial, full_size - sizeof(float));
+
+    const auto clean_result =
+        run_pulp({"audio", "validate", "doctor", clean.string(), "--loudness", "--json"});
+    REQUIRE(clean_result.exit_code == 0);
+    const auto partial_result =
+        run_pulp({"audio", "validate", "doctor", partial.string(), "--loudness", "--json"});
+    REQUIRE(partial_result.exit_code == 2);
+    const auto report = loudness_json(partial_result);
+    REQUIRE(report["reason"].getString().find("truncated") != std::string::npos);
+    REQUIRE(!report["availability"]["sample_peak_dbfs"]["available"].getBool());
+
 }
 
 TEST_CASE("audio validate reports errors and exits nonzero on bad input",

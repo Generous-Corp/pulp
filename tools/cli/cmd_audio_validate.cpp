@@ -3,6 +3,7 @@
 // the existing `pulp audio` verbs are untouched.
 
 #include "cmd_audio_validate.hpp"
+#include "audio_loudness.hpp"
 #include "cli_fs_util.hpp"
 
 #include <pulp/audio/analysis/audio_aliasing_artifacts.hpp>
@@ -13,8 +14,9 @@
 #include <pulp/audio/analysis/audio_spectrum.hpp>
 #include <pulp/audio/audio_file.hpp>
 #include <pulp/audio/audio_file_layout.hpp>
-#include <pulp/audio/format_registry.hpp>
 #include <pulp/audio/buffer.hpp>
+#include <pulp/audio/format_registry.hpp>
+#include <pulp/audio/wav_decoder.hpp>
 
 #include <choc/text/choc_JSON.h>
 
@@ -23,13 +25,15 @@
 #include <charconv>
 #include <cerrno>
 #include <cmath>
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
-#include <set>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -76,8 +80,36 @@ void print_validate_usage() {
     std::cout << "  pulp audio validate doctor <file.wav> --sidebands --carrier <hz> "
                  "--modulation <hz> [--max-order <n>] [--fft-length <n>] "
                  "[--max-residual-db <dBc>] [--channel <n>] [--offset <frames>] [--json]\n";
-    std::cout << "  pulp audio validate compare <a.wav> <b.wav> "
-                 "[--mode null|spectral] [--tolerance <dbfs>]\n";
+    std::cout << "  pulp audio validate doctor <file.wav> --loudness [--json] "
+                 "[--integrated-lufs-min <lufs>] [--integrated-lufs-max <lufs>] "
+                 "[--lra-max <lu>] [--true-peak-max <dbtp>]\n";
+    std::cout
+        << "      Example: pulp audio validate doctor capture.wav --loudness --json "
+           "--integrated-lufs-max -14\n"
+           "      Reports integrated LUFS, LRA in LU, sample peak in dBFS and true peak in dBTP.\n"
+           "      Integrated LUFS needs at least 0.4 s and four rounded 100 ms hops of real "
+           "audio.\n"
+           "      LRA needs at least 3.0 s and thirty rounded hops. A final partial hop may be "
+           "zero-padded,\n"
+           "      but padding never grants eligibility. Read availability and the reason for each "
+           "reading.\n"
+           "      Default channel order is L/R/C/LFE/Ls/Rs/Lrs/Rrs; LFE is excluded from "
+           "loudness.\n"
+           "      A measured limit failure exits 1. An unavailable or short reading exits 2 with a "
+           "remedy.\n";
+    std::cout
+        << "  pulp audio validate compare <reference.wav> <candidate.wav>\n"
+           "      [--mode null|spectral] [--tolerance dBFS] [--json]\n"
+           "  pulp audio validate compare reference.wav candidate.wav --mode spectral --tolerance "
+           "-60 --json\n"
+           "  Default null checks the peak sample difference (-120 dBFS). Spectral compares\n"
+           "  whole-record FFT magnitudes, retaining gain and DC. Use complete WAVs with equal\n"
+           "  rates, channels and lengths (1..4194304 frames). No taper. Zero padding preserves\n"
+           "  the original RMS scale. A shift that clips a tail can change magnitudes.\n"
+           "  The worst channel must be strictly below the limit (spectral default -60 dBFS,\n"
+           "  allowed range -200 < dBFS <= 0). Equality fails. Spectral skips channel pairs\n"
+           "  both at or below -200 dBFS RMS. If all are silent, supply an active capture.\n";
+
     std::cout << "  pulp audio validate assert <dir-or-assertions.json>\n";
     std::cout << "\nAliasing operation guidance:\n"
                  "  Defaults are --harmonics 64, --max-alias-hz 20000 Hz, "
@@ -128,44 +160,43 @@ struct DecodedAudio {
     }
 };
 
-std::optional<DecodedAudio> decode(const std::string& path, std::string* failure_reason = nullptr,
-                                   bool refuse_truncated = false) {
-    if (failure_reason)
-        failure_reason->clear();
+std::optional<DecodedAudio> decode(
+    const std::string& path, std::string* error = nullptr,
+    const std::function<bool(const pulp::audio::AudioFileInfo&)>& admit = {},
+    bool refuse_truncated = false) {
+    if (error)
+        error->clear();
+    const auto refuse = [&](const std::string& message) {
+        if (error)
+            *error = message;
+        std::cerr << "Error: " << message << "\n";
+    };
     std::error_code ec;
     if (!fs::exists(path, ec)) {
-        std::cerr << "Error: audio file not found: " << path << "\n";
-        if (failure_reason)
-            *failure_reason = "Audio file not found: " + path;
+        refuse("audio file not found: " + path);
         return std::nullopt;
     }
-    // Preflight the header before any decoder touches the file. A header
-    // that holds more than the in-memory decoder admits is a limit, not
-    // corruption, and the whole-file read would allocate all of it. The
-    // bounded layout read costs a
-    // few hundred bytes and names the ceiling the caller would have hit, so
-    // the caller can reach for `pulp audio inspect` instead of debugging the
-    // file. The ceilings are the format registry's DecodeLimits, which the
-    // registry readers enforce, not the smaller in-memory WavDecodeLimits
-    // that `pulp audio inspect` reports.
+    // Preflight the header before any decoder touches the file. A header that
+    // exceeds the in-memory limit is a limit, not corruption, and decoding it
+    // would allocate the whole payload.
     pulp::audio::LayoutInspectOptions layout_options;
     layout_options.decode_limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
     const auto layout = pulp::audio::inspect_audio_file_layout(fs::path(path), layout_options);
-    if (layout.decode_limits && layout.decode_limits->exceeds() && layout.stream) {
-        std::cerr << "Error: audio file exceeds the in-memory decode limit: " << path << " holds "
-                  << layout.stream->frames << " frames x " << layout.stream->channels
-                  << " channels; " << layout.decode_limits->describe()
-                  << ". `pulp audio inspect` reports the header without decoding.\n";
-        if (failure_reason)
-            *failure_reason = "Audio file exceeds the in-memory decode limit; inspect the WAV header";
+    if (!admit && layout.decode_limits && layout.decode_limits->exceeds() && layout.stream) {
+        refuse("audio file exceeds the in-memory decode limit: " + path + " holds " +
+               std::to_string(layout.stream->frames) + " frames x " +
+               std::to_string(layout.stream->channels) + " channels; " +
+               layout.decode_limits->describe() +
+               ". `pulp audio inspect` reports the header without decoding.");
         return std::nullopt;
     }
+
     auto strict_limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
     strict_limits.refuse_truncated = refuse_truncated;
     bool truncated = false;
     std::uint64_t declared_frames = 0u;
     std::uint64_t present_frames = 0u;
-    auto file = pulp::audio::read_audio_file(path, [&](const pulp::audio::AudioFileInfo& info) {
+    const auto default_admit = [&](const pulp::audio::AudioFileInfo& info) {
         if (refuse_truncated && info.truncated) {
             truncated = true;
             declared_frames = info.declared_frames;
@@ -173,39 +204,31 @@ std::optional<DecodedAudio> decode(const std::string& path, std::string* failure
             return false;
         }
         return pulp::audio::wav_decode_admits(info, strict_limits);
-    });
+    };
+    auto file = admit ? pulp::audio::read_audio_file(path, admit)
+                      : pulp::audio::read_audio_file(path, default_admit);
     if (!file) {
         if (truncated) {
             const auto reason = "Audio file is truncated: WAV declares " +
                                 std::to_string(declared_frames) + " frames but contains " +
                                 std::to_string(present_frames) +
                                 "; refusing a partial WAV capture";
-            std::cerr << "Error: " << reason << ": " << path << "\n";
-            if (failure_reason)
-                *failure_reason = reason;
+            refuse(reason + ": " + path);
             return std::nullopt;
         }
-        // The layout read already ran the decoder's own acceptance check, so
-        // when it names why the file cannot decode, say that instead of a
-        // generic guess.
+        // A caller-supplied admission callback owns its detailed reason.
+        if (admit && error && !error->empty())
+            return std::nullopt;
         if (layout.decode && !layout.decode->decodable && !layout.decode->reason.empty()) {
-            std::cerr << "Error: audio file cannot be decoded: " << path << ": "
-                      << layout.decode->reason
-                      << ". `pulp audio inspect` reports the header without decoding.\n";
-            if (failure_reason)
-                *failure_reason = "Audio file cannot be decoded: " + layout.decode->reason;
+            refuse("audio file cannot be decoded: " + path + ": " + layout.decode->reason +
+                   ". `pulp audio inspect` reports the header without decoding.");
             return std::nullopt;
         }
-        std::cerr << "Error: could not decode audio file (unsupported format "
-                     "or corrupt): "
-                  << path << "\n";
-        if (failure_reason)
-            *failure_reason = "Cannot decode the WAV. Check it with audio inspect";
+        refuse("could not decode audio file (unsupported format or corrupt): " + path);
         return std::nullopt;
     }
     if (file->empty()) {
-        std::cerr << "Error: audio file decoded to an empty buffer: " << path
-                  << "\n";
+        refuse("audio file decoded to an empty buffer: " + path);
         return std::nullopt;
     }
     DecodedAudio out;
@@ -346,7 +369,7 @@ int run_phase(const std::vector<std::string>& args) {
             std::istringstream list(value);
             for (std::string token; std::getline(list, token, ',');) {
                 double hz = 0;
-                if (token.empty() || !parse_double(token, hz) || !std::isfinite(hz) || hz < 0)
+                if (token.empty() || !parse_strict_finite_double(token, hz) || hz < 0)
                     return refuse("Pass finite nonnegative frequencies in Hz to --phase");
                 if (frequencies.size() >= 128)
                     return refuse("Pass at most 128 phase checkpoints");
@@ -359,7 +382,7 @@ int run_phase(const std::vector<std::string>& args) {
                 return refuse("--channel must be a nonnegative integer");
         } else if (flag == "--group-delay-expect" || flag == "--group-delay-tolerance") {
             double samples = 0;
-            if (value.empty() || !parse_double(value, samples) || !std::isfinite(samples))
+            if (!parse_strict_finite_double(value, samples))
                 return refuse(flag + " needs a finite number of samples");
             (flag == "--group-delay-expect" ? expected : tolerance) = samples;
         } else {
@@ -628,7 +651,7 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
         return refuse("--sidebands requires --carrier <hz> and --modulation <hz>");
 
     std::string decode_reason;
-    auto decoded = decode(file, &decode_reason, true);
+    auto decoded = decode(file, &decode_reason, {}, true);
     if (!decoded)
         return refuse(decode_reason.empty() ? "Cannot decode the WAV. Check it with audio inspect"
                                             : decode_reason);
@@ -758,7 +781,270 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
 }
 
 
+struct LoudnessLimits {
+    std::optional<double> integrated_min;
+    std::optional<double> integrated_max;
+    std::optional<double> lra_max;
+    std::optional<double> true_peak_max;
+};
+
+int loudness_refusal(const std::string& file, const LoudnessLimits& limits,
+                     const std::string& reason, bool json_output);
+
+struct LoudnessLimitResult {
+    choc::value::Value object;
+    bool failed = false;
+};
+
+LoudnessLimitResult loudness_limits_json(const pulp::cli::audio::LoudnessMeasurement& measurement,
+                                         const LoudnessLimits& limits) {
+    auto object = choc::value::createObject("Limits");
+    bool failed = false;
+    auto add = [&](const char* name, const pulp::cli::audio::LoudnessReading& reading,
+                   std::optional<double> limit, bool is_min) {
+        if (!limit.has_value())
+            return;
+        const bool passed = reading.available && reading.value.has_value() &&
+                            (is_min ? *reading.value >= *limit : *reading.value <= *limit);
+        if (reading.available && !passed)
+            failed = true;
+        auto entry = choc::value::createObject("LimitResult");
+        entry.setMember("limit", *limit);
+        entry.setMember("passed", passed);
+        if (!reading.available)
+            entry.setMember("reason", reading.reason);
+        else if (!passed)
+            entry.setMember("reason", "measured value is outside the requested limit");
+        else
+            entry.setMember("reason", "measured value satisfies the requested limit");
+        object.setMember(name, entry);
+    };
+    add("integrated_lufs_min", measurement.integrated_lufs, limits.integrated_min, true);
+    add("integrated_lufs_max", measurement.integrated_lufs, limits.integrated_max, false);
+    add("lra_max", measurement.lra_lu, limits.lra_max, false);
+    add("true_peak_max", measurement.true_peak_dbtp, limits.true_peak_max, false);
+    return {std::move(object), failed};
+}
+
+std::string loudness_report_json(const std::string& file,
+                                 const pulp::cli::audio::LoudnessMeasurement& measurement,
+                                 const LoudnessLimits& limits, int exit_code,
+                                 const std::string& reason) {
+    auto root = choc::value::createObject("AudioLoudness");
+    root.setMember("schema_version", audio::kDoctorCurveSchemaVersion);
+    const auto display_name = pulp::cli::fsutil::display_input_name(file, false);
+    root.setMember("file", display_name);
+    root.setMember("scenario", display_name);
+    root.setMember("analyzer", "loudness");
+    const bool has_measurement =
+        measurement.sample_rate > 0.0 || measurement.channels > 0 || measurement.frames > 0;
+    if (has_measurement) {
+        root.setMember("sample_rate", measurement.sample_rate);
+        root.setMember("channels", static_cast<std::int64_t>(measurement.channels));
+        root.setMember("frames", static_cast<std::int64_t>(measurement.frames));
+        root.setMember("duration_seconds", measurement.duration_seconds);
+        root.setMember("padded_frames", static_cast<std::int64_t>(measurement.padded_frames));
+    }
+    root.setMember("padding_policy", measurement.padding_policy);
+    root.setMember("methodology",
+                   "BS.1770 gated integrated loudness and LRA via MultiChannelMeter; "
+                   "8-phase 129-tap true peak; sample peak over real frames. "
+                   "Default channel order is L/R/C/LFE/Ls/Rs/Lrs/Rrs for supported layouts, "
+                   "with LFE excluded from BS.1770 loudness. "
+                   "Only the final partial 100 ms loudness hop is zero-padded, and "
+                   "padding never grants eligibility.");
+    if (measurement.sample_peak_finite)
+        root.setMember("sample_peak_dbfs", measurement.sample_peak_dbfs);
+    if (measurement.integrated_lufs.value.has_value())
+        root.setMember("integrated_lufs", *measurement.integrated_lufs.value);
+    if (measurement.lra_lu.value.has_value())
+        root.setMember("lra_lu", *measurement.lra_lu.value);
+    if (measurement.true_peak_dbtp.value.has_value())
+        root.setMember("true_peak_dbtp", *measurement.true_peak_dbtp.value);
+    auto availability = choc::value::createObject("Availability");
+    const auto safe_reason = [&](const std::string& value) {
+        if (file.empty() || display_name == file)
+            return value;
+        std::string sanitized = value;
+        std::size_t offset = 0;
+        while ((offset = sanitized.find(file, offset)) != std::string::npos) {
+            sanitized.replace(offset, file.size(), display_name);
+            offset += display_name.size();
+        }
+        return sanitized;
+    };
+    availability.setMember("sample_peak_dbfs",
+                           reading_status(measurement.sample_peak_reading.available,
+                                          safe_reason(measurement.sample_peak_reading.reason)));
+    availability.setMember("integrated_lufs",
+                           reading_status(measurement.integrated_lufs.available,
+                                          safe_reason(measurement.integrated_lufs.reason)));
+    availability.setMember("lra_lu", reading_status(measurement.lra_lu.available,
+                                                    safe_reason(measurement.lra_lu.reason)));
+    availability.setMember("true_peak_dbtp",
+                           reading_status(measurement.true_peak_dbtp.available,
+                                          safe_reason(measurement.true_peak_dbtp.reason)));
+    root.setMember("availability", availability);
+    auto limits_json = loudness_limits_json(measurement, limits);
+    root.setMember("limits", limits_json.object);
+    root.setMember("available", exit_code != kExitCannotMeasure);
+    root.setMember("exit_code", exit_code);
+    root.setMember("reason", safe_reason(reason));
+    return choc::json::toString(root, false);
+}
+
+int loudness_refusal(const std::string& file, const LoudnessLimits& limits,
+                     const std::string& reason, bool json_output) {
+    if (json_output) {
+        pulp::cli::audio::LoudnessMeasurement refused;
+        refused.padding_policy = "no padding was applied because measurement was refused";
+        refused.sample_peak_reading.reason = reason;
+        refused.integrated_lufs.reason = reason;
+        refused.lra_lu.reason = reason;
+        refused.true_peak_dbtp.reason = reason;
+        std::cout << loudness_report_json(file, refused, limits, kExitCannotMeasure, reason)
+                  << "\n";
+    }
+    if (!json_output)
+        std::cerr << "Cannot measure: " << reason << "\n";
+    return kExitCannotMeasure;
+}
+
+int run_loudness(const std::vector<std::string>& args) {
+    std::string file;
+    bool json_output = false;
+    bool loudness_requested = false;
+    LoudnessLimits limits;
+    std::set<std::string> seen;
+    auto has_json = std::find(args.begin(), args.end(), "--json") != args.end();
+    json_output = has_json;
+    auto refuse = [&](const std::string& reason) {
+        return loudness_refusal(file, limits, reason, json_output);
+    };
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const auto& arg = args[i];
+        if (!seen.insert(arg).second)
+            return refuse("duplicate option: " + arg);
+        auto next = [&]() -> const std::string* {
+            if (i + 1 >= args.size()) {
+                return nullptr;
+            }
+            return &args[++i];
+        };
+        auto parse_limit = [&](std::optional<double>& target) -> bool {
+            const auto* value = next();
+            double parsed = 0.0;
+            if (value == nullptr)
+                return false;
+            if (!parse_strict_finite_double(*value, parsed))
+                return false;
+            target = parsed;
+            return true;
+        };
+        if (arg == "--loudness") {
+            loudness_requested = true;
+        } else if (arg == "--json") {
+            json_output = true;
+        } else if (arg == "--integrated-lufs-min") {
+            if (!parse_limit(limits.integrated_min))
+                return refuse("invalid --integrated-lufs-min value");
+        } else if (arg == "--integrated-lufs-max") {
+            if (!parse_limit(limits.integrated_max))
+                return refuse("invalid --integrated-lufs-max value");
+        } else if (arg == "--lra-max") {
+            if (!parse_limit(limits.lra_max))
+                return refuse("invalid --lra-max value");
+        } else if (arg == "--true-peak-max") {
+            if (!parse_limit(limits.true_peak_max))
+                return refuse("invalid --true-peak-max value");
+        } else if (file.empty() && !arg.empty() && arg[0] != '-') {
+            file = arg;
+        } else {
+            return refuse("invalid or mixed loudness option: " + arg);
+        }
+    }
+    if (!loudness_requested)
+        return refuse("loudness limits require --loudness");
+    if (file.empty()) {
+        return refuse("doctor --loudness requires a WAV file");
+    }
+    if (limits.integrated_min && limits.integrated_max &&
+        *limits.integrated_min > *limits.integrated_max) {
+        return refuse("integrated LUFS minimum cannot exceed maximum");
+    }
+
+    std::string decode_error;
+    auto decode_limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
+    decode_limits.refuse_truncated = true;
+    const auto decoded = decode(file, &decode_error, [&](const pulp::audio::AudioFileInfo& info) {
+        if (pulp::audio::wav_decode_admits(info, decode_limits))
+            return true;
+        if (info.truncated) {
+            decode_error = "audio file is truncated: " + file +
+                           " declares more frames than are present; "
+                           "loudness validation requires the complete WAV";
+        } else if (info.num_frames > decode_limits.max_frames) {
+            decode_error = "audio file exceeds " + std::to_string(decode_limits.max_frames) +
+                           " frames: " + file;
+        } else {
+            decode_error = "audio file exceeds decode limits: " + file;
+        }
+        return false;
+    });
+    if (!decoded) {
+        if (decode_error.empty())
+            decode_error = "could not decode audio file: " + file;
+        return loudness_refusal(file, limits, decode_error, json_output);
+    }
+
+    const auto measurement = pulp::cli::audio::measure_loudness(decoded->data);
+    const auto limits_result = loudness_limits_json(measurement, limits);
+    const bool available = measurement.integrated_lufs.available && measurement.lra_lu.available &&
+                           measurement.true_peak_dbtp.available;
+    const int exit_code = available ? (limits_result.failed ? 1 : 0) : kExitCannotMeasure;
+    std::string reason;
+    if (!available) {
+        for (const auto* reading :
+             {&measurement.integrated_lufs, &measurement.lra_lu, &measurement.true_peak_dbtp}) {
+            if (!reading->available && !reading->reason.empty()) {
+                reason = reading->reason;
+                break;
+            }
+        }
+        if (reason.empty())
+            reason = "one or more loudness readings are unavailable";
+    } else if (limits_result.failed) {
+        reason = "one or more requested loudness limits failed";
+    }
+    if (json_output) {
+        std::cout << loudness_report_json(file, measurement, limits, exit_code, reason) << "\n";
+    } else {
+        std::cout << "Loudness: " << file << " (" << measurement.duration_seconds << " s)\n";
+        if (measurement.integrated_lufs.value)
+            std::cout << "  Integrated: " << *measurement.integrated_lufs.value << " LUFS\n";
+        else
+            std::cout << "  Integrated: unavailable — " << measurement.integrated_lufs.reason
+                      << "\n";
+        if (measurement.lra_lu.value)
+            std::cout << "  LRA: " << *measurement.lra_lu.value << " LU\n";
+        else
+            std::cout << "  LRA: unavailable — " << measurement.lra_lu.reason << "\n";
+        if (measurement.true_peak_dbtp.value)
+            std::cout << "  True peak: " << *measurement.true_peak_dbtp.value << " dBTP\n";
+        else
+            std::cout << "  True peak: unavailable — " << measurement.true_peak_dbtp.reason << "\n";
+    }
+    return exit_code;
+}
+
 int run_doctor(const std::vector<std::string>& args) {
+    const auto loudness_option = [](const std::string& value) {
+        return value == "--loudness" || value == "--integrated-lufs-min" ||
+               value == "--integrated-lufs-max" || value == "--lra-max" ||
+               value == "--true-peak-max";
+    };
+    if (std::any_of(args.begin(), args.end(), loudness_option))
+        return run_loudness(args);
     if (std::find(args.begin(), args.end(), "--phase") != args.end())
         return run_phase(args);
     if (std::find(args.begin(), args.end(), "--aliasing") != args.end() ||
@@ -924,75 +1210,166 @@ int run_doctor(const std::vector<std::string>& args) {
 // ── compare ──────────────────────────────────────────────────────────────
 
 int run_compare(const std::vector<std::string>& args) {
-    std::string a_path, b_path;
-    std::string mode = "null";
-    double tolerance_dbfs = -120.0;
-    bool tolerance_set = false;
-
-    for (std::size_t i = 0; i < args.size(); ++i) {
-        const auto& a = args[i];
-        auto next = [&](const char* flag) -> const std::string* {
-            if (i + 1 >= args.size()) {
-                std::cerr << "Error: " << flag << " requires a value.\n";
-                return nullptr;
-            }
-            return &args[++i];
-        };
-        if (a == "--mode") {
-            auto* v = next("--mode");
-            if (!v) return 1;
-            mode = *v;
-            if (mode != "null" && mode != "spectral") {
-                std::cerr << "Error: --mode must be null or spectral.\n";
-                return 1;
-            }
-        } else if (a == "--tolerance") {
-            auto* v = next("--tolerance");
-            if (!v) return 1;
-            if (!parse_double(*v, tolerance_dbfs)) {
-                std::cerr << "Error: invalid --tolerance: " << *v << "\n";
-                return 1;
-            }
-            tolerance_set = true;
-        } else if (!a.empty() && a[0] != '-') {
-            if (a_path.empty()) a_path = a;
-            else if (b_path.empty()) b_path = a;
-            else {
-                std::cerr << "Unknown argument: " << a << "\n";
-                return 1;
-            }
-        } else {
-            std::cerr << "Unknown option: " << a << "\n";
+    // A bad argument can precede --json. Always honor the requested output format.
+    const bool json = std::find(args.begin(), args.end(), "--json") != args.end();
+    std::string reference, candidate, mode = "null";
+    auto root = choc::value::createObject("AudioCompare");
+    root.setMember("schema_version", 1);
+    auto readings = choc::value::createObject("Availability");
+    const auto finish = [&](int code, const std::string& reason) {
+        const auto status = reading_status(code != kExitCannotMeasure, reason);
+        readings.setMember("residual_dbfs", status);
+        readings.setMember("worst_channel", status);
+        if (mode == "null")
+            readings.setMember("worst_frame", status);
+        root.setMember("availability", readings);
+        return finish_measurement(root, code, reason, json);
+    };
+    const auto refuse = [&](const std::string& why) {
+        if (!json && mode == "null") {
+            std::cerr << "Error: " << why << "\n";
             return 1;
         }
+        return finish(kExitCannotMeasure, why);
+    };
+    std::set<std::string> seen;
+    double tolerance = -120.0;
+    std::optional<std::string> tolerance_token;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const auto& token = args[i];
+        if (!token.empty() && token.front() != '-') {
+            if (reference.empty())
+                reference = token;
+            else if (candidate.empty())
+                candidate = token;
+            else
+                return refuse("Pass exactly two WAV files, reference then candidate");
+            continue;
+        }
+        if (!seen.insert(token).second)
+            return refuse("Duplicate option: " + token);
+        if (token == "--json")
+            continue;
+        if (token != "--mode" && token != "--tolerance")
+            return refuse("Unknown compare option: " + token);
+        if (i + 1 == args.size() || args[i + 1].starts_with("--"))
+            return refuse(token + " requires a value");
+        const auto& value = args[++i];
+        if (token == "--mode") {
+            if (value != "null" && value != "spectral")
+                return refuse("--mode must be null or spectral");
+            mode = value;
+        } else {
+            tolerance_token = value;
+        }
+    }
+    if (tolerance_token) {
+        if (!parse_strict_finite_double(*tolerance_token, tolerance))
+            return refuse("--tolerance must be a finite dBFS number");
+    }
+    if (mode == "spectral" && !seen.contains("--tolerance"))
+        tolerance = -60.0;
+    root.setMember("method", mode);
+    root.setMember("tolerance_dbfs", tolerance);
+    if (reference.empty() || candidate.empty())
+        return refuse("Pass two WAV files, reference then candidate");
+    root.setMember("reference", pulp::cli::fsutil::display_input_name(reference, false));
+    root.setMember("candidate", pulp::cli::fsutil::display_input_name(candidate, false));
+
+    // Preserve the original human null test, including its shape diagnostics.
+    const bool legacy_null = !json && mode == "null";
+    if (!legacy_null && (tolerance <= audio::kSilenceFloorDb || tolerance > 0.0))
+        return refuse("Use --tolerance greater than -200 and at most 0 dBFS");
+    // Check the same open that supplies the samples. A short WAV can otherwise
+    // decode to a prefix that exactly matches the other capture.
+    auto limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
+    limits.refuse_truncated = true;
+    if (mode == "spectral")
+        limits.max_frames = audio::kMaxSpectralComparisonFrames;
+    std::string issue = " cannot be decoded. Check it with pulp audio inspect";
+    const auto read = [&](const std::string& path) {
+        if (legacy_null)
+            return decode(path);
+        return decode(path, nullptr, [&](const pulp::audio::AudioFileInfo& info) {
+            if (pulp::audio::wav_decode_admits(info, limits))
+                return true;
+            if (info.truncated)
+                issue = " is truncated. Supply the complete WAV";
+            else if (info.num_frames > limits.max_frames)
+                issue = " exceeds " + std::to_string(limits.max_frames) +
+                        " frames. Use a shorter capture";
+            else
+                issue = " exceeds decode limits. Check it with pulp audio inspect";
+            return false;
+        });
+    };
+    const auto a = read(reference);
+    if (!a)
+        return legacy_null ? 1 : refuse("Reference" + issue);
+    const auto b = read(candidate);
+    if (!b)
+        return legacy_null ? 1 : refuse("Candidate" + issue);
+
+    const auto report = [&](bool passed, const std::string& message) {
+        if (!json) {
+            std::cout << "compare (" << mode << "): " << message << "\n";
+            if (passed)
+                std::cout << "PASS: " << reference << " matches " << candidate
+                          << " within tolerance.\n";
+            else
+                std::cout << "FAIL: " << reference << " differs from " << candidate << ".\n";
+            return passed ? 0 : 1;
+        }
+        root.setMember("passed", passed);
+        return finish(passed ? 0 : 1, passed ? std::string{} : message);
+    };
+    if (mode == "null") {
+        if (!legacy_null && (a->sample_rate <= 0 || a->sample_rate != b->sample_rate ||
+                             a->view().num_samples() != b->view().num_samples() ||
+                             a->view().num_channels() != b->view().num_channels()))
+            return refuse("Match the sample rates, channel counts and frame counts");
+        for (const auto* capture : {&*a, &*b})
+            for (const auto& channel : capture->data.channels)
+                if (std::any_of(channel.begin(), channel.end(),
+                                [](float sample) { return !std::isfinite(sample); }))
+                    return refuse("Use finite samples in both captures");
+        const auto result = audio::compare_null(a->view(), b->view(), tolerance);
+        root.setMember("residual_dbfs", result.peak_dbfs);
+        root.setMember("worst_channel", static_cast<int>(result.worst_channel));
+        root.setMember("worst_frame", static_cast<std::int64_t>(result.worst_frame));
+        return report(result.check.passed, result.check.message);
     }
 
-    if (a_path.empty() || b_path.empty()) {
-        std::cerr << "Error: compare requires two WAV files.\n";
-        return 1;
+    audio::SpectralComparisonResult result;
+    try {
+        result = audio::compare_magnitude_spectra(a->view(), b->view(), a->sample_rate,
+                                                  b->sample_rate, tolerance);
+    } catch (const std::invalid_argument& e) {
+        return refuse(e.what());
     }
-
-    auto da = decode(a_path);
-    if (!da) return 1;
-    auto db = decode(b_path);
-    if (!db) return 1;
-
-    if (mode == "spectral" && !tolerance_set)
-        tolerance_dbfs = -60.0; // spectral diffs tolerate more than a null
-
-    // Both modes use the null-residual check; spectral mode just applies a
-    // looser default tolerance (a full spectral-distance metric is a later
-    // slice — the null residual is the deterministic, shared primitive today).
-    const auto result =
-        audio::assert_null_near(da->view(), db->view(), tolerance_dbfs);
-    std::cout << "compare (" << mode << "): " << result.message << "\n";
-    if (result.passed) {
-        std::cout << "PASS: " << a_path << " matches " << b_path
-                  << " within tolerance.\n";
-        return 0;
+    root.setMember("frames", static_cast<std::int64_t>(a->view().num_samples()));
+    root.setMember("sample_rate", a->sample_rate);
+    root.setMember("fft_length", static_cast<std::int64_t>(result.fft_length));
+    auto channels = choc::value::createEmptyArray();
+    for (const auto& channel : result.channels) {
+        auto item = reading_status(channel.available, channel.reason);
+        auto status = choc::value::createObject("Availability");
+        status.setMember("magnitude_difference_dbfs",
+                         reading_status(channel.available, channel.reason));
+        item.setMember("availability", status);
+        if (channel.available)
+            item.setMember("magnitude_difference_dbfs", channel.magnitude_difference_dbfs);
+        channels.addArrayElement(item);
     }
-    std::cout << "FAIL: " << a_path << " differs from " << b_path << ".\n";
-    return 1;
+    root.setMember("channels", channels);
+    if (!result.available)
+        return refuse(result.reason);
+    root.setMember("residual_dbfs", result.worst_difference_dbfs);
+    root.setMember("worst_channel", static_cast<int>(result.worst_channel));
+    std::ostringstream message;
+    message << "magnitude RMS difference " << result.worst_difference_dbfs << " dBFS on channel "
+            << result.worst_channel << " must be below " << tolerance << " dBFS";
+    return report(result.passed, message.str());
 }
 
 // ── assert ───────────────────────────────────────────────────────────────

@@ -43,7 +43,8 @@ WaveformOverview WaveformOverview::build_from_buffer_view(
     uint32_t sample_rate,
     uint32_t samples_per_peak) {
     WaveformOverview t;
-    if (source.num_channels() == 0 || source.num_samples() == 0 || samples_per_peak == 0) {
+    if (!source.has_valid_channels() || source.num_channels() == 0 || source.num_samples() == 0 ||
+        samples_per_peak == 0) {
         return t;
     }
 
