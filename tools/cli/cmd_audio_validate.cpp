@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <bit>
 #include <charconv>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -242,6 +243,20 @@ bool parse_double(const std::string& s, double& out) {
     char* end = nullptr;
     const double v = std::strtod(s.c_str(), &end);
     if (end != s.c_str() + s.size()) return false;
+    out = v;
+    return true;
+}
+
+// New measurement controls must distinguish a real zero from an empty or
+// underflowed value. strtod reports both "" and tiny ERANGE values as zero,
+// which could otherwise turn an invalid threshold into a clean measurement.
+bool parse_strict_finite_double(const std::string& s, double& out) {
+    if (s.empty()) return false;
+    errno = 0;
+    char* end = nullptr;
+    const double v = std::strtod(s.c_str(), &end);
+    if (end != s.c_str() + s.size() || errno == ERANGE || !std::isfinite(v))
+        return false;
     out = v;
     return true;
 }
@@ -512,27 +527,27 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
         double parsed_double = 0.0;
         int parsed_int = 0;
         if (flag == "--fundamental") {
-            if (!parse_double(value, fundamental) || !std::isfinite(fundamental) ||
+            if (!parse_strict_finite_double(value, fundamental) ||
                 fundamental <= 0.0)
                 return refuse("--fundamental must be a finite positive frequency in Hz");
             saw_fundamental = true;
         } else if (flag == "--carrier") {
-            if (!parse_double(value, carrier) || !std::isfinite(carrier) || carrier <= 0.0)
+            if (!parse_strict_finite_double(value, carrier) || carrier <= 0.0)
                 return refuse("--carrier must be a finite positive frequency in Hz");
             saw_carrier = true;
         } else if (flag == "--modulation") {
-            if (!parse_double(value, modulation) || !std::isfinite(modulation) || modulation < 0.0)
+            if (!parse_strict_finite_double(value, modulation) || modulation < 0.0)
                 return refuse("--modulation must be a finite nonnegative frequency in Hz");
             saw_modulation = true;
         } else if (flag == "--max-alias-hz") {
-            if (!parse_double(value, max_alias_hz) || !std::isfinite(max_alias_hz) ||
+            if (!parse_strict_finite_double(value, max_alias_hz) ||
                 max_alias_hz <= 0.0)
                 return refuse("--max-alias-hz must be a finite positive frequency in Hz");
         } else if (flag == "--max-alias-db") {
-            if (!parse_double(value, max_alias_db) || !std::isfinite(max_alias_db))
+            if (!parse_strict_finite_double(value, max_alias_db))
                 return refuse("--max-alias-db must be finite dBc");
         } else if (flag == "--max-residual-db") {
-            if (!parse_double(value, max_residual_db) || !std::isfinite(max_residual_db))
+            if (!parse_strict_finite_double(value, max_residual_db))
                 return refuse("--max-residual-db must be finite dBc");
         } else if (flag == "--harmonics") {
             if (!parse_nonnegative_int(value, parsed_int) || parsed_int < 1)

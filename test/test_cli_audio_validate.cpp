@@ -550,6 +550,25 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
     REQUIRE(empty_argument.exit_code == 2);
     const auto empty_json = choc::json::parse(empty_argument.stdout_output);
     CHECK_FALSE(empty_json["available"].getWithDefault<bool>(true));
+
+    for (const auto& invalid_limit : {std::string{}, std::string{"1e-400"},
+                                      std::string{"-1e-400"}}) {
+        const auto invalid = run_pulp(
+            {"audio", "validate", "doctor", clean.string(), "--aliasing",
+             "--fundamental", "4100", "--max-alias-db", invalid_limit, "--json"});
+        REQUIRE(invalid.exit_code == 2);
+        const auto invalid_json = choc::json::parse(invalid.stdout_output);
+        CHECK(invalid_json["exit_code"].getWithDefault<int64_t>(-1) == 2);
+        CHECK_FALSE(invalid_json["available"].getWithDefault<bool>(true));
+    }
+
+    const auto valid_limit = run_pulp(
+        {"audio", "validate", "doctor", folded.string(), "--aliasing",
+         "--fundamental", "4100", "--max-alias-db", "-10", "--json"});
+    REQUIRE(valid_limit.exit_code == 0);
+    const auto valid_json = choc::json::parse(valid_limit.stdout_output);
+    CHECK(valid_json["passed"].getWithDefault<bool>(false));
+    CHECK(valid_json["threshold_db"].getWithDefault<double>(0.0) == -10.0);
 }
 
 TEST_CASE("audio validate doctor aliasing marks the 3 kHz collision inconclusive",
@@ -664,6 +683,27 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
         CHECK(foreign_json["reason"].getWithDefault<std::string>("").find("not valid") !=
               std::string::npos);
     }
+
+    for (const auto& invalid_limit : {std::string{}, std::string{"1e-400"},
+                                      std::string{"-1e-400"}}) {
+        const auto invalid = run_pulp(
+            {"audio", "validate", "doctor", wav.string(), "--sidebands",
+             "--carrier", "1000", "--modulation", "64", "--max-residual-db",
+             invalid_limit, "--json"});
+        REQUIRE(invalid.exit_code == 2);
+        const auto invalid_json = choc::json::parse(invalid.stdout_output);
+        CHECK(invalid_json["exit_code"].getWithDefault<int64_t>(-1) == 2);
+        CHECK_FALSE(invalid_json["available"].getWithDefault<bool>(true));
+    }
+
+    const auto valid_limit = run_pulp(
+        {"audio", "validate", "doctor", wav.string(), "--sidebands",
+         "--carrier", "1000", "--modulation", "64", "--max-residual-db",
+         "-10", "--json"});
+    REQUIRE(valid_limit.exit_code == 0);
+    const auto valid_json = choc::json::parse(valid_limit.stdout_output);
+    CHECK(valid_json["passed"].getWithDefault<bool>(false));
+    CHECK(valid_json["threshold_db"].getWithDefault<double>(0.0) == -10.0);
 }
 
 TEST_CASE("audio validate reports errors and exits nonzero on bad input",
