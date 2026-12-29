@@ -89,6 +89,31 @@ ERR="$(PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$PART" git -C "$ORIGIN" worktree add
 check "$?" "0" "worktree add succeeds"
 check "$(test -e "$WT3/external/vst3sdk" && echo linked || echo absent)" "absent" "incomplete VST3 cache is not linked"
 
+# Commits a stand-in setup.sh, so that the next worktree checks it out.
+use_setup() {
+    printf '%s\n' "$1" > "$ORIGIN/setup.sh"
+    git -C "$ORIGIN" commit -q -am "stand-in setup.sh"
+}
+
+echo "== an older setup.sh, which ignores the option, is never started"
+use_setup '# --link-cached-sdks came later; this one would build everything
+for arg in "$@"; do case "$arg" in --deps-only) exit 0 ;; esac; done
+touch "$(dirname "$0")/full-build-started"'
+WT4="$WORK/wt-old"
+ERR="$(PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$CACHE" git -C "$ORIGIN" worktree add --detach "$WT4" 2>&1 >/dev/null)"
+check "$?" "0" "worktree add succeeds"
+check "$(test -e "$WT4/full-build-started" && echo started || echo no)" "no" "the old setup.sh was not started"
+check "$(printf '%s\n' "$ERR" | grep -c '^post-checkout: .*was not started')" "1" "one line says so"
+
+echo "== a setup.sh that fails: checkout succeeds and one line gives the reason"
+use_setup 'case "$1" in --link-cached-sdks) echo "first line"; echo "cache is unreadable" >&2; exit 7 ;; esac'
+WT5="$WORK/wt-fail"
+ERR="$(PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$CACHE" git -C "$ORIGIN" worktree add --detach "$WT5" 2>&1 >/dev/null)"
+check "$?" "0" "worktree add succeeds"
+check "$(printf '%s\n' "$ERR" | grep '^post-checkout:')" \
+    "post-checkout: setup.sh --link-cached-sdks failed (exit 7): cache is unreadable" "one line with exit code and reason"
+case "$ERR" in *"first line"*) bad "the rest of the output stays out" ;; *) ok "the rest of the output stays out" ;; esac
+
 echo ""
 echo "passed=$PASS failed=$FAIL"
 exit $((FAIL > 0))
