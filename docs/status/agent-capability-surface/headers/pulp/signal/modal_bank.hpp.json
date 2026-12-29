@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/modal_bank.hpp",
-  "fingerprint": "sha256:9950194ad59c13028feb8ce1246fe20405688c453908dbea8a532d091f72d65a",
+  "fingerprint": "sha256:9121b356e978159a66ccd3dcd05d7403071615d8b13b01f08fccedb428dd7eec",
   "include": "pulp/signal/modal_bank.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Realtime modal resonator bank storage and lifecycle contract; stateful DSP infrastructure without an independent exported capability."
 }
