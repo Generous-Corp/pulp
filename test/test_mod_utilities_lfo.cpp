@@ -6,6 +6,8 @@
 
 #include "test_mod_utilities_support.hpp"
 
+#include <limits>
+
 
 // ── LFO ───────────────────────────────────────────────────────────────────
 
@@ -180,4 +182,16 @@ TEST_CASE("LFO rate is clamped to its documented ceiling", "[lfo][mod-utilities]
     REQUIRE(lfo.rate_hz() == EffectLfoT<double>::kMaxRateHz);
     lfo.set_rate_hz(-5.0);
     REQUIRE(lfo.rate_hz() == 0.0);
+}
+
+TEST_CASE("LFO rejects non-finite controls without poisoning audio output",
+          "[lfo][mod-utilities][finite]") {
+    EffectLfo64 lfo;
+    lfo.prepare(kSr);
+    lfo.set_rate_hz(std::numeric_limits<double>::quiet_NaN());
+    lfo.set_period_samples(std::numeric_limits<double>::infinity());
+    lfo.set_phase_offset(std::numeric_limits<double>::quiet_NaN());
+    lfo.set_pulse_width(std::numeric_limits<float>::quiet_NaN());
+    lfo.set_shape_morph(std::numeric_limits<float>::infinity());
+    for (int i = 0; i < 16; ++i) REQUIRE(std::isfinite(lfo.next()));
 }
