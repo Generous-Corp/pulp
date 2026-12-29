@@ -8,13 +8,14 @@ import sys
 import tempfile
 import unittest
 
-CMAKE = sys.argv.pop(1)
-SOURCE = Path(sys.argv.pop(1)).resolve()
+CMAKE = sys.argv.pop(1) if len(sys.argv) > 1 else "cmake"
+SOURCE = (Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1
+          else Path(__file__).resolve().parents[2])
 MODULES = SOURCE / "tools/cmake"
 
 
 def run(*args, **kwargs):
-    return subprocess.run(args, text=True, capture_output=True, **kwargs)
+    return subprocess.run(args, encoding="utf-8", capture_output=True, **kwargs)
 
 
 class MacOSBundleTests(unittest.TestCase):
@@ -27,8 +28,9 @@ class MacOSBundleTests(unittest.TestCase):
         cls.image = cls.root / "Fixture (Pulp)"
         library = cls.root / "library.c"
         plugin = cls.root / "plugin.c"
-        library.write_text("int fixture(void) { return 1; }\n")
-        plugin.write_text("extern int fixture(void); int use_fixture(void) { return fixture(); }\n")
+        library.write_text("int fixture(void) { return 1; }\n", encoding="utf-8")
+        plugin.write_text("extern int fixture(void); int use_fixture(void) { return fixture(); }\n",
+                          encoding="utf-8")
         subprocess.run(["cc", "-dynamiclib", library, "-o", cls.runtime,
                         "-install_name", "@rpath/libfixture.dylib"], check=True)
         subprocess.run(["cc", "-bundle", plugin, cls.runtime, "-o", cls.image,
@@ -43,7 +45,7 @@ class MacOSBundleTests(unittest.TestCase):
         self.macos.mkdir(parents=True)
         self.binary = self.macos / self.image.name
         shutil.copyfile(self.image, self.binary)
-        (self.macos / "LICENSE").write_text("Resource fixture\n")
+        (self.macos / "LICENSE").write_text("Resource fixture\n", encoding="utf-8")
 
     def check_bundle(self, **kwargs):
         return run(sys.executable, MODULES / "scripts/check_bundle_relocatable.py",
@@ -66,7 +68,7 @@ class MacOSBundleTests(unittest.TestCase):
                     otool.write_text(
                         f'#!/bin/sh\nfor arg do\n  if [ "$arg" = "{option}" ]; then\n'
                         f'    echo "fixture read failure"\n    exit {status}\n  fi\ndone\n'
-                        'exec /usr/bin/otool "$@"\n')
+                        'exec /usr/bin/otool "$@"\n', encoding="utf-8")
                     otool.chmod(0o755)
                     env = dict(os.environ, PATH=f"{self.directory}:{os.environ['PATH']}")
                     result = self.check_bundle(env=env)
@@ -89,6 +91,20 @@ class MacOSBundleTests(unittest.TestCase):
         self.assertEqual((self.macos / self.runtime.name).read_bytes(),
                          self.runtime.read_bytes())
 
+    def test_named_runtime_and_peer_are_read(self):
+        named_runtime = self.directory / "libfixture.dylib (Pulp)"
+        shutil.copyfile(self.runtime, named_runtime)
+        self.runtime = named_runtime
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        staged = self.macos / named_runtime.name
+        self.assertTrue(staged.exists())
+        shutil.copyfile(self.binary, self.macos / "Peer (Pulp)")
+        shutil.copyfile("/usr/bin/true", self.binary)
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(staged.exists(), "the peer still loads the staged runtime")
+
     def test_stage_rejects_unreadable_image(self):
         self.binary.write_bytes(self.image.read_bytes()[:4])
         result = self.stage()
@@ -103,7 +119,7 @@ class MacOSBundleTests(unittest.TestCase):
             "markers": [{"id": "fixture.runtime", "kind": "dependency",
                          "pattern": "@rpath/libfixture.dylib", "gates": ["fixture"],
                          "reason": "Detect the runtime linked by the fixture."}],
-        }))
+        }), encoding="utf-8")
         result = run(CMAKE, f"-DBIN={self.binary}", f"-DLIST={policy}",
                      "-DGATES=fixture", "-P", MODULES / "PulpReleaseArtifactScan.cmake")
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -121,15 +137,17 @@ class InstalledPackageTests(unittest.TestCase):
             for module in MODULES.glob("Pulp*.cmake"):
                 shutil.copyfile(module, package / module.name)
             shutil.copyfile(SOURCE / "tools/deps/min_os.json", package / "min_os.json")
+            editor = SOURCE / "integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake"
+            shutil.copyfile(editor, package / editor.name)
             (package / "PulpTargets.cmake").write_text(
-                "add_library(Pulp::format INTERFACE IMPORTED)\n")
+                "add_library(Pulp::format INTERFACE IMPORTED)\n", encoding="utf-8")
             sheen = prefix / "lib/cmake/SheenBidi"
             sheen.mkdir()
-            (sheen / "SheenBidiConfig.cmake").write_text("")
+            (sheen / "SheenBidiConfig.cmake").write_text("", encoding="utf-8")
             vellum = prefix / "share/pulp/vellum-sdk/fixture/sdk/lib/cmake/Vellum"
             vellum.mkdir(parents=True)
             (vellum / "VellumConfig.cmake").write_text(
-                "add_library(Vellum::SkiaDawnProvider SHARED IMPORTED)\n")
+                "add_library(Vellum::SkiaDawnProvider SHARED IMPORTED)\n", encoding="utf-8")
             (root / "CMakeLists.txt").write_text("""
 cmake_minimum_required(VERSION 3.24)
 project(installed_provider LANGUAGES C)
@@ -155,7 +173,7 @@ endfunction()
 expect_single_provider()
 pulp_register_macho_linked_runtime_dependency_target(Vellum::SkiaDawnProvider)
 expect_single_provider()
-""")
+""", encoding="utf-8")
             result = run(CMAKE, "-S", root, "-B", root / "build",
                          f"-DPULP_TEMPLATE={MODULES / 'PulpConfig.cmake.in'}")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

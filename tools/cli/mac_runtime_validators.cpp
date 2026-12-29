@@ -346,7 +346,8 @@ std::vector<fs::path> enumerate_mach_o_payloads(const fs::path& bundle,
     std::vector<fs::path> out;
     if (!env.path_exists(bundle)) return out;
     auto consider = [&](const fs::path& p) {
-        if (is_macho_file(p)) out.push_back(p);
+        if (is_macho_file(p))
+            out.push_back(p);
     };
     std::error_code ec;
     // Walk the entire bundle recursively so we catch
@@ -464,8 +465,8 @@ ValidatorResult run_macho_validator(const fs::path& bundle,
         for (const auto& p : payloads) {
             auto [rc, out] = env.run_capture(otool + " -m -l " + q(p));
             if (rc != 0 || out.find("\nLoad command ") == std::string::npos) {
-                failures.push_back("otool -l failed for " + p.string() +
-                                   " (exit " + std::to_string(rc) + "): " + trim_to(out, 512));
+                failures.push_back("otool -l failed for " + p.string() + " (exit " +
+                                   std::to_string(rc) + "): " + trim_to(out, 512));
                 continue;
             }
             auto v = extract_min_macos_version(out);

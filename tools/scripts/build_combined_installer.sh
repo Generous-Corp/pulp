@@ -316,9 +316,13 @@ deep_sign() {  # $1=bundle  $2=entitlements(optional)
   # Checked here because this runs AFTER every helper has been staged. A
   # relocatability check that runs at link time cannot see a tool copied in
   # afterwards, which is how one shipped.
-  local _leaked=0 _commands
+  local _leaked=0 _commands _magic
   while IFS= read -r -d '' _macho; do
-    file -b "$_macho" 2>/dev/null | grep -q "Mach-O" || continue
+    _magic="$(od -An -N4 -tx1 "$_macho")"
+    case "${_magic//[[:space:]]/}" in
+      feedface|feedfacf|cefaedfe|cffaedfe|cafebabe|cafebabf|bebafeca|bfbafeca) ;;
+      *) continue ;;
+    esac
     if ! _commands="$(otool -m -l "$_macho")" ||
        [[ "$_commands" != *$'\nLoad command '* ]]; then
       echo "error: otool -l could not read $_macho" >&2

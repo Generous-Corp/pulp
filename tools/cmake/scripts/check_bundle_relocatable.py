@@ -39,6 +39,7 @@ Exit codes: 0 = relocatable (or warn-only), 1 = findings in --strict mode,
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 
@@ -146,7 +147,7 @@ def _is_macho(binary):
 def _otool(option, binary):
     # Apple otool treats a trailing "(...)" as an archive member by default.
     result = subprocess.run(
-        ["otool", "-m", option, binary], capture_output=True, text=True
+        ["otool", "-m", option, binary], capture_output=True, encoding="utf-8", errors="replace"
     )
     header = result.stdout.partition("\n")[0]
     if (result.returncode or result.stderr or
@@ -261,7 +262,7 @@ def main():
     if not os.path.exists(target):
         print(f"check_bundle_relocatable: not found: {args.target}", file=sys.stderr)
         return 2
-    if subprocess.run(["which", "otool"], capture_output=True).returncode != 0:
+    if shutil.which("otool") is None:
         print("check_bundle_relocatable: otool not found (macOS only)", file=sys.stderr)
         return 2
 

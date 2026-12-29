@@ -431,7 +431,8 @@ TEST_CASE("enumerate_mach_o_payloads picks up dylib + executable",
     auto payloads = mr::enumerate_mach_o_payloads(tmp, env);
     bool found_exec = false, found_dylib = false;
     for (const auto& p : payloads) {
-        if (p.filename() == "Synth (Pulp)") found_exec = true;
+        if (p.filename() == "Synth (Pulp)")
+            found_exec = true;
         if (p.filename() == "libsupport.dylib") found_dylib = true;
         REQUIRE(p.filename() != "LICENSE");
     }
@@ -454,16 +455,14 @@ TEST_CASE("macho validator: pass when codesign + otool happy",
     s.path_to_executable["codesign"] = "/usr/bin/codesign";
     s.path_to_executable["otool"] = "/usr/bin/otool";
     s.cmd_results["codesign"] = {0, ""};
-    s.cmd_results["otool"] = {0,
-        "Synth:\nLoad command 0\n  cmd LC_BUILD_VERSION\n  minos 13.0\n"};
+    s.cmd_results["otool"] = {0, "Synth:\nLoad command 0\n  cmd LC_BUILD_VERSION\n  minos 13.0\n"};
     auto env = s.build();
     auto r = mr::run_macho_validator(tmp, env);
     REQUIRE(r.status == "pass");
     fs::remove_all(tmp);
 }
 
-TEST_CASE("macho validator: fails when otool cannot inspect a Mach-O",
-          "[cli][mac-validators]") {
+TEST_CASE("macho validator: fails when otool cannot inspect a Mach-O", "[cli][mac-validators]") {
     const auto tmp = fs::temp_directory_path() / "pulp-mac-validator-otool-fail";
     fs::create_directories(tmp);
     const auto binary = tmp / "Synth (Pulp)";
@@ -474,7 +473,9 @@ TEST_CASE("macho validator: fails when otool cannot inspect a Mach-O",
     s.path_to_executable["otool"] = "/usr/bin/otool";
     int exit_code = 1;
     SECTION("nonzero exit") {}
-    SECTION("diagnostic with zero exit") { exit_code = 0; }
+    SECTION("diagnostic with zero exit") {
+        exit_code = 0;
+    }
     s.cmd_results["otool"] = {exit_code, "malformed object"};
     const auto result = mr::run_macho_validator(binary, s.build());
     CHECK(result.status == "fail");
@@ -498,8 +499,7 @@ TEST_CASE("macho validator: fails when codesign --verify rejects",
     s.path_to_executable["codesign"] = "/usr/bin/codesign";
     s.path_to_executable["otool"] = "/usr/bin/otool";
     s.cmd_results["codesign"] = {1, "code object is not signed at all"};
-    s.cmd_results["otool"] = {0,
-        "Synth:\nLoad command 0\n  cmd LC_BUILD_VERSION\n  minos 13.0\n"};
+    s.cmd_results["otool"] = {0, "Synth:\nLoad command 0\n  cmd LC_BUILD_VERSION\n  minos 13.0\n"};
     auto env = s.build();
     auto r = mr::run_macho_validator(tmp, env);
     REQUIRE(r.status == "fail");
@@ -521,8 +521,7 @@ TEST_CASE("macho validator: rejects pre-13.0 minos",
     s.path_to_executable["codesign"] = "/usr/bin/codesign";
     s.path_to_executable["otool"] = "/usr/bin/otool";
     s.cmd_results["codesign"] = {0, ""};
-    s.cmd_results["otool"] = {0,
-        "Synth:\nLoad command 0\n  cmd LC_BUILD_VERSION\n  minos 11.0\n"};
+    s.cmd_results["otool"] = {0, "Synth:\nLoad command 0\n  cmd LC_BUILD_VERSION\n  minos 11.0\n"};
     auto env = s.build();
     auto r = mr::run_macho_validator(tmp, env);
     REQUIRE(r.status == "fail");
