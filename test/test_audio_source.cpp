@@ -138,6 +138,29 @@ TEST_CASE("AudioFormatReaderSource decodes blocks, offsets, EOF, loop, scratch g
     std::filesystem::remove(path);
 }
 
+TEST_CASE("AudioFormatReaderSource callback uses prepared data without reader access",
+          "[audio][source][format-reader][rt]") {
+    const auto path = fr_tmp_wav();
+    std::filesystem::remove(path);
+    AudioFileData data;
+    data.sample_rate = 48000;
+    data.channels = {{0.1f, 0.2f, 0.3f, 0.4f}};
+    REQUIRE(write_wav_file(path.string(), data));
+
+    auto reader = std::make_shared<MemoryMappedAudioReader>();
+    REQUIRE(reader->open(path.string()));
+    AudioFormatReaderSource source(reader);
+    source.prepare_to_play(4, 48000.0);
+    reader->close();
+
+    Buffer<float> output(1, 4);
+    source.get_next_audio_block(output.view(), 0, 4);
+    REQUIRE_THAT(output.channel(0)[0], WithinAbs(0.1f, 3e-4f));
+    REQUIRE_THAT(output.channel(0)[3], WithinAbs(0.4f, 3e-4f));
+
+    std::filesystem::remove(path);
+}
+
 // ────────────────────────────────────────────────────────────────────────
 // macOS plan item 1.8 — AudioSource hierarchy
 //

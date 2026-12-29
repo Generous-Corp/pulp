@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace pulp::audio {
@@ -24,14 +25,12 @@ public:
     AudioFormatReaderSource() = default;
 
     explicit AudioFormatReaderSource(std::shared_ptr<MemoryMappedAudioReader> reader)
-        : reader_(std::move(reader)) {
-        reserve_channel_scratch();
-    }
+        : reader_(std::move(reader)) {}
 
     void set_reader(std::shared_ptr<MemoryMappedAudioReader> reader) {
         reader_ = std::move(reader);
         read_pos_ = 0;
-        reserve_channel_scratch();
+        prepared_data_.reset();
     }
 
     /// Non-owning accessor — useful when the caller already owns the
@@ -41,13 +40,15 @@ public:
     // ── AudioSource ────────────────────────────────────────────────────────
 
     void prepare_to_play(int /*samples_per_block*/, double /*sample_rate*/) override {
-        // Pre-size the channel-pointer scratch so get_next_audio_block() — an
-        // audio-thread call per the AudioSource contract — never allocates.
-        reserve_channel_scratch();
+        // Decode before callbacks begin. MemoryMappedAudioReader::read_frames
+        // serializes through a mutex and may allocate its fallback cache, so it
+        // cannot be called from get_next_audio_block().
+        prepared_data_.reset();
+        if (reader_) prepared_data_ = reader_->read_all();
     }
 
     void release_resources() override {
-        // Reader lifetime is owned by the shared_ptr.
+        prepared_data_.reset();
     }
 
     void get_next_audio_block(BufferView<float> out,
@@ -55,12 +56,7 @@ public:
                                int num_samples) override {
         if (num_samples <= 0 || out.num_channels() == 0) return;
         const auto num_channels = static_cast<uint32_t>(out.num_channels());
-        // Reuse the persistent channel-pointer scratch (sized in
-        // prepare_to_play()); grow only if a caller exceeds the prepared count,
-        // so the steady-state audio-thread path allocates nothing.
-        if (channel_scratch_.size() < num_channels)
-            channel_scratch_.resize(num_channels);
-        if (!reader_) {
+        if (!prepared_data_) {
             zero_fill(out, num_channels, start_sample, num_samples);
             return;
         }
@@ -85,19 +81,17 @@ public:
                           start_sample + frames_filled, num_samples - frames_filled);
                 return;
             }
-            // Point the persistent scratch at this chunk's destination span.
-            float** chunk_ptrs = channel_scratch_.data();
             for (uint32_t c = 0; c < num_channels; ++c) {
-                chunk_ptrs[c] = out.channel_ptr(c) + start_sample + frames_filled;
-            }
-            const bool ok = reader_->read_frames(chunk_ptrs,
-                                                  num_channels,
-                                                  read_pos_,
-                                                  static_cast<uint64_t>(chunk));
-            if (!ok) {
-                zero_fill(out, num_channels,
-                          start_sample + frames_filled, num_samples - frames_filled);
-                return;
+                float* destination = out.channel_ptr(c) + start_sample + frames_filled;
+                const auto* source = c < prepared_data_->channels.size()
+                    ? &prepared_data_->channels[c]
+                    : nullptr;
+                for (int i = 0; i < chunk; ++i) {
+                    const auto frame = read_pos_ + static_cast<uint64_t>(i);
+                    destination[i] = source && frame < source->size()
+                        ? (*source)[static_cast<std::size_t>(frame)]
+                        : 0.0f;
+                }
             }
             read_pos_ += static_cast<uint64_t>(chunk);
             frames_filled += chunk;
@@ -126,14 +120,6 @@ public:
     void set_looping(bool should_loop) override { looping_ = should_loop; }
 
 private:
-    // Grow (never shrink) the channel-pointer scratch to the reader's channel
-    // count, so the audio-thread block path can reuse it without allocating.
-    void reserve_channel_scratch() {
-        if (!reader_) return;
-        const auto needed = static_cast<std::size_t>(reader_->info().num_channels);
-        if (channel_scratch_.size() < needed) channel_scratch_.resize(needed);
-    }
-
     static void zero_fill(BufferView<float>& out, uint32_t num_channels,
                            int start, int count) {
         for (uint32_t c = 0; c < num_channels; ++c) {
@@ -143,9 +129,7 @@ private:
     }
 
     std::shared_ptr<MemoryMappedAudioReader> reader_;
-    // Persistent per-channel pointer scratch — reused across blocks so the
-    // audio thread does not allocate. Sized in prepare_to_play(); grows only.
-    std::vector<float*> channel_scratch_;
+    std::optional<AudioFileData> prepared_data_;
     uint64_t read_pos_ = 0;
     bool looping_ = false;
 };
