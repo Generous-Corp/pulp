@@ -854,7 +854,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/lfo.hpp",
-        "fingerprint": "sha256:ee7bd25a54c23a39cb0cd977843c17cefac939da0941387a06f60f49bb481d56",
+        "fingerprint": "sha256:ab9f4f401c1f869322307970cdbd0c9a53c8b7766a44e34d3d40d3fa0f8fe004",
         "disposition": "capability_support",
         "capability_keys": ["signal.unison-voice-primitives"],
         "rationale": (
