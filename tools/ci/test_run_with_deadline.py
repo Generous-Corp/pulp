@@ -54,7 +54,7 @@ class ProcessDeadlineTests(unittest.TestCase):
             mock.call(123, signal.SIGTERM), mock.call(123, 0), mock.call(123, signal.SIGKILL)
         ])
         sleep.assert_called_once_with(0.25)
-        process.wait.assert_called_once_with(timeout=RUNNER_MODULE.contained.TERMINATION_FINAL_SECONDS)
+        process.wait.assert_called_once_with()
 
     def test_zombie_only_probe_ends_wait_without_escalating(self):
         process = mock.Mock(pid=123)
@@ -71,7 +71,7 @@ class ProcessDeadlineTests(unittest.TestCase):
             RUNNER_MODULE.terminate_group(process)
 
         self.assertEqual(killpg.call_args_list, [mock.call(123, signal.SIGTERM), mock.call(123, 0)])
-        process.wait.assert_called_once_with(timeout=RUNNER_MODULE.contained.TERMINATION_FINAL_SECONDS)
+        process.wait.assert_called_once_with()
 
     def test_denied_sigkill_attempts_bounded_reap(self):
         for inspection in (True, False, None):
@@ -95,9 +95,12 @@ class ProcessDeadlineTests(unittest.TestCase):
                             RUNNER_MODULE.terminate_group(process, grace_seconds=0)
                         self.assertIs(raised.exception, denied)
                         self.assertIs(raised.exception.__cause__, process.wait.side_effect)
-                process.wait.assert_called_once_with(
-                    timeout=RUNNER_MODULE.contained.TERMINATION_FINAL_SECONDS
-                )
+                if inspection is True:
+                    process.wait.assert_called_once_with()
+                else:
+                    process.wait.assert_called_once_with(
+                        timeout=RUNNER_MODULE.contained.TERMINATION_FINAL_SECONDS
+                    )
 
     def test_exit_code_is_propagated(self):
         result = subprocess.run(

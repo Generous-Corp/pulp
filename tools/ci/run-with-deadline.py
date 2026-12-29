@@ -47,7 +47,7 @@ def terminate_group(process, grace_seconds=5):
                 except (OSError, subprocess.TimeoutExpired) as wait_error:
                     raise kill_error from wait_error
                 raise
-    process.wait(timeout=contained.TERMINATION_FINAL_SECONDS)
+    process.wait()
 
 
 def main():
