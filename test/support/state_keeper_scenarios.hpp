@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -57,6 +58,8 @@ class StateKeeperProcessor : public format::Processor {
         return {work.begin(), work.end()};
     }
     bool deserialize_plugin_state(std::span<const uint8_t> bytes) override {
+        if (during_load)
+            during_load();
         const std::string incoming(bytes.begin(), bytes.end());
         if (!refused.empty() && incoming == refused)
             return false;
@@ -75,6 +78,7 @@ class StateKeeperProcessor : public format::Processor {
     std::string refused; ///< a payload it cannot read
     bool fail_to_save = false;
     mutable int saves = 0;
+    std::function<void()> during_load;
 };
 
 inline std::unique_ptr<format::Processor> create_state_keeper_processor() {
@@ -82,8 +86,9 @@ inline std::unique_ptr<format::Processor> create_state_keeper_processor() {
 }
 
 /// @p make returns a unique_ptr to a new instance with `processor`, `save()`,
-/// which returns Pulp's bytes from the saved state, `load(bytes)`, and `play()`,
-/// which renders one block.
+/// which returns Pulp's bytes from the saved state, `load(bytes)`, `play()`,
+/// which renders one block, and `tell_host()`, which lets the adapter deliver
+/// what the processor reported.
 template <typename Make> void check_state_keeper(Make make) {
     using Bytes = std::vector<uint8_t>;
     const auto saved_state = [&](const char* work, float amount) {
@@ -167,6 +172,42 @@ template <typename Make> void check_state_keeper(Make make) {
             host->load(saved_state("other", 7.0f));
             CHECK((reopen(host->save()) == Found{"other", 7.0f}));
         }
+    }
+    SECTION("a state is kept while the plug-in cannot save itself") {
+        auto host = make();
+        host->processor->refused = "song";
+        SECTION("from the start") {
+            host->processor->fail_to_save = true;
+            host->load(song);
+            CHECK(host->save() == song);
+            // What it holds was never known, so it wins once it can be saved.
+            host->processor->work = "mine";
+            host->processor->fail_to_save = false;
+            CHECK((reopen(host->save()).work == "mine"));
+        }
+        SECTION("for one save") {
+            host->load(song);
+            host->processor->fail_to_save = true;
+            CHECK(host->save() == song);
+            host->processor->fail_to_save = false;
+            CHECK(host->save() == song);
+        }
+        SECTION("unless a parameter changed") {
+            host->load(song);
+            host->processor->fail_to_save = true;
+            host->processor->set_amount(6.0f);
+            CHECK((reopen(host->save()) == Found{"", 6.0f}));
+        }
+    }
+    SECTION("a change the host was already told of still counts") {
+        auto host = make();
+        host->processor->work = "mine";
+        host->processor->flag_state_dirty();
+        host->tell_host();
+        REQUIRE_FALSE(host->processor->state_dirty_pending());
+        host->processor->refused = "song";
+        host->load(song);
+        CHECK((reopen(host->save()).work == "mine"));
     }
     SECTION("a new instance gives a damaged state back unchanged") {
         Bytes damaged = song;

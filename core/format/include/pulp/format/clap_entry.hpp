@@ -373,12 +373,14 @@ inline bool state_load(const clap_plugin_t* plugin, const clap_istream_t* stream
     // processor that reconciles derived state there cannot stall the audio
     // thread for the length of that work.
     bool ok = false;
+    plugin_state_io::StateKeeper::Loading loading(self->state_keeper, self->store,
+                                                  *self->processor);
     // Bytes cut short by a read error are not the host's state to give back.
-    const bool untouched =
-        whole && self->state_keeper.untouched(self->store, *self->processor);
+    if (!whole)
+        loading.do_not_keep();
     {
         auto restore_lock = self->state_restore_gate.lock_for_restore();
-        ok = self->state_keeper.load(data, self->store, *self->processor, untouched);
+        ok = self->state_keeper.load(data, self->store, *self->processor, loading);
     }
     // state.load is a main-thread call. A restored state can name a different
     // derived source than the live one (SuperConvolver: a different impulse

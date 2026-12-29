@@ -3,6 +3,7 @@
 // Handles MIDI note events and renders audio output; an instrument that
 // declares input buses also receives a main input and a side chain.
 
+#include <optional>
 #include <AudioUnitSDK/AUPlugInDispatch.h>
 #include <AudioUnitSDK/AUOutputElement.h>
 #include <AudioToolbox/AudioToolbox.h>  // kAudioUnitProperty_CocoaUI, AudioUnitCocoaViewInfo
@@ -175,6 +176,7 @@ PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci, std::unique_ptr<Pr
                 // automation write, so take() waits a while for it to close.
                 if (!state_dirty_.take(store_.open_gesture_count() != 0))
                     return;
+                state_keeper_.change_reported();
                 // Apple documents no "state changed" notice. ClassInfo is the saved
                 // state; some hosts act only on PresentPreset.
                 PropertyChanged(kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0);
@@ -878,14 +880,16 @@ OSStatus PulpAUInstrument::SaveState(CFPropertyListRef* outData)
 OSStatus PulpAUInstrument::RestoreState(CFPropertyListRef plist)
 {
     // Asked first: the base class already writes to the instance.
-    const bool untouched = processor_ && state_keeper_.untouched(store_, *processor_);
+    std::optional<plugin_state_io::StateKeeper::Loading> loading;
+    if (processor_)
+        loading.emplace(state_keeper_, store_, *processor_);
     auto result = MusicDeviceBase::RestoreState(plist);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
     // store_ is the source of truth (GetParameter reads it) — no Globals
     // mirror to update.
     return restore_pulp_state(store_, *processor_, state_restore_gate_, state_keeper_,
-                              untouched, plist);
+                              *loading, plist);
 }
 
 bool PulpAUInstrument::SupportsTail()

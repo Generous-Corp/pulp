@@ -2636,6 +2636,7 @@ TEST_CASE("CLAP process still rejects malformed input layouts", "[clap][entry][l
 
 namespace {
 struct StateKeeperClapHost {
+    ParamFlushHost host;
     const clap_plugin_t* plugin = nullptr;
     const clap_plugin_state_t* state = nullptr;
     pulp::test::StateKeeperProcessor* processor = nullptr;
@@ -2645,7 +2646,7 @@ struct StateKeeperClapHost {
         REQUIRE(factory);
         auto* desc = factory->get_plugin_descriptor(factory, 0);
         REQUIRE(desc);
-        plugin = factory->create_plugin(factory, nullptr, desc->id);
+        plugin = factory->create_plugin(factory, &host.host, desc->id);
         REQUIRE(plugin);
         REQUIRE(plugin->init(plugin));
         processor = pulp::test::StateKeeperProcessor::last;
@@ -2666,6 +2667,9 @@ struct StateKeeperClapHost {
         MemoryStream source{.bytes = bytes};
         clap_istream_t in{.ctx = &source, .read = stream_read};
         state->load(plugin, &in);
+    }
+    void tell_host() {
+        plugin->on_main_thread(plugin);
     }
     void play() {
         REQUIRE(plugin->activate(plugin, 48000, 1, 64));

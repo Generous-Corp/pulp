@@ -6262,6 +6262,9 @@ template <typename Unit> struct StateKeeperAuHost {
         CFRelease(info);
         return result;
     }
+    void tell_host() {
+        unit.publish_state_dirty();
+    }
     void play() {
         AudioStreamBasicDescription format{};
         format.mSampleRate = 48000.0;
@@ -6386,6 +6389,9 @@ TEST_CASE("AU v3 state keeps saved work through a failed save and a refused load
                 [unit setFullState:info];
             }
         }
+        void tell_host() {
+            [unit pulpPublishStateDirty];
+        }
         void play() {
             @autoreleasepool {
                 constexpr UInt32 kFrames = 64;
@@ -6409,4 +6415,46 @@ TEST_CASE("AU v3 state keeps saved work through a failed save and a refused load
         }
     };
     pulp::test::check_state_keeper([] { return std::make_unique<Host>(); });
+}
+
+TEST_CASE("AU v3 keeps Apple's parameters when a new instance refuses Pulp's bytes",
+          "[au][auv3][state][state-keeper]") {
+    ScopedFactoryRegistration registration(pulp::test::create_state_keeper_processor);
+    @autoreleasepool {
+        const auto make = [] {
+            AudioComponentDescription desc{};
+            desc.componentType = kAudioUnitType_Effect;
+            desc.componentSubType = 'TstE';
+            desc.componentManufacturer = 'Plup';
+            PulpAudioUnit* unit = [[PulpAudioUnit alloc] initWithComponentDescription:desc
+                                                                              options:0
+                                                                                error:nil];
+            REQUIRE(unit != nil);
+            return [unit autorelease];
+        };
+        PulpAudioUnit* source = make();
+        pulp::test::StateKeeperProcessor::last->set_amount(3.0f);
+        NSMutableDictionary* song = [[[source fullState] mutableCopy] autorelease];
+        NSData* damaged = [NSData dataWithBytes:"PLSTdamaged" length:11];
+        song[@"pulpState"] = damaged;
+
+        PulpAudioUnit* fresh = make();
+        auto* processor = pulp::test::StateKeeperProcessor::last;
+        [fresh setFullState:song];
+        CHECK(processor->amount() == 3.0f);
+        NSDictionary* saved = [fresh fullState];
+        CHECK([saved[@"pulpState"] isEqualToData:damaged]);
+
+        // Both parts are still there in the song saved after that.
+        PulpAudioUnit* later = make();
+        processor = pulp::test::StateKeeperProcessor::last;
+        [later setFullState:saved];
+        CHECK(processor->amount() == 3.0f);
+
+        PulpAudioUnit* used = make();
+        processor = pulp::test::StateKeeperProcessor::last;
+        processor->set_amount(7.0f);
+        [used setFullState:song];
+        CHECK(processor->amount() == 7.0f);
+    }
 }

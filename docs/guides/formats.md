@@ -78,7 +78,9 @@ less than it was (`plugin_state_io::StateKeeper`):
   save or load that finds a difference gives the refused bytes up for good, so a
   damaged state never replaces new work. Hosts deliver automation and moves of
   their own knobs in the same way, so automation that has moved a parameter by
-  the time of the save counts as a difference too.
+  the time of the save counts as a difference too. The log says when the bytes
+  are kept and when they are given up. If a second state is refused meanwhile,
+  its bytes take the place of the first.
 
 An instance counts as new until it has rendered a block, loaded a state, had a
 parameter moved from its default, called `flag_state_dirty()`, or changed since
@@ -86,6 +88,14 @@ its window opened. After that it simply keeps what it has when it refuses a
 state. The second rule does not apply
 to an AU v2 processor that overrides `class_info_owns_plugin_state()`, nor to a
 processor whose bytes differ each time they are written.
+
+In AU v3 a new instance that refuses Pulp's bytes keeps the parameter values
+Apple's base class saved beside them. An instance already in use keeps its own.
+
+When `deserialize_plugin_state()` refuses halfway, the adapter puts the
+processor back by loading what it had just saved. If that save threw, there is
+nothing to put back: the processor stays as its own refusal left it, and later
+saves write that. Refuse before changing anything.
 
 `serialize_plugin_state()` is not called for this when an instance is built. It
 is called after a refusal, and when a window opens before the first block and the

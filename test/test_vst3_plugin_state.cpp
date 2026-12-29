@@ -7904,6 +7904,11 @@ TEST_CASE("VST3 state keeps saved work through a failed save and a refused load"
             VectorStream stream(bytes);
             unit.setState(&stream);
         }
+        void tell_host() {
+            ScopedMainThreadBackend backend;
+            REQUIRE(unit.getLatencySamples() >= 0);
+            backend.run_immediate();
+        }
         void play() {
             Steinberg::Vst::ProcessSetup setup{};
             setup.processMode = Steinberg::Vst::kRealtime;

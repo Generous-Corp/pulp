@@ -61,6 +61,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreAudioKit/CoreAudioKit.h>
 #import <TargetConditionals.h>
+#include <optional>
 #include <array>
 #include <algorithm>
 #include <atomic>
@@ -2540,6 +2541,7 @@ struct PulpWeakUnit {
     // As in AU v2, a preset notice must not interrupt an automation gesture.
     if (!_stateDirty.take(_bridge.store.open_gesture_count() != 0))
         return;
+    _bridge.state_keeper.change_reported();
     [self willChangeValueForKey:@"fullState"];
     [self willChangeValueForKey:@"fullStateForDocument"];
     [self willChangeValueForKey:@"currentPreset"];
@@ -2554,8 +2556,9 @@ struct PulpWeakUnit {
 
 - (void)setFullState:(NSDictionary<NSString *, id> *)fullState {
     // Asked first: the base class may already write parameters.
-    const bool untouched =
-        _bridge.processor && _bridge.state_keeper.untouched(_bridge.store, *_bridge.processor);
+    std::optional<pulp::format::plugin_state_io::StateKeeper::Loading> loading;
+    if (_bridge.processor)
+        loading.emplace(_bridge.state_keeper, _bridge.store, *_bridge.processor);
     const auto before = _bridge.store.serialize();
     [super setFullState:fullState];
     NSData *nsData = fullState[@"pulpState"];
@@ -2567,11 +2570,12 @@ struct PulpWeakUnit {
         // block is inside process().
         auto restore_lock = _bridge.state_restore_gate.lock_for_restore();
         // The base class writes the parameter values it saved. Take them back, so
-        // that refusing the state leaves the parameters as they were.
-        if (_bridge.store.serialize() != before)
+        // that refusing the state leaves work in progress as it was. A new
+        // instance keeps them: they may be all that can be read of its state.
+        if (!loading->was_untouched() && _bridge.store.serialize() != before)
             _bridge.store.deserialize(before);
         if (!_bridge.state_keeper.load({bytes, nsData.length}, _bridge.store, *_bridge.processor,
-                                       untouched)) {
+                                       *loading)) {
             pulp::runtime::log_warn("AU: failed to restore plugin state");
         }
     }

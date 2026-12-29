@@ -848,6 +848,9 @@ template <typename Unit> struct StateKeeperAuHost {
         CFRelease(info);
         return result;
     }
+    void tell_host() {
+        unit.publish_state_dirty();
+    }
     void play() {
         AudioStreamBasicDescription format{};
         format.mSampleRate = 48000.0;

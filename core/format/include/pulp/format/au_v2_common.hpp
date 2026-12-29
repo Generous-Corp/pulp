@@ -866,11 +866,11 @@ OSStatus restore_pulp_state(state::StateStore& store,
                             StateRestoreGate& gate,
                             CFPropertyListRef plist);
 
-/// restore_pulp_state() with @p keeper's rules. @p was_untouched is
-/// `keeper.untouched()` from before `AUBase::RestoreState` ran, which already
-/// writes to the instance.
+/// restore_pulp_state() with @p keeper's rules. @p loading was begun before
+/// `AUBase::RestoreState` ran, which already writes to the instance.
 OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
-                            plugin_state_io::StateKeeper& keeper, bool was_untouched,
+                            plugin_state_io::StateKeeper& keeper,
+                            const plugin_state_io::StateKeeper::Loading& loading,
                             CFPropertyListRef plist);
 
 // ── MIDI output callback publishing ──────────────────────────────────────

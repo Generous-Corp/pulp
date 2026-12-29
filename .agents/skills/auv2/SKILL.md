@@ -1887,8 +1887,8 @@ the GPU device layer's hook registers Dawn's native bootstrap with that bundle.
 Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
 never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
 the last good payload when `serialize_plugin_state()` throws, and gives a state a
-new instance refused back unchanged until something changes. Ask
-`untouched()` before the base class `RestoreState()`, which already writes to the
+new instance refused back unchanged until something changes. Begin its
+`Loading` before the base class `RestoreState()`, which already writes to the
 instance.
 `test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
 "When a save or a load fails" in `docs/guides/formats.md`.

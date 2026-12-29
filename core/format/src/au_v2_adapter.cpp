@@ -100,6 +100,7 @@ PulpAUEffect::PulpAUEffect(AudioComponentInstance ci, ProcessorFactory factory)
                 // automation write, so take() waits a while for it to close.
                 if (!state_dirty_.take(store_.open_gesture_count() != 0))
                     return;
+                state_keeper_.change_reported();
                 // Apple documents no "state changed" notice. ClassInfo is the saved
                 // state; some hosts act only on PresentPreset.
                 PropertyChanged(kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0);
@@ -1472,12 +1473,14 @@ OSStatus PulpAUEffect::SaveState(CFPropertyListRef* outData)
 OSStatus PulpAUEffect::RestoreState(CFPropertyListRef plist)
 {
     // Asked first: the base class already writes to the instance.
-    const bool untouched = processor_ && state_keeper_.untouched(store_, *processor_);
+    std::optional<plugin_state_io::StateKeeper::Loading> loading;
+    if (processor_)
+        loading.emplace(state_keeper_, store_, *processor_);
     auto result = AUEffectBase::RestoreState(plist);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
     result = restore_pulp_state(store_, *processor_, state_restore_gate_, state_keeper_,
-                              untouched, plist);
+                              *loading, plist);
     if (result != noErr) return result;
 
     // Mirror the restored values into the AU's own parameter storage so a host

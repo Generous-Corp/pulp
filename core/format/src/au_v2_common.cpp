@@ -968,9 +968,10 @@ OSStatus put_state(std::span<const std::uint8_t> data, int key, CFPropertyListRe
     return noErr;
 }
 
-/// @p keeper may be null.
+/// @p keeper and @p loading are both null or both set.
 OSStatus restore_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
-                       plugin_state_io::StateKeeper* keeper, bool was_untouched,
+                       plugin_state_io::StateKeeper* keeper,
+                       const plugin_state_io::StateKeeper::Loading* loading,
                        CFPropertyListRef plist) {
     if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID()) return noErr;
 
@@ -985,7 +986,7 @@ OSStatus restore_state(state::StateStore& store, Processor& processor, StateRest
 
         const auto refuse = [&] {
             if (keeper)
-                keeper->refused(bytes, store, processor, was_untouched, kCompactKey);
+                keeper->refused(bytes, store, processor, *loading, kCompactKey);
             return kAudioUnitErr_InvalidPropertyValue;
         };
 
@@ -1013,7 +1014,7 @@ OSStatus restore_state(state::StateStore& store, Processor& processor, StateRest
     const std::span<const std::uint8_t> blob(bytes,
                                              static_cast<std::size_t>(CFDataGetLength(cf_data)));
     auto restore_lock = gate.lock_for_restore();
-    const bool ok = keeper ? keeper->load(blob, store, processor, was_untouched, kLegacyKey)
+    const bool ok = keeper ? keeper->load(blob, store, processor, *loading, kLegacyKey)
                            : plugin_state_io::deserialize(blob, store, processor);
     return ok ? noErr : kAudioUnitErr_InvalidPropertyValue;
 }
@@ -1052,14 +1053,16 @@ OSStatus save_pulp_state(state::StateStore& store, Processor& processor,
 
 OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
                             CFPropertyListRef plist) {
-    return restore_state(store, processor, gate, nullptr, false, plist);
+    return restore_state(store, processor, gate, nullptr, nullptr, plist);
 }
 
 OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
-                            plugin_state_io::StateKeeper& keeper, bool was_untouched,
+                            plugin_state_io::StateKeeper& keeper,
+                            const plugin_state_io::StateKeeper::Loading& loading,
                             CFPropertyListRef plist) {
-    const bool owns = processor.class_info_owns_plugin_state();
-    return restore_state(store, processor, gate, owns ? nullptr : &keeper, was_untouched, plist);
+    if (processor.class_info_owns_plugin_state())
+        return restore_state(store, processor, gate, nullptr, nullptr, plist);
+    return restore_state(store, processor, gate, &keeper, &loading, plist);
 }
 
 OSStatus MidiOutputCallbackPublisher::publish(const void* in_data,

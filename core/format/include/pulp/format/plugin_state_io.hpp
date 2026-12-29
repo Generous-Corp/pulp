@@ -143,7 +143,7 @@ bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint
 ///   good payload beside the current parameters and logs a warning. The last
 ///   good payload is the one last saved or last restored, so the two may never
 ///   have been in use together: a payload that depends on parameter values must
-///   load with any. Without one, the parameters are saved alone. When the
+///   load with any. A payload read while a load runs is never the last good one. Without one, the parameters are saved alone. When the
 ///   payload also carries the parameters
 ///   (Processor::plugin_state_carries_parameters()), loading such a save takes
 ///   the parameter values of the older payload.
@@ -152,9 +152,12 @@ bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint
 ///   refusal left it. A newer release may be able to read it. The first save or
 ///   load that finds a parameter or the payload different gives those bytes up
 ///   for good, so a damaged state never replaces new work. A change undone
-///   before then is no change. "Nothing has happened" means: no block rendered,
-///   no state loaded, every parameter at its default, no change reported, and
+///   before then is no change. While the processor cannot say what its payload
+///   is, only the parameters are compared; if it never could, its own data wins
+///   as soon as it can. "Nothing has happened" means: no block rendered, no
+///   state loaded, every parameter at its default, no change reported, and
 ///   nothing changed since a window was opened.
+/// - A second refused state takes the place of the first.
 ///
 /// It costs a plug-in nothing until a load is refused or a window opens before
 /// the first block and load. No lock is held while the processor runs.
@@ -176,6 +179,33 @@ class StateKeeper {
         bool payload_is_older = false; ///< serialize_plugin_state() threw
     };
 
+    /// One restore, from before anything of it is applied until its result has
+    /// been handed to load(), accepted() or refused(). Hold it that long.
+    class [[nodiscard]] Loading {
+      public:
+        Loading(StateKeeper& keeper, const state::StateStore& store, const Processor& processor);
+        Loading(const Loading&) = delete;
+        Loading& operator=(const Loading&) = delete;
+        ~Loading();
+
+        /// Nothing had happened to the instance, or nothing since it refused a
+        /// state.
+        bool was_untouched() const noexcept {
+            return untouched_;
+        }
+        /// These bytes are not whole, so a refusal must not keep them.
+        void do_not_keep() noexcept {
+            keep_ = false;
+        }
+
+      private:
+        friend class StateKeeper;
+        StateKeeper& keeper_;
+        bool untouched_ = false;
+        bool holding_ = false; ///< the keeper already held a refused state
+        bool keep_ = true;
+    };
+
     /// Forget everything; the processor was just built.
     void start();
 
@@ -188,10 +218,8 @@ class StateKeeper {
     /// A window is about to open, through which the user can change anything.
     void window_opening(const state::StateStore& store, const Processor& processor);
 
-    /// True while nothing has happened to the instance, or nothing since it
-    /// refused a state. Ask before anything of a restore is applied, and hand
-    /// the answer to load() or refused().
-    [[nodiscard]] bool untouched(const state::StateStore& store, const Processor& processor);
+    /// The adapter took a raised Processor::flag_state_dirty(). Main thread.
+    void change_reported();
 
     [[nodiscard]] Save prepare_save(const state::StateStore& store, const Processor& processor);
 
@@ -199,20 +227,24 @@ class StateKeeper {
     std::vector<uint8_t> save(const state::StateStore& store, const Processor& processor,
                               StoreLayout layout = StoreLayout::full);
     bool load(std::span<const uint8_t> bytes, state::StateStore& store, Processor& processor,
-              bool was_untouched, int container = 0);
+              const Loading& loading, int container = 0);
 
     /// For adapters that read their own container and call deserialize_parts().
     void accepted(std::span<const uint8_t> payload);
     void refused(std::span<const uint8_t> bytes, const state::StateStore& store,
-                 const Processor& processor, bool was_untouched, int container = 0);
+                 const Processor& processor, const Loading& loading, int container = 0);
 
   private:
     struct Snapshot {
         Bytes store;
-        std::shared_ptr<const Bytes> payload;
+        std::shared_ptr<const Bytes> payload; ///< null: the processor could not say
     };
     static std::shared_ptr<const Snapshot> capture(const state::StateStore& store,
                                                    const Processor& processor);
+
+    bool untouched(const state::StateStore& store, const Processor& processor);
+    /// Drop baseline and refused state. @return true when there was one.
+    bool forget_refused();
 
     std::atomic<bool> used_{false};
     std::mutex mutex_;
@@ -220,6 +252,8 @@ class StateKeeper {
     std::shared_ptr<const Snapshot> baseline_;
     std::shared_ptr<const Refused> refused_;
     std::shared_ptr<const Bytes> last_good_;
+    int loads_running_ = 0;
+    std::uint64_t loads_begun_ = 0;
 };
 
 } // namespace plugin_state_io

@@ -1848,6 +1848,7 @@ void PulpVst3Processor::deliver_pending_dirty() {
     // next drain would re-deliver a stale dirty long after the change.
     if (!processor_->consume_state_dirty_flag())
         return;
+    state_keeper_.change_reported();
     // setDirty lives on IComponentHandler2, not IComponentHandler, so it has to
     // be queried off the handler the host gave us. Hosts that only implement the
     // v1 interface return null here and the edge is dropped.
@@ -3414,8 +3415,9 @@ tresult PLUGIN_API PulpVst3Processor::setState(IBStream* stream) {
     // Read all data from stream
     std::vector<uint8_t> data;
     char buf[4096];
-    int32 read_count;
-    while (stream->read(buf, sizeof(buf), &read_count) == kResultOk && read_count > 0) {
+    int32 read_count = 0;
+    tresult read = kResultOk;
+    while ((read = stream->read(buf, sizeof(buf), &read_count)) == kResultOk && read_count > 0) {
         data.insert(data.end(), buf, buf + read_count);
     }
     if (!processor_) return kResultFalse;
@@ -3428,14 +3430,18 @@ tresult PLUGIN_API PulpVst3Processor::setState(IBStream* stream) {
     // deserialize: those writes are equally the host's, not the user's.
     const ScopedHostParameterWrite host_write;
 
-    const bool untouched = state_keeper_.untouched(store_, *processor_);
+    plugin_state_io::StateKeeper::Loading loading(state_keeper_, store_, *processor_);
+    // Streams end with kResultOk or kResultFalse. Anything else is an error, and
+    // bytes cut short by one are not the host's state to give back.
+    if (read != kResultOk && read != kResultFalse)
+        loading.do_not_keep();
     {
         // Hosts call setState while the plug-in is active and rendering, so
         // hold the gate across the restore: acquiring it proves no audio
         // callback is inside process(), which is the condition
         // Processor::deserialize_plugin_state() is documented to run under.
         auto restore_lock = state_restore_gate_.lock_for_restore();
-        if (!state_keeper_.load(data, store_, *processor_, untouched))
+        if (!state_keeper_.load(data, store_, *processor_, loading))
             return kResultFalse;
     }
 

@@ -593,12 +593,17 @@ bool deserialize(std::span<const uint8_t> bytes, state::StateStore& store, Proce
     return deserialize_parts(parsed.store_blob, parsed.plugin_blob, store, processor);
 }
 
+namespace {
+void log_given_up() {
+    runtime::log_warn("State: the plug-in has changed since it refused its saved state, "
+                      "so that state is no longer kept");
+}
+} // namespace
+
 std::shared_ptr<const StateKeeper::Snapshot>
 StateKeeper::capture(const state::StateStore& store, const Processor& processor) {
-    auto payload = try_plugin_state_payload(processor);
-    if (!payload)
-        return nullptr; // unknown, so never taken for unchanged
-    return std::make_shared<const Snapshot>(Snapshot{store.serialize(), std::move(payload)});
+    return std::make_shared<const Snapshot>(
+        Snapshot{store.serialize(), try_plugin_state_payload(processor)});
 }
 
 void StateKeeper::start() {
@@ -617,9 +622,37 @@ void StateKeeper::window_opening(const state::StateStore& store, const Processor
     }
     auto now = capture(store, processor);
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!now)
+    if (!baseline_)
+        baseline_ = std::move(now);
+}
+
+void StateKeeper::change_reported() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    // A refused state already has a baseline to compare with, and the report
+    // may be about the very load that was refused.
+    if (!refused_)
         used_.store(true, std::memory_order_relaxed);
-    baseline_ = std::move(now);
+}
+
+bool StateKeeper::forget_refused() {
+    used_.store(true, std::memory_order_relaxed);
+    baseline_.reset();
+    return std::exchange(refused_, nullptr) != nullptr;
+}
+
+StateKeeper::Loading::Loading(StateKeeper& keeper, const state::StateStore& store,
+                              const Processor& processor)
+    : keeper_(keeper) {
+    untouched_ = keeper.untouched(store, processor);
+    std::lock_guard<std::mutex> lock(keeper.mutex_);
+    holding_ = keeper.refused_ != nullptr;
+    ++keeper.loads_begun_;
+    ++keeper.loads_running_;
+}
+
+StateKeeper::Loading::~Loading() {
+    std::lock_guard<std::mutex> lock(keeper_.mutex_);
+    --keeper_.loads_running_;
 }
 
 bool StateKeeper::untouched(const state::StateStore& store, const Processor& processor) {
@@ -640,24 +673,37 @@ bool StateKeeper::untouched(const state::StateStore& store, const Processor& pro
     }
     if (!before)
         return true;
+
     const auto now = capture(store, processor);
-    if (now && now->store == before->store && *now->payload == *before->payload)
-        return true;
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (baseline_ == before) {
-        used_.store(true, std::memory_order_relaxed);
-        baseline_.reset();
-        refused_.reset();
+    const bool same_payload = !now->payload || (before->payload && *now->payload == *before->payload);
+    bool gave_up = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (now->store == before->store && same_payload) {
+            // Changes made in the window can no longer be ruled out, so its own
+            // data must win once it can say what that is.
+            if (!now->payload && !holding && baseline_ == before)
+                baseline_ = now;
+            return true;
+        }
+        if (baseline_ == before)
+            gave_up = forget_refused();
     }
+    if (gave_up)
+        log_given_up();
     return false;
 }
 
 StateKeeper::Save StateKeeper::prepare_save(const state::StateStore& store,
                                             const Processor& processor) {
     Save out;
+    std::uint64_t begun = 0;
+    bool loading = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         out.refused = refused_;
+        begun = loads_begun_;
+        loading = loads_running_ != 0;
     }
     if (out.refused) {
         if (untouched(store, processor))
@@ -669,7 +715,10 @@ StateKeeper::Save StateKeeper::prepare_save(const state::StateStore& store,
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (out.payload) {
-            last_good_ = out.payload;
+            // Read beside a load, it can be of the state before it or half of
+            // the new one.
+            if (!loading && begun == loads_begun_)
+                last_good_ = out.payload;
             return out;
         }
         out.payload = last_good_;
@@ -697,7 +746,7 @@ std::vector<uint8_t> StateKeeper::save(const state::StateStore& store, const Pro
 }
 
 bool StateKeeper::load(std::span<const uint8_t> bytes, state::StateStore& store,
-                       Processor& processor, bool was_untouched, int container) {
+                       Processor& processor, const Loading& loading, int container) {
     ParsedBlob parsed{};
     std::vector<uint8_t> migrated_storage;
     if (parse_blob(bytes, parsed, migrated_storage) &&
@@ -705,33 +754,41 @@ bool StateKeeper::load(std::span<const uint8_t> bytes, state::StateStore& store,
         accepted(parsed.plugin_blob);
         return true;
     }
-    refused(bytes, store, processor, was_untouched, container);
+    refused(bytes, store, processor, loading, container);
     return false;
 }
 
 void StateKeeper::accepted(std::span<const uint8_t> payload) {
     auto good = std::make_shared<const Bytes>(payload.begin(), payload.end());
-    std::lock_guard<std::mutex> lock(mutex_);
-    used_.store(true, std::memory_order_relaxed);
-    baseline_.reset();
-    refused_.reset();
-    last_good_ = std::move(good);
+    bool gave_up = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        gave_up = forget_refused();
+        last_good_ = std::move(good);
+    }
+    if (gave_up)
+        log_given_up();
 }
 
 void StateKeeper::refused(std::span<const uint8_t> bytes, const state::StateStore& store,
-                          const Processor& processor, bool was_untouched, int container) {
-    if (!was_untouched || bytes.empty())
+                          const Processor& processor, const Loading& loading, int container) {
+    if (!loading.untouched_ || !loading.keep_ || bytes.empty())
+        return;
+    // The first block may have run since the load began. The adapter holds its
+    // restore gate here, so none can start now.
+    if (!loading.holding_ && used_.load(std::memory_order_relaxed))
         return;
     auto now = capture(store, processor);
     auto kept = std::make_shared<const Refused>(Refused{Bytes(bytes.begin(), bytes.end()), container});
-    if (now)
-        runtime::log_warn("State: the plug-in could not read its saved state; "
-                          "it is kept and saved unchanged until something changes");
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!now)
-        used_.store(true, std::memory_order_relaxed);
-    refused_ = now ? std::move(kept) : nullptr;
-    baseline_ = std::move(now);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (baseline_ && !baseline_->payload)
+            now = std::make_shared<const Snapshot>(Snapshot{now->store, nullptr});
+        refused_ = std::move(kept);
+        baseline_ = std::move(now);
+    }
+    runtime::log_warn("State: the plug-in could not read its saved state; "
+                      "it is kept and saved unchanged until something changes");
 }
 
 } // namespace pulp::format::plugin_state_io
