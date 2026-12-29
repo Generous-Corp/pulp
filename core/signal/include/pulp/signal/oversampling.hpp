@@ -231,6 +231,7 @@ template <typename SampleType = float> class OversamplerT {
         return worst;
     }
 
+    // Nonfinite input and callback output advance filter history as silence.
     // Process a single sample with oversampled callback.
     // The callback receives an upsampled sample and returns the processed
     // output. The same callback fires N times per `process()` call for factor
@@ -290,6 +291,10 @@ template <typename SampleType = float> class OversamplerT {
     std::array<SampleType, kScratchSamples> scratch_a_{};
     std::array<SampleType, kScratchSamples> scratch_b_{};
 
+    static SampleType finite_or_zero(SampleType value) noexcept {
+        return std::isfinite(value) ? value : SampleType{0};
+    }
+
     static constexpr int factor_value(Factor factor) noexcept {
         return static_cast<int>(factor);
     }
@@ -314,7 +319,15 @@ template <typename SampleType = float> class OversamplerT {
         }
         const int stages = stage_count();
         SampleType* buffers[2] = {scratch_a_.data(), scratch_b_.data()};
+        // The polyphase stages check their own input, so that lane skips the
+        // checks here.
+        const bool stages_check_input = kind_ == Kind::polyphase_iir;
         const SampleType* source = input;
+        if (!stages_check_input) {
+            for (std::size_t i = 0; i < count; ++i)
+                scratch_b_[i] = finite_or_zero(input[i]);
+            source = scratch_b_.data();
+        }
         std::size_t n = count;
         int next = 0;
         for (int stage = 0; stage < stages; ++stage) {
@@ -324,8 +337,13 @@ template <typename SampleType = float> class OversamplerT {
             next ^= 1;
         }
         SampleType* work = buffers[next ^ 1];
-        for (std::size_t i = 0; i < n; ++i)
-            work[i] = callback(work[i]);
+        if (stages_check_input) {
+            for (std::size_t i = 0; i < n; ++i)
+                work[i] = callback(work[i]);
+        } else {
+            for (std::size_t i = 0; i < n; ++i)
+                work[i] = finite_or_zero(callback(work[i]));
+        }
         for (int stage = stages; stage-- > 0;) {
             n /= 2;
             SampleType* destination = stage == 0 ? output : buffers[next];
@@ -363,7 +381,7 @@ template <typename SampleType = float> class OversamplerT {
         constexpr auto kMax = static_cast<std::size_t>(Factor::x16);
         std::array<SampleType, kMax> values; // only [0, count) is ever read
         std::array<SampleType, kMax> expanded;
-        values[0] = input;
+        values[0] = finite_or_zero(input);
         std::size_t count = 1;
         const int stages = stage_count();
         for (int stage = 0; stage < stages; ++stage) {
@@ -376,7 +394,7 @@ template <typename SampleType = float> class OversamplerT {
             std::copy_n(expanded.begin(), count, values.begin());
         }
         for (std::size_t i = 0; i < count; ++i)
-            values[i] = callback(values[i]);
+            values[i] = finite_or_zero(callback(values[i]));
         for (int stage = stages; stage-- > 0;) {
             auto& down = biquad_down_stages_[static_cast<std::size_t>(stage)];
             count /= 2;
