@@ -1056,13 +1056,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/units.hpp",
-        "fingerprint": "sha256:2f0af86ba3fccbb3017339235c05b7d43b492939c111fc67e93ee2046ee6e264",
+        "fingerprint": "sha256:d9f697ffd6bc5180d9596719b4bc0d185fc9a72b949b3c74d1243ee887af81dc",
         "disposition": "capability_support",
         "capability_keys": ["timebase.beat-division"],
         "rationale": (
-            "The signal Division compatibility vocabulary now derives from the "
-            "canonical timebase BeatDivision table. The broad signal unit-conversion "
-            "header remains outside this slice's generator-facing claims."
+            "Signal divisions derive from the canonical timebase table. Scalar "
+            "unit conversions include cancellation-free one-pole coefficients; "
+            "they do not add a generator capability."
         ),
     },
     {
