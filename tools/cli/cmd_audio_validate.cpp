@@ -498,11 +498,7 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
     int analysis_offset = 0;
     int analysis_length = 0;
     int channel = 0;
-    bool saw_fundamental = false;
-    bool saw_carrier = false;
-    bool saw_modulation = false;
     std::set<std::string> seen;
-    std::vector<std::string> option_names;
 
     const auto refuse = [&](const std::string& reason) {
         if (!json_output) {
@@ -548,25 +544,20 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
             do_sidebands = true;
             continue;
         }
-        option_names.push_back(flag);
         if (i + 1 >= args.size())
             return refuse("Option " + flag + " requires a value");
         const auto& value = args[++i];
-        double parsed_double = 0.0;
         int parsed_int = 0;
         if (flag == "--fundamental") {
             if (!parse_strict_finite_double(value, fundamental) ||
                 fundamental <= 0.0)
                 return refuse("--fundamental must be a finite positive frequency in Hz");
-            saw_fundamental = true;
         } else if (flag == "--carrier") {
             if (!parse_strict_finite_double(value, carrier) || carrier <= 0.0)
                 return refuse("--carrier must be a finite positive frequency in Hz");
-            saw_carrier = true;
         } else if (flag == "--modulation") {
             if (!parse_strict_finite_double(value, modulation) || modulation < 0.0)
                 return refuse("--modulation must be a finite nonnegative frequency in Hz");
-            saw_modulation = true;
         } else if (flag == "--max-alias-hz") {
             if (!parse_strict_finite_double(value, max_alias_hz) ||
                 max_alias_hz <= 0.0)
@@ -607,8 +598,6 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
             if (!parse_nonnegative_int(value, parsed_int))
                 return refuse("--channel must be a nonnegative integer");
             channel = parsed_int;
-        } else if (parse_double(value, parsed_double)) {
-            return refuse("Unexpected option: " + flag + ". See doctor --help");
         } else {
             return refuse("Unexpected option: " + flag + ". See doctor --help");
         }
@@ -623,15 +612,17 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
         "--carrier", "--modulation", "--max-order", "--fft-length",
         "--max-residual-db", "--channel", "--offset"};
     const auto& allowed_options = do_aliasing ? aliasing_options : sideband_options;
-    for (const auto& option : option_names) {
+    for (const auto& option : seen) {
+        if (option == "--json" || option == "--aliasing" || option == "--sidebands")
+            continue;
         if (!allowed_options.contains(option))
             return refuse(option + " is not valid for this operation");
     }
     if (file.empty())
         return refuse("Pass a WAV file to doctor");
-    if (do_aliasing && !saw_fundamental)
+    if (do_aliasing && !seen.contains("--fundamental"))
         return refuse("--aliasing requires --fundamental <hz>");
-    if (do_sidebands && (!saw_carrier || !saw_modulation))
+    if (do_sidebands && (!seen.contains("--carrier") || !seen.contains("--modulation")))
         return refuse("--sidebands requires --carrier <hz> and --modulation <hz>");
 
     std::string decode_reason;
