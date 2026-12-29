@@ -1803,6 +1803,11 @@ TEST_CASE("LV2 bar start comes from one Position's beat and barBeat",
     unavailable.add<int64_t>(u.time_frame, u.atom_long, 0);
     REQUIRE_FALSE(h.run(32, {unavailable}).has_transport(TransportField::BarStart));
 
+    // Even a Position containing no recognized transport properties is a
+    // clearing update; the host may have emitted only unknown LV2 properties.
+    (void)h.run(32, {position(10.0, 1.0)});
+    REQUIRE_FALSE(h.run(32, {h.position(0)}).has_transport(TransportField::BarStart));
+
     REQUIRE_FALSE(h.run(32, {position(10.0, std::numeric_limits<double>::quiet_NaN())})
                       .has_transport(TransportField::BarStart));
 }
