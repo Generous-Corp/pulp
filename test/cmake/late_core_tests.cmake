@@ -123,16 +123,9 @@ pulp_add_test_suite(pulp-test-wavetable-authoring
 
 # Other platforms need native lock interception before claiming this coverage.
 if(UNIX AND NOT EMSCRIPTEN)
-    set(_pulp_callback_intercept_library "")
-    if(APPLE)
-        # dyld needs a separate image to observe standard-library lock calls.
-        add_library(pulp-test-callback-lock-interpose SHARED native_components/rt_lock_interpose.cpp)
-        set(_pulp_callback_intercept_library pulp-test-callback-lock-interpose)
-    endif()
     pulp_add_test_suite(pulp-test-prepared-callback-locks
         SOURCES test_prepared_callback_locks.cpp native_components/rt_intercept_test_support.cpp
-        LIBRARIES ${_pulp_callback_intercept_library}
-            pulp::signal pulp::audio pulp::runtime pulp::native-components ${CMAKE_DL_LIBS})
+        LIBRARIES pulp::signal pulp::audio pulp::runtime pulp::native-components ${CMAKE_DL_LIBS})
 endif()
 
 # Resampler
