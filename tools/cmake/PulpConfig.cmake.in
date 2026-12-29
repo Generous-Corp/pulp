@@ -155,6 +155,9 @@ include("${CMAKE_CURRENT_LIST_DIR}/PulpWebGpuImportedTarget.cmake")
 # After the webgpu module, which supplies target_copy_webgpu_binaries() for
 # consumers that do not have the upstream FetchContent package in scope.
 include("${CMAKE_CURRENT_LIST_DIR}/PulpRuntimeStaging.cmake")
+if(APPLE AND TARGET Vellum::SkiaDawnProvider)
+    pulp_register_macho_linked_runtime_dependency_target(Vellum::SkiaDawnProvider)
+endif()
 
 # Retired: the Vellum D15 GPU-audio provider. These stay false and empty for
 # readers of the installed SDK's provenance until that schema drops them.

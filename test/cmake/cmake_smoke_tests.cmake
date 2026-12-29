@@ -498,6 +498,16 @@ set_tests_properties(cmake-installed-render-runtime-staging PROPERTIES
     LABELS "cmake;sdk;runtime;bundle;provider"
     TIMEOUT 120)
 
+if(APPLE AND Python3_EXECUTABLE)
+    add_test(NAME cmake-macos-bundle-otool
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_macos_bundle_otool.py
+            ${CMAKE_COMMAND} ${CMAKE_SOURCE_DIR})
+    set_tests_properties(cmake-macos-bundle-otool PROPERTIES
+        LABELS "cmake;sdk;runtime;bundle;macos"
+        TIMEOUT 120)
+endif()
+
 if(APPLE)
     add_test(NAME cmake-macho-linked-runtime-staging
         COMMAND ${CMAKE_COMMAND}

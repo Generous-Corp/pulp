@@ -3,6 +3,7 @@
 // See mac_runtime_validators.hpp for the rationale and dispatch table.
 
 #include "mac_runtime_validators.hpp"
+#include "mach_o_magic.hpp"
 #include "shell_quote.hpp"
 
 #include <algorithm>
@@ -345,12 +346,7 @@ std::vector<fs::path> enumerate_mach_o_payloads(const fs::path& bundle,
     std::vector<fs::path> out;
     if (!env.path_exists(bundle)) return out;
     auto consider = [&](const fs::path& p) {
-        auto ext = p.extension().string();
-        if (ext == ".dylib" || ext == ".so") { out.push_back(p); return; }
-        // Mach-O executables typically have no extension. Heuristic:
-        // anything under Contents/MacOS without an extension is fair
-        // game; same for the binary inside a .framework version dir.
-        if (ext.empty()) out.push_back(p);
+        if (is_macho_file(p)) out.push_back(p);
     };
     std::error_code ec;
     // Walk the entire bundle recursively so we catch
@@ -466,8 +462,12 @@ ValidatorResult run_macho_validator(const fs::path& bundle,
     // Step 2: per-payload LC_VERSION_MIN / LC_BUILD_VERSION floor.
     if (!otool.empty()) {
         for (const auto& p : payloads) {
-            auto [rc, out] = env.run_capture(otool + " -l " + q(p));
-            if (rc != 0) continue;  // not all files are Mach-O
+            auto [rc, out] = env.run_capture(otool + " -m -l " + q(p));
+            if (rc != 0 || out.find("\nLoad command ") == std::string::npos) {
+                failures.push_back("otool -l failed for " + p.string() +
+                                   " (exit " + std::to_string(rc) + "): " + trim_to(out, 512));
+                continue;
+            }
             auto v = extract_min_macos_version(out);
             if (v.empty()) {
                 ++floor_warnings;
