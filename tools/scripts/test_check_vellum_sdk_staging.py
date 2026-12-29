@@ -168,6 +168,9 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         cli = sdk.parent / "vellum_cli.py"
         cli.write_text("print('vellum')\n", encoding="utf-8")
         cli.chmod(0o644)
+        # Simulate the CMake install, independent of the test runner's umask.
+        for here, _, _ in os.walk(sdk):
+            os.chmod(here, 0o755)
         archive = Path(self.tmp.name) / "vellum-sdk.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
             tar.add(sdk, arcname="sdk")
@@ -509,6 +512,25 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         (prefix / "share/pulp/vellum-sdk/0.2.2/sdk/share/extra").mkdir()
         errors = checker.bundled_tree_errors(prefix, lock, archive)
         self.assertTrue(any("sdk/share/extra is not part of" in e for e in errors), errors)
+
+    @unittest.skipUnless(os.name == "posix", "Unix directory modes")
+    def test_private_verification_uses_install_directory_modes(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        root = prefix / "share/pulp/vellum-sdk/0.2.2"
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        installed = checker.bundle_vellum_sdk.installed_tree_error
+        original = os.umask(0o077)
+        try:
+            self.assertIsNone(installed(root, archive, digest))
+            self.assertEqual(checker.bundled_tree_errors(prefix, lock, archive), [])
+            (root / "sdk/bin").chmod(0o700)
+            self.assertIn("sdk/bin differs", installed(root, archive, digest) or "")
+            errors = checker.bundled_tree_errors(prefix, lock, archive)
+            self.assertTrue(any("sdk/bin has mode 0700" in e for e in errors), errors)
+            self.assertEqual((root / "sdk/bin").stat().st_mode & 0o777, 0o700)
+        finally:
+            after = os.umask(original)
+        self.assertEqual(after, 0o077)
 
     def test_a_changed_directory_mode_is_refused(self) -> None:
         prefix, lock, archive = self.make_archive_with_empty_dir()

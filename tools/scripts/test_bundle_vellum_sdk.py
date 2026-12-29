@@ -162,6 +162,9 @@ class BundleVellumSdkTests(unittest.TestCase):
         # The install copies the whole pinned archive.
         with tarfile.open(self.archive, "r:gz") as tar:
             tar.extractall(root)
+        # Match CMake's explicit directory permissions even in a private test home.
+        for here, _, _ in os.walk(root):
+            os.chmod(here, 0o755)
         digest = json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk"]["darwin-arm64"]["digest"]
         values = {"schema": "pulp.vellum-sdk-provenance.v1", "version": "0.2.0",
                   "source": "pinned-release", "tag": "v0.2.0", "archive_sha256": digest,

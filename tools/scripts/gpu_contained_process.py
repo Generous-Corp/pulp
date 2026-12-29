@@ -8,6 +8,7 @@ import ctypes
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -16,6 +17,8 @@ from typing import Any
 
 TERMINATION_GRACE_SECONDS = 2.0
 TERMINATION_FINAL_SECONDS = 2.0
+PROCESS_INSPECTION_TIMEOUT_SECONDS = 5.0
+PROCESS_INSPECTION_INTERVAL_SECONDS = 0.25
 WINDOWS_JOB_ATTRIBUTE = "_pulp_gpu_adapter_job"
 _WINDOWS_JOB_CLOSE_IN_FLIGHT = object()
 
@@ -24,6 +27,44 @@ class ProcessTreeTerminationError(RuntimeError):
     """An owned process tree could not be contained, terminated, or reaped."""
 
     code = "adapter-termination-failed"
+
+
+def group_is_zombie_only(
+    pgid: int, timeout: float = PROCESS_INSPECTION_TIMEOUT_SECONDS,
+) -> bool | None:
+    """Return whether a process group has no live members.
+
+    Darwin can report EPERM for a group containing only unreaped zombies.
+    Process inspection is bounded and fail-closed because a live or unreadable
+    group must continue to be treated as a cleanup failure.
+    """
+    if sys.platform != "darwin":
+        return None
+    try:
+        result = subprocess.run(
+            ["ps", "-axo", "pid=,pgid=,stat="],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    for line in result.stdout.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) != 3:
+            return None
+        try:
+            member_pgid = int(fields[1])
+        except ValueError:
+            return None
+        if member_pgid == pgid and not fields[2].startswith("Z"):
+            return False
+    return True
 
 
 def primary_failure(first: BaseException | None, later: BaseException) -> BaseException:
@@ -389,13 +430,14 @@ def spawn_contained(
 def terminate_contained(process: subprocess.Popen[bytes]) -> None:
     """Terminate an owned tree with bounded graceful and force waits."""
     pending: BaseException | None = None
+    kill_denied = None
     try:
         try:
             if os.name == "posix":
                 os.killpg(process.pid, signal.SIGTERM)
             elif process.poll() is None:
                 process.terminate()
-        except (ProcessLookupError, OSError):
+        except OSError:
             pass
         except BaseException as error:
             pending = primary_failure(pending, error)
@@ -417,6 +459,11 @@ def terminate_contained(process: subprocess.Popen[bytes]) -> None:
                 process.kill()
         except ProcessLookupError:
             pass
+        except PermissionError as error:
+            if sys.platform == "darwin" and os.name == "posix":
+                kill_denied = error
+            else:
+                pending = primary_failure(pending, error)
         except BaseException as error:
             pending = primary_failure(pending, error)
 
@@ -432,6 +479,8 @@ def terminate_contained(process: subprocess.Popen[bytes]) -> None:
             pending = primary_failure(pending, failed)
         except BaseException as error:
             pending = primary_failure(pending, error)
+        if kill_denied is not None and group_is_zombie_only(process.pid) is not True:
+            pending = primary_failure(pending, kill_denied)
     finally:
         if os.name == "nt":
             try:

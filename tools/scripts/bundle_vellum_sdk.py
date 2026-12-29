@@ -523,6 +523,21 @@ def staged_tree_error(sdk_root: Path, digest: str, expected_manifest: str) -> st
     return None
 
 
+def installed_reference_entries(unpacked: Path) -> dict[str, tuple[str, str, int]]:
+    """Apply CMake's DIRECTORY_PERMISSIONS only to the comparison reference.
+
+    Python's tar data filter creates directories using the caller's umask.
+    Both Vellum install rules specify 0755. Keep file modes and link targets
+    from the verified archive, and always read the installed tree as-is.
+    """
+    entries = tree_entries(unpacked)
+    if os.name == "posix":
+        for name, entry in entries.items():
+            if entry[0] == "dir":
+                entries[name] = ("dir", "", 0o755)
+    return entries
+
+
 def installed_tree_error(sdk_root: Path, archive: Path, digest: str) -> str | None:
     """Why an installed Vellum at <sdk_root> differs from the pinned <archive>, or None.
 
@@ -540,7 +555,7 @@ def installed_tree_error(sdk_root: Path, archive: Path, digest: str) -> str | No
         problem = staging_layout_error(unpacked)
         if problem:
             return problem
-        expected = tree_entries(unpacked)
+        expected = installed_reference_entries(unpacked)
     try:
         present = tree_entries(sdk_root)
     except OSError as error:
