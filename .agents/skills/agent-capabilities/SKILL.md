@@ -151,6 +151,15 @@ What the layout does not change: a capability row still lives in a shared
 still commits the installed `counts`, so two branches adding capabilities can
 still meet there.
 
+## Convolver lifecycle review
+
+`pulp/signal/convolver.hpp` is reviewed infrastructure. Its synchronous IR
+load starts a cold stream, while staged swaps preserve input history for a
+crossfade. Review those lifecycle contracts separately when refreshing its
+registry fingerprint. A synchronous load must own only the newly loaded IR;
+retained fade state is released off the audio thread. Keep the fingerprint
+change limited to this header and regenerate its surface fragment.
+
 ## Probe-contract comments still change binding fingerprints
 
 Clarifying consumed-edge probe semantics in a public binding header changes its
@@ -648,6 +657,15 @@ refusal of trimmed nesting and nondefault-production wire serialization.
 what enters it, so a review checks the input side first: samples that are not finite must enter as
 silence, and output for finite input must not change. Refresh its registry fingerprint, then run
 `--write` and `--check`.
+
+## LFO sampling header review
+
+For a change to `pulp/signal/lfo_sampling.hpp`, verify the four sampling paths
+in `test/test_lfo_sampling.cpp`. Point and band-limited sampling use phase zero
+for a non-finite phase. The cumulative integral and interval mean return zero.
+Keep finite-phase behavior unchanged when repairing those fallbacks. Record the
+reviewed fingerprint in `agent_capability_registry.py` and run `--write` and
+`--check`.
 
 ## Reuse the spectral-mask processor
 
@@ -1207,6 +1225,13 @@ rejected it with `contract_version changed without a contract change`. If you
 are adding a function to a header that already backs a capability, expect the
 existing key to stay at its current version and the change to be absorbed by
 the two counters.
+
+## Audio focus header review
+
+`pulp/audio/audio_focus.hpp` is reviewed infrastructure without capability keys. A token carries both
+its id and a shared active flag. When reviewing a change to it, check that every move transfers both:
+a token that keeps only the id still unsubscribes, but no longer stops a callback already copied for
+delivery.
 
 ## Two capabilities can pin the SAME header fingerprint
 
@@ -2384,6 +2409,24 @@ caller owns sidecars and selects the range and poly-pressure policies.
 ## Commit IDs are 40 or 64 hex
 
 `agent_capability_history.py`, `sdk_capability_handoff.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+## Resampling header review
+
+`pulp/signal/fractional_delay.hpp` is the binding header for
+`signal.fractional-delay`. Review ownership changes as well as declarations:
+moves preserve the destination stream and leave the source unprepared, while
+copy support remains available. Accept its fingerprint with
+`agent_capability_manifest.py --accept-fingerprint pulp/signal/fractional_delay.hpp`.
+The half-band and oversampling headers are infrastructure entries with registry
+fingerprints. Their finite-sample and stable-design guards do not add a capability.
+Refresh those literals, then run `--write` and `--check`.
+
+## Input guards in reviewed signal headers
+
+Before accepting a fingerprint for a new input guard, check what it does to valid values.
+A setter that ends in `std::clamp` needs a NaN case only: `std::isfinite` would also turn an
+infinite rate into the neutral value instead of the ceiling. Values that divide or wrap
+(sample rate, phase) do need the finite check.
 
 ## Fast-math header fingerprint refresh
 

@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -133,6 +134,20 @@ TEST_CASE("the cumulative integral is continuous and a vanishing interval reads 
         CHECK(lfo_wave(wave, 0.3) == 0.0);
         CHECK(lfo_wave_mean(wave, 0.0, 1.0) == 0.0);
         CHECK(lfo_wave_bandlimited(wave, 0.3, 0.01) == 0.0);
+    }
+}
+
+TEST_CASE("non-finite phase is a finite stopped waveform", "[signal][lfo][sampling][fault]") {
+    for (LfoWave wave : kPeriodic) {
+        for (double phase :
+             {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+              -std::numeric_limits<double>::infinity()}) {
+            CHECK(std::isfinite(lfo_wave(wave, phase)));
+            CHECK(lfo_wave_integral(wave, phase) == 0.0);
+            CHECK(lfo_wave_mean(wave, phase, 0.5) == 0.0);
+            CHECK(lfo_wave(wave, phase) == lfo_wave(wave, 0.0));
+            CHECK(lfo_wave_bandlimited(wave, phase, 0.01) == lfo_wave_bandlimited(wave, 0.0, 0.01));
+        }
     }
 }
 

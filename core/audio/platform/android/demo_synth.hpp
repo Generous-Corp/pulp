@@ -7,6 +7,16 @@
 
 namespace pulp::demo {
 
+// Advance a bipolar saw oscillator by one requested-frequency sample.
+// Keeping the phase helper here lets the portable contract test exercise the
+// exact arithmetic used by the Android callback without requiring Oboe.
+inline float advance_saw_phase(float& phase, float frequency, float sample_rate) {
+    phase += 2.0f * frequency / sample_rate;
+    if (phase >= 1.0f)
+        phase -= 2.0f;
+    return phase;
+}
+
 // Shared parameter block — written by UI thread, read by audio thread.
 // All values are 0..1 normalized unless noted.
 struct SynthParams {

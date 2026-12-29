@@ -35,11 +35,11 @@ struct DeviceStatsView {
 
 /// Coarse classification of where audio was lost (or that it was fine).
 enum class BoundaryDiagnosis {
-    kNoProbeData,            ///< No usable probe snapshot was provided.
-    kSignalPresent,          ///< Audio is flowing at the observed boundary.
-    kProcessorSilent,        ///< Processor-output stage was silent.
-    kStandaloneBoundarySilent,  ///< Processor had signal but the boundary was silent.
-    kDeviceProblem,          ///< Signal present but device shows xruns/not running.
+    kNoProbeData,              ///< No usable probe snapshot was provided.
+    kSignalPresent,            ///< Audio is flowing at the observed boundary.
+    kProcessorSilent,          ///< Processor-output stage was silent.
+    kStandaloneBoundarySilent, ///< Standalone boundary was silent.
+    kDeviceProblem,            ///< Signal present but device shows xruns/not running.
 };
 
 struct BoundaryReport {

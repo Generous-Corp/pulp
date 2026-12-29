@@ -12,6 +12,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <utility>
@@ -4048,6 +4049,77 @@ TEST_CASE("MCP phase keeps measured failures distinct from missing evidence",
          2);
 }
 
+TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
+          "[mcp][tools][audio][aliasing][sidebands]") {
+    const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
+    require_contains(tools, R"("required":["operation","file"])");
+    require_contains(tools, R"("enum":["phase","aliasing","sidebands","loudness","compare"])");
+    require_contains(tools, "fixed 20 Hz to 20 kHz band");
+    require_contains(tools, "sample rate >=40 kHz");
+
+    CliProjectRoot project(built_cli());
+    ScopedCurrentPath cwd(project.path());
+    using namespace pulp_test::wav;
+    const auto write_wav = [](const std::string& path, double sample_rate, int frames,
+                              auto sample_at) {
+        Bytes samples;
+        for (int i = 0; i < frames; ++i) {
+            const double value = sample_at(i, sample_rate);
+            append_sample(samples, static_cast<std::int16_t>(std::lround(value * 32767.0)));
+        }
+        const auto bytes =
+            make_wav(make_format(1u, 1u, static_cast<std::uint32_t>(sample_rate), 16u), samples);
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(out.good());
+    };
+    write_wav("alias.wav", 48000.0, 48000, [](int i, double rate) {
+        return 0.25 * std::sin(2.0 * std::numbers::pi * 4100.0 * i / rate);
+    });
+    write_wav("sidebands-nyquist.wav", 40000.0, 16384, [](int i, double rate) {
+        const double t = static_cast<double>(i) / rate;
+        return 0.5 * std::sin(2.0 * std::numbers::pi * 5000.0 * t) +
+               0.03125 * ((i & 1) == 0 ? 1.0 : -1.0);
+    });
+    const auto call = [&](const std::string& args) {
+        const auto response = handle_request(tool_call("74", "pulp_audio_validate", args));
+        INFO(response);
+        const auto doc = choc::json::parse(response);
+        REQUIRE(doc["result"].hasObjectMember("structuredContent"));
+        return choc::value::Value(doc["result"]["structuredContent"]);
+    };
+    const auto refused = [&](const std::string& args, std::string_view reason) {
+        const auto value = call(args);
+        CHECK(value["exit_code"].get<int>() == 2);
+        CHECK_FALSE(value["available"].getBool());
+        if (!reason.empty())
+            CHECK(value["reason"].getString().find(reason) != std::string::npos);
+        return value;
+    };
+    const auto alias =
+        call(R"({"operation":"aliasing","file":"alias.wav","fundamental":4100,"harmonics":20})");
+    CHECK(alias["exit_code"].get<int>() == 0);
+    CHECK(alias["available"].getBool());
+    CHECK(alias["num_harmonics"].get<int>() == 20);
+    CHECK(alias["availability"]["detection_floor_db"]["available"].getBool());
+    const auto nyquist = call(
+        R"({"operation":"sidebands","file":"sidebands-nyquist.wav","carrier":5000,"modulation":0,"fft_length":16384,"max_residual_db":-22})");
+    CHECK(nyquist["exit_code"].get<int>() == 1);
+    CHECK_FALSE(nyquist["passed"].getBool());
+    CHECK(std::abs(nyquist["residual_db"].get<double>() - (-21.0721)) < 0.1);
+
+    refused(R"({"operation":"aliasing","file":"alias.wav"})", "fundamental");
+    refused(R"({"operation":"sidebands","file":"alias.wav","carrier":4100})", "modulation");
+    refused(
+        R"({"operation":"aliasing","file":"alias.wav","fundamental":4100,"max_residual_db":-200})",
+        "Unknown aliasing option");
+    refused(
+        R"({"operation":"sidebands","file":"alias.wav","carrier":4100,"modulation":0,"fundamental":10})",
+        "Unknown sidebands option");
+    refused(R"({"operation":"aliasing","file":"","fundamental":4100})", {});
+}
+
 TEST_CASE("MCP audio validate rejects literal numeric underflow",
           "[mcp][tools][audio][phase-doctor]") {
     CliProjectRoot project(built_cli());
@@ -4226,7 +4298,7 @@ TEST_CASE("MCP loudness uses one operation route and preserves CLI evidence",
           "[mcp][tools][audio][loudness-doctor]") {
     const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
     require_contains(tools, R"("name":"pulp_audio_validate")");
-    require_contains(tools, R"("enum":["phase","loudness","compare"])");
+    require_contains(tools, R"("enum":["phase","aliasing","sidebands","loudness","compare"])");
     require_contains(tools, "integrated_lufs_max");
 
     CliProjectRoot project(built_cli());

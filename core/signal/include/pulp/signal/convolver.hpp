@@ -58,6 +58,8 @@ public:
         // IR outright (as opposed to swapping one in) deliberately starts the
         // stream cold — this is a prepare()-time call, not a live change.
         history_ = state_ ? std::move(state_->history) : nullptr;
+        // A synchronous load starts a new stream with only the new IR.
+        fading_.reset();
     }
 
     /// Try to consume the most recently staged IR from a swapper. If
