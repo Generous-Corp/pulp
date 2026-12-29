@@ -840,8 +840,8 @@ template <typename Unit> struct StateKeeperAuHost {
         CFMutableDictionaryRef info = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, base);
         CFRelease(base);
         CFDictionaryRemoveValue(info, CFSTR("pulp-state-v2"));
-        CFDataRef data = CFDataCreate(kCFAllocatorDefault, bytes.data(),
-                                      static_cast<CFIndex>(bytes.size()));
+        CFDataRef data =
+            CFDataCreate(kCFAllocatorDefault, bytes.data(), static_cast<CFIndex>(bytes.size()));
         CFDictionarySetValue(info, as, data);
         CFRelease(data);
         const OSStatus result = unit.RestoreState(info);

@@ -326,8 +326,7 @@ bool parse_blob(std::span<const uint8_t> bytes,
 }
 
 bool restore_previous_state(const std::vector<uint8_t>& store_blob,
-                            const std::vector<uint8_t>* plugin_blob,
-                            state::StateStore& store,
+                            const std::vector<uint8_t>* plugin_blob, state::StateStore& store,
                             Processor& processor) {
     const bool store_restored = store.deserialize(store_blob);
     PULP_ASSERT(store_restored, "StateStore rollback must succeed");
@@ -570,8 +569,7 @@ bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint
     const auto previous_plugin_blob = try_serialize_plugin_state(processor);
 
     if (!store.deserialize(store_blob)) {
-        restore_previous_state(previous_store_blob, previous_plugin_blob.get(),
-                               store, processor);
+        restore_previous_state(previous_store_blob, previous_plugin_blob.get(), store, processor);
         return false;
     }
 
@@ -579,8 +577,7 @@ bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint
         return true;
     }
 
-    restore_previous_state(previous_store_blob, previous_plugin_blob.get(),
-                           store, processor);
+    restore_previous_state(previous_store_blob, previous_plugin_blob.get(), store, processor);
     return false;
 }
 
@@ -600,8 +597,8 @@ void log_given_up() {
 }
 } // namespace
 
-std::shared_ptr<const StateKeeper::Snapshot>
-StateKeeper::capture(const state::StateStore& store, const Processor& processor) {
+std::shared_ptr<const StateKeeper::Snapshot> StateKeeper::capture(const state::StateStore& store,
+                                                                  const Processor& processor) {
     return std::make_shared<const Snapshot>(
         Snapshot{store.serialize(), try_plugin_state_payload(processor)});
 }
@@ -675,7 +672,8 @@ bool StateKeeper::untouched(const state::StateStore& store, const Processor& pro
         return true;
 
     const auto now = capture(store, processor);
-    const bool same_payload = !now->payload || (before->payload && *now->payload == *before->payload);
+    const bool same_payload =
+        !now->payload || (before->payload && *now->payload == *before->payload);
     bool gave_up = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -779,7 +777,8 @@ void StateKeeper::refused(std::span<const uint8_t> bytes, const state::StateStor
     if (!loading.holding_ && used_.load(std::memory_order_relaxed))
         return;
     auto now = capture(store, processor);
-    auto kept = std::make_shared<const Refused>(Refused{Bytes(bytes.begin(), bytes.end()), container});
+    auto kept =
+        std::make_shared<const Refused>(Refused{Bytes(bytes.begin(), bytes.end()), container});
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (baseline_ && !baseline_->payload)

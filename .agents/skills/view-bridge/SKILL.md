@@ -4583,3 +4583,12 @@ so an editor opened afterwards finds Dawn already bootstrapped.
 ## Commit IDs are 40 or 64 hex
 
 The GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+### Opening an editor and refused states
+
+A plug-in instance that refused its saved state gives those bytes back until
+something changes (`plugin_state_io::StateKeeper`). A user can change anything
+through a window, so every path that opens an editor in the AU v2, AUv3, VST3 or
+CLAP adapter calls `window_opening()` first: the AU v2 editor-context property,
+AUv3 `pulpStore`, `createView()`, and both CLAP `gui_create()` functions. A new
+path must do the same.

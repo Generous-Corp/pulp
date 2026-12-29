@@ -1479,8 +1479,8 @@ OSStatus PulpAUEffect::RestoreState(CFPropertyListRef plist)
     auto result = AUEffectBase::RestoreState(plist);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
-    result = restore_pulp_state(store_, *processor_, state_restore_gate_, state_keeper_,
-                              *loading, plist);
+    result = restore_pulp_state(store_, *processor_, state_restore_gate_, state_keeper_, *loading,
+                                plist);
     if (result != noErr) return result;
 
     // Mirror the restored values into the AU's own parameter storage so a host

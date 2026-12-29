@@ -630,8 +630,8 @@ OSStatus PulpAUMidiProcessor::RestoreState(CFPropertyListRef plist)
     if (!processor_) return kAudioUnitErr_Uninitialized;
     // store_ is the source of truth (GetParameter reads it) — no Globals mirror
     // to update.
-    return restore_pulp_state(store_, *processor_, state_restore_gate_, state_keeper_,
-                              *loading, plist);
+    return restore_pulp_state(store_, *processor_, state_restore_gate_, state_keeper_, *loading,
+                              plist);
 }
 
 Float64 PulpAUMidiProcessor::GetLatency()

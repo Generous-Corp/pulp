@@ -362,7 +362,8 @@ inline bool state_load(const clap_plugin_t* plugin, const clap_istream_t* stream
     bool whole = true;
     while (true) {
         auto read = stream->read(stream, buf, sizeof(buf));
-        if (read < 0) whole = false;
+        if (read < 0)
+            whole = false;
         if (read <= 0) break;
         data.insert(data.end(), buf, buf + read);
     }

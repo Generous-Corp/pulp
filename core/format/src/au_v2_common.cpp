@@ -1030,12 +1030,11 @@ OSStatus save_pulp_state(state::StateStore& store, Processor& processor,
     std::shared_ptr<const std::vector<std::uint8_t>> payload;
     if (!owns)
         payload = plugin_state_io::plugin_state_payload(processor);
-    return put_state(
-        compact_state::encode(store,
-                              payload ? std::span<const std::uint8_t>(*payload)
-                                      : std::span<const std::uint8_t>{},
-                              owns),
-        kCompactKey, out_data);
+    return put_state(compact_state::encode(store,
+                                           payload ? std::span<const std::uint8_t>(*payload)
+                                                   : std::span<const std::uint8_t>{},
+                                           owns),
+                     kCompactKey, out_data);
 }
 
 OSStatus save_pulp_state(state::StateStore& store, Processor& processor,
