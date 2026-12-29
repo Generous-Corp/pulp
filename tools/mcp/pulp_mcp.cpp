@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cctype>
 #include <cmath>
+#include <cerrno>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -270,6 +271,47 @@ bool strict_json_lexemes(std::string_view json) {
         i = end - 1;
     }
     return !in_string;
+}
+
+// choc stores JSON numbers as doubles. A literal such as 1e-400 therefore
+// becomes zero before pulp_audio_validate can apply its strict finite parser.
+// Keep this guard scoped to that tool at the request boundary, where the
+// original numeric lexeme is still available. Quoted paths and other strings
+// are skipped by the same string-state rules as strict_json_lexemes.
+bool json_contains_underflow_number(std::string_view json) {
+    const auto is_delimiter = [](char c) {
+        return c == ',' || c == ']' || c == '}' || c == ' ' || c == '\t' || c == '\r' || c == '\n';
+    };
+    bool in_string = false;
+    for (std::size_t i = 0; i < json.size(); ++i) {
+        const auto c = json[i];
+        if (in_string) {
+            if (c == '\\') {
+                if (++i >= json.size())
+                    return false;
+            } else if (c == '"') {
+                in_string = false;
+            }
+            continue;
+        }
+        if (c == '"') {
+            in_string = true;
+            continue;
+        }
+        if (c != '-' && (c < '0' || c > '9'))
+            continue;
+        std::size_t end = i;
+        while (end < json.size() && !is_delimiter(json[end]))
+            ++end;
+        const std::string token(json.substr(i, end - i));
+        errno = 0;
+        char* parsed_end = nullptr;
+        const double value = std::strtod(token.c_str(), &parsed_end);
+        if (parsed_end == token.c_str() + token.size() && errno == ERANGE && value == 0.0)
+            return true;
+        i = end == 0 ? end : end - 1;
+    }
+    return false;
 }
 
 bool has_one_complete_root_object(std::string_view json) {
@@ -574,7 +616,7 @@ std::string pulp_mcp::server::tools_list_json() {
     out +=
         R"JSON({"name":"pulp_audio_render","description":"Render a plugin bundle offline through `pulp audio render` and return the audio-analysis metrics JSON (peak/RMS/DC/clip/NaN per channel). No DAW, no audio device, no sound. Drives an explicit plugin bundle with a test signal plus optional parameter/MIDI automation. Pass exactly one of duration_ms / duration_frames. param and midi take a SINGLE token each (use the CLI for multiple). Set latency:true to PROVE the plugin's reported latency matches the delay actually in its output — returns latency evidence instead of metrics, and reports an ERROR if the claim is disproven or cannot be proven.","inputSchema":{"type":"object","required":["plugin"],"properties":{"plugin":{"type":"string","description":"Path to the plugin bundle to render"},"out":{"type":"string","description":"Optional output WAV path to keep; omitted → a temp WAV is rendered and discarded, only the metrics JSON is returned"},"duration_ms":{"type":"integer","description":"Render length in milliseconds (exactly one of duration_ms / duration_frames)"},"duration_frames":{"type":"integer","description":"Render length in frames (exactly one of duration_ms / duration_frames)"},"format":{"type":"string","description":"Plugin format: clap, vst3, au, auv3, lv2 (default clap)"},"id":{"type":"string","description":"Descriptor URI / unique-id (LV2, multi-plugin CLAP bundles)"},"sample_rate":{"type":"number","description":"Render sample rate in Hz (default 48000)"},"block":{"type":"integer","description":"Max block size in frames (default 512)"},"in_channels":{"type":"integer","description":"Input bus channel count (default 2; 0 for instruments)"},"out_channels":{"type":"integer","description":"Output bus channel count (default 2)"},"input":{"type":"string","description":"Input WAV path (used as-is at sample_rate, no resampling)"},"input_signal":{"type":"string","description":"Generated input: silence, sine:<hz>[,<dbfs>], noise[:<seed>], impulse[:<frame>], step:<onset>,<dB>, burst:<Hz>,<onset>,<length>,<dB>, stepped-levels:<Hz>,<dB>,<dB>[,...], log-sweep:<startHz>,<endHz>,<dB>, multitone:<Hz>,<dB>,<Hz>,<dB>[,...], twin-tone:<Hz>,<dB>,<Hz>,<dB> or pink-noise:<uint64 seed>. Onset and length in frames. New levels are -200..0 dBFS per tone. Use distinct sub-Nyquist tones and equal frames per stepped level. A latency proof needs noise (delayed-null) or impulse (marker) — silence and sine cannot reveal a delay."},"warmup_ms":{"type":"integer","description":"Discarded initialization pre-roll while native host events are pumped (default 1000 for AU, 0 otherwise)"},"initial_param":{"type":"string","description":"One plain-domain id=value applied after warm-up and before settling; use the CLI for multiple"},"settle_ms":{"type":"integer","description":"Discarded processing after the initial parameter write (default 250 for AU when initial_param is set)"},"timeout_ms":{"type":"integer","description":"Isolated render-worker timeout in milliseconds"},"tail_ms":{"type":"integer","description":"Silent-input tail appended after the requested stimulus duration"},"wav_format":{"type":"string","description":"Output encoding: int16, int24, or float32 (default int16)"},"param":{"type":"string","description":"A single parameter change id=value[@frame]; value is the PLAIN native domain, @frame is sample-accurate"},"midi":{"type":"string","description":"A single note event note:<note>,<vel>,<on>[,<off>]"},"latency":{"type":"boolean","description":"Prove the plugin's reported latency against its rendered audio. Requires an input_signal of noise or impulse. Returns latency evidence (reported vs measured samples, delta, verdict) instead of metrics; an unproven or disproven claim comes back as an error, never a silent pass."},"latency_policy":{"type":"string","description":"delayed-null (default with noise): null the output against the input delayed by D, sweeping D — needs the plugin in a pass-through/bypass/fully-dry mode, which you arrange with param. marker (default with impulse): locate the single onset; for plugins that reshape the signal."},"latency_tolerance":{"type":"integer","description":"Samples of drift allowed between the reported and measured latency (default 0)"},"latency_intrinsic":{"type":"integer","description":"Delay the plugin adds that is NOT latency (e.g. leading silence in a known IR). Subtracted before comparing. marker policy only."},"latency_expect":{"type":"integer","description":"The latency this plugin is SUPPOSED to have, pinned independently of what it reports. Without it the proof is self-consistency only: a plugin whose true delay AND report both grew together still passes, because the host compensates it correctly — it just got slower. Set this to catch that."}}}},)JSON";
     out +=
-        R"JSON({"name":"pulp_audio_validate","description":"Check offline audio with matching rates, channels and lengths. Phase requires reference and frequencies_hz. Measure unwrapped phase (rad) and group delay (samples and seconds) on complete captures of 2 to 524288 frames, preferably an impulse. Weak bins can prevent unwrapping from DC. Compare requires reference. Check peak null or whole-record spectral RMS in dBFS on the worst channel. Spectral accepts 1 to 4194304 frames, preserves gain and skips pairs silent on both sides. Supply signal above -200 dBFS RMS on at least one side. Check exit_code (0 pass, 1 failed assertion, 2 unavailable) and availability for each reading.","inputSchema":{"type":"object","required":["operation","file"],"additionalProperties":false,"properties":{"operation":{"type":"string","enum":["phase","compare"]},"file":{"type":"string","description":"Captured output or comparison candidate WAV"},"reference":{"type":"string","description":"Dry input for phase or baseline WAV for compare"},"frequencies_hz":{"type":"array","items":{"type":"number","minimum":0},"minItems":1,"maxItems":128,"description":"Phase checkpoints from DC to Nyquist in Hz, e.g. [750,6000]. Nearest FFT bins."},"channel":{"type":"integer","minimum":0,"default":0,"description":"Zero-based channel in both files"},"group_delay_expect":{"type":"number","description":"Expected group delay in samples at all requested bins, positive for lag"},"group_delay_tolerance":{"type":"number","minimum":0,"description":"Allowed absolute deviation in samples, default 0.01 with group_delay_expect"},"mode":{"type":"string","enum":["null","spectral"],"description":"Compare method, default null. Spectral uses an untapered FFT. Truncation can change magnitudes."},"tolerance":{"type":"number","exclusiveMinimum":-200,"maximum":0,"description":"Compare residual must be strictly below this dBFS limit. Defaults to -120 for null and -60 for spectral."}}}},)JSON";
+        R"JSON({"name":"pulp_audio_validate","description":"Check captured audio offline through one operation/file route. Phase measures unwrapped transfer phase and group delay. Loudness measures integrated LUFS, LRA, sample peak and oversampled true peak. Compare checks peak null or whole-record spectral RMS in dBFS. Operation-specific fields are validated by the handler. Check exit_code (0 pass, 1 failed assertion, 2 unavailable) and availability for each reading.","inputSchema":{"type":"object","required":["operation","file"],"additionalProperties":false,"properties":{"operation":{"type":"string","enum":["phase","loudness","compare"]},"file":{"type":"string","description":"Captured output or comparison candidate WAV"},"reference":{"type":"string","description":"Dry input for phase or baseline WAV for compare"},"frequencies_hz":{"type":"array","items":{"type":"number","minimum":0},"minItems":1,"maxItems":128,"description":"Phase checkpoints from DC to Nyquist in Hz, e.g. [750,6000]. Nearest FFT bins."},"channel":{"type":"integer","minimum":0,"default":0,"description":"Zero-based channel in both files"},"group_delay_expect":{"type":"number","description":"Expected group delay in samples at all requested bins, positive for lag"},"group_delay_tolerance":{"type":"number","minimum":0,"description":"Allowed absolute deviation in samples, default 0.01 with group_delay_expect"},"mode":{"type":"string","enum":["null","spectral"],"description":"Compare method, default null. Spectral uses an untapered FFT. Truncation can change magnitudes."},"tolerance":{"type":"number","exclusiveMinimum":-200,"maximum":0,"description":"Compare residual must be strictly below this dBFS limit. Defaults to -120 for null and -60 for spectral."},"integrated_lufs_min":{"type":"number","description":"Loudness only: minimum integrated LUFS"},"integrated_lufs_max":{"type":"number","description":"Loudness only: maximum integrated LUFS"},"lra_max":{"type":"number","description":"Loudness only: maximum LRA in LU"},"true_peak_max":{"type":"number","description":"Loudness only: maximum true peak in dBTP"}}}},)JSON";
     out +=
         R"JSON({"name":"pulp_audio_compare","description":"Advisory, agent-facing before/after judgment between two WAVs (measure -> compare -> judge) via `pulp audio compare`. Delegates to the opt-in Audio Quality Lab tool (no DSP in the CLI); level-matches, runs one measurement axis, and returns the typed quality_lab.compare.v1 report JSON (evidence envelope + verdict: regression_suspected | material_change_detected | no_material_change_detected | inconclusive | invalid). Advisory, never a gate. Requires the tool: `pulp tool install audio-quality-lab`.","inputSchema":{"type":"object","required":["reference","candidate"],"properties":{"reference":{"type":"string","description":"Path to the reference (before) WAV"},"candidate":{"type":"string","description":"Path to the candidate (after) WAV"},"profile":{"type":"string","description":"Measurement axis: tonal-balance (LTAS centroid), added-hf (band-relative >=8kHz dB), noise-roughness (HNR drop), graininess (spectral-flux rise), stereo-width (side/mid + phase; needs 2-channel input), or transient-integrity (per-onset attack smear; needs percussive material). Default tonal-balance"},"reference_role":{"type":"string","description":"peer (neutral A/B, default) or golden (reference is known-good; enables regression_suspected)"},"align":{"type":"string","description":"Time-align before measuring: none (default), latency (trim a constant delay/offset so a pure shift is not read as a material change), varispeed:R (undo a declared tape-style speed change by resampling to the reference time base), stretch:R (a declared pitch-preserving time-stretch — measure warp-invariant axes directly, warp-normalize graininess + corroboration), pitch:S (a declared duration-preserving pitch shift in semitones — compensate tonal-balance for the expected centroid move), or ratio:auto (ESTIMATE a uniform stretch ratio, double-gated). Refuses if the audio does not support the request"},"threshold":{"type":"number","description":"Materiality override (finite positive; the per-axis valid range is enforced by the tool); defaults to the axis's own default"}}}},)JSON";
     out +=
@@ -812,6 +854,11 @@ static std::string handle_request_unguarded(const std::string& json) {
         if (!params.hasObjectMember("name") || !params["name"].isString())
             return json_error(id, -32602, "Invalid tools/call name");
         const auto name = std::string(params["name"].getString());
+        if (name == "pulp_audio_validate" && json_contains_underflow_number(json)) {
+            const auto refusal =
+                R"({"schema_version":1,"exit_code":2,"available":false,"reason":"numeric underflow is not representable; pass zero or a representable finite value"})";
+            return json_result(id, json_tool_payload(refusal, true));
+        }
         std::string args_json = "{}";
         if (params.hasObjectMember("arguments")) {
             if (!params["arguments"].isObject())

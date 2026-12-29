@@ -139,6 +139,7 @@ add_executable(pulp-cli
     cmd_audio_inspect.cpp
     cmd_audio_plugin_inspect.cpp
     cmd_audio_validate.cpp
+    audio_loudness.cpp
     cmd_audio_compare.cpp
     cmd_version.cpp
     cmd_dev.cpp
