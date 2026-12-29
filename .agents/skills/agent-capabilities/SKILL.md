@@ -637,6 +637,13 @@ refusal of trimmed nesting and nondefault-production wire serialization.
 - Coverage is currently `partial`, so an absent key means unknown, not
   unsupported.
 
+## Character delay header review
+
+`pulp/signal/character_delay.hpp` is reviewed infrastructure without capability keys. Its loop keeps
+what enters it, so a review checks the input side first: samples that are not finite must enter as
+silence, and output for finite input must not change. Refresh its registry fingerprint, then run
+`--write` and `--check`.
+
 ## Reuse the spectral-mask processor
 
 `signal.spectral-mask-processor` is the shared streaming STFT/WOLA layer for
