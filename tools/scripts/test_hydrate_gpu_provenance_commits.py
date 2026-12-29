@@ -552,7 +552,8 @@ class HydrationTests(unittest.TestCase):
                 )
                 ps = pathlib.Path(tmp) / "ps"
                 ps.write_text(
-                    f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -c {shlex.quote(ps_code)}\n"
+                    f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -c {shlex.quote(ps_code)}\n",
+                    encoding="utf-8",
                 )
                 ps.chmod(0o700)
                 proc = mock.Mock(pid=123)
@@ -668,7 +669,7 @@ time.sleep(30)
                     time.sleep(0.01)
                 self.assertTrue(marker.exists())
                 leader.wait(timeout=3)
-                keeper_pid = int(marker.read_text())
+                keeper_pid = int(marker.read_text(encoding="utf-8"))
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline:
                     try:
