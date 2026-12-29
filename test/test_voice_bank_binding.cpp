@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -77,6 +78,78 @@ bool eight_slot_block_ok(const float* left, const float* right, std::size_t fram
     return energy > 0.0f;
 }
 } // namespace
+
+TEST_CASE("Voice bank preserves pitch gain and reset across sample rates",
+          "[host][graph][voice-bank][audio][sample-rate]") {
+    for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        INFO("rate=" << rate);
+        VoiceBankBindingResult status;
+        auto bank =
+            make_bank(schema(), status, definition(), midi::MpeConfig::standard_lower(), rate);
+        REQUIRE(bank);
+        const auto capture = [&](const std::vector<std::size_t>& pattern) {
+            Stereo result;
+            std::size_t turn = 0;
+            for (std::size_t start = 0; start < 256;) {
+                const auto frames = std::min(pattern[turn++ % pattern.size()], 256 - start);
+                if (frames == 0) {
+                    REQUIRE(bank->begin_block(start, 0) == HostEventResult::OutOfRange);
+                    continue;
+                }
+                REQUIRE(bank->begin_block(start, frames) == HostEventResult::Accepted);
+                if (start <= 3 && 3 < start + frames)
+                    REQUIRE(bank->publish(
+                                event(bank->epoch(), 3, 1, midi::MidiEvent::note_on(1, 69, 127))) ==
+                            HostEventResult::Accepted);
+                if (start <= 220 && 220 < start + frames)
+                    REQUIRE(bank->publish(
+                                event(bank->epoch(), 220, 2, midi::MidiEvent::note_off(1, 69))) ==
+                            HostEventResult::Accepted);
+                audio::Buffer<float> buffer(2, frames);
+                auto view = buffer.view();
+                REQUIRE(bank->render(view, start, frames) == VoiceBankBindingCode::Ok);
+                result.left.insert(result.left.end(), view.channel(0).begin(),
+                                   view.channel(0).end());
+                result.right.insert(result.right.end(), view.channel(1).begin(),
+                                    view.channel(1).end());
+                start += frames;
+            }
+            return result;
+        };
+        const auto whole = capture({256});
+        REQUIRE(bank->activate(status));
+        const auto split = capture({0, 1, 7, 31, 64, 3, 127});
+        REQUIRE(bank->activate(status));
+        const auto repeated = capture({256});
+        CHECK(whole.left == split.left);
+        CHECK(whole.right == split.right);
+        CHECK(whole.left == repeated.left);
+        CHECK(whole.right == repeated.right);
+        double maximum_error = 0.0;
+        for (std::size_t i = 0; i < 256; ++i) {
+            double expected = 0.0;
+            if (i >= 3 && i < 224) {
+                const double phase = std::fmod(double(i - 3) * 440.0 / rate, 1.0);
+                const double triangle = 1.0 - 4.0 * std::abs(phase - 0.5);
+                const double release = i < 220 ? 1.0 : double(224 - i) / 4.0;
+                expected = triangle * release * kBankGain;
+            }
+            CHECK(std::isfinite(whole.left[i]));
+            CHECK(std::isfinite(whole.right[i]));
+            maximum_error = std::max(maximum_error, std::abs(double(whole.left[i]) - expected));
+            CHECK(std::abs(double(whole.left[i]) - expected) <= 2e-6);
+            CHECK(std::abs(double(whole.right[i]) - 0.5 * expected) <= 2e-6);
+        }
+        const double measured_hz =
+            (double(whole.left[4]) - whole.left[3]) * rate / (4.0 * kBankGain);
+        CHECK(std::abs(measured_hz - 440.0) < 0.01);
+        CHECK(whole.left[3] == -kBankGain);
+        CHECK(whole.left[223] != 0.0f);
+        CHECK(whole.left[224] == 0.0f);
+        std::printf("voice rate=%.0f frequency_hz=%.12g gain=%.12g max_error=%.12g\n", rate,
+                    measured_hz, -double(whole.left[3]), maximum_error);
+    }
+}
 
 TEST_CASE("G6 authored eight-slot bank renders partition-invariant stereo audio",
           "[host][graph][voice-bank][audio]") {

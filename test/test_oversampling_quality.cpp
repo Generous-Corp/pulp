@@ -610,3 +610,82 @@ TEST_CASE("Block linear-phase stage matches the per-sample stage to rounding",
         CHECK(worst < 2e-6);
     }
 }
+
+TEST_CASE("Oversampling keeps nonfinite samples out of filter history",
+          "[oversampling][finite-input]") {
+    for (auto kind : {Oversampler64::Kind::fir_biquad, Oversampler64::Kind::polyphase_iir,
+                      Oversampler64::Kind::linear_phase_fir}) {
+        for (bool callback_fault : {false, true}) {
+            for (double fault :
+                 {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+                  -std::numeric_limits<double>::infinity()}) {
+                Oversampler64 actual, reference;
+                actual.set_kind(kind);
+                reference.set_kind(kind);
+                std::array<double, 257> input{}, clean{}, output{}, expected{};
+                for (std::size_t i = 0; i < input.size(); ++i)
+                    input[i] = clean[i] = 0.25 * std::sin(0.17 * i);
+                if (!callback_fault) {
+                    input[17] = fault;
+                    clean[17] = 0.0;
+                }
+                std::size_t actual_calls = 0, reference_calls = 0;
+                auto process = [&](double value) {
+                    const bool replace = callback_fault && actual_calls == 17;
+                    ++actual_calls;
+                    return replace ? fault : value;
+                };
+                auto control = [&](double value) {
+                    const bool replace = callback_fault && reference_calls == 17;
+                    ++reference_calls;
+                    return replace ? 0.0 : value;
+                };
+                actual.process_block(nullptr, nullptr, 0, process);
+                CHECK(actual_calls == 0);
+                std::size_t offset = 0;
+                for (std::size_t block : {1u, 7u, 31u, 218u}) {
+                    actual.process_block(input.data() + offset, output.data() + offset, block,
+                                         process);
+                    reference.process_block(clean.data() + offset, expected.data() + offset, block,
+                                            control);
+                    offset += block;
+                }
+                CHECK(actual_calls == 2 * input.size());
+                CHECK(output == expected);
+                actual.reset();
+                reference.reset();
+                CHECK(actual.process(0.25, [](double x) { return x; }) ==
+                      reference.process(0.25, [](double x) { return x; }));
+            }
+        }
+    }
+}
+
+TEST_CASE("Oversampling normalized response survives sample-rate changes",
+          "[oversampling][sample-rate]") {
+    for (auto kind : {Oversampler64::Kind::fir_biquad, Oversampler64::Kind::polyphase_iir,
+                      Oversampler64::Kind::linear_phase_fir}) {
+        Oversampler64 actual, reference;
+        actual.set_kind(kind);
+        reference.set_kind(kind);
+        actual.set_factor(Oversampler64::Factor::x4);
+        reference.set_factor(Oversampler64::Factor::x4);
+        reference.set_sample_rate(44100.0);
+        std::array<double, 1025> input{}, output{}, expected{};
+        for (std::size_t i = 0; i < input.size(); ++i)
+            input[i] = 0.25 * std::sin(0.17 * i);
+        auto identity = [](double x) { return x; };
+        reference.process_block(input.data(), expected.data(), input.size(), identity);
+        for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+            actual.set_sample_rate(rate);
+            output = input;
+            actual.process_block(output.data(), output.data(), output.size(), identity);
+            double maximum_error = 0.0;
+            for (std::size_t i = 0; i < output.size(); ++i) {
+                REQUIRE(std::isfinite(output[i]));
+                maximum_error = std::max(maximum_error, std::abs(output[i] - expected[i]));
+            }
+            CHECK(maximum_error < 1e-12);
+        }
+    }
+}
