@@ -1790,7 +1790,18 @@ TEST_CASE("LV2 bar start comes from one Position's beat and barBeat",
     // A later Position without barBeat does not inherit the old bar line.
     (void)h.run(32, {position(10.0, 1.0)});
     REQUIRE_FALSE(
+        h.run(32, {position(10.5, std::nullopt)}).has_transport(TransportField::BarStart));
+    (void)h.run(32, {position(10.0, 1.0)});
+    REQUIRE_FALSE(
         h.run(32, {position(30.0, std::nullopt)}).has_transport(TransportField::BarStart));
+
+    // If beat, barBeat, and meter validity all disappear, the remaining
+    // Position fields still clear the receiver's retained host bar line.
+    (void)h.run(32, {position(10.0, 1.0)});
+    auto unavailable = h.position(0);
+    unavailable.add<float>(u.time_speed, u.atom_float, 1.0f);
+    unavailable.add<int64_t>(u.time_frame, u.atom_long, 0);
+    REQUIRE_FALSE(h.run(32, {unavailable}).has_transport(TransportField::BarStart));
 
     REQUIRE_FALSE(h.run(32, {position(10.0, std::numeric_limits<double>::quiet_NaN())})
                       .has_transport(TransportField::BarStart));

@@ -1368,15 +1368,18 @@ class Lv2Slot final : public PluginSlot {
         if (t.is_playing != last_playing_ || t.tempo_bpm != last_tempo_ ||
             t.time_sig_numerator != last_num_ || t.time_sig_denominator != last_den_)
             return true;
-        if (has_host_bar_start(t) &&
-            (!last_has_bar_start_ || std::abs(t.bar_start_beats - last_bar_start_) > 1.0e-6))
+        if (has_host_bar_start(t) != last_has_bar_start_)
+            return true;
+        if (has_host_bar_start(t) && std::abs(t.bar_start_beats - last_bar_start_) > 1.0e-6)
             return true;
         return t.position_samples != expected_frame_;
     }
 
     static bool has_host_bar_start(const format::ProcessContext& t) {
         return t.has_transport(format::TransportField::BarStart) &&
-               std::isfinite(t.bar_start_beats);
+               t.has_transport(format::TransportField::BeatPosition) &&
+               t.has_transport(format::TransportField::TimeSignature) && t.time_sig_numerator > 0 &&
+               t.time_sig_denominator > 0 && std::isfinite(t.bar_start_beats);
     }
 
     void note_transport_sent(const format::ProcessContext& t, int num_samples) {
@@ -1430,8 +1433,14 @@ class Lv2Slot final : public PluginSlot {
             if (meter) {
                 key(urids_.time_bar);
                 ok = ok && lv2_atom_forge_long(&forge, static_cast<std::int64_t>(bar));
-                key(urids_.time_bar_beat);
-                ok = ok && lv2_atom_forge_float(&forge, static_cast<float>(bar_beat));
+                // Legacy contexts have no validity mask and historically
+                // counted bars from beat 0. Once a host has an explicit mask,
+                // an unavailable bar start must be omitted so the receiver
+                // can clear a previously supplied time:barBeat.
+                if (legacy || has_host_bar_start(t)) {
+                    key(urids_.time_bar_beat);
+                    ok = ok && lv2_atom_forge_float(&forge, static_cast<float>(bar_beat));
+                }
             }
         }
         if (meter) {

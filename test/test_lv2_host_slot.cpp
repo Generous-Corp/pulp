@@ -911,8 +911,21 @@ TEST_CASE("LV2 slot resends time:Position when the host bar start moves",
     REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(1.0f, 1e-4f));
     REQUIRE_THAT(play(8.6), WithinAbs(3.0f, 1e-6f));
 
-    // The host stops reporting it: no line counted from beat 0 replaces it.
+    // The host stops reporting it: resend the position without barBeat so the
+    // receiver clears the previous host bar start instead of retaining it.
     ctx.transport_validity.set(F::BarStart, false);
-    REQUIRE_THAT(play(8.7), WithinAbs(3.0f, 1e-6f));
-    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(1.0f, 1e-4f));
+    REQUIRE_THAT(play(8.7), WithinAbs(4.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(-1.0f, 1e-4f));
+
+    // Losing beat validity with it must also send a clearing Position while
+    // the meter remains valid.
+    ctx.transport_validity.set(F::BarStart);
+    ctx.transport_validity.set(F::BeatPosition);
+    ctx.bar_start_beats = 8.0;
+    REQUIRE_THAT(play(8.8), WithinAbs(5.0f, 1e-6f));
+    ctx.transport_validity.set(F::BarStart, false);
+    ctx.transport_validity.set(F::BeatPosition, false);
+    ctx.transport_validity.set(F::TimeSignature, false);
+    REQUIRE_THAT(play(8.9), WithinAbs(6.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(-1.0f, 1e-4f));
 }

@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/format/adapter_boundary.hpp>
+#include <pulp/format/detail/playhead_diff.hpp>
 
 using namespace pulp::format;
 
@@ -186,4 +187,19 @@ TEST_CASE("bar start appearing, moving or disappearing raises no transport flag"
         CHECK_FALSE(ctx.transport_started);
         CHECK_FALSE(ctx.should_reset_dsp_state());
     }
+}
+
+TEST_CASE("host bar start accepts the final instants before a bar boundary",
+          "[format][boundary][transport][validity]") {
+    ProcessContext ctx = base_context();
+    ctx.position_beats = 3.999995;
+    ctx.time_sig_numerator = 4;
+    ctx.time_sig_denominator = 4;
+    ctx.transport_validity.set(TransportField::BeatPosition);
+    ctx.transport_validity.set(TransportField::TimeSignature);
+
+    detail::set_host_bar_start(ctx, 0.0);
+
+    CHECK(ctx.has_transport(TransportField::BarStart));
+    CHECK(ctx.bar_start_beats == 0.0);
 }

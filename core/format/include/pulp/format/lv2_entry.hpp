@@ -280,10 +280,9 @@ class Lv2BlockTransport {
             const double bar_start = fresh.beat - fresh.bar_beat;
             start_.has_bar_start = std::isfinite(bar_start);
             start_.bar_start_beat = start_.has_bar_start ? bar_start : 0.0;
-        } else if (fresh.has_beat || fresh.has_bar_beat ||
-                   (fresh.has_bar && (!start_.has_bar || fresh.bar != start_.bar)) ||
-                   (fresh.has_beats_per_bar && fresh.beats_per_bar != start_.beats_per_bar) ||
-                   (fresh.has_beat_unit && fresh.beat_unit != start_.beat_unit)) {
+        } else if (fresh.has_beat || fresh.has_bar_beat || fresh.has_speed || fresh.has_frame ||
+                   fresh.has_beats_per_minute || fresh.has_bar || fresh.has_beats_per_bar ||
+                   fresh.has_beat_unit) {
             start_.has_bar_start = false;
             start_.bar_start_beat = 0.0;
         }
