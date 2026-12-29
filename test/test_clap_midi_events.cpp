@@ -1545,18 +1545,17 @@ TEST_CASE("CLAP bypass releases the notes and pedals the processor left held",
     bypass.push(value);
     OutputEventList released;
     REQUIRE(h.run_custom(&bypass, &released, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
-    const auto offs = released.by_type<clap_event_note_t>(CLAP_EVENT_NOTE_OFF);
     const auto midi = released.by_type<clap_event_midi_t>(CLAP_EVENT_MIDI);
-    REQUIRE(offs.size() + midi.size() == 2);
-    REQUIRE(offs.size() == 1);
-    CHECK(offs.front()->channel == 2);
-    CHECK(offs.front()->key == 60);
-    CHECK(offs.front()->velocity == 0.0);
-    CHECK(offs.front()->header.time == 0);
-    REQUIRE_FALSE(midi.empty());
+    REQUIRE(released.size() == 2);
+    REQUIRE(midi.size() == 2);
+    CHECK(midi.front()->data[0] == 0x82);
+    CHECK(midi.front()->data[1] == 60);
+    CHECK(midi.front()->data[2] == 0);
+    CHECK(midi.front()->header.time == 0);
     CHECK(midi.back()->data[0] == 0xB2);
     CHECK(midi.back()->data[1] == 64);
     CHECK(midi.back()->data[2] == 0);
+    CHECK(midi.back()->header.time == 0);
 
     InputEventList empty;
     OutputEventList after;
@@ -1569,20 +1568,32 @@ TEST_CASE("CLAP tracks bypass releases in sample order", "[clap][midi][bypass][o
     g_pending_capturing_bypass = true;
     g_pending_no_output_reverse = true;
     Harness h(make_no_output_bus);
-    InputEventList down;
-    clap_event_midi_t pedal_down{};
-    pedal_down.header = make_header(sizeof(pedal_down), CLAP_EVENT_MIDI, 20);
-    pedal_down.data[0] = 0xB0;
-    pedal_down.data[1] = 64;
-    pedal_down.data[2] = 127;
-    down.push(pedal_down);
-    clap_event_midi_t pedal_up = pedal_down;
-    pedal_up.header.time = 5;
-    pedal_up.data[2] = 0;
-    down.push(pedal_up);
+    bool ends_held = true;
+    SECTION("pedal ends held") {}
+    SECTION("pedal ends released") {
+        ends_held = false;
+    }
+
+    InputEventList pedals;
+    clap_event_midi_t early{};
+    early.header = make_header(sizeof(early), CLAP_EVENT_MIDI, 5);
+    early.data[0] = 0xB0;
+    early.data[1] = 64;
+    early.data[2] = ends_held ? 0 : 127;
+    pedals.push(early);
+    auto late = early;
+    late.header.time = 20;
+    late.data[2] = ends_held ? 127 : 0;
+    pedals.push(late);
     OutputEventList sent;
-    REQUIRE(h.run_custom(&down, &sent, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
+    REQUIRE(h.run_custom(&pedals, &sent, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
     REQUIRE(sent.size() == 2);
+    const auto sent_midi = sent.by_type<clap_event_midi_t>(CLAP_EVENT_MIDI);
+    REQUIRE(sent_midi.size() == 2);
+    CHECK(sent_midi[0]->header.time == early.header.time);
+    CHECK(std::equal(std::begin(early.data), std::end(early.data), sent_midi[0]->data));
+    CHECK(sent_midi[1]->header.time == late.header.time);
+    CHECK(std::equal(std::begin(late.data), std::end(late.data), sent_midi[1]->data));
 
     InputEventList bypass;
     clap_event_param_value_t value{};
@@ -1593,11 +1604,20 @@ TEST_CASE("CLAP tracks bypass releases in sample order", "[clap][midi][bypass][o
     bypass.push(value);
     OutputEventList released;
     REQUIRE(h.run_custom(&bypass, &released, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
-    const auto midi = released.by_type<clap_event_midi_t>(CLAP_EVENT_MIDI);
-    REQUIRE(midi.size() == 1);
-    CHECK(midi.front()->data[0] == 0xB0);
-    CHECK(midi.front()->data[1] == 64);
-    CHECK(midi.front()->data[2] == 0);
+    REQUIRE(released.size() == (ends_held ? 1u : 0u));
+    if (ends_held) {
+        const auto midi = released.by_type<clap_event_midi_t>(CLAP_EVENT_MIDI);
+        REQUIRE(midi.size() == 1);
+        CHECK(midi.front()->data[0] == 0xB0);
+        CHECK(midi.front()->data[1] == 64);
+        CHECK(midi.front()->data[2] == 0);
+        CHECK(midi.front()->header.time == 0);
+    }
+
+    InputEventList empty;
+    OutputEventList after;
+    REQUIRE(h.run_custom(&empty, &after, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
+    CHECK(after.size() == 0);
     g_pending_capturing_bypass = false;
 }
 

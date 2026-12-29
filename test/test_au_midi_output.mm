@@ -184,26 +184,40 @@ TEST_CASE("AU v3 bypass releases the notes and pedals the processor left held",
         MidiOutProcessor::produces = true;
         PulpAudioUnit* unit = make_unit('TstO');
 
-        // The host's block writes through a pointer: a lambda cannot capture a
-        // __block variable.
         std::vector<std::array<uint8_t, 3>> received;
+        std::vector<AUEventSampleTime> received_times;
         auto* got = &received;
-        unit.MIDIOutputEventBlock =
-            ^AUAudioUnitStatus(AUEventSampleTime, uint8_t, NSInteger, const uint8_t* bytes) {
-              got->push_back({bytes[0], bytes[1], bytes[2]});
-              return noErr;
-            };
+        auto* got_times = &received_times;
+        unit.MIDIOutputEventBlock = ^AUAudioUnitStatus(AUEventSampleTime time, uint8_t,
+                                                       NSInteger length, const uint8_t* bytes) {
+          REQUIRE(length == 3);
+          got->push_back({bytes[0], bytes[1], bytes[2]});
+          got_times->push_back(time);
+          return noErr;
+        };
 
         NSError* error = nil;
         REQUIRE([unit allocateRenderResourcesAndReturnError:&error]);
         OutputList out(2);
         AudioUnitRenderActionFlags flags = 0;
         AudioTimeStamp timestamp{};
-        timestamp.mFlags = kAudioTimeStampSampleTimeValid;
+        timestamp.mSampleTime = 4096;
+        SECTION("valid sample time") {
+            timestamp.mFlags = kAudioTimeStampSampleTimeValid;
+        }
+        SECTION("unavailable sample time") {
+            timestamp.mFlags = 0;
+        }
         AUInternalRenderBlock block = [unit internalRenderBlock];
         const auto render = [&] {
+            const auto expected_time =
+                timestamp.mFlags & kAudioTimeStampSampleTimeValid
+                    ? static_cast<AUEventSampleTime>(timestamp.mSampleTime)
+                    : static_cast<AUEventSampleTime>(AUEventSampleTimeImmediate);
             received.clear();
+            received_times.clear();
             REQUIRE(block(&flags, &timestamp, kFrames, 0, out.list(), nullptr, nil) == noErr);
+            CHECK(received_times == std::vector<AUEventSampleTime>(received.size(), expected_time));
             timestamp.mSampleTime += kFrames;
         };
 
