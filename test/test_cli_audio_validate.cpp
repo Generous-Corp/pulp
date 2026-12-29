@@ -12,6 +12,7 @@
 
 #include "test_cli_shellout_helpers.hpp"
 
+#include <choc/text/choc_JSON.h>
 #include <pulp/audio/audio_file.hpp>
 
 #include <cmath>
@@ -85,6 +86,120 @@ TEST_CASE("audio validate summarize reports pitch and level on a sine",
     REQUIRE(r.stdout_output.find("440") != std::string::npos);
     REQUIRE(r.stdout_output.find("dominant pitch") != std::string::npos);
     REQUIRE(r.stdout_output.find("-6.0 dBFS") != std::string::npos);
+}
+
+TEST_CASE("audio help leads to a runnable paired phase measurement",
+          "[cli][shellout][audio-validate][phase-doctor]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    for (const auto& args :
+         std::vector<std::vector<std::string>>{{"audio", "--help"},
+                                               {"audio", "validate", "--help"},
+                                               {"audio", "validate", "doctor", "--help"}}) {
+        const auto r = run_pulp(args);
+        REQUIRE(r.exit_code == 0);
+        CHECK(r.stdout_output.find("--phase") != std::string::npos);
+        CHECK(r.stdout_output.find("--reference") != std::string::npos);
+        CHECK(r.stderr_output.find("Unknown") == std::string::npos);
+    }
+}
+
+TEST_CASE("audio doctor recovers transfer phase and rejects a one-sample delay fault",
+          "[cli][shellout][audio-validate][phase-doctor]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-phase");
+    fs::create_directories(dir);
+    const auto fixture = [&](std::string name, int onset, int rate = 48000, bool gap = false) {
+        pulp::audio::AudioFileData data;
+        data.sample_rate = rate;
+        // A silent first channel catches accidental fallback from channel 1.
+        data.channels.assign(2, std::vector<float>(1000));
+        if (onset >= 0) {
+            data.channels[1][onset] = 0.5f;
+            if (gap)
+                data.channels[1][onset + 1] = -0.5f;
+        }
+        const auto path = dir / name;
+        REQUIRE(pulp::audio::write_wav_file(path.string(), data));
+        return path.string();
+    };
+    const auto dry = fixture("dry.wav", 23);
+    const auto wet = fixture("wet input.wav", 30);
+    const auto check = [&](std::vector<std::string> args, int code) {
+        args.insert(args.begin(), {"audio", "validate", "doctor", "--json"});
+        const auto r = run_pulp(args);
+        INFO(r.stderr_output);
+        REQUIRE(r.exit_code == code);
+        const auto doc = choc::json::parse(r.stdout_output);
+        CHECK(doc["exit_code"].get<int>() == code);
+        CHECK(doc["available"].getBool() == (code != 2));
+        CHECK(doc["reason"].getString().empty() == (code == 0));
+        CHECK(doc["analyzer"].getString() == "group_delay");
+        return doc;
+    };
+
+    SECTION("common onset cancels and a non-power-of-two tail is retained") {
+        for (int delay : {7, 8, 970}) {
+            const auto result =
+                check({fixture("test.wav", 23 + delay), "--channel", "1", "--reference", dry,
+                       "--phase", "750,6000", "--group-delay-expect", delay == 970 ? "970" : "7",
+                       "--group-delay-tolerance", "0.01"},
+                      delay == 8 ? 1 : 0);
+            REQUIRE(result["checkpoints"].size() == 2);
+            const auto point = result["checkpoints"][1];
+            CHECK(std::abs(point["phase_rad"].get<double>() +
+                           2 * std::numbers::pi * delay * 6000 / 48000) < 1e-6);
+            CHECK(std::abs(point["group_delay_samples"].get<double>() - delay) < 1e-7);
+            CHECK(std::abs(point["group_delay_seconds"].get<double>() - delay / 48000.0) < 1e-9);
+            for (const auto field : {"phase_rad", "group_delay_samples", "group_delay_seconds",
+                                     "magnitude_db_rel_peak"}) {
+                CHECK(point["availability"][field]["available"].getBool());
+                CHECK(point["availability"][field]["reason"].getString().empty());
+            }
+            CHECK(result["scenario"].getString() == "test.wav");
+            CHECK(result["reference"].getString() == "dry.wav");
+        }
+    }
+    SECTION("an unwrap gap can leave a valid delay") {
+        const auto gapped = fixture("gap.wav", 30, 48000, true);
+        const auto result =
+            check({gapped, "--reference", dry, "--channel", "1", "--phase", "0,6000"}, 2);
+        const auto dc = result["checkpoints"][0];
+        CHECK_FALSE(dc.hasObjectMember("group_delay_samples"));
+        CHECK_FALSE(dc["availability"]["group_delay_samples"]["available"].getBool());
+        CHECK_FALSE(dc["availability"]["group_delay_samples"]["reason"].getString().empty());
+        const auto above = result["checkpoints"][1];
+        CHECK(above["defined"].getBool());
+        CHECK_FALSE(above["phase_defined"].getBool());
+        CHECK_FALSE(above.hasObjectMember("phase_rad"));
+        CHECK_FALSE(above["availability"]["phase_rad"]["available"].getBool());
+        CHECK_FALSE(above["availability"]["phase_rad"]["reason"].getString().empty());
+        CHECK(above["availability"]["group_delay_samples"]["available"].getBool());
+        CHECK(std::abs(above["group_delay_samples"].get<double>() - 7.5) < 1e-6);
+    }
+    SECTION("refuse unusable captures and invalid inputs") {
+        for (const auto freq : {"", "nan", "inf", "24001", "-1", "44,", "12,,41"}) {
+            check({wet, "--phase", freq, "--reference", dry, "--channel", "1"}, 2);
+        }
+        for (const auto ch : {"0", "2", "1.1", "nan", "-1"})
+            check({wet, "--phase", "750", "--reference", dry, "--channel", ch}, 2);
+        for (const auto& ref : {fixture("silence.wav", -1), fixture("wrong.wav", 23, 44100),
+                                (dir / "missing.wav").string()})
+            check({wet, "--phase", "750", "--reference", ref, "--channel", "1"}, 2);
+        check({wet, "--phase", "750", "--channel", "1"}, 2);
+        check({wet, "--phase", "750", "--reference", dry, "--channel", "1", "--thd"}, 2);
+        check({wet, "--phase", "750", "--reference", dry, "--channel", "1", "--group-delay-expect",
+               "nan"},
+              2);
+        check({wet, "--phase", "750", "--reference", dry, "--channel", "1",
+               "--group-delay-tolerance", "-1"},
+              2);
+        check({wet, "--phase", "750", "--reference", dry, "--channel", "1",
+               "--group-delay-tolerance", "0.1"},
+              2);
+    }
+    fs::remove_all(dir);
 }
 
 TEST_CASE("audio validate doctor --thd discriminates clean from distorted",
