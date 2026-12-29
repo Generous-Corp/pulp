@@ -2074,25 +2074,35 @@ def lint_why(patch: dict, inv: dict, why: dict | None) -> list[str]:
 def module_identity_errors(patch: dict, inv: dict) -> list[str]:
     """Report exact plugin/model identities that are absent from inventory."""
     errs: list[str] = []
+    seen = set()
     for module in patch.get("modules") or []:
         plugin, model = module.get("plugin"), module.get("model")
         if not isinstance(plugin, str) or not isinstance(model, str):
             continue
+        if (plugin, model) in seen:
+            continue
+        seen.add((plugin, model))
         installed = inv.get(plugin)
+        if installed is not None and model in installed.get("modules", {}):
+            continue
+        # A generated suffix such as VCO-1 may be invented, but stripping
+        # it is not an identity repair. Offer real installed choices and
+        # leave their jack maps and the choice of maker to the retry.
+        slugs = dict.fromkeys((model, re.sub(r"-\d+$", "", model)))
+        owners = sorted(inv, key=lambda owner: (owner != plugin, owner))
+        choices = [f"{owner}/{slug}" for slug in slugs for owner in owners
+                   if slug and slug in inv[owner].get("modules", {})]
+        hint = " (installed alternatives: " + ", ".join(choices[:4]) + ")" if choices else ""
         if installed is None:
-            # Keep the model slug in the diagnosis.  A retry that sees only
-            # the missing plugin can repair the owner while silently retaining
-            # an invented model (for example ``VCV/VCO-1``).  The pair is the
-            # actual Rack identity the generator must replace.
             errs.append(f"'{plugin}/{model}' is unavailable — plugin "
                         f"'{plugin}' is not installed; the module will load "
-                        "as an empty placeholder")
-            continue
-        modules = installed.get("modules", {})
-        if model not in modules:
+                        f"as an empty placeholder{hint}")
+        else:
+            if not hint:
+                available = sorted(installed.get("modules", {}))
+                hint = f" (has: {', '.join(available[:6])}…)"
             errs.append(f"'{plugin}/{model}' is unavailable — '{plugin}' "
-                        f"has no model '{model}' "
-                        f"(has: {', '.join(sorted(modules)[:6])}…)")
+                        f"has no model '{model}'{hint}")
     return errs
 
 
@@ -2691,6 +2701,30 @@ def identity_type_errors(patch: dict) -> list[str]:
                     f"cable {field} {shown(cable.get(field))} must be a JSON "
                     f"integer in 0..{rack_int_max}")
     return errors
+
+
+def remove_repeated_wires(patch: dict) -> int:
+    """Collapse only identical, freshly generated wires after ID type checks.
+
+    Keep the last cable Rack would use. Leave competing sources and ambiguous
+    IDs intact so ordinary lint can report the whole conflict.
+    """
+    wires = patch.get("cables") or []
+    if len({c["id"] for c in wires}) != len(wires):
+        return 0
+    inputs = {}
+    for cable in wires:
+        inputs.setdefault((cable["inputModuleId"], cable["inputId"]), []).append(cable)
+    remove = set()
+    for group in inputs.values():
+        if len(group) < 2:
+            continue
+        last = group[-1]
+        if all(dict(c, id=last["id"]) == last for c in group[:-1]):
+            remove.update(c["id"] for c in group[:-1])
+    if remove:
+        patch["cables"] = [c for c in wires if c["id"] not in remove]
+    return len(remove)
 
 
 def prepare_and_lint(patch: dict, inv: dict,
@@ -6709,19 +6743,14 @@ def exact_named_module_selection(prompt: str, inv: dict, cat: dict | None = None
 def closed_named_module_selection(
         prompt: str, named: set[tuple[str, str]]) -> set[tuple[str, str]]:
     """A qualified module list the request explicitly closes to additions."""
+    # The closed contract requires one of each named model. Restrictions on
+    # a jack, duration or exact spelling do not imply a one-of-each plan.
+    count = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
     closed = re.search(
-        # ``exact`` describes identity and topology in many generation briefs
-        # (for example, "exact instance plan" or "exact model slugs").  Those
-        # phrases do not close the module *set*: a brief may require two
-        # instances of a named model.  Closure is reserved for explicit module
-        # counts or explicit language that forbids additions.
-        r"\b(?:exactly\s+(?:\d+|one|two|three|four|five|six|seven|eight|"
-        r"nine|ten)\s+modules?|exactly\s+(?:these|the)\s+modules?|"
-        r"use\s+only\s+(?:those|these|the)(?:\s+(?:\d+|one|two|three|"
-        r"four|five|six|seven|eight|nine|ten))?\s+modules?|"
-        r"only\s+(?:those|these|the)(?:\s+(?:\d+|one|two|three|four|"
-        r"five|six|seven|eight|nine|ten))?\s+modules?|"
-        r"no\s+other\s+modules?)\b", prompt, re.I)
+        r"\bno\s+other\s+modules?\b|"
+        r"(?<!not )\b(?:only|exactly)\s+(?:"
+        rf"(?:(?:those|these|the)\s+)?(?:{count}\s+)?modules?\b|"
+        r"@[\w.-]+|[\w.-]+/[\w.-]+)", prompt, re.I)
     return set(named) if named and closed else set()
 
 
@@ -8635,6 +8664,11 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                          "\n".join(identity_errors), attempt + 1, "rejected")
             ctx = "The patch was rejected:\n" + "\n".join(identity_errors)
             continue
+        if base_patch is None:
+            repeated = remove_repeated_wires(patch)
+            if repeated:
+                print(f"  removed {repeated} repeated cable(s) with identical endpoints",
+                      flush=True)
         protected_identities = (
             named_intent["required"] | named_intent["absent"] |
             named_intent["decrease"] | named_intent["nonincreasing"])

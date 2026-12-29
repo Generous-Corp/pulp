@@ -1119,6 +1119,17 @@ def test_named_sparse_module_contract_is_small_and_exact() -> int:
         repeated_instance_prompt, repeated_named) == set(),
         "exact instance and owner-qualified slug wording does not close the "
         "module set")
+    for prefix in ("Use only ", "Use exactly ", "Only "):
+        direct = prefix + "@TwinSlide/TwinSlide, ForgeModular/LFO and Core/AudioInterface2"
+        bad += check(P.closed_named_module_selection(direct, selected) == selected,
+                     f"an explicit named list remains closed: {prefix.strip()}")
+    for instruction in ("Hold the pitch for exactly 60 seconds.",
+                        "Use only the highpass output.",
+                        "Use only installed modules.",
+                        "Only the filter should move."):
+        bad += check(not P.closed_named_module_selection(
+            "Include Fundamental/VCO. " + instruction, repeated_named),
+            f"unrelated restrictions do not close the module list: {instruction}")
 
     wrong_set = {"modules": [
         {"plugin": "TwinSlide", "model": "TwinSlide"},
@@ -1388,6 +1399,30 @@ def test_rack_integer_identity_types_fail_closed() -> int:
     return bad
 
 
+def test_literal_repeated_wire() -> int:
+    wire = dict(id=1, outputModuleId=1, outputId=3,
+                inputModuleId=2, inputId=3, color="#f3374b")
+    repeat = dict(wire, id=2)
+    fanout = dict(wire, id=3, inputModuleId=4)
+    doc = {"cables": [wire, fanout, repeat]}
+    bad = check(P.remove_repeated_wires(doc) == 1 and
+                doc["cables"] == [fanout, repeat],
+                "a fresh repeated connection keeps the final cable and independent fan-out")
+    bad += check(P.remove_repeated_wires(doc) == 0,
+                 "repeated-wire recovery is idempotent")
+    for other in (dict(repeat, outputId=2), dict(repeat, outputModuleId=7),
+                  dict(repeat, color="#00b56e"), dict(repeat, label="custom"),
+                  wire):
+        doc = {"cables": [wire, other]}
+        before = copy.deepcopy(doc)
+        bad += check(P.remove_repeated_wires(doc) == 0 and doc == before,
+                     "different sources, metadata, or duplicate ids remain for validation")
+    doc = {"cables": [wire, repeat, dict(wire, id=4, outputId=1)]}
+    bad += check(P.remove_repeated_wires(doc) == 0 and len(doc["cables"]) == 3,
+                 "a contested input retains all evidence for the correction")
+    return bad
+
+
 def test_twinslide_runtime_contract() -> int:
     inv = {"TwinSlide": {"version": "2.1.6", "modules": {}}}
     compiled = P._compile_twinslide_pattern(twinslide_pattern())
@@ -1577,6 +1612,7 @@ def main() -> int:
         test_stereo_runtime_correlates_exact_report_lanes,
         test_broken_override_registry_fails_closed,
         test_rack_integer_identity_types_fail_closed,
+        test_literal_repeated_wire,
     ))
     print(f"\n{ASSERTIONS - bad}/{ASSERTIONS} acid and state preflight "
           "assertions passed")

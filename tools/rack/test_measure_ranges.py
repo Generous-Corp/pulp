@@ -127,10 +127,29 @@ def test_invalid_explicit_selection_never_checks_or_launches_rack() -> int:
           redirect_stderr(stderr)):
         code = mr.main(["measure_ranges.py", "ImpromptuModular",
                         "ImpromptuModular/AudibleInstruments", "Fundamental/VCO"])
-    return check(
+    bad = check(
         code == 2 and "mixed-pack module 'Fundamental/VCO'" in stderr.getvalue(),
         "mixed-pack invocation is rejected before Rack discovery",
         stderr.getvalue())
+    for args, reason in (
+            (["Fundamental", "VCO", "Fundamental/VCO"], "duplicate"),
+            (["Fundamental", "Fundamental/VCO/1"], "malformed"),
+            (["ImpromptuModular", "AudibleInstruments"], "installed manifest"),
+            (["Fundamental/VCO"], "pack name"),
+            (["--all", "VCO"], "--all"),
+            (["Uninstalled"], "installed manifest")):
+        stderr = io.StringIO()
+        with (patch.object(mr, "installed_modules",
+                           side_effect=lambda pack: ["VCO"] if pack == "Fundamental" else []),
+              patch.object(mr, "rack_binary") as discover,
+              patch.object(mr, "measure_batch") as scan,
+              redirect_stderr(stderr)):
+            discover.return_value = None
+            code = mr.main(["measure_ranges.py", *args])
+        bad += check(code == 2 and reason in stderr.getvalue()
+                     and not discover.called and not scan.called,
+                     f"{args} rejected without Rack", stderr.getvalue())
+    return bad
 
 
 def test_portmap_is_a_list() -> int:

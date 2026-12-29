@@ -216,8 +216,13 @@ def validate_requested_models(plugin: str, selectors: list[str],
     that pack's installed manifest.  Validation is deliberately independent of
     Rack so callers can prove that no launch happened on invalid input.
     """
+    if (not plugin or plugin in (".", "..") or plugin.startswith("-")
+            or "/" in plugin or "\\" in plugin):
+        raise ValueError("refusing Rack launch: expected one pack name")
     if available is None:
         available = installed_modules(plugin)
+    if not available and not selectors:
+        raise ValueError(f"refusing Rack launch: no models in the installed manifest for '{plugin}'")
     known = set(available)
     normalized: list[str] = []
     errors: list[str] = []
@@ -246,7 +251,7 @@ def validate_requested_models(plugin: str, selectors: list[str],
         raise ValueError(
             "refusing Rack launch: explicit module selection is invalid\n  "
             + "\n  ".join(errors))
-    return normalized
+    return normalized or list(available)
 
 
 def write_patch(path: str, plugin: str, models: list[str]) -> int:

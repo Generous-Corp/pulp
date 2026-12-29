@@ -180,6 +180,23 @@ def test_missing_plugin_diagnostics_keep_every_model_pair() -> int:
                      f"retry diagnostics name invalid identity {pair}", text)
     bad += check(text.count("is unavailable") == 3,
                  "one diagnostic is retained for each invalid pair", text)
+    missing = {"modules": [
+        {"plugin": "VCV", "model": "LFO-1"},
+        {"plugin": "VCV", "model": "LFO-1"},
+        {"plugin": "Fundamental", "model": "VCF-1"},
+    ]}
+    installed = {
+        "Other": {"modules": {"LFO": {}}},
+        "Fundamental": {"modules": {"LFO": {}, "VCF": {}}},
+    }
+    advice = P.module_identity_errors(missing, installed)
+    bad += check(len(advice) == 2 and "Other/LFO" in advice[0]
+                 and "Fundamental/LFO" in advice[0]
+                 and "installed alternatives: Fundamental/VCF)" in advice[1]
+                 and "VCV/LFO" not in advice[0].split("installed alternatives: ")[-1]
+                 and missing["modules"][0]["model"] == "LFO-1",
+                 "ambiguous slugs produce bounded installed hints, never an alias rewrite",
+                 repr(advice))
     return bad
 
 
