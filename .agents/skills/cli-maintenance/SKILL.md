@@ -28,6 +28,10 @@ exit code. Verify strict import against a Vellum CLI that provides
 
 ## Silent validation
 
+Keep `--input-signal` and MCP `input_signal` in sync. Validate time and
+frequency fields after resolving duration and rate so flag order is immaterial.
+Keep legacy noise on its original sequence when adding seeded generators.
+
 Use `pulp audio render` for offline plugin audio. Standalone smoke and plugin
 validator launches pass `PULP_AUDIO_DEVICE=null` alongside their headless
 settings.

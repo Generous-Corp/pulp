@@ -16,6 +16,7 @@ scenario-driven Doctor wiring) stay test-only here and link that lib.
 
 ```
 file-analysis lib — pulp::audio-analysis (tools/audio/analysis), also linked by the CLI:
+signals    (audio_signal_generators) — deterministic offline stimulus
 metrics    (audio_metrics)      — pure-arithmetic facts about buffers
 assertions (audio_assertions)   — CheckResult pass/fail over metrics/buffers
 artifacts  (audio_artifacts)    — JSON serialization of metrics + provenance
@@ -24,7 +25,7 @@ spectrum   (audio_spectrum)     — buffer-level FFT response + THD/THD+N
 
 test-only (test/support), links pulp::audio-analysis:
 reverb     (reverb_metrics)     — T60 / band T60 / echo density / band level, header-only
-signals    (audio_test_signals, audio_signal_generators) — deterministic stimulus + event scripts
+helpers    (audio_test_signals, audio_signal_generators) — sine wrappers + event scripts
    ↓
 scenarios  (render_scenario, callback_cost_probe) — HeadlessHost block-loop renders + matrix sweeps,
                                   per-block CPU time and RT operation counts

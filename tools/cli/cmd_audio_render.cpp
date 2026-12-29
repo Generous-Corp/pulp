@@ -13,6 +13,7 @@
 
 #include <pulp/audio/analysis/audio_artifacts.hpp>
 #include <pulp/audio/analysis/audio_metrics.hpp>
+#include <pulp/audio/analysis/audio_signal_generators.hpp>
 #include <pulp/audio/analysis/latency_evidence.hpp>
 #include <pulp/audio/audio_file.hpp>
 #include <pulp/audio/buffer.hpp>
@@ -77,6 +78,15 @@ void print_render_usage() {
            "  --input <file.wav>           Use a WAV as input (used as-is at --sample-rate;\n"
            "                               no resampling — a rate mismatch shifts pitch)\n"
            "  --input-signal silence|sine:<hz>[,<dbfs>]|noise[:<seed>]|impulse[:<frame>]\n"
+           "    step:<onset>,<dB>                    DC from onset (frames start at 0)\n"
+           "    burst:<Hz>,<onset>,<length>,<dB>     gated sine, >=2 frames within duration\n"
+           "    stepped-levels:<Hz>,<dB>,<dB>[,...]  continuous phase, 2–127 equal segments\n"
+           "    log-sweep:<startHz>,<endHz>,<dB>     distinct endpoints, >=2 frames\n"
+           "    multitone:<Hz>,<dB>,<Hz>,<dB>[,...]  2–64 distinct tones, raw sum\n"
+           "    twin-tone:<Hz>,<dB>,<Hz>,<dB>        exactly two distinct tones\n"
+           "    pink-noise:<seed>                    explicit uint64 seed, scale 0.5\n"
+           "    These seven use 0 < Hz < Nyquist and -200..0 dBFS peak per tone.\n"
+           "    Use float32 for sums. Example: --input-signal stepped-levels:1000,-36,-6,-36\n"
            "                               (sine dbfs default: -6; noise seed default: 1)\n\n"
            "Automation (repeatable):\n"
            "  --param <id>=<value>[@frame] Parameter change in the PLAIN domain (native\n"
@@ -176,7 +186,7 @@ int run_isolated_render(const std::vector<std::string>& args,
     return 0;
 }
 
-// Build the input buffer: silence, a sine tone, or a decoded WAV (used as-is at
+// Build a generated input or a decoded WAV (used as-is at
 // the render sample rate). Width is in_channels; the stepper handles length.
 audio::Buffer<float> materialize_input(const ParseAudioRenderResult& req, bool& ok) {
     ok = true;
@@ -208,6 +218,32 @@ audio::Buffer<float> materialize_input(const ParseAudioRenderResult& req, bool& 
         return buf;
     }
 
+    // New stimuli use bounded int dimensions checked by the argument parser.
+    const auto& s = req.stimulus;
+    const auto n = static_cast<int>(req.duration_frames);
+    const auto width = static_cast<int>(channels);
+    switch (req.input_kind) {
+    case AudioRenderInputKind::Step:
+        return analysis::make_step(width, n, s.amplitudes[0], s.onset);
+    case AudioRenderInputKind::Burst:
+        return analysis::make_tone_burst(width, n, s.hz[0], req.sample_rate, s.amplitudes[0],
+                                         s.onset, s.length);
+    case AudioRenderInputKind::SteppedLevels:
+        return analysis::make_stepped_tone(width, n, s.hz[0], req.sample_rate, s.amplitudes);
+    case AudioRenderInputKind::LogSweep:
+        return analysis::make_swept_sine(width, n, s.hz[0], s.hz[1], req.sample_rate,
+                                         s.amplitudes[0]);
+    case AudioRenderInputKind::Multitone: {
+        std::vector<analysis::SinePartial> partials;
+        for (std::size_t i = 0; i < s.hz.size(); ++i)
+            partials.push_back({s.hz[i], s.amplitudes[i]});
+        return analysis::make_multi_sine(width, n, partials, req.sample_rate);
+    }
+    case AudioRenderInputKind::PinkNoise:
+        return analysis::make_pink_noise(width, n, s.seed, 0.5f);
+    default:
+        break;
+    }
     const auto frames = static_cast<std::size_t>(req.duration_frames);
     audio::Buffer<float> buf(channels, frames);
     buf.clear();
