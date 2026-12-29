@@ -1563,6 +1563,7 @@ jobs:
               UI_FROM_VELLUM="$PULP_RELEASE_UI_FROM_VELLUM"
             fi
             python3 tools/scripts/check_vellum_sdk_staging.py sdk-staging --lock pulp.lock \
+              --platform "$MATRIX_PLATFORM" \
               --expect-ui-from-vellum "$UI_FROM_VELLUM" \
               --archive "$RUNNER_TEMP/vellum-sdk.tar.gz"
             # Configure-level proof: a consumer given only the SDK prefix must
