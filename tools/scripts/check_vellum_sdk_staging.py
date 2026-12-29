@@ -241,7 +241,7 @@ def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None,
             actual = hashlib.sha256(archive.read_bytes()).hexdigest()
             return [f"--archive {archive.name} has digest {actual}, not pulp.lock's {digest}"]
         bundle_vellum_sdk._safe_extract(private, unpacked)
-        expected = _tree(unpacked)
+        expected = bundle_vellum_sdk.installed_reference_entries(unpacked)
         # The lock's manifest anchor must be the manifest this archive stages
         # to, so a lock edited to match a forged manifest is caught here.
         manifest = hashlib.sha256(bundle_vellum_sdk.manifest_bytes(unpacked, digest)).hexdigest()
