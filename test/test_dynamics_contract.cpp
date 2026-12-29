@@ -706,9 +706,9 @@ TEST_CASE("Noise gate rejects non-finite audio and recovers with a finite state"
     params.release_ms = 50.0;
     gate.set_params(params);
 
-    for (const double bad : {std::numeric_limits<double>::quiet_NaN(),
-                             std::numeric_limits<double>::infinity(),
-                             -std::numeric_limits<double>::infinity()}) {
+    for (const double bad :
+         {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+          -std::numeric_limits<double>::infinity()}) {
         REQUIRE(gate.process(bad) == 0.0);
         REQUIRE(std::isfinite(gate.gain_reduction().db()));
         REQUIRE(gate.gain_reduction().db() == 0.0);

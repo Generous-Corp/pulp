@@ -24,8 +24,7 @@ TEST_CASE("SkewedRange clamps out-of-range inputs", "[state][skewed-range]") {
     REQUIRE(r.denormalize(2.0f) == 1.0f);
 }
 
-TEST_CASE("Parameter normalization maps NaN to the lower end",
-          "[state][range][nan][rt]") {
+TEST_CASE("Parameter normalization maps NaN to the lower end", "[state][range][nan][rt]") {
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const ParamRange linear{20.0f, 20000.0f, 440.0f};
     const ParamRange shaped = ParamRange::with_center(20.0f, 20000.0f, 1000.0f);

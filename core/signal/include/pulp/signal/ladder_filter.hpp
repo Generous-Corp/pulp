@@ -23,7 +23,7 @@ namespace pulp::signal {
 // output.
 template <typename SampleType = float>
 class LadderFilterT {
-public:
+  public:
     void set_sample_rate(SampleType sr) {
         sample_rate_ = sr;
         update();

@@ -1158,7 +1158,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/ladder_filter.hpp",
-        "fingerprint": "sha256:43b9b9c7896fb9a036203defb20dc7730854b21fa3ddd64f640081e368c1f029",
+        "fingerprint": "sha256:d9f868678f7f6c7d37c1995e94f1563548008669065159efe691e328f9d75def",
         "disposition": "capability_support",
         "capability_keys": ["signal.drum-tom-voice"],
         "rationale": (
