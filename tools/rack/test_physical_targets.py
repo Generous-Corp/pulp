@@ -158,6 +158,31 @@ def test_physical_and_structural_errors_arrive_in_one_retry() -> int:
     return bad
 
 
+def test_missing_plugin_diagnostics_keep_every_model_pair() -> int:
+    """A retry must see each invalid Rack identity, not just its owner.
+
+    A model response commonly repeats one invented plugin with several model
+    slugs.  Reporting only ``plugin is not installed`` lets a retry fix the
+    owner while retaining every invalid model.  The pair-level diagnostics are
+    the smallest useful correction and remain independent of Rack execution.
+    """
+    inv = inventory()
+    patch = {"modules": [
+        {"id": 1, "plugin": "VCV", "model": "VCO-1", "pos": [0, 0]},
+        {"id": 2, "plugin": "VCV", "model": "VCF-1", "pos": [10, 0]},
+        {"id": 3, "plugin": "VCV", "model": "LFO-1", "pos": [20, 0]},
+    ], "cables": []}
+    _, errors = P.prepare_and_lint(patch, inv)
+    text = "\n".join(errors)
+    bad = 0
+    for pair in ("VCV/VCO-1", "VCV/VCF-1", "VCV/LFO-1"):
+        bad += check(pair in text,
+                     f"retry diagnostics name invalid identity {pair}", text)
+    bad += check(text.count("is unavailable") == 3,
+                 "one diagnostic is retained for each invalid pair", text)
+    return bad
+
+
 def test_unknown_model_fails_before_measurement_lookup() -> int:
     inv = inventory()
     patch = {"modules": [{"id": 1, "plugin": "Fundamental",
@@ -215,6 +240,7 @@ def main() -> int:
                test_cello_rate_uses_our_manifest_shape_and_round_trips,
                test_inventory_tells_the_model_the_physical_form,
                test_physical_and_structural_errors_arrive_in_one_retry,
+               test_missing_plugin_diagnostics_keep_every_model_pair,
                test_unknown_model_fails_before_measurement_lookup,
                test_rounded_measured_endpoint_is_accepted_without_broad_clamping):
         print(f"{fn.__name__}:")

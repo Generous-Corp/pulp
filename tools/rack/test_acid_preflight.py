@@ -1104,6 +1104,22 @@ def test_named_sparse_module_contract_is_small_and_exact() -> int:
     bad += check(closed == selected,
                  "explicit exactly/only wording closes the named module set")
 
+    repeated_instance_prompt = (
+        "Use this exact instance plan and do not reuse a modulation source: "
+        "create one Fundamental/VCO, two Fundamental/VCA-1 instances, and "
+        "two separate Fundamental/LFO instances. Use exactly these "
+        "owner-qualified model slugs: Fundamental/VCO, Fundamental/VCF, "
+        "Fundamental/VCA-1, Fundamental/LFO, Core/AudioInterface2.")
+    repeated_named = {
+        ("Fundamental", "VCO"), ("Fundamental", "VCF"),
+        ("Fundamental", "VCA-1"), ("Fundamental", "LFO"),
+        ("Core", "AudioInterface2"),
+    }
+    bad += check(P.closed_named_module_selection(
+        repeated_instance_prompt, repeated_named) == set(),
+        "exact instance and owner-qualified slug wording does not close the "
+        "module set")
+
     wrong_set = {"modules": [
         {"plugin": "TwinSlide", "model": "TwinSlide"},
         {"plugin": "TwinSlide", "model": "TwinSlide"},

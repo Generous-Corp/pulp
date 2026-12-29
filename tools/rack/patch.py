@@ -2080,12 +2080,18 @@ def module_identity_errors(patch: dict, inv: dict) -> list[str]:
             continue
         installed = inv.get(plugin)
         if installed is None:
-            errs.append(f"plugin '{plugin}' is not installed — "
-                        "the module will load as an empty placeholder")
+            # Keep the model slug in the diagnosis.  A retry that sees only
+            # the missing plugin can repair the owner while silently retaining
+            # an invented model (for example ``VCV/VCO-1``).  The pair is the
+            # actual Rack identity the generator must replace.
+            errs.append(f"'{plugin}/{model}' is unavailable — plugin "
+                        f"'{plugin}' is not installed; the module will load "
+                        "as an empty placeholder")
             continue
         modules = installed.get("modules", {})
         if model not in modules:
-            errs.append(f"'{plugin}' has no model '{model}' "
+            errs.append(f"'{plugin}/{model}' is unavailable — '{plugin}' "
+                        f"has no model '{model}' "
                         f"(has: {', '.join(sorted(modules)[:6])}…)")
     return errs
 
@@ -6704,7 +6710,17 @@ def closed_named_module_selection(
         prompt: str, named: set[tuple[str, str]]) -> set[tuple[str, str]]:
     """A qualified module list the request explicitly closes to additions."""
     closed = re.search(
-        r"\b(?:exactly|use\s+only|only\s+(?:those|these|the)|"
+        # ``exact`` describes identity and topology in many generation briefs
+        # (for example, "exact instance plan" or "exact model slugs").  Those
+        # phrases do not close the module *set*: a brief may require two
+        # instances of a named model.  Closure is reserved for explicit module
+        # counts or explicit language that forbids additions.
+        r"\b(?:exactly\s+(?:\d+|one|two|three|four|five|six|seven|eight|"
+        r"nine|ten)\s+modules?|exactly\s+(?:these|the)\s+modules?|"
+        r"use\s+only\s+(?:those|these|the)(?:\s+(?:\d+|one|two|three|"
+        r"four|five|six|seven|eight|nine|ten))?\s+modules?|"
+        r"only\s+(?:those|these|the)(?:\s+(?:\d+|one|two|three|four|"
+        r"five|six|seven|eight|nine|ten))?\s+modules?|"
         r"no\s+other\s+modules?)\b", prompt, re.I)
     return set(named) if named and closed else set()
 
