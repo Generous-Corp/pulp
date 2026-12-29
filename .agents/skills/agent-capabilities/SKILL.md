@@ -2372,3 +2372,10 @@ caller owns sidecars and selects the range and poly-pressure policies.
 ## Commit IDs are 40 or 64 hex
 
 `agent_capability_history.py`, `sdk_capability_handoff.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+## Input guards in reviewed signal headers
+
+Before accepting a fingerprint for a new input guard, check what it does to valid values.
+A setter that ends in `std::clamp` needs a NaN case only: `std::isfinite` would also turn an
+infinite rate into the neutral value instead of the ceiling. Values that divide or wrap
+(sample rate, phase) do need the finite check.
