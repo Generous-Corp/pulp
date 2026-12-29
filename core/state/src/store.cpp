@@ -104,6 +104,9 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
 
         explicit RtSnapshotLease(ListenerRegistry& r) noexcept
             : registry(r) {
+            // Sequentially consistent, like the writer's store and its reader count:
+            // otherwise the writer can see no reader while this one still gets the
+            // old pointer, and free what it points to.
             registry.rt_readers.fetch_add(1, std::memory_order_seq_cst);
             entries = registry.rt_entries.load(std::memory_order_seq_cst);
         }
