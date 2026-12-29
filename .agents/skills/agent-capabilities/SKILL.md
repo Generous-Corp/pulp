@@ -2423,6 +2423,11 @@ Refresh those literals, then run `--write` and `--check`.
 
 ## Input guards in reviewed signal headers
 
+Recursive signal guards need stream-level proof as well as a fingerprint refresh.
+Compare finite output against the prior header bytes, then compare recovery with
+a reference stream that preserves history. Exercise scalar and block paths,
+including stereo lane independence and oversampling before updating the registry.
+
 Before accepting a fingerprint for a new input guard, check what it does to valid values.
 A setter that ends in `std::clamp` needs a NaN case only: `std::isfinite` would also turn an
 infinite rate into the neutral value instead of the ceiling. Values that divide or wrap
