@@ -183,6 +183,19 @@ for LINKED in tools/deps/shared-source-contract.txt tools/deps tools; do
     check "$(test -e "$WT/external" && echo linked || echo absent)" "absent" "nothing is linked"
 done
 
+echo "== an external symlink cannot redirect SDK writes outside the checkout"
+ESCAPE="$WORK/origin-escape"; make_origin "$ESCAPE"
+OUTSIDE="$WORK/outside"; mkdir -p "$OUTSIDE"; echo sentinel > "$OUTSIDE/sentinel"
+ln -s "$OUTSIDE" "$ESCAPE/external"
+git -C "$ESCAPE" add external; git -C "$ESCAPE" commit -q -m 'symlinked external'
+add_worktree wt-escape "$ESCAPE"
+said "external must be a real directory" "the hook reports unsafe external"
+check "$(cat "$OUTSIDE/sentinel")" "sentinel" "outside sentinel remains unchanged"
+check "$(test -e "$OUTSIDE/vst3sdk" && echo linked || echo absent)" "absent" "no SDK is written outside the checkout"
+LINE="$(PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$CACHE" bash "$ESCAPE/setup.sh" --deps-only 2>&1)"
+check "$?" "4" "normal setup refuses unsafe external before provisioning"
+check "$(cat "$OUTSIDE/sentinel")" "sentinel" "normal setup leaves the outside sentinel unchanged"
+
 echo "== the hook cannot resolve its own folder: it starts nothing"
 WT="$WORK/wt-pins-tools"
 LINE="$(cd "$WT" && HOOK="$REPO_ROOT/.githooks/post-checkout" sh -c '. "$HOOK"' "$WORK/no-such/dir/hook" \

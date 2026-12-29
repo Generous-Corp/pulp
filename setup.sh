@@ -108,6 +108,24 @@ info()  { echo "  ✓ $*"; }
 warn()  { echo "  ⚠ $*"; }
 fail()  { echo "  ✗ $*"; ERRORS=$((ERRORS + 1)); }
 step()  { echo ""; echo "── $* ──"; }
+
+# SDK destinations must stay in the checkout, even when its tracked external
+# entry is a symlink. An absent directory may be created by the writer later.
+check_external_directory() {
+    local root="$1" physical_root physical_external
+    physical_root="$(cd "$root" 2>/dev/null && pwd -P)" || return 4
+    if [ -L "$physical_root/external" ] || { [ -e "$physical_root/external" ] && [ ! -d "$physical_root/external" ]; }; then
+        echo "setup.sh: external must be a real directory inside the checkout" >&2
+        return 4
+    fi
+    if [ -d "$physical_root/external" ]; then
+        physical_external="$(cd "$physical_root/external" && pwd -P)" || return 4
+        if [ "$physical_external" != "$physical_root/external" ]; then
+            echo "setup.sh: external must be a real directory inside the checkout" >&2
+            return 4
+        fi
+    fi
+}
 dry()   { if $DRY_RUN; then echo "  [dry-run] $*"; return 0; fi; return 1; }
 
 # Pulp redistributes VST3 headers inside its own MIT-licensed SDK artifacts, so
@@ -320,6 +338,7 @@ git_checkout_matches_cache() {
 
 replace_shared_source_link() (
     local shared_dir="$1" local_dir="$2" staging_dir
+    check_external_directory "$(dirname "$(dirname "$local_dir")")" || return 4
     staging_dir="$(mktemp -d "${local_dir}.link.XXXXXX")" || return 1
     trap 'rm -f "$staging_dir/link"; rmdir "$staging_dir"' EXIT
 
@@ -337,6 +356,8 @@ reuse_shared_git_source() {
     local shared_dir="$2"
     local local_dir="$3"
     local marker_path="$4"
+
+    check_external_directory "$(dirname "$(dirname "$local_dir")")" || return 4
 
     if [ ! -L "$local_dir" ] && [ -e "$local_dir" ]; then
         # A real directory is developer-managed (a hand clone, an unpacked
@@ -1361,6 +1382,7 @@ refuse_full_setup_on_gate_host
 # The last output line gives the reason.
 LINK_ROOT="$REPO_ROOT"
 if $LINK_CACHED_SDKS; then LINK_ROOT="${PULP_LINK_SDKS_ROOT:-$REPO_ROOT}"; fi
+check_external_directory "$LINK_ROOT" || exit 4
 
 if $LINK_CACHED_SDKS; then
     case "$(uname -s)" in Darwin) PLATFORM=macOS ;; Linux) PLATFORM=Linux ;; MINGW*|MSYS*|CYGWIN*) PLATFORM=Windows ;; *) PLATFORM=Unknown ;; esac
