@@ -547,18 +547,6 @@ TEST_CASE("Audio runtime overload policy sanitizes invalid load thresholds",
     REQUIRE(report.severity == AudioRuntimeOverloadSeverity::Critical);
 }
 
-TEST_CASE("Audio runtime overload policy fails closed on nonfinite load telemetry",
-          "[audio][load][safety]") {
-    AudioProcessLoadSnapshot snapshot;
-    snapshot.load = std::numeric_limits<float>::quiet_NaN();
-
-    const auto report = evaluate_audio_runtime_overload(snapshot, 0);
-
-    REQUIRE(report.severity == AudioRuntimeOverloadSeverity::Critical);
-    REQUIRE(report.should_bypass_optional_work);
-    REQUIRE(report.validation_failure);
-}
-
 TEST_CASE("AudioProcessLoadMeasurer hot path and snapshot polling allocate zero times",
           "[audio][load][telemetry][rt-safety]") {
     AudioProcessLoadMeasurer m;

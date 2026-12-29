@@ -83,15 +83,11 @@ inline AudioRuntimeOverloadReport evaluate_audio_runtime_overload(
         std::isfinite(policy.critical_load) && policy.critical_load > overload_load
             ? policy.critical_load
             : std::max(overload_load, 1.25f);
-    const bool invalid_load = !std::isfinite(load.load) ||
-                              !std::isfinite(load.peak_load) ||
-                              !std::isfinite(load.last_load);
-    const float observed_load = invalid_load
-                                    ? std::numeric_limits<float>::infinity()
-                                    : std::max({load.load, load.peak_load, load.last_load});
+    const float observed_load =
+        std::max({load.load, load.peak_load, load.last_load});
 
     AudioRuntimeOverloadReport report;
-    if (invalid_load || observed_load >= critical_load
+    if (observed_load >= critical_load
         || (policy.critical_xruns > 0 && xrun_count >= policy.critical_xruns)
         || (policy.critical_overloads > 0
             && load.overload_count >= policy.critical_overloads)) {

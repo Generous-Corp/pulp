@@ -1929,7 +1929,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/audio/load_measurer.hpp",
-        "fingerprint": "sha256:feb7bc3da79d60a45e5f9215e28ea0fee041def414fd9cb316092c924c6fb5a4",
+        "fingerprint": "sha256:6208bb80a1ef427c9f69ea11a6f0911dfbd0ab832fe55328ecdd12034e4e5b10",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -2126,8 +2126,8 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
-            "Character delay audio boundary sanitizes non-finite host samples before recursive "
-            "state; this is a bounded DSP infrastructure contract and advertises no generator capability."
+            "Character delay engine shared by delay effects. Input samples that are not finite "
+            "enter the loop as silence; the header advertises no generator capability."
         ),
     },
 ]

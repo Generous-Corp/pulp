@@ -5,5 +5,5 @@
   "include": "pulp/signal/character_delay.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Character delay audio boundary sanitizes non-finite host samples before recursive state; this is a bounded DSP infrastructure contract and advertises no generator capability."
+  "rationale": "Character delay engine shared by delay effects. Input samples that are not finite enter the loop as silence; the header advertises no generator capability."
 }

@@ -707,8 +707,7 @@ TEST_CASE("AudioScope acquisition reports edge cases honestly",
     REQUIRE(acq.warnings == std::vector<std::string>{"trigger_not_found"});
 }
 
-TEST_CASE("AudioScope rejects a view with a null channel pointer",
-          "[audio][scope][safety]") {
+TEST_CASE("AudioScope rejects a view with a null channel pointer", "[audio][scope][safety]") {
     float* channels[] = {nullptr};
     BufferView<const float> invalid(channels, 1, 4);
     AudioScopeAcquisitionConfig config;
@@ -717,8 +716,7 @@ TEST_CASE("AudioScope rejects a view with a null channel pointer",
     const auto acquisition = acquire_audio_scope_window(invalid, config);
 
     REQUIRE_FALSE(acquisition.ok);
-    REQUIRE(acquisition.warnings == std::vector<std::string>{
-        "invalid_source_channels"});
+    REQUIRE(acquisition.warnings == std::vector<std::string>{"invalid_source_channels"});
 }
 
 TEST_CASE("AudioScope measurements cover silence DC periodic and nonfinite cases",
