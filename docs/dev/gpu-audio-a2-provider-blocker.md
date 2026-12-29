@@ -28,13 +28,48 @@ resources. Queue-ordered clear and position writes implement the quiescent
 history reset seam.
 
 The exact-provider proof is opt-in with `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON`.
-It compares overlapping blocks with the scalar reference, checks the Lite
+It compares overlapping blocks with the scalar reference, checks the Lite and Full
 golden vectors and the first-layer history of both kinds, and proves a fresh
 epoch after reset. These cases run on imported and on staged memory. The fault
 cases cover rejected dispatches, reset and preparation failures, device loss,
 staged map cancellation, history-fence failure, and expired or failed drains.
 A block whose predecessor failed never publishes, also on imported memory.
 Most of the other fault cases use staged memory only.
+
+Build `pulp-gpu-dawn-shared-io-a2-probe` with the governed build command.
+To verify its identity on a physical Mac, run
+`ctest --test-dir build -C Release --no-tests=error -R '^pulp-gpu-dawn-shared-io-a2-identity$' -V`.
+The fixture verifies the binding to the configured provider and the linked
+executable. Ninja can recreate either missing receipt. The diagnostic
+`pulp-gpu-dawn-shared-io-a2-probe` still permits a skip if the device is
+unavailable, so its exit status alone cannot qualify a provider.
+
+The separate `qualify-a2` command defines the evidence contract for an
+instrumented probe. It is not registered as a required CTest yet. The
+current probe lacks the assertion manifest and cannot qualify. The checker
+runs a private copy of the bound probe, checks its hash before and after
+execution and requests unfiltered Catch2 3.16.1 JSON v2. It requires 32
+cases, 70 distinct section runs and 5,385 passing assertions. It sets
+`PULP_A2_ASSERTION_MANIFEST` to a private path for the probe to write each
+assertion's line number and original macro text. The checker walks the JSON
+sections in execution order and matches each listener row to the source line
+of the corresponding assertion before sorting. Missing or misplaced rows,
+changed expressions and skipped runs fail qualification.
+
+The independent `A2_PATHS_SHA256` pin covers section names and lines, nested
+paths and every passing assertion's source line in order. Loop visits to one
+line retain their multiplicity. Case order, run order and checkout prefixes
+can vary. Catch2 cannot distinguish two identical visits to the same line.
+To revise the pin, review the changed paths against
+`test/test_gpu_dawn_shared_io_a2.cpp` and the counts in `A2_PROOF_CASES`.
+Compare the sorted trees from two independent physical reports using
+`_check_a2_run(case, name)[1]` for each case, then apply `_paths_sha256` to
+the mapping from case name to those trees. Check the listener rows against
+the same reports. `A2_EXPRESSIONS_SHA256` covers the byte-sorted rows,
+including their original line endings and all duplicates. Both runs must
+produce identical digests. The verifier never updates
+expectations from the evidence under review.
+Neither command measures realtime delivery in an audio host.
 
 `GpuA2Session` runs one A2 stream over this provider. It is a diagnostic,
 uncalibrated interface: it accepts work without knowing whether the GPU can
@@ -63,6 +98,6 @@ Every host rate and buffer size is measured with four instances, which stand for
 one to four, and every rate also with one, which can be slower than four. If one
 instance fails, or was not measured, A2 stays on the CPU model at that rate.
 
-No measured record exists yet, and a library built without
-`PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP` refuses every record. So no product runs A2 on the
-GPU today.
+A library built without `PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP` refuses every
+record. Each product must qualify its own measured records and verify delivery
+through its host before claiming realtime GPU support.
