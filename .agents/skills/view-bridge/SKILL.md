@@ -3088,6 +3088,15 @@ Rule of thumb for any RT host you write: prepare for the worst-case block the
 backend may hand you, then assert/guard against anything larger. Nominal buffer
 size is a hint, not a ceiling.
 
+## Standalone test-signal routing
+
+Direct test output copies the block already generated for processor input.
+Generating again advances the source twice and makes its waveform depend on
+callback size. Keep processor execution before the copy so MIDI and transport
+still arrive. `test_standalone_rt.cpp` checks the real callback against a sine
+reference, uneven blocks and generator reset at four sample rates without
+opening an editor or audio device.
+
 ## Standalone audio-callback probe tap (Phase 5 observability harness)
 
 `StandaloneApp`'s audio callback carries an optional realtime output-boundary

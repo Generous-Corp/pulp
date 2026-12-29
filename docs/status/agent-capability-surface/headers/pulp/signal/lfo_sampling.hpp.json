@@ -1,11 +1,11 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/lfo_sampling.hpp",
-  "fingerprint": "sha256:214e987fd3a805efa820889090dfd2bbb662fc58052f49ca959d7606306c3837",
+  "fingerprint": "sha256:bdce414092ddde7cc626b62653722792ee6c139286bd5f26ef8541211dee5b60",
   "include": "pulp/signal/lfo_sampling.hpp",
   "disposition": "capability_support",
   "capability_keys": [
     "signal.unison-voice-primitives"
   ],
-  "rationale": "Pure sampling of an LFO waveform without aliasing: the interval mean a block-rate consumer takes and the polyBLEP / polyBLAMP waveform an audio-rate consumer takes. DSP support used by LfoT and by plugins; not a generator-facing capability contract in this slice."
+  "rationale": "Pure sampling of an LFO waveform without aliasing: the interval mean a block-rate consumer takes and the polyBLEP / polyBLAMP waveform an audio-rate consumer takes. Non-finite phase is mapped to a finite stopped value before math. DSP support used by LfoT and by plugins; not a generator-facing capability contract in this slice."
 }
