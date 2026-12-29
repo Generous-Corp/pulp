@@ -122,9 +122,24 @@ def is_probe_dir(parts: tuple[str, ...]) -> bool:
     return False
 
 
+def is_text_mesh(path: Path) -> bool:
+    """Whether a `.obj` file is a Wavefront mesh, which fetched sources ship,
+    rather than compiler output. Meshes are text; COFF objects hold NUL bytes
+    from their header on. An empty or unreadable file is not a mesh."""
+    if path.suffix != ".obj":
+        return False
+    try:
+        with path.open("rb") as stream:
+            head = stream.read(4096)
+    except OSError:
+        return False
+    return bool(head) and b"\0" not in head
+
+
 def compile_evidence(build: Path) -> list[str]:
     """What in ``build`` shows a compile ran: a `.ninja_log`, or an object file
-    outside CMake's configure-time probe directories. Empty after a pure configure."""
+    outside CMake's configure-time probe directories. Text `.obj` meshes do not
+    count. Empty after a pure configure."""
     found = []
     if (build / ".ninja_log").exists():
         found.append(".ninja_log (ninja ran a build step)")
@@ -134,7 +149,7 @@ def compile_evidence(build: Path) -> list[str]:
             dirnames[:] = []
             continue
         for name in filenames:
-            if name.endswith(OBJECT_SUFFIXES):
+            if name.endswith(OBJECT_SUFFIXES) and not is_text_mesh(Path(dirpath) / name):
                 found.append((rel / name).as_posix())
     return sorted(found)
 
