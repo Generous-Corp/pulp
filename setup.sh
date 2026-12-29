@@ -1357,6 +1357,34 @@ if $LINK_CACHED_SDKS; then
     LINK_ROOT="${PULP_LINK_SDKS_ROOT:-$REPO_ROOT}"
     case "$(uname -s)" in Darwin) PLATFORM=macOS ;; Linux) PLATFORM=Linux ;; MINGW*|MSYS*|CYGWIN*) PLATFORM=Windows ;; *) PLATFORM=Unknown ;; esac
     FETCHCONTENT_CACHE_ROOT="$(fetchcontent_cache_root)"
+    ensure_link_destination_inside_checkout() {
+        local root="$1" local_dir="$2" parent root_real parent_real
+        root_real="$(cd "$root" 2>/dev/null && pwd -P)" || {
+            warn "Cannot resolve checkout root $root"
+            return 1
+        }
+        parent="$(dirname "$local_dir")"
+        if [ -L "$parent" ]; then
+            warn "Refusing to link an SDK through symlinked directory $parent"
+            return 1
+        fi
+        if [ -e "$parent" ] && [ ! -d "$parent" ]; then
+            warn "Refusing to link an SDK through non-directory $parent"
+            return 1
+        fi
+        if [ ! -e "$parent" ] && ! mkdir -p "$parent"; then
+            warn "Could not create SDK directory $parent"
+            return 1
+        fi
+        parent_real="$(cd "$parent" 2>/dev/null && pwd -P)" || {
+            warn "Cannot resolve SDK directory $parent"
+            return 1
+        }
+        if [ "$parent_real" != "$root_real/external" ]; then
+            warn "Refusing to link an SDK outside checkout $root_real"
+            return 1
+        fi
+    }
     link_contract_ref() {
         tr ';' '\n' < "$LINK_ROOT/tools/deps/shared-source-contract.txt" | sed -n "s/^$1=//p" | sed -n 1p
     }
@@ -1368,6 +1396,7 @@ if $LINK_CACHED_SDKS; then
             warn "$label ($ref) is not in the shared cache $FETCHCONTENT_CACHE_ROOT"
             return 1
         fi
+        ensure_link_destination_inside_checkout "$LINK_ROOT" "$local_dir" || return 1
         reuse_shared_git_source "$label" "$FETCHCONTENT_CACHE_ROOT/$dir_name" "$local_dir" "$marker_path"
     }
     LINK_RC=0

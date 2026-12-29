@@ -93,7 +93,8 @@ echo "== the warning names only the SDKs this platform needs"
 if $IS_MAC; then WANT=yes; else WANT=no; fi
 ERR="$(PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$EMPTY" git -C "$ORIGIN" worktree add --detach "$WORK/wt-names" 2>&1 >/dev/null)"
 check "$(printf '%s\n' "$ERR" | grep -c '^post-checkout:.*VST3')" "1" "one line names the VST3 SDK"
-check "$(case "$ERR" in *AudioUnit*|*/AU*) echo yes ;; *) echo no ;; esac)" "$WANT" "AudioUnit is named on macOS only"
+if printf '%s\n' "$ERR" | grep -q AudioUnit; then GOT=yes; else GOT=no; fi
+check "$GOT" "$WANT" "AudioUnit is named on macOS only"
 
 # Commits a stand-in setup.sh and goes back, so that the hook's own checkout keeps
 # the real one. The commit's id is in OLD.
@@ -141,6 +142,18 @@ check "$?" "0" "worktree add succeeds"
 check "$(printf '%s\n' "$ERR" | grep '^post-checkout:')" \
     "post-checkout: setup.sh --link-cached-sdks failed (exit 7): cache is unreadable" "one line with exit code and reason"
 case "$ERR" in *"first line"*) bad "the rest of the output stays out" ;; *) ok "the rest of the output stays out" ;; esac
+
+echo "== a symlinked external directory never escapes the checkout"
+ESCAPE_ORIGIN="$WORK/origin-escape"; make_origin "$ESCAPE_ORIGIN"
+OUTSIDE="$WORK/outside"; mkdir -p "$OUTSIDE"; printf '%s\n' untouched > "$OUTSIDE/sentinel"
+ln -s "$OUTSIDE" "$ESCAPE_ORIGIN/external"
+git -C "$ESCAPE_ORIGIN" add external
+git -C "$ESCAPE_ORIGIN" commit -q -m "external symlink"
+WT_ESCAPE="$WORK/wt-escape"
+ERR="$(PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$CACHE" git -C "$ESCAPE_ORIGIN" worktree add --detach "$WT_ESCAPE" 2>&1 >/dev/null)"
+check "$?" "0" "worktree add succeeds with symlinked external"
+check "$(cat "$OUTSIDE/sentinel")" "untouched" "outside sentinel stays unchanged"
+check "$(test -e "$OUTSIDE/vst3sdk" && echo changed || echo untouched)" "untouched" "outside SDK entry stays unchanged"
 
 echo ""
 echo "passed=$PASS failed=$FAIL"
