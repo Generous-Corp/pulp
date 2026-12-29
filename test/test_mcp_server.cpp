@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -4047,6 +4048,53 @@ TEST_CASE("MCP phase keeps measured failures distinct from missing evidence",
          2);
 }
 
+TEST_CASE("MCP audio validate rejects literal numeric underflow",
+          "[mcp][tools][audio][phase-doctor]") {
+    CliProjectRoot project(built_cli());
+    ScopedCurrentPath cwd(project.path());
+    using namespace pulp_test::wav;
+    const auto write = [](const std::string& path, int onset) {
+        Bytes samples;
+        for (int i = 0; i < 256; ++i)
+            append_sample(samples, static_cast<std::int16_t>(i == onset ? 8192 : 0));
+        const auto bytes = make_wav(make_format(1u, 1u, 48000u, 16u), samples);
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(out.good());
+    };
+    write("dry.wav", 9);
+    write("wet.wav", 16);
+
+    const auto call = [](const std::string& args) {
+        const auto response = handle_request(tool_call("74", "pulp_audio_validate", args));
+        INFO(response);
+        const auto doc = choc::json::parse(response);
+        REQUIRE(doc["result"].hasObjectMember("structuredContent"));
+        return choc::value::Value(doc["result"]["structuredContent"]);
+    };
+    for (const auto literal : {"1e-400", "-1e-400"}) {
+        const auto refused = call(
+            std::string(
+                R"({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750],"group_delay_expect":)") +
+            literal + "}");
+        CHECK(refused["exit_code"].get<int>() == 2);
+        CHECK_FALSE(refused["available"].getBool());
+        CHECK(refused["reason"].getString().find("underflow") != std::string::npos);
+    }
+    const auto zero = call(
+        R"({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750],"group_delay_expect":0})");
+    CHECK(zero["exit_code"].get<int>() == 1);
+    const auto representable = call(
+        R"({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750],"group_delay_expect":1e-200})");
+    CHECK(representable["exit_code"].get<int>() == 1);
+
+    write("1e-400.wav", 16);
+    const auto quoted_path = call(
+        R"({"operation":"phase","file":"1e-400.wav","reference":"dry.wav","frequencies_hz":[750]})");
+    CHECK(quoted_path["exit_code"].get<int>() == 0);
+}
+
 TEST_CASE("MCP advertises comparison on the shared validator", "[mcp][tools][audio][spectral]") {
     const auto list =
         choc::json::parse(handle_request(R"({"jsonrpc":"2.0","id":5,"method":"tools/list"})"));
@@ -4172,6 +4220,64 @@ TEST_CASE("MCP render accepts offline stimulus requests outside a source tree",
     const auto response = handle_request(tool_call(
         "74", "pulp_audio_render", R"({"plugin":"unused.clap","input_signal":"impulse:0"})"));
     require_contains(response, "exactly one of duration_ms / duration_frames");
+}
+
+TEST_CASE("MCP loudness uses one operation route and preserves CLI evidence",
+          "[mcp][tools][audio][loudness-doctor]") {
+    const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
+    require_contains(tools, R"("name":"pulp_audio_validate")");
+    require_contains(tools, R"("enum":["phase","loudness","compare"])");
+    require_contains(tools, "integrated_lufs_max");
+
+    CliProjectRoot project(built_cli());
+    ScopedCurrentPath cwd(project.path());
+    using namespace pulp_test::wav;
+    Bytes samples;
+    samples.reserve(144'000 * sizeof(float));
+    for (std::size_t i = 0; i < 144'000; ++i) {
+        const auto sample = static_cast<float>(
+            0.1 * std::sin(2.0 * std::numbers::pi * 997.0 * static_cast<double>(i) / 48000.0));
+        append_sample(samples, sample);
+    }
+    const auto bytes = make_wav(make_format(3u, 1u, 48000u, 32u), samples);
+    {
+        std::ofstream out("capture.wav", std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(out.good());
+    }
+
+    const auto call = [&](const std::string& args, int code) {
+        const auto response = handle_request(tool_call("75", "pulp_audio_validate", args));
+        INFO(response);
+        const auto doc = choc::json::parse(response);
+        const auto result = doc["result"];
+        CHECK(result["isError"].getWithDefault<bool>(false) == (code != 0));
+        REQUIRE(result.hasObjectMember("structuredContent"));
+        const auto report = result["structuredContent"];
+        CHECK(report["exit_code"].get<int>() == code);
+        CHECK(report["available"].getBool() == (code != 2));
+        CHECK(report["reason"].getString().empty() == (code == 0));
+        const auto text = choc::json::parse(result["content"][0]["text"].getString());
+        CHECK(choc::json::toString(text) == choc::json::toString(report));
+        return choc::value::Value(report);
+    };
+
+    const auto clean = call(R"({"operation":"loudness","file":"capture.wav"})", 0);
+    CHECK(clean["analyzer"].getString() == "loudness");
+    CHECK(clean["scenario"].getString() == "capture.wav");
+    for (const auto field : {"integrated_lufs", "lra_lu", "sample_peak_dbfs", "true_peak_dbtp"})
+        CHECK(clean["availability"][field]["available"].getBool());
+    const auto failed =
+        call(R"({"operation":"loudness","file":"capture.wav","integrated_lufs_max":-40})", 1);
+    CHECK_FALSE(failed["limits"]["integrated_lufs_max"]["passed"].getBool());
+    const auto unknown =
+        call(R"({"operation":"loudness","file":"capture.wav","frequencies_hz":[750]})", 2);
+    CHECK(unknown["reason"].getString().find("Unknown loudness option") != std::string::npos);
+    const auto empty_limit =
+        call(R"({"operation":"loudness","file":"capture.wav","true_peak_max":""})", 2);
+    CHECK(empty_limit["reason"].getString().find("finite numeric value") != std::string::npos);
+    call(R"({"operation":"loudness"})", 2);
 }
 
 TEST_CASE("MCP audio handlers use the matched installed sibling outside a source tree",

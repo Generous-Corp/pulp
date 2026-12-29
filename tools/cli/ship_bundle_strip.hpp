@@ -11,6 +11,8 @@
 // nm-based packaging checks keep working against it.
 #pragma once
 
+#include "mach_o_magic.hpp"
+
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -30,9 +32,6 @@ struct ShipStripOptions {
     // returns false to refuse.
     std::function<bool()> signing_preflight;
 };
-
-// True when `file` starts with a Mach-O or universal-binary magic number.
-bool is_macho_file(const std::filesystem::path& file);
 
 // The bundle's CFBundleExecutable, falling back to the bundle's stem.
 std::string bundle_executable_name(const std::filesystem::path& bundle);

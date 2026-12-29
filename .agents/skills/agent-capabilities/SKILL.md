@@ -1208,6 +1208,13 @@ are adding a function to a header that already backs a capability, expect the
 existing key to stay at its current version and the change to be absorbed by
 the two counters.
 
+## Audio focus header review
+
+`pulp/audio/audio_focus.hpp` is reviewed infrastructure without capability keys. A token carries both
+its id and a shared active flag. When reviewing a change to it, check that every move transfers both:
+a token that keeps only the id still unsubscribes, but no longer stops a callback already copied for
+delivery.
+
 ## Two capabilities can pin the SAME header fingerprint
 
 `--write` / `--check` verify each binding header's reviewed fingerprint
@@ -2384,6 +2391,13 @@ caller owns sidecars and selects the range and poly-pressure policies.
 ## Commit IDs are 40 or 64 hex
 
 `agent_capability_history.py`, `sdk_capability_handoff.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+## Input guards in reviewed signal headers
+
+Before accepting a fingerprint for a new input guard, check what it does to valid values.
+A setter that ends in `std::clamp` needs a NaN case only: `std::isfinite` would also turn an
+infinite rate into the neutral value instead of the ceiling. Values that divide or wrap
+(sample rate, phase) do need the finite check.
 
 ## Fast-math header fingerprint refresh
 

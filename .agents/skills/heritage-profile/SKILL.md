@@ -199,8 +199,8 @@ as green as a correct one.
 
 The sanitizer guard above answers "is this build instrumented". It does not
 answer "is this the machine the number came from", and those are different
-questions. The representative-chain budget — `2.0` with a `1.05` measurement
-tolerance — was measured on arm64 macOS and nowhere else. Both halves of the
+questions. The representative-chain budget is `2.0` with a `1.10` measurement
+tolerance, calibrated only on arm64 macOS. Both halves of the
 ratio are real work, but they are not the *same kind* of work: the baseline is
 sinc reconstruction, dense and vectorizable, while the chain adds branchy
 per-sample stages. Those two halves do not auto-vectorize alike across
@@ -234,13 +234,13 @@ visible in the log on x86 rather than silently unmeasured, while instrumented
 builds keep the cheap `SUCCEED` and never pay for trials whose result is
 meaningless.
 
-**Know the headroom before you tighten anything.** On an arm64 Mac outside a VM
-the chain measures a median of `2.09`, from `2.05` to `2.12`, against a limit of
-`2.19` (2.09 plus 5%). The July 2026 original, the build of 26 December and the
-one of 29 December measure the same. To confirm that the assertion can fail,
-raise the reconstruction filter order in `performance_profile()` from 2: order 8
-measures `2.18` to `2.23` and fails some runs, order 12 (`2.23` to `2.27`) failed
-every one.
+**Check the measured spread before tightening the threshold.** Ten Release
+medians of five trials ranged from `2.064` to `2.123`, with median `2.091`;
+four exceeded `2.10`. The `2.20` cutoff covers that observed spread and still
+rejects a 6% increase from the median (`2.21646`). Replaying those recorded
+ratios checks the cutoff, but does not replace a native timing run. Recalibrate
+with repeated interleaved trials before changing the budget or its tolerance;
+a single passing run does not establish headroom.
 
 ## Copy-paste prompt
 

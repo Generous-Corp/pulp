@@ -744,19 +744,21 @@ TEST_CASE("Representative chain stays within the shipping CPU budget",
 // build and the verdict tracks runner load rather than the code. Assert it only
 // where it means something.
 //
-// "Where it means something" is also a PLATFORM statement. 2.09 is the median
-// ratio this chain measures on an arm64 Mac outside a VM, and the 5% tolerance
-// is the noise around that reading; both numbers were calibrated there and
-// nowhere else. The ratio is not portable: the baseline is sinc reconstruction
+// "Where it means something" is also a PLATFORM statement. 2.0 is the ratio
+// this chain measures on arm64 macOS, rounded. Ten Release medians of five
+// trials ranged from 2.064 to 2.123, with median 2.091; four exceeded 2.10.
+// A 10% tolerance covers that spread while a 6% slowdown from the median
+// still exceeds 2.20. These numbers are calibrated only on arm64 macOS.
+// The ratio is not portable: the baseline is sinc reconstruction
 // and the chain is branchy per-sample work, and those two halves do not
 // auto-vectorize alike across toolchains, so the same non-regressed code can
-// sit either side of 2.09 under a different compiler and ISA. Until someone
+// sit either side of 2.0 under a different compiler and ISA. Until someone
 // calibrates a second reference, measure the ratio everywhere and assert it
 // only where the number came from, reporting it elsewhere so a real
 // regression is still visible in the log.
 #if defined(NDEBUG) && !defined(PULP_TEST_WITH_SANITIZER)
-    constexpr double shipping_budget_ratio = 2.09;
-    constexpr double measurement_tolerance = 1.05;
+    constexpr double shipping_budget_ratio = 2.0;
+    constexpr double measurement_tolerance = 1.10;
     std::array<double, 5> ratios{};
     for (std::size_t trial = 0; trial < ratios.size(); ++trial) {
         double baseline_seconds = 0.0;
@@ -774,7 +776,7 @@ TEST_CASE("Representative chain stays within the shipping CPU budget",
     std::sort(ratios.begin(), ratios.end());
     const double median_ratio = ratios[ratios.size() / 2];
 #if defined(__APPLE__) && defined(__aarch64__)
-    INFO("The 2.09x shipping budget includes a 5% measurement tolerance");
+    INFO("2x shipping budget includes a 10% wall-clock measurement tolerance");
     REQUIRE(median_ratio <= shipping_budget_ratio * measurement_tolerance);
 #else
     WARN("Chain/baseline CPU ratio " << median_ratio

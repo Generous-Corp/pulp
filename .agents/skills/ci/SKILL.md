@@ -5204,7 +5204,7 @@ for this triad; full design in
 oversubscription, not a code bug.** The Studio runs up to `macos_vm_cap` (2, the
 Apple guest limit) concurrent build VMs. RELATIVE-timing / CPU-budget / benchmark
 tests (labels `performance`, `bench`, `quality-lab` — e.g. heritage-performance's
-"Representative chain stays within the shipping CPU budget", a ratio ≤ 2.09×1.05
+"Representative chain stays within the shipping CPU budget", a ratio ≤ 2.0×1.10
 vs an in-run baseline) tolerate steady load but NOT the load *variance* a sibling
 VM's bursty compile creates → they flake whenever 2 gate builds run at once. It is
 NOT a real failure and re-running makes it worse (adds load). Those labels are now
