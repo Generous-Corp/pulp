@@ -1377,6 +1377,8 @@ public:
         // most once per poll (~5 ms), far less often than a block.
         gpu_audio::GpuAudioTransport* tp = gpu_active_.load(std::memory_order_acquire);
         do {
+            // Sequentially consistent, like the worker's clear and its read of
+            // gpu_in_use_: otherwise both sides can miss each other's store.
             gpu_in_use_.store(tp, std::memory_order_seq_cst);
             gpu_audio::GpuAudioTransport* again = gpu_active_.load(std::memory_order_seq_cst);
             if (again == tp) break;
