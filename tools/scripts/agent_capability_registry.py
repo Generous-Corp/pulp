@@ -898,7 +898,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         }
         for include, fingerprint in [
             ("pulp/signal/realtime_pitch_time_geometry.hpp", "sha256:236b802fc225c39fc7ffc40d7861db34bf3ba21952033a7d831dbdbafed2a3c8"),
-            ("pulp/signal/realtime_pitch_time_processor.hpp", "sha256:731e91d362bee1a9e05468d3da40eacdcbdb6c1f689929632b0d821575ed4f8d"),
+            ("pulp/signal/realtime_pitch_time_processor.hpp", "sha256:daae2d9cf608511d4e53b2fdc669c5696374a8f877288ac1c4affabbbbe69f14"),
             ("pulp/signal/spectral_envelope_shifter.hpp", "sha256:7b5faef1b77c5bf406357f58c8988c5fc4d2e769ec5882d17f053f672f24fe42"),
         ]
     ],

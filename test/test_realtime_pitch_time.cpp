@@ -924,17 +924,19 @@ TEST_CASE("Realtime pitch preserves output across long and changing callbacks",
             std::vector<float> input(length), reference(length), output(length);
             for (int i = 0; i < length; ++i)
                 input[i] = static_cast<float>(0.4 * std::sin(2.0 * kPi * 317 * i / rate));
-            const auto render = [&](std::vector<float>& result, bool varied, bool in_place = false) {
+            const auto render = [&](std::vector<float>& result, bool varied,
+                                    bool in_place = false) {
                 processor.reset();
                 processor.set_pitch_semitones(pitch);
-                if (in_place) result = input;
+                if (in_place)
+                    result = input;
                 const long allocations_before = g_alloc_count.load();
                 int cursor = 0;
                 int call = 0;
                 constexpr int schedule[] = {32768, 1, 511, 16384, 0, 67};
                 while (cursor < length) {
-                    const int frames = std::min(length - cursor,
-                        varied ? schedule[call++ % 6] : 256);
+                    const int frames =
+                        std::min(length - cursor, varied ? schedule[call++ % 6] : 256);
                     const float* source = (in_place ? result.data() : input.data()) + cursor;
                     float* destination = result.data() + cursor;
                     processor.process(&source, &destination, frames);

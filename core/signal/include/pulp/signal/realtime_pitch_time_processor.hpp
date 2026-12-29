@@ -248,16 +248,17 @@ public:
                     const std::int64_t target_in = out_count_ - lat;
                     const std::int64_t f = target_in / hop;
                     if (f + 1 < frames_done_) {
-                        const std::int64_t s0 = frame_starts_[static_cast<size_t>(f & kFrameMapMask)];
+                        const std::int64_t s0 =
+                            frame_starts_[static_cast<size_t>(f & kFrameMapMask)];
                         const std::int64_t s1 =
                             frame_starts_[static_cast<size_t>((f + 1) & kFrameMapMask)];
                         const double frac =
                             static_cast<double>(target_in - f * hop) / static_cast<double>(hop);
-                        read_pos_ = static_cast<double>(s0)
-                                  + frac * static_cast<double>(s1 - s0);
+                        read_pos_ = static_cast<double>(s0) + frac * static_cast<double>(s1 - s0);
                         read_fractional(out, i);
                     } else {
-                        for (int ch = 0; ch < config_.channels; ++ch) out[ch][i] = SampleType{0};
+                        for (int ch = 0; ch < config_.channels; ++ch)
+                            out[ch][i] = SampleType{0};
                     }
                 }
                 ++out_count_;
@@ -432,7 +433,7 @@ public:
         finalize_padding_remaining_ = 0;
     }
 
-private:
+  private:
     // Push input through analysis; per frame: phase-propagate, apply the
     // formant correction, synthesize at the accumulated hop, and drain
     // the engine's final samples into the stretched ring.
