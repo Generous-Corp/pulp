@@ -29,7 +29,8 @@
     {
       "path": "test/test_cli_audio_latency.cpp",
       "needles": [
-        "render measurement stimuli survive an offline half-gain fixture"
+        "render measurement stimuli survive an offline half-gain fixture",
+        "pulp CLI is not built in this configuration"
       ]
     }
   ],
