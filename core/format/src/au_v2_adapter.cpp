@@ -1057,7 +1057,8 @@ OSStatus PulpAUEffect::HandleSysEx(const UInt8* inData, UInt32 inLength)
     if (inLength <= chunk.bytes.size()) {
         chunk.length = static_cast<uint16_t>(inLength);
         std::memcpy(chunk.bytes.data(), inData, chunk.length);
-        if (sysex_in_queue_.try_push(chunk)) return noErr;
+        if (sysex_in_queue_.try_push(chunk))
+            return noErr;
     }
     refused_sysex_.fetch_add(1, std::memory_order_relaxed);
     return kAudio_ParamError;

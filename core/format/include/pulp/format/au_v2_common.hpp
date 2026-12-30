@@ -492,9 +492,9 @@ struct MidiOutputPacketBuilder {
     // Bound the per-block output by the same event budget the MIDI input path
     // reserves, so a dense arp/generator block is delivered in full rather than
     // silently truncated. A short message in a packet of its own takes 16 bytes
-    // at most, so half the buffer holds the whole budget; the other half is for
-    // SysEx. A message that no longer fits is dropped whole (counted in
-    // `dropped`).
+    // at most, so half the buffer holds the whole budget, which normally leaves
+    // the other half for SysEx. A message that no longer fits is dropped whole
+    // (counted in `dropped`).
     static constexpr std::size_t kMaxOutputEvents = kMaxMidiEventsPerBlock;
     static constexpr std::size_t kBufferBytes = kMaxOutputEvents * 32;
     static constexpr std::size_t kMaxPacketBytes = sizeof(MIDIPacket::data);
@@ -580,7 +580,7 @@ struct MidiOutputPacketBuilder {
         auto* list = reinterpret_cast<MIDIPacketList*>(storage.data());
         list->numPackets = 0;
         MIDIPacket* next = &list->packet[0];
-        MIDIPacket* open = nullptr;  // the last packet, while short messages may join it
+        MIDIPacket* open = nullptr; // the last packet, while short messages may join it
         const auto room = [&](const std::uint8_t* from) {
             return static_cast<std::size_t>(storage.data() + storage.size() - from);
         };
@@ -613,7 +613,7 @@ struct MidiOutputPacketBuilder {
                 }
                 for (std::size_t at = 0; at < size; at += kMaxPacketBytes)
                     append(ts, payload.data() + at, std::min(kMaxPacketBytes, size - at));
-                open = nullptr;  // a SysEx packet carries nothing else
+                open = nullptr; // a SysEx packet carries nothing else
                 continue;
             }
             // Random-access the short event by its buffer index.

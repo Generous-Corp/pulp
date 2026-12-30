@@ -371,8 +371,7 @@ TEST_CASE("AU v2 MIDI processor round-trips SysEx",
 
 // Cut short, a SysEx would reach the plug-in and the next one without its F7.
 TEST_CASE("AU v2 MIDI processor passes a long SysEx whole or refuses it",
-          "[au][au-v2][midi-processor][sysex]")
-{
+          "[au][au-v2][midi-processor][sysex]") {
     ScopedFactoryRegistration registration;
     LiveMidiProcessor live;
     const auto message = [](std::size_t size) {
@@ -405,8 +404,7 @@ TEST_CASE("AU v2 MIDI processor passes a long SysEx whole or refuses it",
 
 // A full queue refuses the next message; the ones already in it arrive whole.
 TEST_CASE("AU v2 MIDI processor refuses a SysEx when too many are waiting",
-          "[au][au-v2][midi-processor][sysex]")
-{
+          "[au][au-v2][midi-processor][sysex]") {
     ScopedFactoryRegistration registration;
     LiveMidiProcessor live;
     std::vector<std::uint8_t> sent;

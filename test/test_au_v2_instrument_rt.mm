@@ -321,8 +321,8 @@ TEST_CASE("AU v2 instrument delivers MusicDeviceSysEx to the audio processor",
     REQUIRE(instrument.SysEx(longest.data(), static_cast<UInt32>(longest.size())) == noErr);
     REQUIRE(instrument.Render(flags, timestamp, kFrames) == noErr);
     REQUIRE(g_last_rt_processor->observed_sysex_size == longest.size());
-    REQUIRE(std::equal(longest.begin(), longest.end(),
-                       g_last_rt_processor->observed_sysex.begin()));
+    REQUIRE(
+        std::equal(longest.begin(), longest.end(), g_last_rt_processor->observed_sysex.begin()));
 
     std::vector<UInt8> oversized(1025, 0x03);
     oversized.front() = 0xF0;

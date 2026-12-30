@@ -740,7 +740,8 @@ TEST_CASE("AU v2 MIDI out: offsets are clamped into the current block",
 namespace {
 std::vector<uint8_t> long_sysex(std::size_t size) {
     std::vector<uint8_t> bytes(size);
-    for (std::size_t i = 0; i < size; ++i) bytes[i] = static_cast<uint8_t>((i * 7 + 1) & 0x7F);
+    for (std::size_t i = 0; i < size; ++i)
+        bytes[i] = static_cast<uint8_t>((i * 7 + 1) & 0x7F);
     bytes.front() = 0xF0;
     bytes.back() = 0xF7;
     return bytes;
@@ -749,7 +750,8 @@ std::vector<uint8_t> long_sysex(std::size_t size) {
 // Every packet's bytes, read the way a host does.
 std::vector<std::vector<uint8_t>> packets_of(const MIDIPacketList* list) {
     std::vector<std::vector<uint8_t>> packets;
-    if (list == nullptr) return packets;
+    if (list == nullptr)
+        return packets;
     const MIDIPacket* p = &list->packet[0];
     for (UInt32 i = 0; i < list->numPackets; ++i, p = MIDIPacketNext(p))
         packets.emplace_back(p->data, p->data + p->length);
@@ -758,18 +760,20 @@ std::vector<std::vector<uint8_t>> packets_of(const MIDIPacketList* list) {
 
 std::vector<uint8_t> joined(const std::vector<std::vector<uint8_t>>& packets) {
     std::vector<uint8_t> all;
-    for (const auto& p : packets) all.insert(all.end(), p.begin(), p.end());
+    for (const auto& p : packets)
+        all.insert(all.end(), p.begin(), p.end());
     return all;
 }
-}  // namespace
+} // namespace
 
 // A host that copies the declared MIDIPacket has 256 bytes of data and reads
 // past its copy for a longer packet. Logic's own 408-byte tuning dump, handed
 // back in one packet, is such a case.
 TEST_CASE("AU v2 MIDI out: a long SysEx arrives whole in packets of at most 256 bytes",
-          "[au][au-v2][midi-out][sysex]")
-{
-    struct Case { std::size_t size, packets; };
+          "[au][au-v2][midi-out][sysex]") {
+    struct Case {
+        std::size_t size, packets;
+    };
     for (const auto& [size, packets] : {Case{255, 1}, Case{256, 1}, Case{257, 2}, Case{408, 2},
                                         Case{512, 2}, Case{600, 3}, Case{1024, 4}}) {
         CAPTURE(size);
@@ -781,7 +785,8 @@ TEST_CASE("AU v2 MIDI out: a long SysEx arrives whole in packets of at most 256 
         const auto* list = builder.build(midi_out, /*frame_count=*/128);
         const auto got = packets_of(list);
         REQUIRE(got.size() == packets);
-        for (const auto& p : got) REQUIRE(p.size() <= 256);
+        for (const auto& p : got)
+            REQUIRE(p.size() <= 256);
         REQUIRE(joined(got) == message);
         REQUIRE(list->packet[0].timeStamp == 5);
         REQUIRE(builder.dropped == 0);
@@ -789,14 +794,13 @@ TEST_CASE("AU v2 MIDI out: a long SysEx arrives whole in packets of at most 256 
 }
 
 TEST_CASE("AU v2 MIDI out: nothing comes between the parts of a long SysEx",
-          "[au][au-v2][midi-out][sysex]")
-{
+          "[au][au-v2][midi-out][sysex]") {
     pulp::midi::MidiBuffer midi_out;
     const auto at = [&](pulp::midi::MidiEvent event, int offset) {
         event.sample_offset = offset;
         midi_out.add(event);
     };
-    at(pulp::midi::MidiEvent::note_on(0, 60, 100), 10);  // same frame as the SysEx
+    at(pulp::midi::MidiEvent::note_on(0, 60, 100), 10); // same frame as the SysEx
     at(pulp::midi::MidiEvent::note_on(0, 61, 100), 10);
     at(pulp::midi::MidiEvent::note_off(0, 60), 11);
     const auto message = long_sysex(600);
@@ -811,14 +815,13 @@ TEST_CASE("AU v2 MIDI out: nothing comes between the parts of a long SysEx",
 }
 
 TEST_CASE("AU v2 MIDI out: many messages on one frame are never cut in half",
-          "[au][au-v2][midi-out]")
-{
+          "[au][au-v2][midi-out]") {
     pulp::midi::MidiBuffer midi_out;
     std::vector<uint8_t> sent;
     for (int i = 0; i < 200; ++i) {
-        const auto cc = pulp::midi::MidiEvent::cc(static_cast<uint8_t>(i % 16),
-                                                  static_cast<uint8_t>(i % 100),
-                                                  static_cast<uint8_t>(i % 128));
+        const auto cc =
+            pulp::midi::MidiEvent::cc(static_cast<uint8_t>(i % 16), static_cast<uint8_t>(i % 100),
+                                      static_cast<uint8_t>(i % 128));
         midi_out.add(cc);
         sent.insert(sent.end(), cc.data(), cc.data() + 3);
     }
@@ -835,8 +838,7 @@ TEST_CASE("AU v2 MIDI out: many messages on one frame are never cut in half",
 }
 
 TEST_CASE("AU v2 MIDI out: a SysEx too big for the list is dropped whole",
-          "[au][au-v2][midi-out][sysex]")
-{
+          "[au][au-v2][midi-out][sysex]") {
     pulp::format::au::MidiOutputPacketBuilder builder;
     pulp::midi::MidiBuffer midi_out;
     midi_out.add_sysex(long_sysex(builder.storage.size()), /*sample_offset=*/0);
@@ -845,14 +847,12 @@ TEST_CASE("AU v2 MIDI out: a SysEx too big for the list is dropped whole",
     midi_out.add(note);
 
     const auto got = packets_of(builder.build(midi_out, /*frame_count=*/128));
-    REQUIRE(got.size() == 1);  // no part of it, and the release still arrives
+    REQUIRE(got.size() == 1); // no part of it, and the release still arrives
     REQUIRE(got[0] == std::vector<uint8_t>{0x80, 60, 0});
     REQUIRE(builder.dropped == 1);
 }
 
-TEST_CASE("AU v2 MIDI out: a full block of single messages fits",
-          "[au][au-v2][midi-out]")
-{
+TEST_CASE("AU v2 MIDI out: a full block of single messages fits", "[au][au-v2][midi-out]") {
     pulp::format::au::MidiOutputPacketBuilder builder;
     constexpr int kEvents = static_cast<int>(pulp::format::au::kMaxMidiEventsPerBlock);
     pulp::midi::MidiBuffer midi_out;
@@ -884,7 +884,8 @@ void require_whole_or_dropped(const pulp::format::au::MidiOutputPacketBuilder& b
         REQUIRE(p->length <= 256);
         REQUIRE(static_cast<std::size_t>(end - data) >= p->length);
         if (in_sysex || data[0] == 0xF0) {
-            if (!in_sysex) got.emplace_back();
+            if (!in_sysex)
+                got.emplace_back();
             got.back().insert(got.back().end(), data, data + p->length);
             in_sysex = got.back().back() != 0xF7;
             continue;
@@ -906,15 +907,14 @@ void require_whole_or_dropped(const pulp::format::au::MidiOutputPacketBuilder& b
         ++from;
     }
 }
-}  // namespace
+} // namespace
 
 TEST_CASE("AU v2 MIDI out: a list filled to its last bytes stays inside its buffer",
-          "[au][au-v2][midi-out][sysex]")
-{
+          "[au][au-v2][midi-out][sysex]") {
     // One SysEx leaves a little room, a different amount each time, and many
     // notes on one frame then join a single packet until nothing more fits.
     auto builder = std::make_unique<pulp::format::au::MidiOutputPacketBuilder>();
-    const std::size_t full = (builder->storage.size() - 4) / 268;  // 256 bytes, header, padding
+    const std::size_t full = (builder->storage.size() - 4) / 268; // 256 bytes, header, padding
     bool dropped_some = false, sent_all = false;
     for (std::size_t rest = 1; rest <= 256; ++rest) {
         CAPTURE(rest);
@@ -935,8 +935,7 @@ TEST_CASE("AU v2 MIDI out: a list filled to its last bytes stays inside its buff
 }
 
 TEST_CASE("AU v2 MIDI out: mixed messages are sent whole or counted as dropped",
-          "[au][au-v2][midi-out][sysex]")
-{
+          "[au][au-v2][midi-out][sysex]") {
     auto builder = std::make_unique<pulp::format::au::MidiOutputPacketBuilder>();
     std::mt19937 random(20261229);
     const auto below = [&](std::size_t n) { return static_cast<std::size_t>(random()) % n; };
@@ -968,7 +967,8 @@ TEST_CASE("AU v2 MIDI out: mixed messages are sent whole or counted as dropped",
             expected.insert(expected.end(), longs[f].begin(), longs[f].end());
         }
         const auto* list = builder->build(midi_out, kFrames);
-        if (expected.empty()) continue;
+        if (expected.empty())
+            continue;
         require_whole_or_dropped(*builder, list, expected);
         overflowed += builder->dropped != 0;
     }
