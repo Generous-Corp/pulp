@@ -1065,14 +1065,24 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
+        "include": "pulp/audio/format_reader_source.hpp",
+        "fingerprint": "sha256:b8260c9dde67d55ca647c8bbbdcbb802bcc2d4383e048e4b8abbbb1e9a6245e4",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Seekable file-source adapter with prepared channel pointers and silent "
+            "unused output lanes. Decoder costs remain outside an RT guarantee."
+        ),
+    },
+    {
         "include": "pulp/signal/units.hpp",
-        "fingerprint": "sha256:2f0af86ba3fccbb3017339235c05b7d43b492939c111fc67e93ee2046ee6e264",
+        "fingerprint": "sha256:d9f697ffd6bc5180d9596719b4bc0d185fc9a72b949b3c74d1243ee887af81dc",
         "disposition": "capability_support",
         "capability_keys": ["timebase.beat-division"],
         "rationale": (
-            "The signal Division compatibility vocabulary now derives from the "
-            "canonical timebase BeatDivision table. The broad signal unit-conversion "
-            "header remains outside this slice's generator-facing claims."
+            "Signal divisions derive from the canonical timebase table. Scalar "
+            "unit conversions include cancellation-free one-pole coefficients; "
+            "they do not add a generator capability."
         ),
     },
     {

@@ -202,7 +202,7 @@ template <typename T>
 inline T ms_to_onepole_coef(T ms, T sample_rate) {
     if (!(ms > T{0}) || !(sample_rate > T{0})) return T{1};
     const T samples = ms * sample_rate / T{1000};
-    return T{1} - std::exp(T{-1} / samples);
+    return -std::expm1(T{-1} / samples);
 }
 
 /// The complementary pole of `ms_to_onepole_coef`: `p = 1 − a = exp(−1/(τ·fs))`,

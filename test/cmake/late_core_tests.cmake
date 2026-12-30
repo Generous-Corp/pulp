@@ -153,7 +153,8 @@ pulp_add_test_suite(pulp-test-sample-converter GROUP pulp-test-group-late-audio
     LIBRARIES pulp::audio)
 
 # AudioSource hierarchy
-pulp_add_test_suite(pulp-test-audio-source GROUP pulp-test-group-late-audio
+pulp_add_test_suite(pulp-test-audio-source
+    SOURCES test_audio_source.cpp harness/rt_allocation_probe.cpp
     LIBRARIES pulp::audio)
 
 # Foundation DSP/runtime/state tests
