@@ -819,13 +819,19 @@ public:
     /// **Audio-thread-safe**, so a processor may raise it from `process()`,
     /// though the usual caller is the editor or a file-load on the main thread.
     void flag_state_dirty() noexcept {
-        state_dirty_.store(true, std::memory_order_release);
+        state_dirty_.fetch_or(3, std::memory_order_release);
     }
     bool consume_state_dirty_flag() noexcept {
-        return state_dirty_.exchange(false, std::memory_order_acq_rel);
+        return (state_dirty_.fetch_and(0xFE, std::memory_order_acq_rel) & 1u) != 0;
     }
     bool state_dirty_pending() const noexcept {
-        return state_dirty_.load(std::memory_order_acquire);
+        return (state_dirty_.load(std::memory_order_acquire) & 1u) != 0;
+    }
+    void mark_state_dirty_seen() noexcept {
+        state_dirty_.fetch_and(0xFD, std::memory_order_acq_rel);
+    }
+    bool state_dirty_since_mark() const noexcept {
+        return (state_dirty_.load(std::memory_order_acquire) & 2u) != 0;
     }
 
     /// Process one buffer of audio. Called on the real-time audio thread.
@@ -1704,7 +1710,7 @@ public:
     std::atomic<bool> latency_changed_{false};
     std::atomic<bool> tail_changed_{false};
     std::atomic<bool> note_names_changed_{false};
-    std::atomic<bool> state_dirty_{false};
+    std::atomic<std::uint8_t> state_dirty_{0}; // bit 0: undelivered; bit 1: raised since the mark
 };
 
 /// Records, for one adapter, whether an opted-out processor read
