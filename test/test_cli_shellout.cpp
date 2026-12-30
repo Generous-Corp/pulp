@@ -1078,14 +1078,14 @@ TEST_CASE("pulp config supports pr.workflow", "[cli][shellout][pr-workflow]") {
     auto tmp_home = unique_temp_dir("pulp-pr-workflow-config");
     fs::create_directories(tmp_home);
     pulp_setenv("PULP_HOME", tmp_home.string().c_str(), 1);
-    pulp_setenv("PULP_UPDATE_CHECK_DISABLED", "1", 1);
+    ScopedEnvVar update_disabled("PULP_UPDATE_CHECK_DISABLED");
+    update_disabled.set("1");
 
     auto set = run_pulp({"config", "set", "pr.workflow", "github"});
     auto get = run_pulp({"config", "get", "pr.workflow"});
     auto list = run_pulp({"config", "list"});
     auto bad = run_pulp({"config", "set", "pr.workflow", "svn"});
 
-    pulp_unsetenv("PULP_UPDATE_CHECK_DISABLED");
     pulp_unsetenv("PULP_HOME");
     fs::remove_all(tmp_home);
 
@@ -1110,7 +1110,8 @@ TEST_CASE("pulp config supports claude.send_user_file", "[cli][shellout][claude]
     auto tmp_home = unique_temp_dir("pulp-claude-send-user-file");
     fs::create_directories(tmp_home);
     pulp_setenv("PULP_HOME", tmp_home.string().c_str(), 1);
-    pulp_setenv("PULP_UPDATE_CHECK_DISABLED", "1", 1);
+    ScopedEnvVar update_disabled("PULP_UPDATE_CHECK_DISABLED");
+    update_disabled.set("1");
 
     // Defaults to "on" in `list` before anything is written.
     auto list_default = run_pulp({"config", "list"});
@@ -1120,7 +1121,6 @@ TEST_CASE("pulp config supports claude.send_user_file", "[cli][shellout][claude]
     auto list_on = run_pulp({"config", "list"});
     auto bad = run_pulp({"config", "set", "claude.send_user_file", "true"});
 
-    pulp_unsetenv("PULP_UPDATE_CHECK_DISABLED");
     pulp_unsetenv("PULP_HOME");
     fs::remove_all(tmp_home);
 
@@ -1155,12 +1155,12 @@ TEST_CASE("pulp status reports effective PR workflow", "[cli][shellout][pr-workf
 
     ScopedEnvVar import_mode_env("PULP_IMPORT_DESIGN_DEFAULT_MODE");
     ScopedEnvVar import_emit_env("PULP_IMPORT_DESIGN_DEFAULT_EMIT");
+    ScopedEnvVar update_disabled("PULP_UPDATE_CHECK_DISABLED");
     import_mode_env.set("");
     import_emit_env.set("");
+    update_disabled.set("1");
     pulp_setenv("PULP_HOME", tmp_home.string().c_str(), 1);
-    pulp_setenv("PULP_UPDATE_CHECK_DISABLED", "1", 1);
     auto r = run_pulp({"status"});
-    pulp_unsetenv("PULP_UPDATE_CHECK_DISABLED");
     pulp_unsetenv("PULP_HOME");
     fs::remove_all(tmp_home);
 
@@ -2244,11 +2244,11 @@ TEST_CASE("pulp create scaffolds a no-build app project with Android files",
     }
 
     pulp_setenv("PULP_HOME", home.string().c_str(), 1);
-    pulp_setenv("PULP_UPDATE_CHECK_DISABLED", "1", 1);
+    ScopedEnvVar update_disabled("PULP_UPDATE_CHECK_DISABLED");
+    update_disabled.set("1");
     auto r = run_pulp({"create", "Neon Drum", "--type", "app", "--targets", "android,standalone",
                        "--output", project.string(), "--no-build", "--ci"},
                       60000);
-    pulp_unsetenv("PULP_UPDATE_CHECK_DISABLED");
     pulp_unsetenv("PULP_HOME");
 
     const bool has_header = fs::exists(project / "src" / "neon_drum.hpp");
@@ -2303,11 +2303,11 @@ TEST_CASE("pulp create rejects invalid type before scaffolding",
     }
 
     pulp_setenv("PULP_HOME", home.string().c_str(), 1);
-    pulp_setenv("PULP_UPDATE_CHECK_DISABLED", "1", 1);
+    ScopedEnvVar update_disabled("PULP_UPDATE_CHECK_DISABLED");
+    update_disabled.set("1");
     auto r = run_pulp({"create", "Bad Type", "--type", "potato", "--output", project.string(),
                        "--no-build", "--ci"},
                       10000);
-    pulp_unsetenv("PULP_UPDATE_CHECK_DISABLED");
     pulp_unsetenv("PULP_HOME");
 
     const bool project_exists = fs::exists(project);
@@ -2347,7 +2347,8 @@ TEST_CASE("pulp create validates parser errors before scaffolding", "[cli][shell
     };
 
     pulp_setenv("PULP_HOME", home.string().c_str(), 1);
-    pulp_setenv("PULP_UPDATE_CHECK_DISABLED", "1", 1);
+    ScopedEnvVar update_disabled("PULP_UPDATE_CHECK_DISABLED");
+    update_disabled.set("1");
     for (const auto& c : cases) {
         auto r = run_pulp(c.args, 10000);
         INFO("stderr: " << r.stderr_output);
@@ -2355,7 +2356,6 @@ TEST_CASE("pulp create validates parser errors before scaffolding", "[cli][shell
         REQUIRE(r.exit_code == 2);
         REQUIRE(r.stderr_output.find(c.needle) != std::string::npos);
     }
-    pulp_unsetenv("PULP_UPDATE_CHECK_DISABLED");
     pulp_unsetenv("PULP_HOME");
 
     REQUIRE_FALSE(fs::exists(out));
@@ -2610,6 +2610,11 @@ TEST_CASE("pulp with update.mode=off never prints a banner",
         SKIP("pulp not built");
     }
 
+    // CI disables update checks for the whole job; clear that inherited
+    // switch so this case still proves update.mode = off is honored.
+    ScopedEnvVar update_disabled("PULP_UPDATE_CHECK_DISABLED");
+    update_disabled.unset();
+
     auto tmp = pulp::test::make_unique_temp_dir("pulp-shellout-mode-off");
     {
         std::ofstream cfg(tmp / "config.toml");
@@ -2619,10 +2624,13 @@ TEST_CASE("pulp with update.mode=off never prints a banner",
     // If the off-mode short-circuit regressed, this is what would
     // leak into the banner.
     {
+        const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                             std::chrono::system_clock::now().time_since_epoch())
+                             .count();
         std::ofstream cache(tmp / "update-cache.json");
         cache << "{\n"
               << "  \"schema\": 1,\n"
-              << "  \"last_check_epoch_sec\": 1713638400,\n"
+              << "  \"last_check_epoch_sec\": " << now << ",\n"
               << "  \"latest_version\": \"99.99.99\",\n"
               << "  \"release_notes_url\": \"https://example.invalid/\",\n"
               << "  \"banner_shown_for_version\": \"\"\n"
@@ -2803,7 +2811,8 @@ TEST_CASE("pulp project unpin switches a pinned project to floating mode",
     }
 
     pulp_setenv("PULP_HOME", home.string().c_str(), 1);
-    pulp_setenv("PULP_UPDATE_CHECK_DISABLED", "1", 1);
+    ScopedEnvVar update_disabled("PULP_UPDATE_CHECK_DISABLED");
+    update_disabled.set("1");
 
     const auto bin = fs::absolute(pulp_binary());
     auto cwd_saver = fs::current_path();
@@ -2834,7 +2843,6 @@ TEST_CASE("pulp project unpin switches a pinned project to floating mode",
     REQUIRE(run2.stdout_output.find("already floating") != std::string::npos);
 
     fs::current_path(cwd_saver);
-    pulp_unsetenv("PULP_UPDATE_CHECK_DISABLED");
     pulp_unsetenv("PULP_HOME");
     fs::remove_all(base);
 }
@@ -3053,7 +3061,8 @@ TEST_CASE("pulp docs covers local reader index, search, open, and show paths",
         SKIP("pulp binary not built for this test run; skipping");
     }
 
-    pulp_setenv("PULP_UPDATE_CHECK_DISABLED", "1", 1);
+    ScopedEnvVar update_disabled("PULP_UPDATE_CHECK_DISABLED");
+    update_disabled.set("1");
 
     SECTION("usage lists the local docs reader subcommands") {
         auto r = run_pulp({"docs"});
@@ -3172,7 +3181,6 @@ TEST_CASE("pulp docs covers local reader index, search, open, and show paths",
                 std::string::npos);
     }
 
-    pulp_unsetenv("PULP_UPDATE_CHECK_DISABLED");
 }
 
 // pulp #914 — `pulp run --help` must advertise the four new flags so
@@ -3360,7 +3368,8 @@ TEST_CASE("PULP_DEBUG=1 surfaces phase markers to stderr (#682)", "[cli][shellou
     // Disable the update-check network path so the test stays offline
     // and deterministic — we're testing the instrumentation hook, not
     // the network dependency.
-    pulp_setenv("PULP_UPDATE_CHECK_DISABLED", "1", 1);
+    ScopedEnvVar update_disabled("PULP_UPDATE_CHECK_DISABLED");
+    update_disabled.set("1");
 
     SECTION("unset: stderr stays free of phase markers") {
         pulp_unsetenv("PULP_DEBUG");
@@ -3387,7 +3396,6 @@ TEST_CASE("PULP_DEBUG=1 surfaces phase markers to stderr (#682)", "[cli][shellou
         pulp_unsetenv("PULP_DEBUG");
     }
 
-    pulp_unsetenv("PULP_UPDATE_CHECK_DISABLED");
 }
 
 // POSIX delegates through std::system, whose waitpid status must be decoded;
