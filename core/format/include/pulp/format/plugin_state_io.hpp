@@ -139,25 +139,19 @@ bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint
 /// Keeps a plug-in instance's saved work from being replaced by less than it
 /// was. The VST3 and CLAP adapters each own one in this split.
 ///
-/// - A save whose serialize_plugin_state() throws writes the processor's last
-///   good payload beside the current parameters and logs a warning. The last
-///   good payload is the one last saved or last restored, so the two may never
-///   have been in use together: a payload that depends on parameter values must
-///   load with any. A payload read while a load runs is never the last good one. Without one, the parameters are saved alone. When the
-///   payload also carries the parameters
-///   (Processor::plugin_state_carries_parameters()), loading such a save keeps
-///   the current parameter values while restoring the older payload.
+/// - A save whose serialize_plugin_state() throws writes the payload last saved
+///   or last restored beside the current parameters. A payload read while a load
+///   runs never counts. Without one, the parameters are saved alone.
 /// - A state refused by an instance nothing has happened to yet is written back
-///   unchanged by the next save, for as long as the instance stays as the
-///   refusal left it. A newer release may be able to read it. The first save or
-///   load that finds a parameter or the payload different gives those bytes up
-///   for good, so a damaged state never replaces new work. A change undone
-///   before then is no change. While the processor cannot say what its payload
-///   is, only the parameters are compared; if it never could, any data of its own wins
-///   as soon as it can. "Nothing has happened" means: no block rendered, no
+///   unchanged by the next save, until a save or load finds a parameter or the
+///   payload different. "Nothing has happened" means: no block rendered, no
 ///   state loaded, every parameter at its default, no change reported, and
-///   nothing changed since a window was opened.
+///   nothing changed since a window was opened. While the processor cannot say
+///   what its payload is, only the parameters are compared; if it never could,
+///   any data of its own wins as soon as it can.
 /// - A second refused state takes the place of the first.
+///
+/// "When a save or a load fails" in docs/guides/formats.md has the full rules.
 ///
 /// It costs a plug-in nothing until a load is refused or a window opens before
 /// the first block and load. No lock is held while the processor runs.
