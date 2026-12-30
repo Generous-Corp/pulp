@@ -11,7 +11,15 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { inflateSync } from "node:zlib";
 
-export const execute = promisify(execFile);
+// A capture that lost its page and passed on a second browser stays visible in
+// the suite's output, so the rate of lost pages can be counted.
+export async function execute(...command) {
+  const result = await promisify(execFile)(...command);
+  for (const line of String(result.stderr).split("\n")) {
+    if (line.includes("the loaded page is lost")) process.stdout.write(`${line}\n`);
+  }
+  return result;
+}
 
 export function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
