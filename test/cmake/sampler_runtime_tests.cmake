@@ -418,6 +418,10 @@ pulp_add_test_suite(pulp-test-signal-graph-live-swap-continuity GROUP pulp-test-
     SOURCES test_signal_graph_live_swap_continuity.cpp
     LIBRARIES pulp::host pulp::format pulp::graph pulp::audio)
 
+pulp_add_test_suite(pulp-test-signal-graph-feedback-recovery GROUP pulp-test-group-sampler-host-graph
+    SOURCES test_signal_graph_feedback_recovery.cpp
+    LIBRARIES pulp::host pulp::format pulp::graph pulp::audio)
+
 # First sampler/looper storage primitives split by ownership so failures point
 # to the actual layer instead of a catch-all primitive bucket.
 pulp_add_test_suite(pulp-test-planar-audio-ring-buffer GROUP pulp-test-group-sampler-audio
