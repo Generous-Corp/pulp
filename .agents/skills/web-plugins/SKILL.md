@@ -44,6 +44,17 @@ workflow runs the format fixtures in both modes and checks the UI-off
 compile databases for editor sources. The Cloudflare deploy passes `--ui-off`
 on both gallery assembly passes so both SuperConvolver pages use the grid.
 
+## Testing an editor with real worklets
+
+Use the [lifecycle test](../../../examples/web-demos/super-convolver-ui/README.md#check-both-formats-with-real-audio-worklets)
+to check the assembled editor on both formats. For an amplitude comparison,
+feed both inputs explicitly. A mono oscillator alone reaches one WAM channel
+(the second is zero-filled), while WebCLAP copies it to both. A downmixed
+analyser then reports a 6 dB difference even when the DSP is identical.
+Measure upstream of the muted destination and wait on the audio clock.
+A parameter read alone can report the adapter's cached value before the
+worklet has processed a block.
+
 ## WebCLAP adapter dependencies are separate from native linking
 
 `PulpWclap.cmake` compiles a curated DSP subset without linking `pulp::format`.
@@ -200,6 +211,13 @@ that a control exists (it can be inert), not that there are no errors (a silent
 fallback is errorless by design), and not a cumulative `produced > 0` (that latches
 on the first block ever made and then reads "GPU" forever, including while a lost
 device misses every deadline).
+
+The GPU audio worker and its ring belong to one audio session. The first
+start uses the page's preflight result. Reopening needs a new handshake,
+including the choice of WebCLAP module. The player's `onReady` handle releases
+the worker on stop. Check that the new counters start at zero and advance
+after the engine switch, and that a refused worker leaves CPU audio available
+with a reason.
 
 ### Getting the plugin's data OUT to the page (and the trap in it)
 

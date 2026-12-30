@@ -61,6 +61,29 @@ function makeCustomUi({ shouldThrow = false, falsy = false } = {}) {
   return { factory, state };
 }
 
+// A size notification may precede the first layout of the level meter.
+// The next delivery supplies its box without a synchronous layout read.
+{
+  const { mountRepaint } = await import("../src/widgets/base.js");
+  const Observer = globalThis.ResizeObserver;
+  let deliver, reads = 0, draws = 0;
+  globalThis.ResizeObserver = class {
+    constructor(callback) { deliver = callback; }
+    observe() {}
+  };
+  try {
+    const meter = document.createElement("div");
+    meter.getBoundingClientRect = () => { ++reads; return { width: 12, height: 56 }; };
+    mountRepaint(meter, () => ++draws);
+    deliver([{ target: meter, contentRect: { width: 0, height: 0 } }]);
+    ok(draws === 0, "a meter without a box waits for layout");
+    deliver([{ target: meter, contentRect: { width: 12, height: 56 } }]);
+    ok(draws === 1 && reads === 0, "the meter uses the observed size without forcing layout");
+  } finally {
+    globalThis.ResizeObserver = Observer;
+  }
+}
+
 const warnings = [];
 const realWarn = console.warn;
 console.warn = (...a) => warnings.push(a.map(String).join(" "));
