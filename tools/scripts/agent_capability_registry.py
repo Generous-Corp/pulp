@@ -1759,7 +1759,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/lookup_table.hpp",
-        "fingerprint": "sha256:ed03271cf0ab0eaca161f8bde9df8d1131ccf02ca8c5de20159ae9bc8e454047",
+        "fingerprint": "sha256:b40b63effebd97304479ec5c968f88f4245fdb360966add9fd26e89c2f10fefb",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": "Prepared scalar interpolation for signal shaping with no independent agent capability.",

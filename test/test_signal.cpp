@@ -2142,8 +2142,7 @@ TEST_CASE("Signal target covers lookup table clamping and interpolation",
     REQUIRE_THAT(table[99], WithinAbs(2.0f, 1e-6f));
 }
 
-TEST_CASE("LookupTable preserves NaN input without indexing through it",
-          "[signal][lookup]") {
+TEST_CASE("LookupTable preserves NaN input without indexing through it", "[signal][lookup]") {
     LookupTable table(8, -1.0f, 1.0f, [](float x) { return x * x; });
     const auto nan = std::numeric_limits<float>::quiet_NaN();
     REQUIRE(std::isnan(table.process(nan)));
