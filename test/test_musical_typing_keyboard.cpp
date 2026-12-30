@@ -479,10 +479,10 @@ TEST_CASE("MusicalTypingKeyboard: external held set re-applies across a mode swa
 // all pressed-state lighting). The only legit accent-teal (#16DAC2) left is the
 // toolbar active-icon + overview-strip highlight (3 each). A re-export that
 // re-bakes a lit key chord adds ≥2 teal stops per lit key, tripping this.
-namespace pulp::vellum_audio::detail {
+namespace pulp::view::detail {
 const char* musical_typing_typing_svg_b64();
 const char* musical_typing_piano_svg_b64();
-} // namespace pulp::vellum_audio::detail
+}
 #include <pulp/runtime/base64.hpp>
 TEST_CASE("MusicalTypingKeyboard: no baked-lit demo chord in the embedded SVGs",
           "[view][musical-typing][regression]") {
@@ -496,8 +496,8 @@ TEST_CASE("MusicalTypingKeyboard: no baked-lit demo chord in the embedded SVGs",
         return n;
     };
     // Toolbar active-icon + overview highlight only — keys are resting.
-    REQUIRE(count_teal(pulp::vellum_audio::detail::musical_typing_typing_svg_b64()) <= 4);
-    REQUIRE(count_teal(pulp::vellum_audio::detail::musical_typing_piano_svg_b64()) <= 4);
+    REQUIRE(count_teal(detail::musical_typing_typing_svg_b64()) <= 4);
+    REQUIRE(count_teal(detail::musical_typing_piano_svg_b64()) <= 4);
 }
 
 // ── On-screen command controls (octave / velocity) ─────────────────────────
