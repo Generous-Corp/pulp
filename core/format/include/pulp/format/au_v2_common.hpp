@@ -40,9 +40,11 @@
 #include <pulp/state/listener_token.hpp>
 #include <pulp/state/store.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -462,12 +464,17 @@ inline Float64 tail_samples_to_seconds(int tail_samples,
 ///
 /// Short channel-voice / system messages (1–3 bytes) and the Processor's output
 /// SysEx are merged into a single ascending-`sample_offset` order before being
-/// appended via the CoreMIDI packet-list builders (which write into the caller's
-/// buffer). CoreMIDI packet lists are expected time-ordered, so the merge
+/// written into the list. CoreMIDI packet lists are expected time-ordered, so the merge
 /// guarantees a SysEx at offset 0 is delivered before a note at offset 64 even
 /// though they live in separate sidecars. Each packet carries the Processor's
 /// per-event `sample_offset`, clamped to the current block, as its timestamp —
 /// the offset semantics `kAudioUnitProperty_MIDIOutputCallback` documents.
+///
+/// No packet is longer than `kMaxPacketBytes`. CoreMIDI allows longer ones, but
+/// a consumer that copies the declared struct holds only 256 bytes of data and
+/// reads whatever lies behind its copy. A longer SysEx continues in the packets
+/// directly after its first, as CoreMIDI allows for SysEx only; short messages
+/// at one offset share packets and are never parted.
 //
 // The per-block MIDI event budget shared by every AU v2 adapter's
 // `kMaxEventsPerBlock` and the output packet builder's `kMaxOutputEvents`.
@@ -476,16 +483,21 @@ inline Float64 tail_samples_to_seconds(int tail_samples,
 // arp/generator block. Reference this constant, never re-spell the literal.
 inline constexpr std::size_t kMaxMidiEventsPerBlock = 2048;
 
+/// Longest host SysEx every AU v2 adapter takes in. A longer one is refused
+/// whole: cut short, it would reach the Processor as a different message
+/// without its closing F7.
+inline constexpr std::size_t kMaxSysexInputBytes = 1024;
+
 struct MidiOutputPacketBuilder {
     // Bound the per-block output by the same event budget the MIDI input path
     // reserves, so a dense arp/generator block is delivered in full rather than
-    // silently truncated. Short messages are at most 3 wire bytes; the CoreMIDI
-    // packet header + per-packet overhead is small, so a budget of
-    // (events * ~16 bytes) comfortably covers the worst case. SysEx shares the
-    // same buffer and yields to the byte bound. Events past the buffer bound are
-    // dropped (counted in `dropped`) rather than overflowing.
+    // silently truncated. A short message in a packet of its own takes 16 bytes
+    // at most, so half the buffer holds the whole budget; the other half is for
+    // SysEx. A message that no longer fits is dropped whole (counted in
+    // `dropped`).
     static constexpr std::size_t kMaxOutputEvents = kMaxMidiEventsPerBlock;
-    static constexpr std::size_t kBufferBytes = kMaxOutputEvents * 16;
+    static constexpr std::size_t kBufferBytes = kMaxOutputEvents * 32;
+    static constexpr std::size_t kMaxPacketBytes = sizeof(MIDIPacket::data);
     alignas(MIDIPacketList) std::array<std::uint8_t, kBufferBytes> storage{};
 
     // Number of events dropped on the most recent build() because the packet
@@ -563,36 +575,67 @@ struct MidiOutputPacketBuilder {
             refs[j] = key;
         }
 
+        // Written by hand rather than with MIDIPacketListAdd, which joins
+        // same-time messages into one packet without a length limit.
         auto* list = reinterpret_cast<MIDIPacketList*>(storage.data());
-        MIDIPacket* cur = MIDIPacketListInit(list);
-        bool wrote = false;
+        list->numPackets = 0;
+        MIDIPacket* next = &list->packet[0];
+        MIDIPacket* open = nullptr;  // the last packet, while short messages may join it
+        const auto room = [&](const std::uint8_t* from) {
+            return static_cast<std::size_t>(storage.data() + storage.size() - from);
+        };
+        // A packet's size in the list, with the padding MIDIPacketNext may skip.
+        const auto packet_bytes = [](std::size_t length) {
+            return (offsetof(MIDIPacket, data) + length + 3) & ~std::size_t{3};
+        };
+        const auto append = [&](MIDITimeStamp ts, const std::uint8_t* bytes, std::size_t length) {
+            next->timeStamp = ts;
+            next->length = static_cast<UInt16>(length);
+            std::memcpy(next->data, bytes, length);
+            ++list->numPackets;
+            open = next;
+            next = MIDIPacketNext(next);
+        };
 
         for (std::size_t i = 0; i < n_refs; ++i) {
             const Ref& r = refs[i];
             const auto ts = static_cast<MIDITimeStamp>(r.offset);
-            MIDIPacket* next = nullptr;
             if (r.is_sysex) {
-                const auto& sx = sysex[r.index];
-                next = MIDIPacketListAdd(list, kBufferBytes, cur, ts,
-                                         sx.data.size(), sx.data.data());
+                const auto& payload = sysex[r.index].data;
+                const std::size_t size = payload.size();
+                const std::size_t rest = size % kMaxPacketBytes;
+                const std::size_t needed = size / kMaxPacketBytes * packet_bytes(kMaxPacketBytes) +
+                                           (rest != 0 ? packet_bytes(rest) : 0);
+                // Whole or not at all: half a SysEx is a different message.
+                if (needed > room(reinterpret_cast<const std::uint8_t*>(next))) {
+                    ++dropped;
+                    continue;
+                }
+                for (std::size_t at = 0; at < size; at += kMaxPacketBytes)
+                    append(ts, payload.data() + at, std::min(kMaxPacketBytes, size - at));
+                open = nullptr;  // a SysEx packet carries nothing else
+                continue;
+            }
+            // Random-access the short event by its buffer index.
+            const midi::MidiEvent& e = midi_out[r.index];
+            const std::size_t length = e.message.length();
+            if (open != nullptr && open->timeStamp == ts &&
+                open->length + length <= kMaxPacketBytes) {
+                if (length + 3 > room(open->data + open->length)) {
+                    ++dropped;
+                    continue;
+                }
+                std::memcpy(open->data + open->length, e.data(), length);
+                open->length = static_cast<UInt16>(open->length + length);
+                next = MIDIPacketNext(open);
+            } else if (packet_bytes(length) <= room(reinterpret_cast<const std::uint8_t*>(next))) {
+                append(ts, e.data(), length);
             } else {
-                // Random-access the short event by its buffer index.
-                const midi::MidiEvent& e = midi_out[r.index];
-                const std::uint32_t len = e.message.length();
-                std::uint8_t bytes[3] = {0, 0, 0};
-                const auto* d = e.data();
-                for (std::uint32_t b = 0; b < len; ++b) bytes[b] = d[b];
-                next = MIDIPacketListAdd(list, kBufferBytes, cur, ts, len, bytes);
+                ++dropped;
             }
-            if (next == nullptr) {  // buffer full — drop the rest
-                dropped += (n_refs - i);
-                break;
-            }
-            cur = next;
-            wrote = true;
         }
 
-        return wrote ? list : nullptr;
+        return list->numPackets != 0 ? list : nullptr;
     }
 };
 

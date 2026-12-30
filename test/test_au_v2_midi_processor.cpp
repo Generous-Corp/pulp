@@ -369,6 +369,70 @@ TEST_CASE("AU v2 MIDI processor round-trips SysEx",
             std::vector<std::uint8_t>(payload.begin(), payload.end()));
 }
 
+// Cut short, a SysEx would reach the plug-in and the next one without its F7.
+TEST_CASE("AU v2 MIDI processor passes a long SysEx whole or refuses it",
+          "[au][au-v2][midi-processor][sysex]")
+{
+    ScopedFactoryRegistration registration;
+    LiveMidiProcessor live;
+    const auto message = [](std::size_t size) {
+        std::vector<std::uint8_t> bytes(size, 0x11);
+        bytes.front() = 0xF0;
+        bytes.back() = 0xF7;
+        return bytes;
+    };
+    for (const std::size_t size : {408, 512, 600, 1024}) {
+        CAPTURE(size);
+        const auto sent = message(size);
+        g_capture.packets.clear();
+        REQUIRE(live.unit.SysEx(sent.data(), static_cast<UInt32>(sent.size())) == noErr);
+        REQUIRE(live.render() == noErr);
+        std::vector<std::uint8_t> got;
+        for (const auto& packet : g_capture.packets) {
+            REQUIRE(packet.bytes.size() <= 256);
+            got.insert(got.end(), packet.bytes.begin(), packet.bytes.end());
+        }
+        REQUIRE(got == sent);
+    }
+    const auto too_long = message(1025);
+    g_capture.packets.clear();
+    REQUIRE(live.unit.refused_sysex_count() == 0);
+    REQUIRE(live.unit.SysEx(too_long.data(), static_cast<UInt32>(too_long.size())) != noErr);
+    REQUIRE(live.unit.refused_sysex_count() == 1);
+    REQUIRE(live.render() == noErr);
+    REQUIRE(g_capture.packets.empty());
+}
+
+// A full queue refuses the next message; the ones already in it arrive whole.
+TEST_CASE("AU v2 MIDI processor refuses a SysEx when too many are waiting",
+          "[au][au-v2][midi-processor][sysex]")
+{
+    ScopedFactoryRegistration registration;
+    LiveMidiProcessor live;
+    std::vector<std::uint8_t> sent;
+    std::vector<std::uint8_t> message(1024);
+    message.front() = 0xF0;
+    message.back() = 0xF7;
+    for (int i = 0; i < 32; ++i) {
+        CAPTURE(i);
+        std::fill(message.begin() + 1, message.end() - 1, static_cast<std::uint8_t>(i));
+        REQUIRE(live.unit.SysEx(message.data(), static_cast<UInt32>(message.size())) == noErr);
+        sent.insert(sent.end(), message.begin(), message.end());
+    }
+    REQUIRE(live.unit.refused_sysex_count() == 0);
+    REQUIRE(live.unit.SysEx(message.data(), static_cast<UInt32>(message.size())) != noErr);
+    REQUIRE(live.unit.refused_sysex_count() == 1);
+
+    REQUIRE(live.render() == noErr);
+    std::vector<std::uint8_t> got;
+    for (const auto& packet : g_capture.packets)
+        got.insert(got.end(), packet.bytes.begin(), packet.bytes.end());
+    REQUIRE(got == sent);
+
+    // The queue has room again.
+    REQUIRE(live.unit.SysEx(message.data(), static_cast<UInt32>(message.size())) == noErr);
+}
+
 // CoreMIDI packet lists are expected time-ordered, but short messages and SysEx
 // arrive through separate sidecars. A SysEx at the block edge must still be
 // delivered before a note later in the block.
