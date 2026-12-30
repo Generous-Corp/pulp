@@ -2503,9 +2503,12 @@ pulp audio validate doctor wet.wav --latency --reference dry.wav \
 `delayed-null` searches for the delay that best nulls the wet file against the
 dry file. Use it only for a declared bypass or fully dry path driven by
 broadband noise starting from rest. Search delays from zero to
-`--latency-max-delay` (default the smaller of 8192 and half the frame count).
-Allow 3 to 65536 samples and leave at least 64 frames after that limit. Lower it
-for long files. The search allows up to 2³¹ sample comparisons. The winning
+`--latency-max-delay`. The default starts at the smaller of 8192 and half the
+frame count. It drops as needed to leave 64 frames for scoring and stay within
+2³¹ sample comparisons. Read `max_delay_samples` for the actual search limit.
+An explicit limit must fit both constraints and be between 3 and 65536 samples.
+If the expected delay lies beyond the search, use a shorter recording and
+set a limit that covers it. The winning
 delay must explain the search window and the full capture to within −60 dB,
 and beat the next integer delay by at least 12 dB in the search window.
 

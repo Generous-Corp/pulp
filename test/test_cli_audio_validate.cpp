@@ -526,6 +526,24 @@ TEST_CASE("offline latency distinguishes a false report, drift and an inconclusi
         missing("--reported-samples", "13", "--latency");
         missing("--latency-policy", "marker", "--latency");
     }
+    SECTION("the default search fits three seconds of stereo without relaxing an explicit limit") {
+        samples.resize(3 * 48000);
+        for (auto& x : samples)
+            x = static_cast<float>(generator() >> 8) / 16777216.0f - 0.5f;
+        const auto before = write("dry-stereo.wav", samples, 0, 48000, 2);
+        const auto after = write("wet-stereo.wav", samples, 13, 48000, 2);
+        const auto capped =
+            check(before, after, {"--reported-samples", "13", "--latency-max-delay", "8192"}, 2);
+        CHECK_FALSE(capped.hasObjectMember("measured_samples"));
+        const auto automatic = check(before, after, {"--reported-samples", "13"}, 0);
+        CHECK(automatic["measured_samples"].get<int>() == 13);
+        const auto limit = automatic["max_delay_samples"].get<int>();
+        REQUIRE(limit >= 13);
+        REQUIRE(limit < 8192);
+        const auto cost = [&](int n) { return (samples.size() - n) * 2ULL * (n + 1); };
+        CHECK(cost(limit) <= (1ULL << 31));
+        CHECK(cost(limit + 1) > (1ULL << 31));
+    }
     SECTION("a report of zero is different from no report") {
         const auto zero = check(dry, dry, {"--reported-samples", "0"}, 0);
         CHECK(zero["measured_samples"].get<int>() == 0);

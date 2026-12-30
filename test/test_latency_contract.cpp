@@ -982,6 +982,30 @@ TEST_CASE("Latency evidence: a NaN/Inf output is refused, not measured",
     REQUIRE(mentions(inf_ev, "NaN"));
 }
 
+TEST_CASE("Latency evidence refuses non-finite input outside the scoring window",
+          "[audio][contract][latency][latency-finite]") {
+    SECTION("an infinite prefix cannot make the full-capture residual look silent") {
+        const auto wet = make_white_noise(1, 512, 4, 0.5f);
+        auto dry = wet;
+        dry.channel(0)[0] = std::numeric_limits<float>::infinity();
+        DelayedNullOptions options;
+        options.max_delay_samples = 32;
+        const auto result = measure_delayed_passthrough(dry, wet, 0, options);
+        CHECK(result.contract_outcome == LatencyContractOutcome::inconclusive);
+        CHECK_FALSE(result.measured_samples.has_value());
+        CHECK(mentions(result, "Inf"));
+    }
+    SECTION("a valid onset cannot excuse a NaN in the tail") {
+        const auto wet = single_marker(1, 512, 0);
+        auto dry = wet;
+        dry.channel(0)[511] = std::numeric_limits<float>::quiet_NaN();
+        const auto result = measure_marker_offset(dry, wet, 0);
+        CHECK(result.contract_outcome == LatencyContractOutcome::inconclusive);
+        CHECK_FALSE(result.measured_samples.has_value());
+        CHECK(mentions(result, "NaN"));
+    }
+}
+
 TEST_CASE("Latency evidence: a silent stimulus cannot reveal a delay",
           "[audio][contract][latency][refusal]") {
     const auto silence = filled(1, 16384, 0.0f);

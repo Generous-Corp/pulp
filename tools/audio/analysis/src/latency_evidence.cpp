@@ -128,6 +128,9 @@ LatencyEvidence measure_delayed_passthrough(const pulp::audio::Buffer<float>& in
         return not_measurable(kPolicy, "input or output buffer is empty",
                               reported_samples);
 
+    if (has_non_finite(input, shape.channels, shape.frames))
+        return not_measurable(kPolicy, "input contains NaN or Inf. Use finite samples.",
+                              reported_samples);
     if (has_non_finite(output, shape.channels, shape.frames))
         return not_measurable(kPolicy,
                               "output contains NaN or Inf; no delay can be "
@@ -293,6 +296,9 @@ LatencyEvidence measure_marker_offset(const pulp::audio::Buffer<float>& input,
         return not_measurable(kPolicy, "input or output buffer is empty",
                               reported_samples);
 
+    if (has_non_finite(input, shape.channels, shape.frames))
+        return not_measurable(kPolicy, "input contains NaN or Inf. Use finite samples.",
+                              reported_samples);
     if (has_non_finite(output, shape.channels, shape.frames))
         return not_measurable(kPolicy,
                               "output contains NaN or Inf; no onset can be "

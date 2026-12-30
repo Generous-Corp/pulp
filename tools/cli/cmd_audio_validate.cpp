@@ -111,8 +111,10 @@ void print_validate_usage() {
            "  Omitting it preserves the measured delay but exits 2. Files cannot prove report\n"
            "  stability. Use audio render --latency-report to query a built plug-in directly.\n"
            "  Default delayed-null needs a unity-gain copy of broadband noise. Search 0..N\n"
-           "  samples (default min(8192, frames/2), N=3..65536). Leave 64 frames after N.\n"
-           "  Limit (frames - N) x (N + 1) x channels to 2^31. Reduce N for large files.\n"
+           "  samples (N=3..65536). Leave 64 frames after N. The default starts at the\n"
+           "  smaller of 8192 and half the frames and shrinks to fit both limits.\n"
+           "  (frames - N) x (N + 1) x channels must fit 2^31 comparisons. Explicit N\n"
+           "  never shrinks. Read max_delay_samples for the actual search limit.\n"
            "  Start from rest. Report the worse residual across search and full capture.\n"
            "  Each residual is relative to the dry samples aligned with that interval.\n"
            "  A silent scoring window, residual above -60 dB or less than 12 dB separation\n"
@@ -667,24 +669,28 @@ int run_file_latency(const std::vector<std::string>& args) {
         return refuse("Match sample rates, channels and frame counts before checking latency");
 
     if (policy == "delayed-null") {
-        if (!maximum)
-            maximum = static_cast<int>(std::min<std::size_t>(8192, frames / 2));
+        // Search the widest affordable default interval. Never silently
+        // narrow a range that the caller specified.
+        const auto fits_budget = [&](std::size_t delay) {
+            constexpr std::uint64_t kMaxComparisons = std::uint64_t{1} << 31;
+            return frames - delay <= kMaxComparisons / channels / (delay + 1);
+        };
+        if (!maximum && frames >= 67) {
+            auto limit = std::min<std::size_t>({8192, frames / 2, frames - 64});
+            while (limit > 3 && !fits_budget(limit))
+                --limit;
+            maximum = static_cast<int>(limit);
+        }
         // Keep at least four candidate delays with a common scoring interval.
-        if (*maximum < 3 || frames < static_cast<std::size_t>(*maximum) + 64)
+        if (!maximum || *maximum < 3 || frames < static_cast<std::size_t>(*maximum) + 64)
             return refuse("Reserve at least 3 samples for the search and 64 for comparison");
-        // Bound the direct search before allocating score and audio buffers.
-        constexpr std::uint64_t kMaxComparisons = std::uint64_t{1} << 31;
-        if (*maximum > 65536 || frames - *maximum > kMaxComparisons / channels / (*maximum + 1))
+        if (*maximum > 65536 || !fits_budget(*maximum))
             return refuse("Use a shorter capture or reduce --latency-max-delay (maximum 65536)");
     }
     pulp::audio::Buffer<float> input(channels, frames), output(channels, frames);
     for (std::size_t ch = 0; ch < channels; ++ch) {
         const auto& in = dry->data.channels[ch];
         const auto& out = wet->data.channels[ch];
-        const auto finite = [](float x) { return std::isfinite(x); };
-        if (!std::all_of(in.begin(), in.end(), finite) ||
-            !std::all_of(out.begin(), out.end(), finite))
-            return refuse("Use finite samples in both captures");
         std::copy(in.begin(), in.end(), input.channel(ch).begin());
         std::copy(out.begin(), out.end(), output.channel(ch).begin());
     }

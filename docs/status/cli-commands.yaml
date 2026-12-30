@@ -2702,7 +2702,7 @@ commands:
             description: Independent intended latency in samples to catch a self-consistent delay increase
           - name: --latency-max-delay
             kind: option
-            description: Last sample delay searched by delayed-null, from 3 through 65536
+            description: Last delay searched in samples, 3 through 65536. The default fits the capture and reports max_delay_samples.
           - name: --latency-marker
             kind: option
             description: Input marker frame for marker policy, default 0
