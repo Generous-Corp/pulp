@@ -192,6 +192,9 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # Public headers can leave the frozen legacy bucket only through one of these
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
+    {'include': 'pulp/signal/character_delay/primitives.hpp', 'fingerprint': 'sha256:8f6d360cc5ff62363b96182a1bc32fec9f17dd16e6ebc2a2b6369285f94c8851', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Shared delay-loop filter and state primitives; inverse shelves preserve the forward cutoff clamp and invert the prewarped pole without changing sample loops.'},
+    {'include': 'pulp/audio/sample_heritage_engine.hpp', 'fingerprint': 'sha256:be05157c7cc2d5d1d48f418e78f80350a96db7376e7ebf3996c359d8365487d1', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Prepared sampler heritage execution and fixed-capacity filter state; processing infrastructure behind the sampler rather than an independent authoring capability.'},
+    {'include': 'pulp/audio/sample_heritage_voice_dsp.hpp', 'fingerprint': 'sha256:ce2acce9f6864255ae7d1c3734bd8f69d0e25b184e6eea42f94c39b4d0f3c623', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Typed per-voice heritage block execution with prepared coefficients and fixed filter storage; shared sampler processing infrastructure.'},
     {
         "include": "pulp/signal/dc_blocker.hpp",
         "fingerprint": "sha256:da3409d6883d50cdf79ac7c55b9d3eb6d78ed3d9f43cdd1a13629227f62745b8",
@@ -1294,13 +1297,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/audio_renderer.hpp",
-        "fingerprint": "sha256:30d828065840260d373f642721a9d1b35a87b12279fc5b38a1f9be529d09a7d3",
+        "fingerprint": "sha256:62ce54b97164da7c8bcd5d358651f3d99f1a4f5b3a3dd9d2e5c644b93c496f55",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
             "Bounded timeline media decode and playback rendering feed the playback "
-            "compiler and its immutable asset pool. The operations run off the audio "
-            "thread and are infrastructure for timeline rendering."
+            "compiler and its immutable asset pool. Clip-end ordering is prepared off "
+            "the audio thread for allocation-free render lookup."
         ),
     },
     {

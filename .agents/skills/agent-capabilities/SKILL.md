@@ -111,9 +111,17 @@ updated to the directories.
   When reviewing a change to an infrastructure header, update that literal and
   regenerate its header record. Cite the stable include path in exposure rows
   so ordinary header edits do not invalidate unrelated evidence.
+  Sampler heritage execution and character-delay primitives use this review
+  path. Changes to inline filtering still require reviewed fingerprints even
+  when signatures stay the same. Keep their capability-key lists empty and
+  regenerate only the affected surface records after the final header edits.
   The host sample clock contract in `pulp/playback/transport.hpp` uses this
   review path. Its public fields describe runtime timing. The header record
   tracks those declarations for review without advertising a design capability.
+  The clip-end ordering accessors in `pulp/playback/audio_renderer.hpp` are
+  also infrastructure. Their flags are prepared with the immutable track and
+  read by the audio renderer; they do not add an authoring capability. Review
+  the header, update its registry literal and regenerate only its surface record.
   The loaded CLAP slot in `pulp/host/plugin_slot.hpp` also uses this path.
   Use `declares_no_audio_inputs()` to confirm that a loaded instance reports
   zero audio input ports. A zero in cached `PluginInfo::num_inputs` can
