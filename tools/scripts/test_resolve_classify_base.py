@@ -445,17 +445,29 @@ class CacheSaveScopeTests(unittest.TestCase):
 
     def _save_conditions(self) -> list[str]:
         # Found by the action they use, not by the words of the condition, so a
-        # save step cannot leave these checks by changing its condition.
+        # save step cannot leave these checks by changing its condition. A step
+        # may start with `uses:` and have its condition after it.
         lines = self.text.splitlines()
         conditions = []
         for index, line in enumerate(lines):
-            if not re.match(r"\s+uses: actions/cache/save@", line):
+            match = re.match(r"( +)(- )?uses: [\"']?actions/cache/save@", line)
+            if not match:
                 continue
+            dash = len(match[1]) if match[2] else len(match[1]) - 2
+            step_start = " " * dash + "- "
+            key_indent = " " * (dash + 2)
             start = index
-            while not lines[start].lstrip().startswith("- "):
+            while not lines[start].startswith(step_start):
                 start -= 1
-            step = [entry.strip() for entry in lines[start:index]]
-            conditions.append(next((e for e in step if e.startswith("if:")), ""))
+            end = index + 1
+            while end < len(lines) and (
+                not lines[end].strip() or lines[end].startswith(key_indent)
+            ):
+                end += 1
+            keys = [lines[start].replace("- ", "  ", 1), *lines[start + 1 : end]]
+            conditions.append(
+                next((k.strip() for k in keys if k.startswith(key_indent + "if:")), "")
+            )
         return conditions
 
     def test_both_save_steps_exist(self) -> None:
