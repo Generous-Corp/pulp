@@ -2391,6 +2391,43 @@ class FailedReleaseEvidenceTest(ReleaseEvidenceFixture, unittest.TestCase):
         with unittest.mock.patch.object(val, "_gh", side_effect=missing_page):
             self.assertEqual(val._release_outcome(Path("."), "v1.2.0", 1798583200)[0], "unverified")
 
+    def test_malformed_identifiers_and_attempts_are_unknown(self):
+        cases = (
+            ("null head branch", lambda: self.run.update(head_branch=None)),
+            ("invalid created timestamp", lambda: self.run.update(created_at="later")),
+            ("completion before start", lambda: self.run.update(updated_at="2026-12-29T22:00:00Z")),
+            ("job from a future attempt", lambda: self.job.update(run_attempt=2)),
+        )
+        original_run, original_job = dict(self.run), dict(self.job)
+        for name, mutate in cases:
+            with self.subTest(name):
+                self.run.clear(); self.run.update(original_run)
+                self.job.clear(); self.job.update(original_job)
+                mutate()
+                self.assertEqual(self.outcome()[0], "unverified")
+
+    def test_dispatch_target_conflict_cannot_count_as_the_tag(self):
+        self.run.update(event="workflow_dispatch", head_branch="v1.2.0")
+        self.job["name"] = "Resolve macOS runner v9.9.9"
+        self.assertEqual(self.outcome()[0], "unverified")
+
+    def test_paginated_jobs_keep_the_retry_decision_in_sync(self):
+        original = self.gh
+        passing = dict(self.job, id=11, name="Smoke CLI", conclusion="success",
+                       steps=[dict(name="Smoke CLI", conclusion="success")])
+
+        def paged(repo, *args, **kwargs):
+            done = original(repo, *args, **kwargs)
+            if any("/jobs?" in arg for arg in args):
+                return subprocess.CompletedProcess(
+                    args, 0,
+                    json.dumps([{"total_count": 2, "jobs": [self.job]},
+                                {"total_count": 2, "jobs": [passing]}]), "")
+            return done
+
+        with unittest.mock.patch.object(val, "_gh", side_effect=paged):
+            self.assertEqual(self.outcome()[0], "failed")
+
     def test_retry_starting_during_reads_holds(self):
         original = self.gh
         reads = 0

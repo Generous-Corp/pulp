@@ -852,13 +852,10 @@ def collect(
     for r in flat_runs:
         if r.get("event") != "workflow_dispatch":
             continue
-        found = None
-        for j in job_cache.get(r["id"], []):
-            m = SEMVER_IN_TEXT.search(j.get("name", ""))
-            if m:
-                found = m.group(0)
-                break
-        dispatch_tag[r["id"]] = found
+        targets = {m.group(0)
+                   for j in job_cache.get(r["id"], [])
+                   for m in SEMVER_IN_TEXT.finditer(j.get("name", ""))}
+        dispatch_tag[r["id"]] = targets.pop() if len(targets) == 1 else None
 
     # Sign and Release runs once per tag push, independently of Release CLI. A
     # failure there never stops release-cli from publishing, so it is invisible
@@ -895,7 +892,10 @@ def collect(
     for tag, created_at in tags:
         tag_runs = [
             r for r in flat_runs
-            if runs_this_tag(r, tag, dispatch_tag.get(r["id"]))
+            if not (r.get("event") == "workflow_dispatch"
+                    and r.get("head_branch") == tag
+                    and dispatch_tag.get(r["id"]) is None)
+            and runs_this_tag(r, tag, dispatch_tag.get(r["id"]))
         ]
         rel = by_tag.get(tag)
         root_run, root_jobs = root_cause_run(tag_runs, job_cache)
@@ -1122,6 +1122,11 @@ def runs_this_tag(run: dict, tag: str, dispatch_tag: str | None = None) -> bool:
     from the supervisor, which then reports `queued=0` and never boots a macOS VM.
     No runner, no release, ever. Job names are a separate API field and are safe.
     """
+    if (run.get("event") == "workflow_dispatch"
+            and run.get("head_branch") == tag
+            and dispatch_tag is not None
+            and dispatch_tag != tag):
+        return False
     if run.get("head_branch") == tag:
         return True
     return dispatch_tag is not None and dispatch_tag == tag
@@ -1149,8 +1154,11 @@ def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], obje
                     raise ValueError("missing total")
                 result.extend(page[key])
                 totals.append(total)
-        if not all(isinstance(row, dict) for row in result) or any(n != len(result) for n in totals):
+        if not all(isinstance(row, dict) for row in result):
             raise ValueError("invalid or incomplete collection")
+        if totals:
+            if any(n < 0 or n != totals[0] for n in totals) or totals[-1] != len(result):
+                raise ValueError("invalid or incomplete collection")
         return result
 
     releases = rows("releases?per_page=100")
@@ -1171,6 +1179,14 @@ def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], obje
                 or not isinstance(run.get("head_branch"), str) or not run["head_branch"]
                 or run.get("status") not in LIVE_RUN_STATES | {"completed"}):
             raise ValueError("malformed run")
+        try:
+            created_at = parse_ts(run["created_at"])
+            updated_at = parse_ts(run["updated_at"])
+            run_attempt = int(run["run_attempt"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise ValueError("malformed run")
+        if run_attempt < 1 or updated_at < created_at:
+            raise ValueError("malformed run timestamps")
         if run["event"] == "workflow_dispatch" or run["head_branch"] == tag:
             jobs[run["id"]] = rows(f"actions/runs/{run['id']}/jobs?filter=all&per_page=100", "jobs")
         if run["event"] == "workflow_dispatch":
@@ -1195,11 +1211,18 @@ def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], obje
     timeouts: dict[int, str | None] = {}
     for run in selected:
         current = jobs.get(run["id"], [])
-        if not current or int(run.get("run_attempt")) not in {int(j.get("run_attempt")) for j in current}:
+        try:
+            run_attempt = int(run["run_attempt"])
+            attempts = {int(j["run_attempt"]) for j in current}
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("missing attempt")
+        if (not current or run_attempt not in attempts
+                or any(attempt < 1 or attempt > run_attempt for attempt in attempts)):
             raise ValueError("missing attempt")
         for job in current:
-            if job.get("status") != "completed" or job.get("conclusion") not in (
-                    JOB_TERMINAL_FAILURE_CONCLUSIONS | {"success", "skipped", "neutral"}):
+            if (not isinstance(job.get("name"), str)
+                    or job.get("status") != "completed" or job.get("conclusion") not in (
+                    JOB_TERMINAL_FAILURE_CONCLUSIONS | {"success", "skipped", "neutral"})):
                 raise ValueError("unrecognized job conclusion")
             if job["conclusion"] not in JOB_TERMINAL_FAILURE_CONCLUSIONS:
                 continue
@@ -1212,6 +1235,12 @@ def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], obje
     log_fetcher = lambda job_id: logs[job_id]
     timed_out = lambda job: timeouts.get(job["id"])
     failures = latest_validation_failures(selected, jobs, log_fetcher, timed_out) + repeated_failures(selected, jobs, log_fetcher)
+    root_run, root_jobs = root_cause_run(selected, jobs)
+    failures += tuple(
+        f"{d.job}: {d.cause} (tag-immutable; {_IMMUTABLE_WHY.get(d.cause, 'a re-run cannot change it')})"
+        for d in diagnose_run("Release CLI", tag, root_run, root_jobs, log_fetcher)
+        if d.tag_immutable
+    )
     rerun, legs = timeout_rerun_candidate(selected, jobs, timed_out)
     state = TagState(tag, created, False, False, frozenset(), tuple(r["status"] for r in selected), failures,
                      sum(r["event"] == "workflow_dispatch" for r in selected), rerun_run_id=rerun, timed_out_legs=legs)
