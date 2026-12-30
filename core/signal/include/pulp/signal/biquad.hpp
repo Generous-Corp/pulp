@@ -556,9 +556,10 @@ public:
             const auto value = simd::get_lane(v, lane);
             const auto sample_limit =
                 static_cast<decltype(value)>(std::numeric_limits<SampleType>::max());
-            simd::set_lane(v, lane, std::isfinite(value) && std::abs(value) <= sample_limit
-                                           ? value
-                                           : decltype(value){0});
+            simd::set_lane(v, lane,
+                           std::isfinite(value) && std::abs(value) <= sample_limit
+                               ? value
+                               : decltype(value){0});
         }
     }
 
