@@ -18,6 +18,7 @@
 #include <pulp/format/processor.hpp>
 #include <pulp/signal/spectral_frame_engine.hpp>
 
+#include <cmath>
 #include <complex>
 #include <limits>
 #include <string>
@@ -315,6 +316,192 @@ TEST_CASE("Latency contract: the ambiguity guard is not blanket paranoia",
     INFO(latency_evidence_summary(evidence));
     REQUIRE(evidence.measured_samples == 512);
     REQUIRE(evidence.contract_outcome == LatencyContractOutcome::satisfied);
+}
+
+TEST_CASE("Latency contract: a silent comparison window cannot prove zero delay",
+          "[audio][contract][latency][latency-window]") {
+    // A pulse just before the common scoring interval is invisible at zero
+    // delay but moves into the window at every nonzero delay. Silence would
+    // otherwise win the search with a perfect null and a large margin.
+    auto input = make_silence(1, 128);
+    input.channel(0)[63] = 0.5f;
+    const auto silent = make_silence(1, 128);
+    DelayedNullOptions options;
+    options.max_delay_samples = 64;
+    const auto missing = measure_delayed_passthrough(input, silent, 0, options);
+    CHECK(missing.contract_outcome == LatencyContractOutcome::inconclusive);
+    CHECK_FALSE(missing.measured_samples.has_value());
+    CHECK(missing.reason.find("window") != std::string::npos);
+    CHECK(measure_delayed_passthrough(input, input, 0, options).gates_failure());
+
+    // A nonzero tail can match exactly while its RMS is still below -90 dBFS.
+    // This isolates the level guard from the zero-energy denominator check.
+    input.channel(0)[64] = 0.0001f;
+    const auto faint = measure_delayed_passthrough(input, input, 0, options);
+    CHECK(faint.contract_outcome == LatencyContractOutcome::inconclusive);
+    CHECK_FALSE(faint.measured_samples);
+    CHECK(faint.reason.find("window is silent") != std::string::npos);
+
+    input.channel(0)[63] = 0.0f;
+    input.channel(0)[64] = 0.5f;
+    const auto observed = measure_delayed_passthrough(input, input, 0, options);
+    REQUIRE(observed.contract_outcome == LatencyContractOutcome::satisfied);
+    CHECK(observed.measured_samples == 0);
+}
+
+TEST_CASE("Latency contract: adjacent integer delays can tie on a steady tail",
+          "[audio][contract][latency][latency-adjacent]") {
+    // The actual delay is one sample. Zero also nulls in the flat second
+    // half, and the ramp's one-sample error clears the full-record floor.
+    auto dry = make_silence(1, 4096);
+    auto wet = make_silence(1, 4096);
+    DelayedNullOptions options;
+    options.max_delay_samples = 2048;
+    for (int i = 0; i < 4096; ++i)
+        dry.channel(0)[i] = static_cast<float>(std::min(i, 2047)) / 4096.0f;
+    std::copy_n(dry.channel(0).begin(), 4095, wet.channel(0).begin() + 1);
+    const auto measure = [&](int report) {
+        return measure_delayed_passthrough(dry, wet, report, options);
+    };
+    const auto tie = measure(0);
+    CHECK(tie.contract_outcome == LatencyContractOutcome::inconclusive);
+    CHECK_FALSE(tie.measured_samples);
+    CHECK(tie.ambiguity_margin_db == 0.0);
+    CHECK(measure(1).contract_outcome == LatencyContractOutcome::inconclusive);
+
+    // One distinct sample in the scored interval separates the two delays.
+    dry.channel(0)[3072] = wet.channel(0)[3073] = 0.0f;
+    CHECK(measure(1).contract_outcome == LatencyContractOutcome::satisfied);
+    CHECK(measure(0).contract_outcome == LatencyContractOutcome::violated);
+}
+
+TEST_CASE("Latency contract: an uncaptured loud tail cannot conceal a bad delay match",
+          "[audio][contract][latency][latency-overlap]") {
+    // Only the quiet half reaches the recorder. Changing the other half
+    // must not change the meaning of a -60 dB limit.
+    auto input = make_silence(1, 128);
+    auto output = make_silence(1, 128);
+    DelayedNullOptions options;
+    options.max_delay_samples = 64;
+    options.require_full_capture = true;
+    for (int i = 0; i < 64; ++i) {
+        input.channel(0)[i] = (i % 7 < 3 ? 0.0001f : -0.0001f);
+        input.channel(0)[i + 64] = 0.875f;
+        output.channel(0)[i + 64] = input.channel(0)[i];
+    }
+    const auto measure = [&] { return measure_delayed_passthrough(input, output, 64, options); };
+    CHECK(measure().contract_outcome == LatencyContractOutcome::satisfied);
+    output.channel(0)[0] = 0.0001f;
+    CHECK(measure().contract_outcome == LatencyContractOutcome::inconclusive);
+    output.channel(0)[0] = 0.0f;
+    for (auto& value : output.channel(0))
+        value *= -1;
+    const auto inverted = measure();
+    CHECK(inverted.contract_outcome == LatencyContractOutcome::inconclusive);
+    REQUIRE(inverted.null_depth_db);
+    CHECK(std::abs(*inverted.null_depth_db - 20.0 * std::log10(2.0)) < 1e-6);
+    std::fill_n(input.channel(0).begin(), 64, 0.0f);
+    const auto silent = measure();
+    CHECK(silent.contract_outcome == LatencyContractOutcome::inconclusive);
+    CHECK_FALSE(silent.null_depth_db);
+
+    // At zero delay a matching loud attack could hide the same inversion
+    // in the search window if only the full capture were normalized.
+    std::copy_n(input.channel(0).begin() + 64, 64, input.channel(0).begin());
+    std::copy_n(input.channel(0).begin(), 64, output.channel(0).begin());
+    for (int i = 64; i < 128; ++i)
+        input.channel(0)[i] = -output.channel(0)[i];
+    const auto attack = measure_delayed_passthrough(input, output, 0, options);
+    CHECK(attack.contract_outcome == LatencyContractOutcome::inconclusive);
+}
+
+TEST_CASE("Strict latency policies require matching capture dimensions",
+          "[audio][contract][latency][latency-shape]") {
+    // Put the impulse inside the common scoring window. Both policies would
+    // otherwise accept the matching overlap and miss the second impulse.
+    auto small = make_silence(1, 128);
+    small.channel(0)[80] = 1.0f;
+    for (bool extra_channel : {false, true}) {
+        auto large = make_silence(extra_channel ? 2 : 1, extra_channel ? 128 : 256);
+        large.channel(0)[80] = 1.0f;
+        large.channel(extra_channel ? 1 : 0)[extra_channel ? 90 : 200] = 0.75f;
+        for (bool extra_input : {false, true}) {
+            CAPTURE(extra_channel, extra_input);
+            const auto& input = extra_input ? large : small;
+            const auto& output = extra_input ? small : large;
+            DelayedNullOptions delay;
+            delay.max_delay_samples = 64;
+            MarkerOffsetOptions marker;
+            marker.input_marker_frame = 80;
+            CHECK(measure_delayed_passthrough(input, output, 0, delay).contract_outcome ==
+                  LatencyContractOutcome::satisfied);
+            CHECK(measure_marker_offset(input, output, 0, marker).contract_outcome ==
+                  LatencyContractOutcome::satisfied);
+            delay.require_full_capture = true;
+            marker.require_unique_output_onset = true;
+            for (const auto& result : {measure_delayed_passthrough(input, output, 0, delay),
+                                       measure_marker_offset(input, output, 0, marker)}) {
+                CAPTURE(to_string(result.policy));
+                CHECK(result.contract_outcome == LatencyContractOutcome::inconclusive);
+                CHECK(result.measurement_status == LatencyMeasurementStatus::not_measurable);
+                CHECK_FALSE(result.measured_samples);
+                CHECK_FALSE(result.delta_samples);
+                CHECK(result.reported_samples == 0);
+                CHECK_FALSE(result.reason.empty());
+            }
+        }
+    }
+}
+
+TEST_CASE("Latency contract: a full capture must also explain the beginning",
+          "[audio][contract][latency][latency-prefix]") {
+    auto input = make_white_noise(1, 128, 1792, 0.25f);
+    input.channel(0)[0] = 0.75f;
+    input.channel(0)[1] = input.channel(0)[2] = 0.0f;
+    auto output = make_silence(1, 128);
+    std::copy(input.channel(0).begin(), input.channel(0).end(), output.channel(0).begin());
+    DelayedNullOptions options;
+    options.max_delay_samples = 3;
+    const auto settled = options;
+    options.require_full_capture = true;
+    REQUIRE(measure_delayed_passthrough(input, output, 0, options).contract_outcome ==
+            LatencyContractOutcome::satisfied);
+
+    // A small error before the search window still belongs in the evidence.
+    output.channel(0)[1] = 0.0005f;
+    const auto quiet = measure_delayed_passthrough(input, output, 0, options);
+    REQUIRE(quiet.contract_outcome == LatencyContractOutcome::satisfied);
+    REQUIRE(quiet.null_depth_db);
+    double energy = 0.0;
+    for (const double value : input.channel(0))
+        energy += value * value;
+    const double residual = 20.0 * std::log10(output.channel(0)[1] / std::sqrt(energy));
+    CHECK(std::abs(*quiet.null_depth_db - residual) < 1e-6);
+
+    // The noise still matches exactly over the whole search interval.
+    // Only the leading transient is one sample late.
+    output.channel(0)[0] = 0.0f;
+    output.channel(0)[1] = 0.75f;
+    const auto moved = measure_delayed_passthrough(input, output, 0, options);
+    CHECK(moved.contract_outcome == LatencyContractOutcome::inconclusive);
+    CHECK_FALSE(moved.measured_samples.has_value());
+    CHECK_FALSE(moved.reason.empty());
+    // A controlled render can allow settling before the common window.
+    const auto stable = measure_delayed_passthrough(input, output, 0, settled);
+    CHECK(stable.contract_outcome == LatencyContractOutcome::satisfied);
+    CHECK(stable.measured_samples == 0);
+    REQUIRE(stable.ambiguity_margin_db);
+    CHECK(moved.ambiguity_margin_db == stable.ambiguity_margin_db);
+    CHECK(measure_delayed_passthrough(input, output, 1, settled).contract_outcome ==
+          LatencyContractOutcome::violated);
+
+    // The first D samples of a D-sample delayed capture must be quiet.
+    std::copy_n(input.channel(0).begin(), 126, output.channel(0).begin() + 2);
+    output.channel(0)[1] = 0.0f;
+    REQUIRE(measure_delayed_passthrough(input, output, 2, options).contract_outcome ==
+            LatencyContractOutcome::satisfied);
+    output.channel(0)[0] = 0.75f;
+    CHECK(measure_delayed_passthrough(input, output, 2, options).gates_failure());
 }
 
 TEST_CASE("Latency contract: a silent stimulus cannot reveal a delay",
@@ -844,6 +1031,31 @@ TEST_CASE("Latency evidence: a NaN/Inf output is refused, not measured",
     REQUIRE(mentions(inf_ev, "NaN"));
 }
 
+TEST_CASE("Latency evidence refuses non-finite input outside the scoring window",
+          "[audio][contract][latency][latency-finite]") {
+    SECTION("an infinite prefix cannot make the full-capture residual look silent") {
+        const auto wet = make_white_noise(1, 512, 4, 0.5f);
+        auto dry = wet;
+        dry.channel(0)[0] = std::numeric_limits<float>::infinity();
+        DelayedNullOptions options;
+        options.require_full_capture = true;
+        options.max_delay_samples = 32;
+        const auto result = measure_delayed_passthrough(dry, wet, 0, options);
+        CHECK(result.contract_outcome == LatencyContractOutcome::inconclusive);
+        CHECK_FALSE(result.measured_samples.has_value());
+        CHECK(mentions(result, "Inf"));
+    }
+    SECTION("a valid onset cannot excuse a NaN in the tail") {
+        const auto wet = single_marker(1, 512, 0);
+        auto dry = wet;
+        dry.channel(0)[511] = std::numeric_limits<float>::quiet_NaN();
+        const auto result = measure_marker_offset(dry, wet, 0);
+        CHECK(result.contract_outcome == LatencyContractOutcome::inconclusive);
+        CHECK_FALSE(result.measured_samples.has_value());
+        CHECK(mentions(result, "NaN"));
+    }
+}
+
 TEST_CASE("Latency evidence: a silent stimulus cannot reveal a delay",
           "[audio][contract][latency][refusal]") {
     const auto silence = filled(1, 16384, 0.0f);
@@ -931,6 +1143,31 @@ TEST_CASE("Latency evidence: the marker policy measures an onset offset",
         REQUIRE(evidence.contract_outcome == LatencyContractOutcome::violated);
         REQUIRE(evidence.delta_samples == -32);
     }
+}
+
+TEST_CASE("An independent capture needs one unambiguous output marker",
+          "[audio][contract][latency][latency-unique-output]") {
+    const auto input = single_marker(2, 512, 0);
+    auto output = single_marker(2, 512, 10);
+    output.channel(1)[11] = -0.125f;
+    MarkerOffsetOptions strict;
+    strict.require_unique_output_onset = true;
+    const auto good = measure_marker_offset(input, output, 10, strict);
+    CHECK(good.contract_outcome == LatencyContractOutcome::satisfied);
+    CHECK(good.measured_samples == 10);
+    CHECK(measure_marker_offset(input, output, 11, strict).contract_outcome ==
+          LatencyContractOutcome::violated);
+
+    output.channel(1)[100] = 0.25f;
+    const auto ambiguous = measure_marker_offset(input, output, 10, strict);
+    CHECK(ambiguous.contract_outcome == LatencyContractOutcome::inconclusive);
+    CHECK_FALSE(ambiguous.measured_samples);
+    CHECK_FALSE(ambiguous.delta_samples);
+    CHECK(mentions(ambiguous, "output onset is not unique"));
+
+    // A controlled render retains its first-onset policy for known multi-tap responses.
+    CHECK(measure_marker_offset(input, output, 10).contract_outcome ==
+          LatencyContractOutcome::satisfied);
 }
 
 TEST_CASE("Latency evidence: the artifact serializes every field it claims",

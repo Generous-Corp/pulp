@@ -29,16 +29,19 @@ def _reject_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return dict(pairs)
 
 
-def load(path: Path = LOCK) -> dict[str, Any]:
-    try:
-        value = json.loads(
-            path.read_text(encoding="utf-8"), object_pairs_hook=_reject_repeated_keys
-        )
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"cannot read {path}: {exc}") from exc
+def loads(text: str) -> dict[str, Any]:
+    """Decode a lock or payload manifest without silently accepting duplicate keys."""
+    value = json.loads(text, object_pairs_hook=_reject_repeated_keys)
     if not isinstance(value, dict):
         raise ValueError("lock root must be an object")
     return value
+
+
+def load(path: Path = LOCK) -> dict[str, Any]:
+    try:
+        return loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read {path}: {exc}") from exc
 
 
 def validate(lock: dict[str, Any], *, tag_sha: str | None = None,
@@ -111,7 +114,8 @@ def validate(lock: dict[str, Any], *, tag_sha: str | None = None,
             sys.path.append(str(SCRIPTS))
         from bundle_vellum_sdk import archive_manifest_digest  # noqa: PLC0415
         try:
-            manifest = archive_manifest_digest(sdk_archive, entries["sdk"]["digest"])
+            manifest = archive_manifest_digest(sdk_archive, entries["sdk"]["digest"],
+                                               platform=platform, source_commit=sha)
         except (OSError, ValueError, tarfile.TarError) as exc:
             return [*errors, f"cannot stage {sdk_archive} to hash its manifest: {exc}"]
         if manifest != entries["sdk"].get("manifest_digest"):

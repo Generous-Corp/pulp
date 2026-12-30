@@ -1082,3 +1082,92 @@ TEST_CASE("Biquad design below the Nyquist ceiling is unchanged by the clamp", "
     REQUIRE(a.a1 == b.a1);
     REQUIRE(a.a2 == b.a2);
 }
+
+TEST_CASE("Biquad sample and block forms keep finite history", "[signal][biquad][finite-history]") {
+    const auto check = []<typename T>() {
+        using B = BiquadT<T>;
+        for (T sr : {T{44100}, T{48000}, T{96000}, T{192000}}) {
+            for (T hz : {T{20}, T{1000}}) {
+                for (T bad :
+                     {std::numeric_limits<T>::quiet_NaN(), std::numeric_limits<T>::infinity(),
+                      -std::numeric_limits<T>::infinity()}) {
+                    B actual, expected;
+                    actual.set_coefficients(B::Type::lowpass, hz, T{0.707}, sr);
+                    expected = actual;
+                    for (int i = 0; i < 256; ++i) {
+                        const T clean = i == 65 ? T{0} : T(0.1 * std::sin(i * 0.17));
+                        CHECK(actual.process(i == 65 ? bad : clean) == expected.process(clean));
+                    }
+                    for (std::size_t count : {1u, 4u, 5u, 17u}) {
+                        std::vector<B> left(count, expected), right = left;
+                        auto clean_left = left, clean_right = right;
+                        for (std::size_t n : {0u, 1u, 63u, 64u, 65u, 129u}) {
+                            std::vector<T> l(n, T{0.125}), r(n, T{-0.25});
+                            auto el = l, er = r;
+                            if (n) {
+                                l[n / 2] = bad;
+                                el[n / 2] = T{0};
+                            }
+                            B::process_chain_stereo(left.data(), right.data(), count, l.data(),
+                                                    r.data(), n);
+                            B::process_chain(clean_left.data(), count, el.data(), n);
+                            B::process_chain(clean_right.data(), count, er.data(), n);
+                            CHECK(l == el);
+                            CHECK(r == er);
+                        }
+                    }
+                }
+            }
+        }
+    };
+    check.template operator()<float>();
+    check.template operator()<double>();
+}
+
+TEST_CASE("Biquad DF2T clears overflowing state after a finite output",
+          "[signal][biquad][state-overflow]") {
+    const float huge = std::numeric_limits<float>::max();
+    for (auto coefficients : {BiquadCoefficients{0.5f, 2.0f, 0.0f, 0.0f, 0.0f},
+                              BiquadCoefficients{0.5f, 0.0f, 2.0f, 0.0f, 0.0f},
+                              BiquadCoefficients{0.5f, 2.0f, 0.0f, -1.0f, 0.0f}}) {
+        Biquad scalar;
+        scalar.set_coefficients(coefficients);
+        CHECK(scalar.process(huge) == 0.5f * huge);
+        CHECK(scalar.process(0.0f) == 0.0f);
+        CHECK(scalar.process(0.0f) == 0.0f);
+
+        // Five sections select DF2T, including both pole-radius orders.
+        std::array<Biquad, 5> left{}, right{};
+        left[0].set_coefficients(coefficients);
+        right[0].set_coefficients(coefficients);
+        std::array<float, 64> l{}, r{};
+        l[l.size() - 2] = huge;
+        r.back() = 0.125f;
+        Biquad::process_chain_stereo(left.data(), right.data(), left.size(), l.data(), r.data(),
+                                     l.size());
+        CHECK(l[l.size() - 2] == 0.5f * huge);
+        CHECK(l.back() == 0.0f);
+        CHECK(left[0].process(0.0f) == 0.0f);
+        CHECK(right[0].process(0.0f) == coefficients.b1 * 0.125f - coefficients.a1 * r.back());
+    }
+
+    // Retuning an occupied second delay to a section with no second delay
+    // forces a short block to use the DF2T sample order.
+    Biquad fallback;
+    fallback.set_coefficients(BiquadCoefficients{0.5f, 0.0f, 1.0f, 0.0f, 0.0f});
+    REQUIRE(fallback.process(1.0f) == 0.5f);
+    fallback.set_coefficients(BiquadCoefficients{0.5f, 2.0f, 0.0f, 0.0f, 0.0f});
+    float impulse = huge;
+    fallback.process(&impulse, 1);
+    CHECK(impulse == 0.5f * huge);
+    CHECK(fallback.process(0.125f) == 0.0625f);
+}
+
+TEST_CASE("Empty Biquad chains preserve the scalar tail", "[signal][biquad][state-overflow]") {
+    Biquad filter;
+    filter.set_coefficients(BiquadCoefficients{1.0f, 1.0f, 0.0f, 0.0f, 0.0f});
+    REQUIRE(filter.process(1.0e-16f) == 1.0e-16f);
+    auto reference = filter;
+    Biquad::process_chain(&filter, 1, nullptr, 0);
+    CHECK(filter.process(0.0f) == reference.process(0.0f));
+}

@@ -11,9 +11,35 @@
 if(PULP_WEBUI_SKIA_SIMD)
     message(FATAL_ERROR "PulpWebUi: a Vellum SDK carries no SIMD Skia. Turn PULP_WEBUI_SKIA_SIMD off.")
 endif()
-# Not on Emscripten's own search path.
+# Verify the package before CMake reads any of its files. The lock also
+# participates in regeneration so a changed pin selects a new directory.
+find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+set(PULP_VELLUM_LOCK_FILE "${_PULP_WEBUI_ROOT}/pulp.lock" CACHE FILEPATH "Pulp Vellum lock file")
+set(_web_resolver "${_PULP_WEBUI_ROOT}/tools/scripts/vellum_web_sdk.py")
+set(_web_command "${Python3_EXECUTABLE}" -I "${_web_resolver}"
+    --lock "${PULP_VELLUM_LOCK_FILE}" --build "${CMAKE_BINARY_DIR}")
+if(PULP_VELLUM_SDK_ARCHIVE)
+    get_filename_component(_web_archive "${PULP_VELLUM_SDK_ARCHIVE}" ABSOLUTE)
+    list(APPEND _web_command --archive "${_web_archive}")
+endif()
+if(VellumWebView_ROOT)
+    get_filename_component(_web_root "${VellumWebView_ROOT}" ABSOLUTE)
+    list(APPEND _web_command --root "${_web_root}")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PULP_VELLUM_LOCK_FILE}" "${_web_resolver}")
+execute_process(COMMAND ${_web_command}
+    RESULT_VARIABLE _web_result OUTPUT_VARIABLE _web_view ERROR_VARIABLE _web_reason
+    OUTPUT_STRIP_TRAILING_WHITESPACE TIMEOUT 600)
+if(NOT _web_result STREQUAL "0")
+    message(FATAL_ERROR "PulpWebUi: cannot verify the Vellum web SDK (${_web_result}): ${_web_reason}")
+endif()
+# A previous find_package may have cached a different package in this build.
+set(VellumWebView_DIR "${_web_view}/lib/cmake/VellumWebView")
 find_package(VellumWebView CONFIG REQUIRED
-    PATHS "${VellumWebView_ROOT}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    PATHS "${_web_view}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+add_custom_target(pulp-check-web-sdk COMMAND ${_web_command}
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" VERBATIM)
 if(NOT EXISTS "${PULP_WEBUI_CHOC_INCLUDE}/choc/text/choc_JSON.h")
     message(FATAL_ERROR "PulpWebUi: pass -DPULP_WEBUI_CHOC_INCLUDE=<dir containing choc/>.")
 endif()
@@ -44,6 +70,7 @@ function(pulp_add_web_ui NAME)
             ${_PULP_WEBUI_ROOT}/core/runtime/src/identity.cpp
             ${_PULP_WEBUI_ROOT}/core/runtime/src/high_resolution_timer.cpp
         ${_exports} ${ARG_ASSETS})
+    add_dependencies(${NAME} pulp-check-web-sdk)
     target_include_directories(${NAME} PRIVATE
         ${_PULP_WEBUI_ROOT}/core/platform/include
         ${_PULP_WEBUI_ROOT}/core/runtime/include

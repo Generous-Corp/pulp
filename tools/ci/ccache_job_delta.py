@@ -16,8 +16,9 @@ Usage:
     ccache --print-stats > before.txt   # before the Build step
     ...
     ccache --print-stats > after.txt    # after it
-    python3 tools/ci/ccache_job_delta.py before.txt after.txt
+    python3 tools/ci/ccache_job_delta.py [--github-output FILE] before.txt after.txt
 
+`--github-output` appends `misses=N` to FILE for a later step of the job.
 Exit 0 when both snapshots parse; 2 when either is missing or unparseable, so
 a caller can treat "no per-job line" as an instrument failure, never as a hit.
 """
@@ -104,11 +105,14 @@ def render(d: dict[str, int]) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
+    args, output = argv[1:], None
+    if args[:1] == ["--github-output"] and len(args) == 4:
+        output, args = args[1], args[2:]
+    if len(args) != 2:
         print(__doc__.strip().splitlines()[0], file=sys.stderr)
         return 2
     snaps = []
-    for path in argv[1:]:
+    for path in args:
         try:
             text = Path(path).read_text(encoding="utf-8")
         except OSError as exc:
@@ -122,6 +126,9 @@ def main(argv: list[str]) -> int:
     d = delta(snaps[0], snaps[1])
     print(render(d))
     print("ccache per-job json: " + json.dumps(d, sort_keys=True))
+    if output:
+        with open(output, "a", encoding="utf-8") as handle:
+            handle.write(f"misses={d['misses']}\n")
     return 0
 
 

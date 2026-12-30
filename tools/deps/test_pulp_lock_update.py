@@ -376,9 +376,36 @@ class UpdaterTests(unittest.TestCase):
         self.assertTrue(any("WARNING" in line and "ios-device-arm64" in line for line in lines), lines)
 
     def test_an_unknown_platform_name_gets_no_entry(self) -> None:
-        # WebAssembly ships inside the SDK as a web payload, not as an SDK of its own.
+        # The renderer name wasm32 is not the web SDK's release platform.
         run(self.tree, self.platform_release({"plan9-mips": SDK_BYTES, "wasm32": SDK_BYTES}))
         self.assertEqual(set(json.loads(self.tree.read("pulp.lock"))["vellum"]["sdk"]), {"darwin-arm64"})
+
+    def test_web_sdk_pins_its_own_manifest_and_requires_the_tag_commit(self) -> None:
+        names = ["view/NOTICE.md", "view/include/vellum/web/browser_window_host.hpp",
+                 "view/lib/libvellum_web_view.a"]
+        names.extend(f"view/lib/cmake/VellumWebView/VellumWebView{name}.cmake"
+                     for name in ("Config", "Editor", "Targets", "Targets-release"))
+        view = {name: {"size": 3, "sha256": sha(b"web")} for name in names}
+
+        def published(commit):
+            manifest = json.dumps({"schema": "vellum.web-payload.v1", "source_commit": commit,
+                                   "files": {}, "view": view}).encode()
+            package = sdk_archive_bytes([("web/manifest.json", manifest),
+                                         *((f"web/{name}", b"web") for name in names)])
+            return manifest, package
+
+        manifest, package = published(NEW_SHA)
+        run(self.tree, self.platform_release({"web-wasm32": package}))
+        vellum = json.loads(self.tree.read("pulp.lock"))["vellum"]
+        self.assertEqual(vellum["sdk"]["web-wasm32"], {
+            "url": f"{BASE}vellum-sdk-{NEW_TAG[1:]}-web-wasm32.tar.gz",
+            "digest": sha(package), "manifest_digest": sha(manifest)})
+        self.assertNotIn("web-wasm32", vellum["gpu_runtime"])
+        self.before = self.tree.snapshot()
+        self.assertRefused(self.platform_release({"web-wasm32": published("a" * 40)[1]}),
+                           "source commit mismatch")
+        self.assertRefused(self.platform_release({"web-wasm32": SDK_BYTES}), "web/manifest.json")
+        self.assertRefused(self.platform_release({}), "web-wasm32.tar.gz")
 
     def test_current_v1_release_migrates_without_changing_the_pins(self) -> None:
         self.pin_fake_release()

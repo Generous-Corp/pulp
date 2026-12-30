@@ -3,6 +3,7 @@
 // symbols and factory can be called programmatically.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/processor.hpp>
@@ -1098,7 +1099,14 @@ TEST_CASE("CLAP GUI extension is hidden under automation env",
     REQUIRE(gui->get_size(plugin, &width, &height));
     REQUIRE(width == 400);
     REQUIRE(height == 300);
+#if defined(__linux__)
+    REQUIRE(gui->set_scale(plugin, 2.0));
+    REQUIRE(gui->get_size(plugin, &width, &height));
+    REQUIRE(width == 800);
+    REQUIRE(height == 600);
+#else
     REQUIRE_FALSE(gui->set_scale(plugin, 2.0));
+#endif
     REQUIRE_FALSE(gui->can_resize(plugin));
     clap_gui_resize_hints_t hints{};
     REQUIRE_FALSE(gui->get_resize_hints(plugin, &hints));
@@ -2076,11 +2084,18 @@ public:
     void set_fixed_aspect_ratio(float ratio) override {
         aspect_ratio = ratio;
     }
+    void set_scale_factor(float scale) override {
+        scale_factor_value = scale;
+    }
+    float scale_factor() const override {
+        return scale_factor_value;
+    }
 
     Size size_{};
     float design_width = 0.0f;
     float design_height = 0.0f;
     float aspect_ratio = 0.0f;
+    float scale_factor_value = 1.0f;
     bool accept_attach = true;
     bool attached = false;
     int attach_calls = 0;
@@ -2088,6 +2103,40 @@ public:
 };
 
 }  // namespace
+
+#if defined(__linux__)
+TEST_CASE("CLAP legacy GUI converts Linux host pixels at scale 1, 1.5 and 2",
+          "[clap][entry][gui][scale][linux][issue-14502]") {
+    using namespace pulp::format::clap_generic;
+
+    pulp::format::clap_adapter::PulpClapPlugin data;
+    make_clap_plugin_with_size(data, ViewSize{400, 300, 200, 150, 800, 600, 4.0 / 3.0});
+    auto host = std::make_unique<FakePluginViewHost>();
+    auto* host_raw = host.get();
+    pulp::format::clap_adapter::legacy_gui(data).editor_host = std::move(host);
+
+    for (const double scale : {1.0, 1.5, 2.0}) {
+        REQUIRE(gui_set_scale(&data.plugin, scale));
+        uint32_t width = 0;
+        uint32_t height = 0;
+        REQUIRE(gui_get_size(&data.plugin, &width, &height));
+        CHECK(width == static_cast<uint32_t>(400.0 * scale + 0.5));
+        CHECK(height == static_cast<uint32_t>(300.0 * scale + 0.5));
+        CHECK(host_raw->scale_factor() == Catch::Approx(scale));
+
+        REQUIRE(gui_set_size(&data.plugin, static_cast<uint32_t>(800.0 * scale + 0.5),
+                             static_cast<uint32_t>(600.0 * scale + 0.5)));
+        CHECK(host_raw->get_size().width == 800);
+        CHECK(host_raw->get_size().height == 600);
+
+        width = static_cast<uint32_t>(800.0 * scale + 0.5);
+        height = static_cast<uint32_t>(300.0 * scale + 0.5);
+        REQUIRE(gui_adjust_size(&data.plugin, &width, &height));
+        CHECK(width == static_cast<uint32_t>(400.0 * scale + 0.5));
+        CHECK(height == static_cast<uint32_t>(300.0 * scale + 0.5));
+    }
+}
+#endif
 
 TEST_CASE("CLAP native attachment refusal leaves the editor unopened and retryable",
           "[clap][entry][gui][attach]") {

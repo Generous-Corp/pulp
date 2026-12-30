@@ -72,8 +72,16 @@ def patch_module_count(patch: str) -> int:
 def _read_archived_patch_json(payload: bytes, *,
                               _decoder: str | None = None) -> bytes:
     """Decode one immutable Rack archive snapshot in a crash-isolated helper."""
-    decoder = Path(_decoder) if _decoder else Path(__file__).with_name(
-        "rack_patch_decode")
+    # install_toolchain.sh puts the helper beside this script. A signed
+    # standalone/plug-in keeps it in Resources/build instead. Never search
+    # the patch directory, the working directory or PATH for an executable.
+    scripts = Path(__file__).resolve().parent
+    if _decoder is not None:
+        decoder = Path(_decoder)
+    elif scripts.parts[-4:] == ("Contents", "Resources", "tools", "rack"):
+        decoder = scripts.parents[1] / "build/rack_patch_decode"
+    else:
+        decoder = scripts / "rack_patch_decode"
     if not decoder.is_file() or not os.access(decoder, os.X_OK):
         raise ValueError(
             "the installed Rack saved-patch decoder is unavailable; "
