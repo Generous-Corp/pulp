@@ -2056,6 +2056,15 @@ JSX, or Google DESIGN.md source files into generated Pulp UI code. Runnable
 HTML auto-detects its source, so `--from` is optional for that lane.
 
 Pass `--project` to import into a Vellum project using `vellum import` options.
+Both `--project ./editor` and `--project=./editor` select that route even
+when the legacy helper is installed. The bundled CLI can import directly
+from the unpacked SDK. It checks the importer against the pinned archive
+and requires a matching project version. A verified project also needs the
+same artifact, platform and source commit. Local development projects keep
+their unverified identity. A missing importer or a mismatched pin stops the
+command before it changes the design. Use `PULP_VELLUM_CLI` to select a
+separate Vellum installation.
+
 For browser HTML, Vellum detects the Claude Design fingerprint. With a
 Vellum CLI that supports `--fail-on-unbound-interactions`, the flag requires
 authored gestures to have resolved native bindings before writing the import.

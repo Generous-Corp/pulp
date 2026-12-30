@@ -9,6 +9,81 @@ work=$(cd "$work" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# The staged release has no activation manifest. Exercise its actual dispatcher
+# with an unverified local project, then the same project with an artifact pin.
+if [ "$#" -eq 2 ]; then
+  real_sdk=$2
+  panel="$work/editor's panel"
+  source_file="$work/panel's source.json"
+  cat > "$source_file" <<'FIGMA'
+{
+  "source": {
+    "key": "main",
+    "namespace": "main",
+    "adapter": "figma-plugin",
+    "adapterVersion": "1.0.0",
+    "formatVersion": "figma-plugin-export-v1",
+    "revision": "archive-check",
+    "snapshotHash": "sha256:archive-check",
+    "sourceUri": "figma://fixture/archive-check"
+  },
+  "root": {
+    "kind": "view",
+    "sourceId": "root",
+    "name": "Archive Panel",
+    "properties": {},
+    "children": []
+  }
+}
+FIGMA
+  env -u VELLUM_SDK_ROOT -u VELLUM_BACKEND PYTHONDONTWRITEBYTECODE=1 \
+    python3 "$real_sdk/vellum_cli.py" create fixture --directory "$panel" --json > "$work/create"
+  cp -R "$panel" "$work/verified"
+  mkdir -p "$panel/nested"
+  archive_import() {
+    status=0
+    env -u PULP_VELLUM_CLI VELLUM_SDK_ROOT="$work/unrelated" VELLUM_BACKEND="$work/missing" \
+      "$pulp_cpp" import-design "$@" --source-type figma "$source_file" --json > "$work/out" 2>&1 || status=$?
+  }
+  archive_import --project "$panel/nested"
+  ir="$panel/design/ir/sources/main.designir.json"
+  [ "$status" = 0 ] && grep -q '"status":"imported"' "$work/out" && grep -q 'Archive Panel' "$ir" ||
+    fail "the staged archive did not import into the project: $(cat "$work/out")"
+  cp "$ir" "$work/expected-ir"
+  archive_import --project "$panel" "--project=$work/other"
+  [ "$status" = 2 ] || fail "two project selectors reached the importer"
+  panel="$work/verified"
+  ir="$panel/design/ir/sources/main.designir.json"
+  python3 - "$panel/framework.lock" "$real_sdk" <<'PY'
+import json, sys
+from pathlib import Path
+path, sdk = map(Path, sys.argv[1:])
+lock = json.loads(path.read_text(encoding="utf-8"))
+metadata = json.loads((sdk / "metadata.json").read_text(encoding="utf-8"))
+receipt = sdk.parent.parent / "vellum-sdk-manifest.txt"
+if not receipt.exists():
+    receipt = sdk / "pulp-sdk-manifest.txt"
+digest = receipt.read_text(encoding="utf-8").splitlines()[0].split("\t")[1]
+artifact = lock["framework"]["artifact"]
+artifact.update(verified=True, sha256=digest, target=metadata["target"], sourceCommit=metadata["source_commit"])
+path.write_text(json.dumps(lock), encoding="utf-8")
+artifact["sha256"] = "0" * 64
+path.with_suffix(".wrong").write_text(json.dumps(lock), encoding="utf-8")
+PY
+  archive_import "--project=$panel"
+  [ "$status" = 0 ] && cmp -s "$ir" "$work/expected-ir" ||
+    fail "the matching artifact failed: $(cat "$work/out")"
+  mv "$panel/framework.wrong" "$panel/framework.lock"
+  archive_import --project "$panel"
+  [ "$status" = 3 ] && grep -q 'sdk_artifact_mismatch' "$work/out" && cmp -s "$ir" "$work/expected-ir" ||
+    fail "a mismatched project pin was accepted: $(cat "$work/out")"
+  printf '%s\n' '{"framework":{},"framework":{}}' > "$panel/framework.lock"
+  archive_import --project "$panel"
+  [ "$status" = 3 ] && grep -q 'invalid_project_lock' "$work/out" && cmp -s "$ir" "$work/expected-ir" ||
+    fail "a duplicate project field did not produce a lock error: $(cat "$work/out")"
+  echo "PASS: staged project import, matching artifact and mismatch refusal"
+fi
+
 cli="$work/build/tools/cli"
 sdk="$work/stub sdk"
 project="$work/project"
