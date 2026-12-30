@@ -196,6 +196,20 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
     {
+        "include": "pulp/signal/karplus_strong.hpp",
+        "fingerprint": "sha256:340dcafb3826fe82ac55b407367bc47591290f3bfeeb43803f143fda4746354c",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Existing physical string primitive; static and modulated delay taps account for read-before-write timing without replacing the lossless tuning allpass or damping filters.",
+    },
+    {
+        "include": "pulp/signal/drum/cymbal.hpp",
+        "fingerprint": "sha256:4f5077d5b460ca48112c127bc792b70a7250e0f7be8cb500b8ca02aee5511036",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Existing drum catalog comb voice; delay taps account for the read-before-write sample while retaining damping and excitation paths. No new authoring capability.",
+    },
+    {
         "include": "pulp/signal/drum/snare.hpp",
         "fingerprint": "sha256:adf7756a7d24551046732046a10a120d854574ca8facbdbebabbf97e43c44204",
         "disposition": "infrastructure",
