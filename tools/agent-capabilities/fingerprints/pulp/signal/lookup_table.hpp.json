@@ -1,0 +1,5 @@
+{
+  "schema": "pulp.agent-capability-fingerprint.v1",
+  "include": "pulp/signal/lookup_table.hpp",
+  "fingerprint": "sha256:ed03271cf0ab0eaca161f8bde9df8d1131ccf02ca8c5de20159ae9bc8e454047"
+}

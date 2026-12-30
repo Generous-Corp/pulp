@@ -67,6 +67,9 @@ public:
     /// Look up a value with linear interpolation.
     SampleType process(SampleType input) const {
         if (table_.empty()) return input;
+        // A NaN cannot be ordered or converted to an index. Preserve it as a
+        // signal value instead of allowing an undefined table access.
+        if (std::isnan(input)) return input;
 
         SampleType index = (std::clamp(input, min_, max_) - min_) * inv_range_;
         int i0 = static_cast<int>(index);

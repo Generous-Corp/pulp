@@ -37,7 +37,7 @@
       },
       "signal": {
         "state": "partial",
-        "capabilities": 65
+        "capabilities": 66
       },
       "timebase": {
         "state": "partial",
@@ -4827,6 +4827,64 @@
       "contract_digest": "sha256:d7f342c853f7bf1451d660a68472168a77105e2671c4e981ca5925ef12992aa3"
     },
     {
+      "key": "signal.lookup-table",
+      "domain": "signal",
+      "summary": "Prepared lookup-table interpolation for bounded scalar shaping.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "control",
+        "prepare": "control",
+        "process": "audio",
+        "reset": "none",
+        "release": "control"
+      },
+      "state_model": "Immutable prepared table and input range.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "tolerance_bounded",
+        "block_partition": "invariant",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "scalar audio",
+      "output_domain": "scalar audio",
+      "units": [
+        "normalized scalar"
+      ],
+      "latency": "zero",
+      "tail": "none",
+      "scheduling": "sample-synchronous",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_type",
+          "include": "pulp/signal/lookup_table.hpp",
+          "qualified_name": "pulp::signal::LookupTableT<float>",
+          "target": "Pulp::signal",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:4c29cdf1c07057a38f81adbd32d49cdaf9ab5108b1c2f04cdea07120b5dd606a"
+    },
+    {
       "key": "signal.minblep",
       "domain": "signal",
       "summary": "Fixed-capacity minimum-phase bandlimited-step correction for oscillator discontinuities.",
@@ -9405,14 +9463,14 @@
   ],
   "tombstones": [],
   "counts": {
-    "total": 126,
+    "total": 127,
     "by_domain": {
       "audio": 12,
       "midi": 23,
       "music": 7,
       "offline": 0,
       "sequence": 2,
-      "signal": 65,
+      "signal": 66,
       "timebase": 12,
       "timeline": 5
     }

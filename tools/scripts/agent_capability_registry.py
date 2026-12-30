@@ -24,6 +24,7 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/signal/smoothed_value.hpp": "Pulp::signal",
     "pulp/signal/indexed_control.hpp": "Pulp::signal",
     "pulp/signal/control_math.hpp": "Pulp::signal",
+    "pulp/signal/lookup_table.hpp": "Pulp::signal",
     "pulp/host/signal_graph_authoring.hpp": "Pulp::host",
     "pulp/host/signal_graph.hpp": "Pulp::host",
     "pulp/host/signal_graph_runtime.hpp": "Pulp::host",
