@@ -10,6 +10,8 @@ demand from the tree you are looking at:
     python3 tools/scripts/pulp_ui_deletion_inventory.py --summary  # counts + digest
     python3 tools/scripts/pulp_ui_deletion_inventory.py --census  # cutover references
     python3 tools/scripts/pulp_ui_deletion_inventory.py --check-zero  # fail on remaining references
+    python3 tools/scripts/pulp_ui_deletion_inventory.py --check-canvas-removal
+    python3 tools/scripts/pulp_ui_deletion_inventory.py --check-view-removal [core/view/path]
 """
 
 from __future__ import annotations
@@ -27,7 +29,8 @@ from pathlib import Path, PurePosixPath
 
 from changed_surface_inventory import _CMakeSyntaxError, _cmake_commands
 from pulp_ui_render_boundary import RENDER_2D, RENDER_HOLD, RenderBoundary
-from core_ui_ownership import OwnershipError, read_export_pin, repository_file, repository_path
+from core_ui_ownership import DATA_PATH, STAYS, OwnershipError, ownership, read_export_pin, repository_file
+from pulp_ui_removal import VIEW, ViewPacket, platform_blockers
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMAND = "python3 tools/scripts/pulp_ui_deletion_inventory.py"
@@ -568,7 +571,8 @@ def classify_dependencies(texts, links, inputs, source_targets) -> dict:
     return result
 
 
-def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens, rows) -> dict:
+def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens, rows,
+                    view_packet: ViewPacket | None = None) -> dict:
     roots = {prefix: unit for unit, prefixes in UNIT_ROOTS.items() for prefix in prefixes}
     exact = dict(UNIT_FILES)
     exact.update({PurePosixPath(path).name: unit for path, unit in UNIT_FILES.items()})
@@ -609,6 +613,16 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
         if unit and basenames[name] == 1 and PurePosixPath(path).suffix in SOURCE_SUFFIXES:
             exact[name] = unit
 
+    packet_targets = set()
+    if view_packet:
+        exact.update(dict.fromkeys(view_packet.spellings, "15"))
+        for path in view_packet.files:
+            for command, args in parsed.get(path, []):
+                if args and command in TARGET_DEFINITIONS and "$" not in args[0]:
+                    packet_targets.add(target_name(command, args))
+        view_packet.spellings.update(packet_targets)
+    packet_target_match = token_pattern(dict.fromkeys(packet_targets, "15"))
+
     def target_unit(token):
         for unit, pattern in CENSUS_TARGETS.items():
             if pattern.fullmatch(token):
@@ -622,10 +636,18 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
             return "16"
         return None
 
-    def internal(path, unit):
-        # Examples keep their processor sources. A reference in an example can
-        # survive the editor move even when that example supplies UI inputs.
-        return path_unit(path) == unit and not path.startswith("examples/")
+    def internal(path, unit, reference):
+        if path_unit(path) != unit or path.startswith("examples/"):
+            return False
+        if unit == "16":
+            # Each tool moves independently. A validator can outlive the importer.
+            for prefix in UNIT_ROOTS["16"]:
+                if reference == prefix or reference.startswith(prefix + "/"):
+                    owner = "core/timeline_view" if prefix == "pulp/timeline_view" else prefix
+                    return path.startswith(owner + "/")
+            if reference in inspect_paths:
+                return path in inspect_paths
+        return True
 
     def normalized_paths(value, anchors):
         for match in PATH_TOKEN.finditer(value):
@@ -645,9 +667,12 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
                     break
 
     references = {unit: defaultdict(set) for unit in UNIT_NAMES}
+    packet_refs = defaultdict(set)
 
     def record(unit, path, kind, reference, command="", target=""):
-        if unit and not internal(path, unit):
+        if view_packet and unit == "15" and view_packet.references(path, reference):
+            packet_refs[path, kind, command, target].add(reference)
+        if unit and not internal(path, unit, reference):
             references[unit][path, kind, command, target].add(reference)
 
     words = re.compile(r"(?<![\w.+-])(?:[Pp]ulp(?:[-_]|::)|_pulp_|PULP_|skia::|v8::|SKIA_DIR|V8_|"
@@ -670,6 +695,9 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
                 for value in {item for arg in args for item in {arg, *expand(arg, values)}}:
                     for ref in normalized_paths(value, ("", parent, source_dir)):
                         record(path_unit(ref), path, "path", ref, command, target)
+                    if packet_targets:
+                        for token in packet_target_match.findall(value):
+                            record("15", path, "cmake_target", token, command, target)
                     for token in words.findall(value):
                         record(target_unit(token), path, "cmake_target", token, command, target)
                         for unit, pattern in UNIT_SYMBOLS.items():
@@ -717,13 +745,16 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
                 for ref in row["references"]:
                     record("16", row["path"], "configuration", ref)
 
-    units = {}
-    for unit, name in UNIT_NAMES.items():
-        entries = [
+    def entries_for(group):
+        return [
             {"path": path, "kind": kind, **({"command": command} if command else {}),
              **({"target": target} if target else {}), "references": sorted(refs)}
-            for (path, kind, command, target), refs in sorted(references[unit].items())
+            for (path, kind, command, target), refs in sorted(group.items())
         ]
+
+    units = {}
+    for unit, name in UNIT_NAMES.items():
+        entries = entries_for(references[unit])
         counts = {kind: sum(len(row["references"]) for row in entries if row["kind"] == kind)
                   for kind in CENSUS_KINDS}
         units[unit] = {
@@ -741,12 +772,13 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
             "Distinct static references per tracked consumer file and CMake command or target.",
             "Includes operational metadata and documentation. Export receipts and symlinks are outside the scan.",
             "CMake covers literal branches and local variables.",
-            "References within the same deletion unit are omitted. Inspector headless sources, example "
+            "References within one unit are omitted except across tool roots. Inspector headless sources, example "
             "consumers and the retained GPU, 3D and shader paths can still contribute references.",
             "Unit 18 tracks shared provider consumers that must be accounted for before a pin can leave.",
             "Generated files, configured transitive closures and other repositories need separate verification.",
         ],
         "unparsed_cmake": unparsed,
+        **({"view_packet_references": entries_for(packet_refs)} if view_packet else {}),
         "editor_examples": sorted(example_roots),
         "inspector_ui_paths": sorted(inspect_paths),
         "retained_render_paths": sorted(path for path in paths if path.startswith("core/render/")
@@ -758,29 +790,33 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
 def canvas_removal_readiness(root: Path) -> dict:
     """Refuse Canvas/2D deletion while platform UI or export pins remain."""
     census = inventory(root, census=True)
-    platform_edges = []
-    for row in census["units"]["14"]["remaining_references"]:
-        if row["path"].startswith(HOST_ROOT):
-            platform_edges.append(row)
-
-    problems = []
-    if platform_edges:
-        problems.append("platform UI edges remain")
-
     tracked = tracked_files(root)
+    blockers = platform_blockers(root, tracked, census, HOST_ROOT)
+    problems = blockers["problems"]
+    if census["units"]["14"]["remaining_references"]:
+        problems.append("Canvas/2D references remain")
     pin_file = root / PIN_PATH
     unpinned = []
+    missing = []
     if not pin_file.is_file():
         unpinned.append(PIN_PATH)
     else:
         try:
             pin, _, exported = read_export_pin(root, tracked)
             frozen = pin["frozen_paths"]
+            if "receipt_sha256" in pin:
+                receipt = repository_file(root, pin["receipt_path"], "export receipt", tracked)
+                if hashlib.sha256(receipt.read_bytes()).hexdigest() != pin["receipt_sha256"]:
+                    raise OwnershipError("export receipt digest does not match pin")
             for path in exported:
                 if not (path.startswith("core/canvas/") or
                         (path.startswith("core/render/") and
                          PurePosixPath(path).stem in RENDER_2D)):
                     continue
+                try:
+                    repository_file(root, path, "export source", tracked)
+                except OwnershipError:
+                    missing.append(path)
                 if not any(path == item or item.endswith("/") and path.startswith(item)
                            for item in frozen):
                     unpinned.append(path)
@@ -788,25 +824,51 @@ def canvas_removal_readiness(root: Path) -> dict:
             unpinned.append(f"{PIN_PATH}: {error}")
     if unpinned:
         problems.append("exported Canvas/2D sources are not pinned")
+    if missing:
+        problems.append("exported Canvas/2D sources are missing")
 
     return {
         "schema_version": 1,
         "regenerate": f"{COMMAND} --check-canvas-removal",
-        "platform_ui_edges": platform_edges,
+        **blockers,
+        "missing_export_sources": missing,
         "unpinned_export_sources": unpinned,
         "census": census,
         "ready": not problems,
-        "problems": problems,
     }
 
 
-def inventory(root: Path, *, census=False) -> dict:
+def view_removal_readiness(root: Path, prefix: str = VIEW) -> dict:
+    """Check a tracked packet, including references by the rest of core/view."""
+    tracked = tracked_files(root)
+    packet = ViewPacket.select(root, tracked, prefix)
+    census = inventory(root, census=True, view_packet=packet)
+    blockers = platform_blockers(root, tracked, census, HOST_ROOT)
+    problems = blockers["problems"]
+    problems.extend(packet.problems)
+    if census["view_packet_references"]:
+        problems.append("view references remain")
+    return {
+        "schema_version": 1,
+        "regenerate": f"{COMMAND} --check-view-removal {prefix}",
+        "packet": prefix,
+        "candidates": sorted(packet.files.difference(packet.protected)),
+        "protected": packet.protected,
+        "remaining_references": census["view_packet_references"],
+        "unparsed_cmake": census["unparsed_cmake"],
+        **blockers,
+        "ready": not problems,
+    }
+
+
+def inventory(root: Path, *, census=False, view_packet=None) -> dict:
     paths = tracked_files(root)
     texts = {
         path: (root / path).read_text(encoding="utf-8", errors="replace")
         for path in sorted(paths)
         if path not in {"tools/scripts/pulp_ui_deletion_inventory.py",
                         "tools/scripts/pulp_ui_render_boundary.py",
+                        "tools/scripts/pulp_ui_removal.py",
                         "tools/scripts/test_pulp_ui_deletion_inventory.py",
                         # The ownership list and its checker name these trees file by file.
                         "tools/scripts/core_ui_ownership.json",
@@ -1091,7 +1153,16 @@ def inventory(root: Path, *, census=False) -> dict:
 
     scope = classify_paths(paths, texts, links, aliases, source_targets, entries, ui_examples)
     if census:
-        return deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens, result)
+        return deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens,
+                               result, view_packet)
+
+    retained = {path for path in paths if retained_view_path(path)}
+    if DATA_PATH in paths:
+        owners, problems = ownership(root)
+        if problems:
+            raise SystemExit("inventory error: " + "; ".join(problems))
+        retained.update(path for path, row in owners.items()
+                        if path.startswith(VIEW + "/") and row["owner"] == STAYS)
 
     return {
         "schema_version": 1,
@@ -1122,15 +1193,14 @@ def inventory(root: Path, *, census=False) -> dict:
             "policy": "Resolve 3D, GPU pass, readback and shared shader code before deleting the "
                       "2D renderer. Preserve the GPU-audio provider on every platform.",
         },
-        "retained_view_paths_to_relocate": sorted(
-            path for path in paths if path.startswith("core/view/")
-            and PurePosixPath(path).stem == "script_inspector_bridge"),
+        "retained_view_paths_to_relocate": sorted(retained),
         "unparsed_cmake": unparsed,
         "path_classification": scope,
         "dependencies": classify_dependencies(texts, links, inputs, source_targets),
         "deletion_paths": {
             owner: (scope[owner]["paths_by_class"].get("moves_to_vellum", [])
-                    if owner in scope else sorted(path for path in paths if deletion_candidate(path, owner, render)))
+                    if owner in scope else sorted(path for path in paths - retained
+                                                  if deletion_candidate(path, owner, render)))
             for owner in SUBSYSTEMS
         },
         "legacy_host_deletion_paths": {
@@ -1206,7 +1276,13 @@ def main() -> int:
                       help="print the census and fail if any unit has a remaining reference or scan error")
     mode.add_argument("--check-canvas-removal", action="store_true",
                       help="fail while platform UI edges or unpinned Canvas/2D exports remain")
+    mode.add_argument("--check-view-removal", nargs="?", const=VIEW, metavar="PATH",
+                      help="fail for retained files, platform dependencies or references to a view subtree")
     args = parser.parse_args()
+    if args.check_view_removal is not None:
+        document = view_removal_readiness(ROOT, args.check_view_removal)
+        sys.stdout.write(json.dumps(document, indent=2) + "\n")
+        return int(not document["ready"])
     if args.census or args.check_zero or args.check_canvas_removal:
         if args.check_canvas_removal:
             document = canvas_removal_readiness(ROOT)

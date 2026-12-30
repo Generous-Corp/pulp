@@ -121,3 +121,27 @@ steps.
   configure options for the other legs with their existing release
   contracts. Retain the build, verification, and GPU-audio dispatch results
   for each architecture.
+
+## Check for remaining UI consumers
+
+Run the [UI inventory](../../tools/scripts/pulp_ui_deletion_inventory.py)
+from a tracked checkout before proposing a removal.
+
+```sh
+python3 tools/scripts/core_ui_ownership.py --list
+python3 tools/scripts/pulp_ui_deletion_inventory.py --summary
+python3 tools/scripts/pulp_ui_deletion_inventory.py --check-canvas-removal
+python3 tools/scripts/pulp_ui_deletion_inventory.py --check-view-removal
+```
+
+Pass a repository-relative view file or directory after `--check-view-removal`
+to include callers in the rest of the view tree. The report separates
+Pulp-owned files, including editor attachments, from removal candidates.
+Both checks report platform dependencies, release modes, workflows that
+request the old UI, and CMake files the scanner could not read. The canvas
+check also verifies that exported 2D sources are present and pinned.
+
+Use `--census` to inspect callers across the UI, tools, build options and
+renderer dependencies. Use `--check-zero` to require an empty census. These
+checks read tracked sources. Verify generated consumers, installed packages
+and native behavior separately.
