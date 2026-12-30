@@ -48,7 +48,8 @@ constexpr double kSineHz = 220.0;
 // contract path, and a small state blob so save/restore runs on commit.
 class PassthroughSlot final : public PluginSlot {
 public:
-    explicit PassthroughSlot(PluginInfo info) : info_(std::move(info)) {}
+    explicit PassthroughSlot(PluginInfo info, float scale = 1.0f)
+        : info_(std::move(info)), scale_(scale) {}
 
     const PluginInfo& info() const override { return info_; }
     bool is_loaded() const override { return true; }
@@ -66,7 +67,7 @@ public:
             const float* src = in.channel_ptr(c);
             float* dst = out.channel_ptr(c);
             for (int i = 0; i < n; ++i) {
-                dst[static_cast<std::size_t>(i)] = src[static_cast<std::size_t>(i)];
+                dst[static_cast<std::size_t>(i)] = src[static_cast<std::size_t>(i)] * scale_;
             }
         }
         for (std::size_t c = copied; c < out.num_channels(); ++c) {
@@ -101,6 +102,7 @@ public:
 
 private:
     PluginInfo info_;
+    float scale_ = 1.0f;
     std::unordered_map<std::uint32_t, float> params_;
 };
 
@@ -215,6 +217,7 @@ TEST_CASE("live plugin instance swap is sample-continuous with no dropout",
             PluginSlot* observed_new = nullptr;
             NodeLiveSwapPolicy policy;
             policy.allow_live_instance_swap = true;
+            policy.curve = LiveSwapCurve::Smoothstep;
             policy.on_instance_swapped =
                 [&](NodeId id,
                     std::shared_ptr<PluginSlot> old_slot,
@@ -272,6 +275,78 @@ TEST_CASE("live plugin instance swap is sample-continuous with no dropout",
             }
             CHECK(any_nonzero);
             CHECK(pre_swap_samples > 0);
+        }
+    }
+}
+
+TEST_CASE("live plugin replacement honors its fade duration and curve",
+          "[host][graph][live-swap][continuity]") {
+    for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        for (const auto curve : {LiveSwapCurve::Smoothstep, LiveSwapCurve::EqualPower}) {
+            for (const int fade_ms : {0, 10}) {
+                for (const bool split : {false, true}) {
+                    CAPTURE(rate, static_cast<int>(curve), fade_ms, split);
+                    SignalGraph graph;
+                    auto info = make_info(PluginFormat::CLAP, "fade");
+                    info.num_inputs = 1;
+                    info.num_outputs = 1;
+                    const auto input = graph.add_input_node(1);
+                    const auto plugin = graph.add_plugin_node(
+                        std::make_unique<PassthroughSlot>(info), 1, 1);
+                    const auto output = graph.add_output_node(1);
+                    REQUIRE(graph.connect(input, 0, plugin, 0));
+                    REQUIRE(graph.connect(plugin, 0, output, 0));
+                    constexpr int capacity = 4096;
+                    REQUIRE(graph.prepare(rate, capacity));
+                    const auto token = graph.register_scanned_plugin(info);
+                    graph.set_live_swap_plugin_loader_for_test([info](const PluginInfo&) {
+                        return std::make_unique<PassthroughSlot>(info, 0.0f);
+                    });
+                    NodeLiveSwapPolicy policy;
+                    policy.allow_live_instance_swap = true;
+                    policy.fade_ms = fade_ms;
+                    policy.curve = curve;
+                    policy.headroom_threshold = 1.0f;
+                    REQUIRE(graph.set_node_live_swap_policy(plugin, policy));
+                    std::array<float, capacity> in, out;
+                    in.fill(1.0f);
+                    const float* ip = in.data();
+                    float* op = out.data();
+                    const auto render = [&](int frames) {
+                        pulp::audio::BufferView<const float> iv(&ip, 1, frames);
+                        pulp::audio::BufferView<float> ov(&op, 1, frames);
+                        graph.process(ov, iv, frames);
+                    };
+                    for (int block = 0; block < 16; ++block)
+                        render(capacity);
+                    graph.begin_swap_edit();
+                    REQUIRE(graph.stage_plugin_replacement(plugin, token) ==
+                            SignalGraph::SwapResult::Staged);
+                    REQUIRE(graph.prepare_swap(rate, capacity) == SignalGraph::SwapResult::Swapped);
+                    const int fade_samples = static_cast<int>(rate * fade_ms / 1000.0);
+                    constexpr std::array sizes{1, 17, 3, 128, 31, 509, 2};
+                    double error = 0.0;
+                    int position = 0;
+                    std::size_t block = 0;
+                    while (position < capacity) {
+                        render(0);
+                        const int frames = std::min(capacity - position,
+                                                    split ? sizes[block++ % sizes.size()] : capacity);
+                        render(frames);
+                        for (int i = 0; i < frames; ++i) {
+                            const double t = fade_samples == 0 ? 1.0 :
+                                std::min(1.0, double(position + i) / fade_samples);
+                            const double u = t * t * (3.0 - 2.0 * t);
+                            const double expected = curve == LiveSwapCurve::Smoothstep
+                                ? 1.0 - u : std::cos(u * std::numbers::pi / 2.0);
+                            error = std::max(error, std::abs(double(out[i]) - expected));
+                        }
+                        position += frames;
+                    }
+                    CHECK(error < 2e-6);
+                    graph.release();
+                }
+            }
         }
     }
 }
