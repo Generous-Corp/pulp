@@ -97,7 +97,7 @@ PY
     python3 - "$panel/framework.lock" "$identity" <<'PY'
 import json, sys
 from pathlib import Path
-path, identity = map(Path, sys.argv[1:])
+path, identity = Path(sys.argv[1]), sys.argv[2]
 lock = json.loads(path.read_text(encoding="utf-8"))
 if identity == "version":
     lock["framework"]["version"] = "0.0.0-invalid"
@@ -139,7 +139,7 @@ PY
     python3 - "$panel/framework.lock" "$identity" <<'PY'
 import json, sys
 from pathlib import Path
-path, identity = map(Path, sys.argv[1:])
+path, identity = Path(sys.argv[1]), sys.argv[2]
 lock = json.loads(path.read_text(encoding="utf-8"))
 lock["framework"]["artifact"][identity] = "invalid" if identity == "target" else "not-null"
 path.write_text(json.dumps(lock), encoding="utf-8")
