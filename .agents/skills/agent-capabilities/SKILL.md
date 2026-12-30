@@ -2452,3 +2452,12 @@ and rationale in `tools/scripts/agent_capability_registry.py`, then regenerating
 its surface fragment under `docs/status/agent-capability-surface/headers/`.
 Keep the entry's capability keys empty because the coordinator is realtime
 infrastructure rather than an independent generator capability.
+
+## Analysis frontend binding fingerprint
+
+An implementation edit in `pulp/signal/analysis_frontends.hpp`, including a
+SuperFlux history fix, changes the binding fingerprint even when public
+signatures stay the same. Run
+`agent_capability_manifest.py --accept-fingerprint pulp/signal/analysis_frontends.hpp`,
+then `--write` and `--check`. Commit the accepted fingerprint and the regenerated
+header surface fragment together.
