@@ -636,13 +636,28 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
 
     packet_targets = set()
     if view_packet:
-        for path in view_packet.files:
-            calls = parsed.get(path, [])
+        # A packet may contain only a source file while its target is declared
+        # in a parent CMakeLists.txt. Resolve every parsed CMake command before
+        # scanning consumers so those target names remain visible.
+        basenames = Counter(PurePosixPath(path).name for path in paths)
+        for path, calls in parsed.items():
             values = cmake_variables(calls)
+            parent = PurePosixPath(path).parent
+            source_dir = next((str(directory) for directory in (parent, *parent.parents)
+                               if str(directory / "CMakeLists.txt") in paths), ".")
             for command, args in calls:
-                if args and command in TARGET_DEFINITIONS:
-                    packet_targets.update(name for name in expand(target_name(command, args), values)
-                                          if name and "$" not in name)
+                if not args or not (command in TARGET_DEFINITIONS or command.startswith("target_")):
+                    continue
+                target_values = expand(target_name(command, args), values)
+                if any("$" in target for target in target_values):
+                    continue
+                if path in view_packet.files and command in TARGET_DEFINITIONS:
+                    packet_targets.update(target_values)
+                    continue
+                inputs = args[1:]
+                if any(resolve_source(value, source_dir, paths, basenames) in view_packet.files
+                       for argument in inputs for value in expand(argument, values)):
+                    packet_targets.update(target_values)
         view_packet.spellings.update(packet_targets)
 
     def target_unit(token):

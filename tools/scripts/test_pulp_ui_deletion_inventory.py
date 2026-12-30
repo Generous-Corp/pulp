@@ -704,6 +704,22 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
                     (root / path).write_text("", encoding="utf-8")
                     self.assertTrue(view_removal_readiness(root, packet)["ready"])
 
+    def test_single_file_packet_resolves_parent_cmake_target(self):
+        source = "core/view/widgets/panel.cpp"
+        parent = "core/view/CMakeLists.txt"
+        client = "app/CMakeLists.txt"
+        files = {
+            **self._removal_files([source]),
+            source: "",
+            parent: "add_library(Widgets widgets/panel.cpp)\n",
+            client: "add_dependencies(client Widgets)\n",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+            report = view_removal_readiness(root, source)
+            self.assertFalse(report["ready"])
+            self.assertEqual(report["remaining_references"][0]["references"], ["Widgets"])
+
     def test_platform_blockers_see_internal_hosts_but_not_an_unrelated_link(self):
         host = "core/view/platform/mac/plugin_view_host_mac.mm"
         header = "core/view/include/pulp/view/panel.hpp"
