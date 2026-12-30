@@ -72,6 +72,10 @@ struct TransportRange {
     /// clock slope. Zero step retains endpoint interpolation for older producers.
     double host_sample_tick_start = 0.0;
     double host_ticks_per_frame = 0.0;
+    /// Host-reported start, in quarter notes, of the bar containing this
+    /// range's first frame. Only a host-transport projection sets it.
+    double host_bar_start_beats = 0.0;
+    bool has_host_bar_start = false;
 };
 
 struct TransportSnapshot {

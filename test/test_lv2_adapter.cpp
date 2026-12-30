@@ -1754,6 +1754,64 @@ TEST_CASE("LV2 speed changes inside a block apply from their own frame",
     }
 }
 
+TEST_CASE("LV2 bar start comes from one Position's beat and barBeat",
+          "[format][lv2][transport][bar-start]") {
+    Lv2TransportHarness h;
+    const auto& u = h.urids();
+    const auto bar_beat_urid = u.time_bar_beat;
+    REQUIRE(bar_beat_urid != 0);
+
+    // 3/8 after a longer meter: eighth-note beat 10, one beat into its bar, so
+    // the bar starts at eighth 9, quarter 4.5.
+    const auto position = [&](double beat, std::optional<double> bar_beat) {
+        auto event = h.position(0);
+        event.add<float>(u.time_speed, u.atom_float, 1.0f);
+        event.add<double>(u.time_beat, u.atom_double, beat);
+        if (bar_beat)
+            event.add<float>(bar_beat_urid, u.atom_float, static_cast<float>(*bar_beat));
+        event.add<float>(u.time_beats_per_bar, u.atom_float, 3.0f);
+        event.add<int32_t>(u.time_beat_unit, u.atom_int, 8);
+        event.add<float>(u.time_beats_per_minute, u.atom_float, 120.0f);
+        return event;
+    };
+
+    const auto supplied = h.run(32, {position(10.0, 1.0)});
+    REQUIRE(supplied.has_transport(TransportField::BarStart));
+    REQUIRE(supplied.bar_start_beats == 4.5);
+
+    // Retained while the advanced position stays in the bar, dropped once it
+    // has moved past the next bar line.
+    REQUIRE(h.run(32).has_transport(TransportField::BarStart));
+    (void)h.run(32, {position(11.999, 2.999)});
+    const auto crossed = h.run(256);
+    REQUIRE_FALSE(crossed.has_transport(TransportField::BarStart));
+    REQUIRE(crossed.bar_start_beats == 0.0);
+
+    // A later Position without barBeat does not inherit the old bar line.
+    (void)h.run(32, {position(10.0, 1.0)});
+    REQUIRE_FALSE(
+        h.run(32, {position(10.5, std::nullopt)}).has_transport(TransportField::BarStart));
+    (void)h.run(32, {position(10.0, 1.0)});
+    REQUIRE_FALSE(
+        h.run(32, {position(30.0, std::nullopt)}).has_transport(TransportField::BarStart));
+
+    // If beat, barBeat, and meter validity all disappear, the remaining
+    // Position fields still clear the receiver's retained host bar line.
+    (void)h.run(32, {position(10.0, 1.0)});
+    auto unavailable = h.position(0);
+    unavailable.add<float>(u.time_speed, u.atom_float, 1.0f);
+    unavailable.add<int64_t>(u.time_frame, u.atom_long, 0);
+    REQUIRE_FALSE(h.run(32, {unavailable}).has_transport(TransportField::BarStart));
+
+    // Even a Position containing no recognized transport properties is a
+    // clearing update; the host may have emitted only unknown LV2 properties.
+    (void)h.run(32, {position(10.0, 1.0)});
+    REQUIRE_FALSE(h.run(32, {h.position(0)}).has_transport(TransportField::BarStart));
+
+    REQUIRE_FALSE(h.run(32, {position(10.0, std::numeric_limits<double>::quiet_NaN())})
+                      .has_transport(TransportField::BarStart));
+}
+
 TEST_CASE("LV2 transport arithmetic refuses values it cannot represent",
           "[format][lv2][transport][process-timing]") {
     using lv2_adapter::Lv2TimePosition;

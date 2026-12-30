@@ -63,6 +63,11 @@ result before any `ModalSpec` is published. A successful extraction is a
 deterministic evidence artifact, not realtime processor state or a DAW adapter
 probe.
 
+Audio Doctor aliasing and sideband operations are strict measurement paths. They
+reject operation-foreign flags and empty arguments, refuse partial WAV captures,
+and preserve typed exit-2 evidence. Summarize, phase and compare keep their
+existing decode behavior.
+
 Rule of thumb: if you typed `std::sqrt`, `* x[i]`, or `20.0 * log10` in a test,
 stop — `analyze()` already did it correctly. The only thing you author is the
 *stimulus* (what signal, what parameter motion) and the *gate*

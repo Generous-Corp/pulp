@@ -1,0 +1,13 @@
+{
+ "name": "cmake-macos-bundle-otool",
+ "record": {
+  "entry": "test/cmake/test_macos_bundle_otool.py",
+  "inputs": [
+   "integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake",
+   "test/cmake/test_macos_bundle_otool.py",
+   "tools/cmake",
+   "tools/deps/min_os.json"
+  ],
+  "kind": "python"
+ }
+}

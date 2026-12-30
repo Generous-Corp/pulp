@@ -366,8 +366,11 @@ public:
             // loop must be exactly unity for the frozen content to hold.
             feedback += freeze * (1.0 - feedback);
 
-            const double in_left = static_cast<double>(left[i]);
-            const double in_right = static_cast<double>(right[i]);
+            // Host buffers are an audio-signal boundary. A non-finite sample
+            // must not enter the delay or any recursive character state: one
+            // NaN in a ring would otherwise make every later read non-finite.
+            const double in_left = finite_or(static_cast<double>(left[i]), 0.0);
+            const double in_right = finite_or(static_cast<double>(right[i]), 0.0);
             duck_peak_ = std::max(duck_peak_, std::max(std::abs(in_left), std::abs(in_right)));
 
             const double tap_left =

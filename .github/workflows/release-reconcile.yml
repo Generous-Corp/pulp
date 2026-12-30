@@ -24,15 +24,17 @@ name: Release reconciler
 #     matter how long it has been running. Slow is not broken.
 #   - A tag younger than GRACE_MINUTES is left alone even if no run is visible
 #     yet, to cover the gap between the tag push and the run appearing.
-#   - A completed terminal result opens the circuit and is reported. SDK tags are
-#     immutable, so retrying a real validation failure only repeats runner load.
-#     A compiler error against a source file is such a result too (see
-#     TAG_IMMUTABLE_COMPILE_ERRORS in release_reconcile.py).
+#   - A failure known to be final opens the circuit: it is reported, not
+#     retried, because SDK tags are immutable. Known are a failed CLI smoke or
+#     product matrix step, a compiler error against a source file, and the
+#     errors release_reconcile.py lists (TAG_IMMUTABLE_*).
+#   - Any other failure is retried once. If the retry fails in the same job and
+#     step with the same first error line, that also opens the circuit.
 #   - A tag unpublished for DROUGHT_HOURS with a failed leg (or no run at all) is
 #     reported by age, naming the failing legs, while it stays on the retry path.
-#   - No release run, or a run interrupted by cancellation/staleness, is
+#   - No release run, an interrupted run, or failures that differ are
 #     re-dispatched up to MAX_ATTEMPTS times.
-#   - An interrupted tag that exhausts MAX_ATTEMPTS is a real, human-shaped
+#   - A tag that exhausts MAX_ATTEMPTS is a real, human-shaped
 #     problem. It gets ONE issue, updated in place, never duplicated.
 #   - Every incident entry carries a root-cause diagnosis
 #     (release_failure_diagnosis.py): the failing run, job and step, the first

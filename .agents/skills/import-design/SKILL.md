@@ -5,6 +5,11 @@ description: Import designs from Figma, Stitch, v0, Pencil, React Native, or Cla
 
 # Import Design
 
+On macOS, the installed import tool uses an executable-relative rpath to
+find the Vellum libraries under `share/pulp/vellum-sdk`. If you move the
+tool's install directory, pass its new destination to
+`pulp_set_vellum_runtime_rpath()` so the installed tool can still find them.
+
 ### Import benchmark rebuild control
 
 The opt-in `baked-native-rebuild` lane in `tools/import-design/design_import_benchmark.cpp`

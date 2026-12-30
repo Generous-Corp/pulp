@@ -115,8 +115,9 @@ public:
         y_z1_ = SampleType{0.0f};
     }
 
-    /// Process one sample. Returns y[n].
+    /// Process one sample. Nonfinite input advances the section as silence.
     SampleType process(SampleType x) {
+        x = std::isfinite(x) ? x : SampleType{0};
         const SampleType y = a_ * (x - y_z1_) + x_z1_;
         x_z1_ = x;
         y_z1_ = y;
@@ -151,7 +152,13 @@ struct HalfBandIirDesign {
     double passband_edge = 0.0;
 
     [[nodiscard]] bool valid() const noexcept {
-        return count > 0;
+        if (count == 0 || count > coefficients.size())
+            return false;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!std::isfinite(coefficients[i]) || std::abs(coefficients[i]) >= 1.0)
+                return false;
+        }
+        return true;
     }
     [[nodiscard]] std::size_t path_a_count() const noexcept {
         return (count + 1) / 2;
@@ -262,6 +269,8 @@ inline void halfband_path_response(const HalfBandIirDesign& design, bool path_a,
 template <typename Coefficient = double>
 inline std::complex<double> halfband_iir_response(const HalfBandIirDesign& design,
                                                   double frequency) noexcept {
+    if (!design.valid())
+        return std::numeric_limits<double>::quiet_NaN();
     std::complex<double> a, b;
     double ta = 0.0, tb = 0.0;
     detail::halfband_path_response<Coefficient>(design, true, frequency, a, ta);
@@ -285,6 +294,8 @@ inline double halfband_iir_magnitude_db(const HalfBandIirDesign& design,
 /// differentiation.
 template <typename Coefficient = double>
 inline double halfband_iir_group_delay(const HalfBandIirDesign& design, double frequency) noexcept {
+    if (!design.valid())
+        return std::numeric_limits<double>::quiet_NaN();
     std::complex<double> a, b;
     double ta = 0.0, tb = 0.0;
     detail::halfband_path_response<Coefficient>(design, true, frequency, a, ta);
@@ -332,7 +343,8 @@ inline constexpr std::array<float, 3> kDefaultCoefficientsB = {
 /// Fixed-storage polyphase half-band stage that filters whole blocks: the
 /// engine behind `HalfBandUpsampler2xT`, `HalfBandDownsampler2xT`, and the
 /// oversampler's polyphase lane. `configure()` takes a `HalfBandIirDesign`;
-/// an invalid (empty) design leaves the stage emitting silence.
+/// An empty, oversized, or unstable design leaves the stage emitting silence.
+/// Nonfinite input samples advance the filter as silence.
 ///
 /// RT contract: no member allocates; `configure()` and `reset()` are
 /// control-thread setup, `upsample()` / `downsample()` are realtime safe.
@@ -370,7 +382,13 @@ template <typename SampleType = float> class HalfBandIirStageT {
     static constexpr std::size_t kMaxPath = kHalfBandIirMaxCoefficients / 2;
 
     void configure(const HalfBandIirDesign& design) noexcept {
-        count_ = design.count;
+        count_ = design.valid() ? design.count : 0;
+        if (count_ == 0) {
+            a_ = {};
+            b_ = {};
+            reset();
+            return;
+        }
         for (std::size_t i = 0; i < kMaxPath; ++i) {
             a_[i] = i < design.path_a_count() ? static_cast<State>(design.path_a(i)) : State{0};
             b_[i] = i < design.path_b_count() ? static_cast<State>(design.path_b(i)) : State{0};
@@ -528,7 +546,7 @@ template <typename SampleType = float> class HalfBandIirStageT {
             yb[k] = up_.b.y[k];
         }
         for (std::size_t i = 0; i < n; ++i) {
-            const State v = static_cast<State>(input[i]);
+            const State v = std::isfinite(input[i]) ? static_cast<State>(input[i]) : State{0};
             output[2 * i] = static_cast<SampleType>(run<NA>(a_, xa, ya, v));
             output[2 * i + 1] = static_cast<SampleType>(run<NB>(b_, xb, yb, v));
         }
@@ -555,8 +573,10 @@ template <typename SampleType = float> class HalfBandIirStageT {
             yb[k] = down_.b.y[k];
         }
         for (std::size_t i = 0; i < n; ++i) {
-            const State even = static_cast<State>(input[2 * i]);
-            const State odd = static_cast<State>(input[2 * i + 1]);
+            const State even =
+                std::isfinite(input[2 * i]) ? static_cast<State>(input[2 * i]) : State{0};
+            const State odd =
+                std::isfinite(input[2 * i + 1]) ? static_cast<State>(input[2 * i + 1]) : State{0};
             const State pa = run<NA>(a_, xa, ya, odd);
             const State pb = run<NB>(b_, xb, yb, even);
             output[i] = static_cast<SampleType>(State{0.5} * (pa + pb));

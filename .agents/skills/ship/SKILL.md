@@ -24,8 +24,8 @@ The `pulp ship` command handles the full distribution pipeline: code signing, Ap
 For the end-to-end release pipeline that turns a merged PR into a published GitHub Release (auto-release.yml → sign-and-release.yml → release-cli.yml, the 11 published assets, and the failure-mode triage by which asset is missing), see [`docs/guides/release-pipeline.md`](../../../docs/guides/release-pipeline.md). Cross-reference comments at the top of `release-cli.yml` and `sign-and-release.yml` point back to that doc — keep them in sync when either workflow changes ownership of appcast generation, draft creation, or the matrix-tarball upload.
 
 `release-cli.yml` pins `softprops/action-gh-release` to the full upstream tag
-commit, currently v3.0.6 at
-`76df9a0d4636bcedaa4271df5a97749b18adabf5`. Review a pin bump against that
+commit, currently v3.1.1 at
+`4b16ca36ffa01f3b44351ceb81325d21f48602d5`. Review a pin bump against that
 exact upstream tag commit and add the corresponding Vellum expansion watch
 event before merging.
 
@@ -269,6 +269,10 @@ default `pulp build`), not to reach for `--allow-tracing`. The scanner lives in
 `tools/cli/ship_tracing_guard.hpp` (unit-tested in `test/test_ship_tracing_guard.cpp`).
 
 ## Release-artifact scan at ship time
+
+Use `otool -m` when reading a macOS bundle payload. A binary name ending in
+parentheses otherwise looks like an archive member to Apple's `otool`. An
+unreadable Mach-O stops the scan and the combined installer build.
 
 `sign`, `package` and `check` run `tools/cmake/PulpReleaseArtifactScan.cmake`
 (the one forbidden-marker list, see "Release-artifact forbidden-marker list"
@@ -2584,6 +2588,12 @@ reports it unavailable against this SDK. A new optional package must be listed i
 flag array, in `release_product_matrix.json` (darwin-arm64 stems) and in the
 conditional `PULP_SDK_TARGETS` append in `PulpInstallRules.cmake`, or the SDK
 archive silently omits it.
+
+## Check a packaged SDK with a consumer of the same architecture
+
+The Intel macOS SDK is packaged on Apple Silicon. A test consumer that names no
+architecture is configured for arm64, and the Vellum package refuses it. Pass
+`-DCMAKE_OSX_ARCHITECTURES=x86_64` when checking `darwin-x64`.
 
 ## SDK archives are built by archive_sdk.py, never tar or Compress-Archive
 

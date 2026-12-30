@@ -26,8 +26,8 @@ enum class AsyncBlockMode : std::uint8_t {
     /// Live callback: never wait. Unfinished audio plays as silence and is
     /// counted as a miss; the reported latency never moves.
     Realtime,
-    /// Declared offline render: wait for the worker (bounded by the
-    /// configured deadline), so the bounce holds the worker's real output.
+    /// Declared offline render: wait for the internal worker up to the
+    /// configured deadline, or pump inline when no worker thread is enabled.
     Offline,
     /// Realtime, except while a PullRateDetector sees the host pulling faster
     /// than real time without declaring it; then wait as for Offline.
@@ -60,11 +60,13 @@ struct AsyncBlockWorkerConfig {
     /// Latency the worker's own processing adds (a resampler, a look-ahead),
     /// reported on top of the block latency.
     std::uint32_t worker_latency_samples = 0;
-    /// Longest a waiting process() call blocks before it plays what exists.
+    /// Timeout for waiting on the internal worker. Inline pumping does not
+    /// use this timeout and cannot interrupt a running job.
     std::chrono::microseconds wait_deadline{500000};
     /// Run an internal worker thread. When false the owner calls pump()
     /// (tests, an externally owned service thread); Offline/Auto waits then
-    /// pump inline on the calling thread.
+    /// pump inline on the calling thread, as do zero-latency calls. Such jobs
+    /// must have bounded execution time; wait_deadline does not limit them.
     bool run_worker_thread = true;
     /// The clock Auto mode reads to time each process() call; null reads
     /// PullRateDetector::Clock::now(). A replacement must be realtime safe.
@@ -113,8 +115,9 @@ struct AsyncBlockWorkerStats {
 /// - process(): the audio thread. No allocation and no lock; it posts the
 ///   worker through runtime::WakeSignal (a system call only while the worker
 ///   sleeps). It blocks only in Offline mode, in Auto while the host pulls
-///   faster than real time, or at zero latency, and then never longer than
-///   wait_deadline.
+///   faster than real time, or at zero latency. Internal-worker waits use
+///   wait_deadline; inline pumping runs the job to completion. The job
+///   must obey the calling thread's allocation and blocking constraints.
 /// - The job: the worker thread (or the pump() caller), one chunk at a time.
 /// - request_latency_blocks() / set_worker_latency_samples(): any thread.
 ///   A change takes effect at the start of the next process() call, which

@@ -6,6 +6,7 @@
 
 #include "test_mod_utilities_support.hpp"
 
+#include <limits>
 
 // ── LFO ───────────────────────────────────────────────────────────────────
 
@@ -180,4 +181,43 @@ TEST_CASE("LFO rate is clamped to its documented ceiling", "[lfo][mod-utilities]
     REQUIRE(lfo.rate_hz() == EffectLfoT<double>::kMaxRateHz);
     lfo.set_rate_hz(-5.0);
     REQUIRE(lfo.rate_hz() == 0.0);
+}
+
+TEST_CASE("LFO maps NaN controls to neutral values and still clamps infinities",
+          "[lfo][mod-utilities][finite]") {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    EffectLfo64 lfo;
+    lfo.prepare(kSr);
+    const auto stays_finite = [&] {
+        for (int i = 0; i < 16; ++i)
+            if (!std::isfinite(lfo.next()))
+                return false;
+        return true;
+    };
+
+    lfo.set_rate_hz(nan);
+    REQUIRE(lfo.rate_hz() == 0.0);
+    REQUIRE(stays_finite());
+    lfo.set_period_samples(nan);
+    REQUIRE(lfo.rate_hz() == 0.0);
+    REQUIRE(stays_finite());
+
+    lfo.set_rate_hz(5.0);
+    for (const double bad : {nan, inf}) {
+        lfo.set_phase_offset(bad);
+        lfo.set_pulse_width(static_cast<float>(bad));
+        lfo.set_tri_bias(static_cast<float>(bad));
+        lfo.set_random_blend(static_cast<float>(bad));
+        lfo.set_shape_morph(static_cast<float>(bad));
+        REQUIRE(stays_finite());
+    }
+
+    // Infinity keeps clamping to the documented ceiling, and a period of zero to the shortest one.
+    lfo.set_rate_hz(1.0e12);
+    const double ceiling = lfo.rate_hz();
+    lfo.set_rate_hz(inf);
+    REQUIRE(lfo.rate_hz() == ceiling);
+    lfo.set_period_samples(0.0);
+    REQUIRE(std::abs(lfo.rate_hz() - 0.45 * kSr) < 1.0e-6);
 }
