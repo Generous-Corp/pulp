@@ -415,6 +415,44 @@ TEST_CASE("Latency contract: an uncaptured loud tail cannot conceal a bad delay 
     CHECK(attack.contract_outcome == LatencyContractOutcome::inconclusive);
 }
 
+TEST_CASE("Strict latency policies require matching capture dimensions",
+          "[audio][contract][latency][latency-shape]") {
+    // Put the impulse inside the common scoring window. Both policies would
+    // otherwise accept the matching overlap and miss the second impulse.
+    auto small = make_silence(1, 128);
+    small.channel(0)[80] = 1.0f;
+    for (bool extra_channel : {false, true}) {
+        auto large = make_silence(extra_channel ? 2 : 1, extra_channel ? 128 : 256);
+        large.channel(0)[80] = 1.0f;
+        large.channel(extra_channel ? 1 : 0)[extra_channel ? 90 : 200] = 0.75f;
+        for (bool extra_input : {false, true}) {
+            CAPTURE(extra_channel, extra_input);
+            const auto& input = extra_input ? large : small;
+            const auto& output = extra_input ? small : large;
+            DelayedNullOptions delay;
+            delay.max_delay_samples = 64;
+            MarkerOffsetOptions marker;
+            marker.input_marker_frame = 80;
+            CHECK(measure_delayed_passthrough(input, output, 0, delay).contract_outcome ==
+                  LatencyContractOutcome::satisfied);
+            CHECK(measure_marker_offset(input, output, 0, marker).contract_outcome ==
+                  LatencyContractOutcome::satisfied);
+            delay.require_full_capture = true;
+            marker.require_unique_output_onset = true;
+            for (const auto& result : {measure_delayed_passthrough(input, output, 0, delay),
+                                       measure_marker_offset(input, output, 0, marker)}) {
+                CAPTURE(to_string(result.policy));
+                CHECK(result.contract_outcome == LatencyContractOutcome::inconclusive);
+                CHECK(result.measurement_status == LatencyMeasurementStatus::not_measurable);
+                CHECK_FALSE(result.measured_samples);
+                CHECK_FALSE(result.delta_samples);
+                CHECK(result.reported_samples == 0);
+                CHECK_FALSE(result.reason.empty());
+            }
+        }
+    }
+}
+
 TEST_CASE("Latency contract: a full capture must also explain the beginning",
           "[audio][contract][latency][latency-prefix]") {
     auto input = make_white_noise(1, 128, 1792, 0.25f);
@@ -452,6 +490,8 @@ TEST_CASE("Latency contract: a full capture must also explain the beginning",
     const auto stable = measure_delayed_passthrough(input, output, 0, settled);
     CHECK(stable.contract_outcome == LatencyContractOutcome::satisfied);
     CHECK(stable.measured_samples == 0);
+    REQUIRE(stable.ambiguity_margin_db);
+    CHECK(moved.ambiguity_margin_db == stable.ambiguity_margin_db);
     CHECK(measure_delayed_passthrough(input, output, 1, settled).contract_outcome ==
           LatencyContractOutcome::violated);
 

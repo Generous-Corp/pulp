@@ -193,9 +193,9 @@ struct DelayedNullOptions {
     double ambiguity_margin_db = 12.0;
     /// |measured - reported| may not exceed this and still be a match.
     std::int64_t tolerance_samples = 0;
-    /// Also check the winning delay from rest. Use for paired captures of
-    /// a pure delay. Controlled renders can allow a filter to settle during
-    /// the initial search interval by leaving this false.
+    /// Require matching frame and channel counts and check the winning
+    /// delay from rest. Leave false to allow controlled renders to settle
+    /// during the initial search interval.
     bool require_full_capture = false;
 };
 
@@ -228,8 +228,9 @@ struct MarkerOffsetOptions {
     /// |sample| at or above this linear level counts as the onset.
     double onset_threshold = 1e-3;
     std::int64_t tolerance_samples = 0;
-    /// Require a single above-threshold region in the captured response. Leave
-    /// false for controlled renders where later crossings can be intentional.
+    /// Require matching frame and channel counts and a single above-threshold
+    /// region in the captured response. Leave false for controlled renders
+    /// where later crossings can be intentional.
     bool require_unique_output_onset = false;
 };
 

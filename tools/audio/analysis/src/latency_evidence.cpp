@@ -17,6 +17,10 @@ namespace pulp::test::audio {
 
 namespace {
 
+bool same_shape(const pulp::audio::Buffer<float>& a, const pulp::audio::Buffer<float>& b) {
+    return a.num_channels() == b.num_channels() && a.num_samples() == b.num_samples();
+}
+
 // Shortest common shape of two buffers — the region where a comparison is
 // meaningful at all.
 struct CommonShape {
@@ -122,6 +126,9 @@ LatencyEvidence measure_delayed_passthrough(const pulp::audio::Buffer<float>& in
                                             std::optional<int> reported_samples,
                                             const DelayedNullOptions& options) {
     constexpr auto kPolicy = LatencyPolicy::delayed_passthrough_null;
+    if (options.require_full_capture && !same_shape(input, output))
+        return not_measurable(kPolicy, "a full capture requires matching frame and channel counts",
+                              reported_samples);
     const auto shape = common_shape(input, output);
 
     if (shape.channels == 0 || shape.frames <= 0)
@@ -265,6 +272,10 @@ LatencyEvidence measure_delayed_passthrough(const pulp::audio::Buffer<float>& in
     LatencyEvidence e;
     e.policy = kPolicy;
     e.null_depth_db = best_db;
+    // This margin describes the common window even if startup fails the
+    // independent whole-capture check.
+    if (competitor_delay >= 0)
+        e.ambiguity_margin_db = competitor_db - best_db;
     // An independent capture can hide a shifted attack before the scoring
     // window. A controlled passband probe can legitimately need filter settling.
     if (options.require_full_capture) {
@@ -277,11 +288,11 @@ LatencyEvidence measure_delayed_passthrough(const pulp::audio::Buffer<float>& in
                                           "capture. Check the leading audio.",
                                           reported_samples);
             failure.null_depth_db = full_db;
+            failure.ambiguity_margin_db = e.ambiguity_margin_db;
             return failure;
         }
         e.null_depth_db = std::max(best_db, full_db);
     }
-    if (competitor_delay >= 0) e.ambiguity_margin_db = competitor_db - best_db;
     settle_verdict(e, best_delay, reported_samples, options.tolerance_samples);
     return e;
 }
@@ -291,6 +302,9 @@ LatencyEvidence measure_marker_offset(const pulp::audio::Buffer<float>& input,
                                       std::optional<int> reported_samples,
                                       const MarkerOffsetOptions& options) {
     constexpr auto kPolicy = LatencyPolicy::marker_offset;
+    if (options.require_unique_output_onset && !same_shape(input, output))
+        return not_measurable(kPolicy, "a unique marker requires matching frame and channel counts",
+                              reported_samples);
     const auto shape = common_shape(input, output);
 
     if (shape.channels == 0 || shape.frames <= 0)

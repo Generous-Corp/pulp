@@ -2800,9 +2800,9 @@ file appeared. The same evidence, with the same verdict, is what
 was drawn from: `null_depth_db` (how completely the delayed input explained the
 output — a pure delay line reaches the -200 dB floor; an STFT that reconstructs
 the signal nulls to about -137 dB) and `ambiguity_margin_db` (how much worse the
-best *competing* delay scored). A pass with a 2 dB margin cleared the bar but is
-one small change away from being a coin flip; read the numbers, don't just read
-the verdict.
+best *competing* delay scored). The default policy requires a margin of at
+least 12 dB. A 2 dB margin is inconclusive even if the winning delay produces
+a deep null. Try a broadband noise stimulus.
 
 **Pinning the intended value (`--latency-expect <n>`).** By default the proof is
 *self-consistency*: the audio is delayed by exactly what the plugin reports,

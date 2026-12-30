@@ -535,8 +535,20 @@ int run_file_latency(const std::vector<std::string>& args) {
                                           : audio::LatencyReportStatus::unsupported;
         evidence.reported_samples = reported;
         evidence.tolerance_samples = tolerance;
-        if (expected)
+        if (expected) {
             audio::apply_expected_samples(evidence, *expected, tolerance);
+            // File pairs carry a caller's report. They cannot establish a
+            // previous value or show what a host actually queried.
+            if (reported && evidence.measured_samples &&
+                evidence.measurement_status == audio::LatencyMeasurementStatus::match &&
+                evidence.contract_outcome == audio::LatencyContractOutcome::violated) {
+                evidence.reason =
+                    "Latency report outside the expected range in samples (measured " +
+                    std::to_string(*evidence.measured_samples) + ", supplied " +
+                    std::to_string(*reported) + ", expected " + std::to_string(*expected) +
+                    ", tolerance " + std::to_string(tolerance) + ")";
+            }
+        }
         const int code = evidence.contract_outcome == audio::LatencyContractOutcome::satisfied ? 0
                          : evidence.contract_outcome == audio::LatencyContractOutcome::violated
                              ? 1

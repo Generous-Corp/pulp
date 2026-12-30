@@ -544,6 +544,57 @@ TEST_CASE("offline latency distinguishes a false report, drift and an inconclusi
         CHECK(cost(limit) <= (1ULL << 31));
         CHECK(cost(limit + 1) > (1ULL << 31));
     }
+    SECTION("independent latency resource limits refuse each operand") {
+        // A complete PCM16 file occupies half its decoded size. Extend the
+        // file after its marker so the test need not allocate the samples.
+        const auto impulse = [&](std::uint16_t channels, std::uint32_t frames) {
+            using namespace pulp_test::wav;
+            const auto path =
+                dir / (std::to_string(channels) + "-" + std::to_string(frames) + ".wav");
+            const auto size = frames * channels * 2u;
+            auto header = make_wav(make_format(1, channels, 48000, 16), {0, 64});
+            set_u32(header, 4, 36u + size);
+            set_u32(header, 40, size);
+            std::ofstream out(path, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(header.data()),
+                      static_cast<std::streamsize>(header.size()));
+            out.close();
+            REQUIRE(out.good());
+            fs::resize_file(path, 44u + size);
+            return path.string();
+        };
+        const std::vector<std::string> flags{"--latency-policy", "marker", "--reported-samples",
+                                             "0"};
+        for (const bool test_size : {true, false}) {
+            CAPTURE(test_size);
+            const auto limit = test_size ? impulse(1, 1u << 24) : impulse(64, 128);
+            const auto over = test_size ? impulse(1, (1u << 24) + 1) : impulse(65, 128);
+            CHECK(check(limit, limit, flags, 0)["measured_samples"].get<int>() == 0);
+            const auto input = check(over, wet, flags, 2);
+            const auto output = check(dry, over, flags, 2);
+            CHECK(input["reason"].getString().starts_with(
+                "Reference exceeds 64 MiB decoded or 64 channels"));
+            CHECK(output["reason"].getString().starts_with(
+                "Output exceeds 64 MiB decoded or 64 channels"));
+            CHECK_FALSE(input.hasObjectMember("measured_samples"));
+            CHECK_FALSE(output.hasObjectMember("measured_samples"));
+        }
+    }
+    SECTION("the explicit search ceiling is tested independently of the comparison budget") {
+        // Even the rejected request leaves 64 scoring frames and needs
+        // only 65,538 * 64 comparisons, well inside the work budget.
+        samples.resize(65537 + 64);
+        for (float& sample : samples)
+            sample = static_cast<float>(generator() >> 8) / 16777216.0f - 0.5f;
+        const auto audio = write("search.wav", samples, 0);
+        const auto at =
+            check(audio, audio, {"--reported-samples", "0", "--latency-max-delay", "65536"}, 0);
+        CHECK(at["measured_samples"].get<int>() == 0);
+        const auto over =
+            check(audio, audio, {"--reported-samples", "0", "--latency-max-delay", "65537"}, 2);
+        CHECK(over["reason"].getString().find("maximum 65536") != std::string_view::npos);
+        CHECK_FALSE(over.hasObjectMember("measured_samples"));
+    }
     SECTION("a report of zero is different from no report") {
         const auto zero = check(dry, dry, {"--reported-samples", "0"}, 0);
         CHECK(zero["measured_samples"].get<int>() == 0);
@@ -579,6 +630,17 @@ TEST_CASE("offline latency distinguishes a false report, drift and an inconclusi
             check(dry, wet, {"--reported-samples", "13", "--latency-expect", "12"}, 1);
         CHECK(drift["measurement_status"].getString() == "match");
         CHECK(drift["expected_samples"].get<int>() == 12);
+        const auto pinned = check(
+            dry, wet,
+            {"--reported-samples", "14", "--latency-expect", "12", "--latency-tolerance", "1"}, 1);
+        CHECK(pinned["measurement_status"].getString() == "match");
+        CHECK(pinned["report_observation"].getString() == "unobservable");
+        const auto reason = pinned["reason"].getString();
+        CHECK(reason.find("measured 13") != std::string_view::npos);
+        CHECK(reason.find("supplied 14") != std::string_view::npos);
+        CHECK(reason.find("expected 12") != std::string_view::npos);
+        CHECK(reason.find("host") == std::string_view::npos);
+        CHECK(reason.find("changed") == std::string_view::npos);
         check(dry, wet, {"--reported-samples", "12", "--latency-tolerance", "1"}, 0);
         check(dry, wet, {"--reported-samples", "13", "--latency-max-delay", "8"}, 2);
     }
@@ -621,12 +683,19 @@ TEST_CASE("offline latency distinguishes a false report, drift and an inconclusi
         samples[0] = samples[1] = 0.0f;
         samples[2] = 0.9f;
         const auto before = write("stable.wav", samples, 0);
+        const auto clean =
+            check(before, before, {"--reported-samples", "0", "--latency-max-delay", "8"}, 0);
         std::swap(samples[2], samples[3]);
         const auto after = write("drift.wav", samples, 0);
         const auto drift =
             check(before, after, {"--reported-samples", "0", "--latency-max-delay", "8"}, 2);
         CHECK_FALSE(drift.hasObjectMember("measured_samples"));
         CHECK(drift["null_depth_db"].get<double>() > -60.0);
+        CHECK_FALSE(drift.hasObjectMember("delta_samples"));
+        CHECK(drift["availability"]["ambiguity_margin_db"]["available"].getBool());
+        REQUIRE(drift.hasObjectMember("ambiguity_margin_db"));
+        CHECK(drift["ambiguity_margin_db"].get<double>() ==
+              clean["ambiguity_margin_db"].get<double>());
     }
     SECTION("marker latency subtracts a declared intrinsic response") {
         std::vector<float> impulse(1001);
