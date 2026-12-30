@@ -1859,8 +1859,10 @@ TEST_CASE("Positive snare level updates preserve the running envelope",
             voice->note_on(1.0f);
             (void)render(*voice, 100);
         }
-        if (layer == 0) changed.set_tone_level(0.5);
-        else changed.set_noise_level(0.5);
+        if (layer == 0)
+            changed.set_tone_level(0.5);
+        else
+            changed.set_noise_level(0.5);
         const auto full = render(control, 1024);
         const auto half = render(changed, 1024);
         REQUIRE(peak(full) > 1e-3);

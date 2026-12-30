@@ -197,7 +197,7 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 REVIEWED_HEADERS: list[dict[str, Any]] = [
     {
         "include": "pulp/signal/drum/snare.hpp",
-        "fingerprint": "sha256:e55e37830553d407a68b448fde28718b2292ae3b30454107f9664a46e7852bf3",
+        "fingerprint": "sha256:adf7756a7d24551046732046a10a120d854574ca8facbdbebabbf97e43c44204",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": "Existing drum catalog voice implementation; zero layer levels clear their envelope while positive level updates preserve the current strike. No new authoring capability.",
