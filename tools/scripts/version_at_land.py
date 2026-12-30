@@ -97,7 +97,7 @@ COALESCE_WINDOW_MINUTES = 120
 # merge queue is busy, so on a quiet queue a bump opened after every merge and
 # main released every hour or two. This floor holds a NEW bump PR until this
 # many minutes have passed since the last bump landed, whatever the queue holds.
-# A release proven failed with no retry due uses a one-hour floor instead.
+# Evidence can only shorten this spacing, with a one-hour floor for failures.
 # Only `release_now` bypasses it. 0 disables it.
 RELEASE_MIN_SPACING_MINUTES = 360
 PLUGIN_PATCH_HOLD_MESSAGE = (
@@ -349,34 +349,35 @@ def verified_last_bump_landing(repo: Path, config: Config, head: str) -> int | N
 
 
 def release_spacing_epoch(repo: Path, config: Config, head: str,
-                          landed: int | None, minutes: int) -> tuple[int | None, str]:
-    """Shared drain/alarm deadline. Unknown release evidence never opens a bump.
+                          landed: int | None, minutes: int, now: int) -> tuple[int | None, str]:
+    """Shared drain/alarm deadline. Evidence can shorten, never extend spacing.
 
-    Failed SDK releases use a one-hour floor from landing, also after repeated
-    failures. Plugin-only bumps keep the configured spacing.
+    Read evidence only between the one-hour floor and the normal deadline.
+    A retry could still publish, so pending or unknown evidence keeps spacing.
     """
     if landed is None:
         return None, "no verified release-bot bump landing"
+    deadline = landed + minutes * 60
+    if now < landed + 3600 or now >= deadline:
+        return deadline, "normal spacing"
     bump = _verified_last_bump(repo, config, head)
     if bump is None or bump[1] != landed:
-        return None, "unverified"
+        return deadline, "unverified"
     sha, _ = bump
     sdk = next((s for s in config.surfaces if s.name == "sdk"), None)
     if sdk is None:
-        return None, "unverified"
+        return deadline, "unverified"
     with _in_repo(repo):
         version = _current_at_base(sha, sdk)
         previous = _current_at_base(f"{sha}^1", sdk)
     if not version or not previous:
-        return None, "unverified"
+        return deadline, "unverified"
     if version == previous:
-        return landed + minutes * 60, "plugin-only"
+        return deadline, "plugin-only"
     state, finished = _release_outcome(repo, "v" + version, landed)
-    if state == "published":
-        return landed + minutes * 60, state
     if state == "failed":
-        return max(landed + 3600, finished), state
-    return None, state
+        return min(deadline, max(landed + 3600, finished)), state
+    return deadline, state
 
 
 def _release_outcome(repo: Path, tag: str, landed: int) -> tuple[str, int]:
@@ -1874,15 +1875,15 @@ def apply_via_pr(
                      off. The run fails.
       "spaced"     — no bump PR is open, but `spacing_decision` holds a new
                      one: the last VERIFIED release-bot bump landed under
-                     `release_spacing` minutes ago, the release can still
-                     publish, or main moved while this drain ran (the push that moved it re-runs the drain). The
+                     `release_spacing` minutes ago, or main moved while this
+                     drain ran (the push that moved it re-runs the drain). The
                      run is green; a later drain opens the PR once the spacing
                      has passed, and it covers every merge since the last
                      marker. Only `release_now` bypasses it (a due plugin patch
                      does not). `release_spacing` 0 (the default) never holds.
       "spacing-unverified" — spacing is on and the drain would open a new
                      bump PR, but the open-PR lookup failed or no verified
-                     release-bot bump landing or release evidence could be read. It holds (fails
+                     release-bot bump landing could be read. It holds (fails
                      closed) and the run fails, so the gap is visible.
       "coalesced"  — no bump PR is open, but `coalesce_decision` holds a new
                      one: other PRs are waiting in the merge queue and the last
@@ -1970,19 +1971,14 @@ def apply_via_pr(
         stamp = now if now is not None else int(time.time())
         landed = (landing_reader or verified_last_bump_landing)(repo, config, head)
         eligible, state = (spacing_reader or release_spacing_epoch)(
-            repo, config, head, landed, release_spacing)
-        if eligible is None:
-            if report is not None:
-                report["spacing"] = ("the release is still running or retryable"
-                                     if state == "pending" else state)
-            return ("spaced" if state == "pending" else "spacing-unverified"), plan
-        minutes = max(0, (stamp - landed) // 60)
+            repo, config, head, landed, release_spacing, stamp)
+        minutes = None if landed is None else max(0, (stamp - landed) // 60)
         hold, why = spacing_decision(
             minutes_since_last_bump=minutes,
             spacing_minutes=release_spacing, release_now=release_now)
-        if state == "failed":
+        if eligible is not None:
             hold = stamp < eligible
-            why = "failed release; next bump eligible at " + str(eligible)
+            why += f"; release evidence: {state}; eligible at {eligible}"
         if report is not None:
             report.update(spacing=why)
         if hold:

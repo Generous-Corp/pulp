@@ -2257,7 +2257,7 @@ class VerifiedBumpLandingTest(unittest.TestCase):
             for version in ("v0.2.0", "v0.3.0"):
                 landed = self.commit(key=self.bot_key)
                 self.assertEqual(val.release_spacing_epoch(
-                    self.repo, self.cfg, "HEAD", landed, 360), (landed + 3600, "failed"))
+                    self.repo, self.cfg, "HEAD", landed, 360, landed + 3600), (landed + 3600, "failed"))
                 outcome.assert_called_with(self.repo, version, landed)
                 self.clock += 3600
 
@@ -2429,9 +2429,6 @@ class PrRouteSpacingTest(unittest.TestCase):
         fake = fake or _FakeGh(open_prs=0)
         val._gh = fake
         report: dict[str, str] = {}
-        kw.setdefault("spacing_reader", lambda r, c, h, t, m:
-                      (None if t is None else t + m * 60,
-                       "no verified release-bot bump" if t is None else "published"))
         kw.setdefault("release_spacing", 360)
         kw.setdefault("landing_reader", lambda repo, config, head: landed)
         clock = (landed if landed is not None else int(time.time()))  # clock-ok: a fixed drain clock for an unknown landing
@@ -2520,23 +2517,24 @@ class PrRouteSpacingTest(unittest.TestCase):
         self.assertEqual(status, "pr-opened")
         self.assertTrue(fake.did("pr", "create"))
 
-    def test_failed_release_opens_after_one_hour(self) -> None:
+    def test_release_evidence_only_shortens_spacing(self) -> None:
         landed = self._land_bump_then_fix()
-        reader = lambda r, c, h, t, m: (t + 3600, "failed")
-        self.assertEqual(self._drain(landed, queue=0, minutes_after=59,
-                                    spacing_reader=reader)[0], "spaced")
-        self.assertEqual(self._drain(landed, queue=0, minutes_after=60,
-                                    spacing_reader=reader)[0], "pr-opened")
-
-    def test_running_and_unreadable_releases_hold_past_spacing(self) -> None:
-        landed = self._land_bump_then_fix()
-        for evidence, expected in (("pending", "spaced"),
-                                   ("unverified", "spacing-unverified")):
-            with self.subTest(evidence=evidence):
-                result = self._drain(landed, queue=0, minutes_after=400,
-                    spacing_reader=lambda *args: (None, evidence))
-                self.assertEqual(result[0], expected)
-                self.assertFalse(result[2].did("pr", "create"))
+        with unittest.mock.patch.object(val, "_verified_last_bump", return_value=("bump", landed)), \
+             unittest.mock.patch.object(val, "_current_at_base", side_effect=lambda sha, sdk: "1.2.0" if sha == "bump" else "1.1.0"), \
+             unittest.mock.patch.object(val, "_release_outcome") as evidence:
+            for state in ("published", "pending", "unverified", "failed"):
+                evidence.return_value = (state, landed + 3600)
+                for minute in (59, 60, 359, 360, 400):
+                    with self.subTest(state=state, minute=minute):
+                        evidence.reset_mock()
+                        result = self._drain(landed, queue=0, minutes_after=minute,
+                                             spacing_reader=val.release_spacing_epoch)
+                        opens = minute >= 360 or (state == "failed" and minute >= 60)
+                        self.assertEqual(result[0], "pr-opened" if opens else "spaced")
+                        self.assertEqual(result[2].did("pr", "create"), opens)
+                        self.assertEqual(evidence.call_count, int(60 <= minute < 360))
+                        if 60 <= minute < 360:
+                            self.assertIn(state, result[3]["spacing"])
 
     def test_a_due_plugin_patch_waits_out_the_spacing(self) -> None:
         val._gh = _FakeGh(open_prs=0)
@@ -2549,7 +2547,6 @@ class PrRouteSpacingTest(unittest.TestCase):
         now = int(time.time())  # clock-ok: the landing is injected relative to the same clock
         status, _ = val.apply_via_pr(self.clone, self._cfg(),
                                      release_spacing=360, now=now,
-                                     spacing_reader=lambda r, c, h, t, m: (t + m * 60, "published"),
                                      landing_reader=lambda r, c, h: now - 60,
                                      queue_reader=lambda repo, branch: 0)
         self.assertEqual(status, "spaced")
@@ -2566,8 +2563,6 @@ class PrRouteSpacingTest(unittest.TestCase):
         os.environ["PULP_BUMP_COALESCE_MINUTES"] = "0"
         os.environ.pop("PULP_BUMP_RELEASE_NOW", None)
         os.environ["GITHUB_STEP_SUMMARY"] = str(self.root / "summary.md")
-        release_reader = val.release_spacing_epoch
-        val.release_spacing_epoch = lambda r, c, h, t, m: (t + m * 60, "published")
         root_probe, reader = val._repo_root, val.verified_last_bump_landing
         val._repo_root = lambda: self.clone
         val.verified_last_bump_landing = lambda repo, config, head: landed
@@ -2577,7 +2572,6 @@ class PrRouteSpacingTest(unittest.TestCase):
                 rc = val.main(["--push", "--route", "pr", "--config",
                                str(HERE / "versioning.json")])
         finally:
-            val.release_spacing_epoch = release_reader
             val._repo_root, val.verified_last_bump_landing = root_probe, reader
             for k, v in prev.items():
                 if v is None:

@@ -160,11 +160,12 @@ PR merge to main
 └─────────────────────────────────────────────────────────┘
 ```
 
-Version-at-land reads the reconciler's failure and retry rules before shortening
-release spacing after an unpublished, terminal failure. The minimum remains one
-hour from bump landing, including consecutive failures. Both version-at-land
-and pending-intent liveness need `actions: read` and `checks: read` for release
-runs, job logs and timeout annotations; neither gains retry permission.
+Release evidence can only shorten version-at-land spacing. After one hour from
+landing and before normal spacing expires, an unpublished terminal failure with
+no retry due can open the next bump. A retry could still publish, so pending or
+unreadable evidence keeps normal spacing (green `spaced`). Outside that window,
+no evidence is read. The pending-intent alarm uses the same deadline. Both need
+`actions: read` and `checks: read` for runs, logs and timeout annotations.
 
 ## Where each release leg runs (and how to move it)
 

@@ -197,7 +197,7 @@ jobs:
           # allows about four bumps a day and 1440 one. 0 disables; anything
           # else that is not a whole number of minutes fails the run. A lookup
           # or landing the drain cannot verify holds the bump (red run).
-          # A terminal failed release with no retry due uses a one-hour floor.
+          # Evidence only shortens spacing, with a one-hour floor for failures.
           # `release_now` bypasses it. pending-intent-liveness.yml reads the
           # same value, so its alarm follows the spacing.
           PULP_RELEASE_MIN_SPACING_MINUTES: ${{ vars.PULP_RELEASE_MIN_SPACING_MINUTES || '360' }}

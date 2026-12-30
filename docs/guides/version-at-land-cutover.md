@@ -476,14 +476,14 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     a red `spacing-unverified` run, and if main moves while the drain runs it
     holds (green) for the drain that push started. Only `release_now: true`
     bypasses it; a due plugin patch waits too. An already-open bump PR is not
-    held. An SDK release that definitely failed uses a one-hour floor from
-    bump landing instead, or its last run's completion time if later. This
-    limits consecutive failures to one new bump per hour. The release must be
-    unpublished, every Release CLI run must have completed without success,
-    and the reconciler must have opened its failure circuit or exhausted its
-    retries. A timeout retry still holds the bump. Live or retryable releases
-    hold even after the normal spacing expires; unreadable or ambiguous
-    evidence fails closed. Plugin-only bumps keep the normal spacing.
+    held. Release evidence can only shorten spacing. An unpublished SDK release
+    whose runs all finished without success and whose reconciler retries are
+    exhausted or circuit is open uses a one-hour floor from landing. Repeated
+    failures keep that floor. A retry could still publish, so live, retryable or
+    unreadable evidence keeps normal spacing (green `spaced`, with the reason
+    in the report). Evidence is read only from one hour after landing until the
+    normal deadline; at that deadline the bump opens without reading evidence.
+    Plugin-only bumps keep normal spacing.
     The predicates are `spacing_decision`, `release_spacing_epoch` and
     `verified_last_bump_landing` in `version_at_land.py`, covered by
     `test_version_at_land.py` (`SpacingDecisionTest`, `SpacingValueTest`,
@@ -496,9 +496,8 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     `PULP_RELEASE_MIN_SPACING_MINUTES` value and counts the grace from when the
     spacing makes an intent eligible: the later of the intent's landing on main
     and `release_spacing_epoch`'s deadline, including the failed-release rule.
-    When release evidence is unavailable or still pending, the alarm keeps the
-    normal spacing deadline so an unresolved release cannot silence it forever
-    (one spacing after intent landing when no bump verifies). `test_pending_intent_liveness.py`
+    Pending or unreadable evidence keeps normal spacing; after its expiry the
+    alarm reads no evidence (one spacing after intent landing when no bump verifies). `test_pending_intent_liveness.py`
     fails if the grace drops under that sum, the workflow default and the
     script default disagree, or the two workflows read different spacing
     values. Raising `PULP_BUMP_COALESCE_MINUTES` means raising the grace with

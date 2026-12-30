@@ -167,7 +167,7 @@ def assess(
     last_bump = ((landing_reader or verified_last_bump_landing)(repo, cfg, head)
                  if spaced else None)
     eligible = ((spacing_reader or release_spacing_epoch)(
-        repo, cfg, head, last_bump, spacing_minutes)[0] if spaced else None)
+        repo, cfg, head, last_bump, spacing_minutes, now_epoch)[0] if spaced else None)
     for surface in cfg.surfaces:
         level = surface_trailer_override(
             trailers, cfg.trailer_version_bump, surface.name
