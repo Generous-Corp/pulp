@@ -116,11 +116,11 @@ midi_fifo() {
 static std::atomic<std::uint64_t> g_drop_count{0};
 
 bool push_bytes(const std::uint8_t* bytes, int count, std::int64_t timestamp_ns) {
-    if (!bytes || count <= 0) return false;
     AndroidMidiEvent ev;
+    if (!bytes || count <= 0 || count > static_cast<int>(ev.data.size()))
+        return false;
     ev.timestamp_ns = static_cast<std::uint64_t>(timestamp_ns);
-    ev.size = static_cast<std::uint8_t>(
-        std::min<int>(count, static_cast<int>(ev.data.size())));
+    ev.size = static_cast<std::uint8_t>(count);
     std::copy_n(bytes, ev.size, ev.data.begin());
     if (!midi_fifo().try_push(ev)) {
         g_drop_count.fetch_add(1, std::memory_order_relaxed);
