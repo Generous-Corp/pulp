@@ -56,7 +56,7 @@ static void print_audio_usage() {
                  "  pulp audio validate doctor tone.wav --sidebands --carrier 1000 --modulation 64 "
                  "--json\n"
                  "      Measure resolved sidebands and residual in-band energy.\n";
-    std::cout << "  pulp audio validate doctor capture.wav --loudness --json\n"
+    std::cout << "  pulp audio validate doctor capture.wav --loudness --lra-max 15 --json\n"
                  "      Measure integrated LUFS, LRA, sample peak and true peak.\n"
                  "      Use availability reasons for short or unsupported captures.\n";
     std::cout
