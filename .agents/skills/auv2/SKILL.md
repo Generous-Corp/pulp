@@ -1892,3 +1892,18 @@ new instance refused back unchanged until something changes. Begin its
 instance.
 `test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
 "When a save or a load fails" in `docs/guides/formats.md`.
+
+## The host downbeat describes the render's first frame
+
+`outCurrentMeasureDownBeat` becomes `bar_start_beats`. The out-param starts as
+NaN, so a host that returns `noErr` without writing it is not read as a bar at
+beat 0. A scheduled-parameter slice advances `position_beats`, so
+`apply_host_callbacks_to_process_context` drops `TransportField::BarStart` once
+a slice may have left that bar; it never computes the next bar line.
+
+REAPER (7.86) sends the sum of the numerators of all earlier bars, as if each
+beat were a quarter note. After any 7/8 or 2/2 bar the value is off for the rest
+of the song, 4/4 included, and it can still land inside the current bar, where
+the containment check accepts it. Do not fold it back by whole bars: that is
+wrong once a second such meter follows. The adapter drops the field when the
+runtime context names REAPER. AU v3 is not adjusted; REAPER's AU v3 was not measured.

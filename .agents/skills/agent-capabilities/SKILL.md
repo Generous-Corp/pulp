@@ -118,6 +118,13 @@ updated to the directories.
   Use `declares_no_audio_inputs()` to confirm that a loaded instance reports
   zero audio input ports. A zero in cached `PluginInfo::num_inputs` can
   also mean port metadata was unavailable.
+  `pulp/audio/format_reader_source.hpp` tracks a runtime decoder adapter as
+  infrastructure. Prepared channel-pointer storage covers the file channels.
+  Extra output lanes are silent. The decoder still has its own allocation and
+  locking costs.
+  In `pulp/signal/units.hpp`, the beat-division mapping is capability support.
+  The one-pole coefficient calculation is a scalar conversion, so precision
+  changes there update the header fingerprint and keep the existing capability key.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by
@@ -268,6 +275,11 @@ comment edit in a public header, grep `docs/status/sequencer-exposure` and
 fingerprint, and move a comment-only note into the `.cpp` when either holds it.
 
 ## Public-header fingerprint refresh
+
+A usage note in `pulp/signal/biquad.hpp` still changes its reviewed fingerprint.
+Refresh the `REVIEWED_HEADERS` entry and regenerate its surface record. Keep
+the `signal.sos-cascade` capability contract unchanged when only the comment
+changes.
 
 Change the reviewed fingerprint in `agent_capability_registry.py` (a
 `REVIEWED_HEADERS` row) or, for a binding header, with `--accept-fingerprint

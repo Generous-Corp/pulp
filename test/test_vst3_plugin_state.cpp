@@ -3105,12 +3105,13 @@ constexpr TransportFieldRequirement kTransportFieldRequirements[] = {
     {pulp::format::TransportField::SamplePosition, 0, "SamplePosition"},
     {pulp::format::TransportField::TimeSignature, PCR::kNeedTimeSignature, "TimeSignature"},
     {pulp::format::TransportField::LoopRange, PCR::kNeedCycleMusic, "LoopRange"},
-    // Derived from BeatPosition + TimeSignature rather than read from
-    // barPositionMusic, so it needs no flag of its own -- the two fields it is
-    // derived from carry the requirement.
+    // The bar index is derived from BeatPosition + TimeSignature, so it needs
+    // no flag of its own -- the two fields it is derived from carry the
+    // requirement.
     {pulp::format::TransportField::Bar, 0, "Bar"},
     {pulp::format::TransportField::HostTime, PCR::kNeedSystemTime, "HostTime"},
     {pulp::format::TransportField::FrameRate, PCR::kNeedFrameRate, "FrameRate"},
+    {pulp::format::TransportField::BarStart, PCR::kNeedBarPositionMusic, "BarStart"},
 };
 
 static_assert(std::size(kTransportFieldRequirements) ==
@@ -3237,7 +3238,6 @@ TEST_CASE("VST3 requests every process-context field its decoder consumes",
     // the decoder never reads stay unrequested so the host can skip them.
     CHECK((advertised & PCR::kNeedChord) == 0);
     CHECK((advertised & PCR::kNeedSamplesToNextClock) == 0);
-    CHECK((advertised & PCR::kNeedBarPositionMusic) == 0);
 
     // The continuous-time counter is not a TransportField: it feeds the
     // neutral timing facts. The decoder consumed it here, so it must be asked
@@ -3245,6 +3245,96 @@ TEST_CASE("VST3 requests every process-context field its decoder consumes",
     REQUIRE(decoded.timing.has_steady_sample);
     REQUIRE(decoded.timing.steady_sample == 96000);
     REQUIRE((advertised & PCR::kNeedContinousTimeSamples) == PCR::kNeedContinousTimeSamples);
+
+    REQUIRE(processor.terminate() == Steinberg::kResultOk);
+}
+
+TEST_CASE("VST3 publishes barPositionMusic only when the host marks it valid",
+          "[vst3][transport][bar-start]") {
+    reset_test_processor();
+
+    HostApp host_app;
+    pulp::format::vst3::PulpVst3Processor processor(create_test_processor);
+    REQUIRE(processor.initialize(&host_app) == Steinberg::kResultOk);
+    auto* test_processor = TestVst3Processor::g_last_processor;
+    REQUIRE(test_processor != nullptr);
+
+    Steinberg::Vst::ProcessSetup setup{};
+    setup.processMode = Steinberg::Vst::kRealtime;
+    setup.symbolicSampleSize = Steinberg::Vst::kSample32;
+    setup.maxSamplesPerBlock = 8;
+    setup.sampleRate = 48000.0;
+    REQUIRE(processor.setupProcessing(setup) == Steinberg::kResultOk);
+
+    constexpr int kFrames = 8;
+    std::array<float, kFrames> in_l{};
+    std::array<float, kFrames> in_r{};
+    std::array<float, kFrames> out_l{};
+    std::array<float, kFrames> out_r{};
+    float* main_inputs[2] = {in_l.data(), in_r.data()};
+    float* main_outputs[2] = {out_l.data(), out_r.data()};
+    Steinberg::Vst::AudioBusBuffers audio_inputs[1]{};
+    audio_inputs[0].numChannels = 2;
+    audio_inputs[0].channelBuffers32 = main_inputs;
+    Steinberg::Vst::AudioBusBuffers audio_outputs[1]{};
+    audio_outputs[0].numChannels = 2;
+    audio_outputs[0].channelBuffers32 = main_outputs;
+
+    using SdkContext = Steinberg::Vst::ProcessContext;
+    SdkContext process_context{};
+    // 3/4 after one 4/4 bar.
+    process_context.projectTimeMusic = 5.0;
+    process_context.barPositionMusic = 4.0;
+    process_context.timeSigNumerator = 3;
+    process_context.timeSigDenominator = 4;
+
+    Steinberg::Vst::ProcessData data{};
+    data.numSamples = kFrames;
+    data.numInputs = 1;
+    data.numOutputs = 1;
+    data.inputs = audio_inputs;
+    data.outputs = audio_outputs;
+    data.processContext = &process_context;
+    const auto run = [&](Steinberg::uint32 state) {
+        process_context.state = state;
+        REQUIRE(processor.process(data) == Steinberg::kResultOk);
+        return test_processor->last_context;
+    };
+    constexpr Steinberg::uint32 kMusical =
+        SdkContext::kProjectTimeMusicValid | SdkContext::kTimeSigValid;
+
+    using pulp::format::TransportField;
+    const auto supplied = run(kMusical | SdkContext::kBarPositionValid);
+    REQUIRE(supplied.has_transport(TransportField::BarStart));
+    REQUIRE(supplied.bar_start_beats == 4.0);
+    REQUIRE(supplied.bar == 1);
+
+    const auto absent = run(kMusical);
+    REQUIRE_FALSE(absent.has_transport(TransportField::BarStart));
+    REQUIRE(absent.bar_start_beats == 0.0);
+    REQUIRE(absent.bar == 1);
+
+    process_context.barPositionMusic = std::numeric_limits<double>::quiet_NaN();
+    REQUIRE_FALSE(
+        run(kMusical | SdkContext::kBarPositionValid).has_transport(TransportField::BarStart));
+
+    // A previous bar's position, or an unfilled zero, is not this bar's.
+    for (const double stale : {1.0, 0.0, 2.0, 8.0}) {
+        CAPTURE(stale);
+        process_context.barPositionMusic = stale;
+        REQUIRE_FALSE(
+            run(kMusical | SdkContext::kBarPositionValid).has_transport(TransportField::BarStart));
+    }
+    // Without a meter there is nothing to check it against.
+    process_context.barPositionMusic = 1.0;
+    REQUIRE(run(SdkContext::kProjectTimeMusicValid | SdkContext::kBarPositionValid)
+                .has_transport(TransportField::BarStart));
+
+    process_context.projectTimeMusic = -1.0;
+    process_context.barPositionMusic = -3.0;
+    const auto pre_roll = run(kMusical | SdkContext::kBarPositionValid);
+    REQUIRE(pre_roll.has_transport(TransportField::BarStart));
+    REQUIRE(pre_roll.bar_start_beats == -3.0);
 
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }

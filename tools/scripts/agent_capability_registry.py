@@ -1065,14 +1065,24 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
+        "include": "pulp/audio/format_reader_source.hpp",
+        "fingerprint": "sha256:b8260c9dde67d55ca647c8bbbdcbb802bcc2d4383e048e4b8abbbb1e9a6245e4",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Seekable file-source adapter with prepared channel pointers and silent "
+            "unused output lanes. Decoder costs remain outside an RT guarantee."
+        ),
+    },
+    {
         "include": "pulp/signal/units.hpp",
-        "fingerprint": "sha256:2f0af86ba3fccbb3017339235c05b7d43b492939c111fc67e93ee2046ee6e264",
+        "fingerprint": "sha256:d9f697ffd6bc5180d9596719b4bc0d185fc9a72b949b3c74d1243ee887af81dc",
         "disposition": "capability_support",
         "capability_keys": ["timebase.beat-division"],
         "rationale": (
-            "The signal Division compatibility vocabulary now derives from the "
-            "canonical timebase BeatDivision table. The broad signal unit-conversion "
-            "header remains outside this slice's generator-facing claims."
+            "Signal divisions derive from the canonical timebase table. Scalar "
+            "unit conversions include cancellation-free one-pole coefficients; "
+            "they do not add a generator capability."
         ),
     },
     {
@@ -1179,7 +1189,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/biquad.hpp",
-        "fingerprint": "sha256:6a885b8c54ff3ba32c66b3647036e7e12d6aeec763d751e967611917a364c396",
+        "fingerprint": "sha256:471156afdccb9ab2777fa3ae4ff2b01baa01529d4d57b10e906bfb4ea3b180fd",
         "disposition": "capability_support",
         "capability_keys": ["signal.sos-cascade"],
         "rationale": (
@@ -1676,7 +1686,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/transport.hpp",
-        "fingerprint": "sha256:482eca0bee5e4d234b272f9826a7e91ee995f5afc53d4ab24739aff157f78e8c",
+        "fingerprint": "sha256:768e73187e779b654e79377485678f0bcd99aa0ccf41eec8974d706a4521836a",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (

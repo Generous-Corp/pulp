@@ -653,6 +653,21 @@ class ReleaseWorkflowWiringTests(unittest.TestCase):
         self.assertIn('-DCMAKE_PREFIX_PATH="$PWD/sdk-staging"', WORKFLOW[smoke:smoke + 2500])
         self.assertIn("find_package(Vellum CONFIG REQUIRED PATHS", WORKFLOW[smoke:smoke + 2500])
 
+    def test_release_consumer_targets_the_architecture_of_its_sdk(self) -> None:
+        # Both macOS SDKs are built on Apple Silicon. Run the consumer check in
+        # bash with a stand-in cmake and read the architecture it was given.
+        start = WORKFLOW.index('            VELLUM_SMOKE="$RUNNER_TEMP/vellum-consumer-smoke"')
+        end = WORKFLOW.index("\n          fi\n", WORKFLOW.index('cmake -S "$VELLUM_SMOKE"', start))
+        script = "\n".join(line[10:] for line in WORKFLOW[start:end].splitlines())
+        for platform, arch in (("darwin-arm64", "arm64"), ("darwin-x64", "x86_64")):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as tmp:
+                result = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", 'cmake() { printf "%s\\n" "$@"; }\n' + script],
+                    env={"PATH": os.environ["PATH"], "RUNNER_TEMP": tmp, "MATRIX_PLATFORM": platform},
+                    cwd=tmp, capture_output=True, encoding="utf-8")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"-DCMAKE_OSX_ARCHITECTURES={arch}", result.stdout.splitlines())
+
     def test_mac_recipe_never_takes_linux_or_an_old_intel_source(self) -> None:
         # Each macOS condition is run in bash for every platform and source age.
         import itertools

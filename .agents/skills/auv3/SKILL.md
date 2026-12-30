@@ -1991,6 +1991,13 @@ There is no bundle id before construction. That is safe because GPU-audio
 devices are created in `prepare()`, never in a constructor. In a Vellum-UI tree
 the GPU device layer's hook registers Dawn's native bootstrap with that bundle.
 
+## Bar start from `musicalContextBlock`
+
+`currentMeasureDownbeatPosition` becomes `bar_start_beats`. Initialize it to
+NaN, not zero: a host may return YES without writing it, and zero is a real bar
+start. `set_host_bar_start` also refuses a finite value the playhead does not
+lie in, so call it after the position and meter are on the context.
+
 ## `BOOL` is not `bool` on Intel Macs
 
 On arm64 `BOOL` is `bool`; on x86_64 it is `signed char`. A C++ lambda that

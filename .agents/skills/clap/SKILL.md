@@ -1655,3 +1655,10 @@ new instance refused back unchanged until something changes. Call
 `do_not_keep()` on the load when the host's stream reported a read error.
 `test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
 "When a save or a load fails" in `docs/guides/formats.md`.
+
+## Bar start
+
+`clap_event_transport::bar_start` has no flag of its own, and a host without a
+meter leaves it zero. It becomes `bar_start_beats` only with both the beats
+timeline and a time signature, and only when `song_pos_beats` lies inside that
+bar.
