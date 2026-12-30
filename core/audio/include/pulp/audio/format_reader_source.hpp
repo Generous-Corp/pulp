@@ -104,6 +104,7 @@ class AudioFormatReaderSource : public PositionableAudioSource {
                 }
                 zero_fill(out, num_channels, start_sample + frames_filled,
                           num_samples - frames_filled);
+                read_pos_.store(read_pos, std::memory_order_relaxed);
                 return;
             }
             for (uint32_t c = 0; c < num_channels; ++c) {
