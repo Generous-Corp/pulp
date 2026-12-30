@@ -353,7 +353,8 @@ bool matches_import_archive(const fs::path& sdk) {
         return false;
     std::istringstream rows(*contents);
     std::string row;
-    if (!std::getline(rows, row) || row != "pulp.vellum-sdk-manifest.v3\t" PULP_VELLUM_IMPORT_DIGEST)
+    if (!std::getline(rows, row) ||
+        row != "pulp.vellum-sdk-manifest.v3\t" PULP_VELLUM_IMPORT_DIGEST)
         return false;
 
     // Check the files the Python and DesignIR dispatchers read, including
@@ -366,11 +367,13 @@ bool matches_import_archive(const fs::path& sdk) {
             return false;
         const auto name = row.substr(last + 1);
         if (name != "metadata.json" && !name.starts_with("design-ir/") &&
-            !name.starts_with("node/bin/") && !(name.ends_with(".py") && name.find('/') == std::string::npos))
+            !name.starts_with("node/bin/") &&
+            !(name.ends_with(".py") && name.find('/') == std::string::npos))
             continue;
         const auto path = sdk / name;
         if (!fs::is_regular_file(path, ec) || fs::canonical(path, ec) != path ||
-            pulp::runtime::sha256_file_hex(path, 256 * 1024 * 1024) != row.substr(first + 1, last - first - 1))
+            pulp::runtime::sha256_file_hex(path, 256 * 1024 * 1024) !=
+                row.substr(first + 1, last - first - 1))
             return false;
         cli |= name == "vellum_cli.py";
         dispatcher |= name == "vellum_backend.py";
@@ -429,9 +432,9 @@ int check_archive_import(const fs::path& sdk, const std::vector<std::string>& ar
         if (std::find(args.begin(), end, "--json") != end) {
             using pulp::cli::json_string;
             std::cout << R"({"schema":"vellum.cli.result.v1","command":"import","ok":false,)"
-                      << R"("data":{},"diagnostics":[],"cli_version":)" << json_string(pinned_vellum_version())
-                      << R"(,"status":)" << json_string(status) << R"(,"message":)" << json_string(message)
-                      << "}\n";
+                      << R"("data":{},"diagnostics":[],"cli_version":)"
+                      << json_string(pinned_vellum_version()) << R"(,"status":)"
+                      << json_string(status) << R"(,"message":)" << json_string(message) << "}\n";
         } else {
             std::cerr << "pulp import-design: " << message << '\n';
         }
@@ -441,7 +444,8 @@ int check_archive_import(const fs::path& sdk, const std::vector<std::string>& ar
         std::error_code ec;
         const auto path = sdk / file;
         if (!fs::is_regular_file(path, ec) || fs::canonical(path, ec) != path)
-            return fail(2, "capability_unavailable", "Missing bundled Vellum importer: " + path.string());
+            return fail(2, "capability_unavailable",
+                        "Missing bundled Vellum importer: " + path.string());
     }
     // In an activated install the dispatcher prefers a launcher to the
     // DesignIR package. An unpacked archive must use the checked package.
@@ -451,8 +455,10 @@ int check_archive_import(const fs::path& sdk, const std::vector<std::string>& ar
     const auto launcher = sdk / "bin/vellum-import-backend";
 #endif
     std::error_code ec;
-    if (fs::symlink_status(launcher, ec).type() != fs::file_type::not_found || !matches_import_archive(sdk))
-        return fail(3, "invalid_sdk_artifact", "The bundled Vellum importer does not match this Pulp.");
+    if (fs::symlink_status(launcher, ec).type() != fs::file_type::not_found ||
+        !matches_import_archive(sdk))
+        return fail(3, "invalid_sdk_artifact",
+                    "The bundled Vellum importer does not match this Pulp.");
     if (std::find(args.begin(), end, "--help") != end || std::find(args.begin(), end, "-h") != end)
         return 0;
 
@@ -492,7 +498,8 @@ int check_archive_import(const fs::path& sdk, const std::vector<std::string>& ar
             return fail(3, "invalid_project_lock", "Invalid project lock: " + path.string());
         }
     }
-    if (!lock.isObject() || !lock["framework"].isObject() || !lock["framework"]["artifact"].isObject())
+    if (!lock.isObject() || !lock["framework"].isObject() ||
+        !lock["framework"]["artifact"].isObject())
         return fail(3, "invalid_project_lock", "Invalid project lock: " + path.string());
     const auto framework = lock["framework"];
     if (!framework["version"].isString())
@@ -500,7 +507,8 @@ int check_archive_import(const fs::path& sdk, const std::vector<std::string>& ar
     if (framework["version"].getString() != pinned_vellum_version())
         return fail(3, "sdk_version_mismatch", "The project requires a different Vellum version.");
     if (!matches_import_artifact(framework["artifact"]))
-        return fail(3, "sdk_artifact_mismatch", "The project artifact does not match the bundled Vellum SDK.");
+        return fail(3, "sdk_artifact_mismatch",
+                    "The project artifact does not match the bundled Vellum SDK.");
     return 0;
 }
 
