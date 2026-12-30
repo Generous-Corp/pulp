@@ -5139,6 +5139,16 @@ Gotchas baked into the tool: (1) the render and the captured asset PNGs are at *
   bounds the wide run, so add a new case to a short file of the same theme
   rather than to the longest. A new integration file is picked up by the glob
   and excluded from the unit aggregate automatically.
+- **`phase=page-settle ... stalled=Runtime.evaluate` with any other call as
+  `last-completed` is a lost page, not a slow one.** The stalled call is
+  `disableMotion`, a short synchronous snippet and the first call after load.
+  The renderer crashed or froze; the other cases of the same run keep their
+  usual times, so a longer deadline does not help. `pageLoss` (`lifecycle.mjs`)
+  gives that first call a bounded wait and `capture.mjs` restarts the browser
+  once. The suite prints each restart (`the loaded page is lost: ...`), also for
+  a case that then passes: count those lines before calling the browser healthy.
+  When `last-completed` is itself `Runtime.evaluate`, the page answered and is
+  waiting for something else, for example an animation frame.
 - **The per-case cost is the capture's own fidelity work, not test overhead.**
   A trivial page takes ~7.5 s: `captureStableScreenshot` always observes its
   full 32-frame horizon (an early A,A plateau must not hide a later B,B
