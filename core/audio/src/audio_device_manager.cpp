@@ -97,6 +97,12 @@ struct AudioDeviceManager::MidiPortLink {
     AudioDeviceManager* manager = nullptr;
 };
 
+struct AudioDeviceManager::AudioSystemLink {
+    std::recursive_mutex mu;
+    AudioDeviceManager* manager = nullptr;
+    AudioSystem* system = nullptr;
+};
+
 AudioDeviceManager::AudioDeviceManager()
     : lifetime_(std::make_shared<int>(0)) {
 }
@@ -145,9 +151,14 @@ AudioDeviceManager::~AudioDeviceManager() {
     // Detach from any bound AudioSystem so its callback can no longer
     // reach us. Equivalent to attach_audio_system(nullptr) without
     // the dispatch indirection.
-    if (attached_system_) {
+    auto link = std::move(audio_system_link_);
+    if (attached_system_)
         attached_system_->set_device_change_callback(nullptr);
-        attached_system_ = nullptr;
+    attached_system_ = nullptr;
+    if (link) {
+        std::lock_guard<std::recursive_mutex> lk(link->mu);
+        link->manager = nullptr;
+        link->system = nullptr;
     }
 
     // Drop lifetime_ so any outstanding tokens that observe via
@@ -434,19 +445,33 @@ void AudioDeviceManager::attach_audio_system(AudioSystem* system) {
     if (attached_system_ && attached_system_ != system) {
         attached_system_->set_device_change_callback(nullptr);
     }
+    if (audio_system_link_) {
+        std::lock_guard<std::recursive_mutex> lk(audio_system_link_->mu);
+        audio_system_link_->manager = nullptr;
+        audio_system_link_->system = nullptr;
+        audio_system_link_.reset();
+    }
     attached_system_ = system;
     if (!system) return;
+
+    auto link = std::make_shared<AudioSystemLink>();
+    link->manager = this;
+    link->system = system;
+    audio_system_link_ = link;
 
     // Bridge the AudioSystem's "the list changed" callback into a
     // structured DeviceChangeEvent the manager can fan out. We can't
     // know "what" changed from the CoreAudio side without diffing
     // (which is the subscriber's job if they care), so the kind is
     // `Unknown` here.
-    system->set_device_change_callback([this, system]() {
+    system->set_device_change_callback([link]() {
+        std::lock_guard<std::recursive_mutex> lk(link->mu);
+        if (!link->manager || !link->system)
+            return;
         DeviceChangeEvent ev;
         ev.kind    = DeviceChangeKind::Unknown;
-        ev.devices = system->enumerate_devices();
-        dispatch_device_change(ev);
+        ev.devices = link->system->enumerate_devices();
+        link->manager->dispatch_device_change(ev);
     });
 }
 

@@ -849,6 +849,46 @@ TEST_CASE("AudioDeviceManager attach_audio_system bridges to device changes",
     REQUIRE(calls.load() == 2);
 }
 
+TEST_CASE("AudioDeviceManager ignores a retained AudioSystem callback after destruction",
+          "[audio][audio-device-manager][lifecycle][shutdown]") {
+    class RetainingAudioSystem : public AudioSystem {
+    public:
+        std::vector<DeviceInfo> enumerate_devices() override { return {}; }
+        std::unique_ptr<AudioDevice> create_device(const std::string&) override {
+            return nullptr;
+        }
+        DeviceInfo default_output_device() override { return {}; }
+        DeviceInfo default_input_device() override { return {}; }
+
+        void set_device_change_callback(DeviceChangeCallback cb) override {
+            if (cb)
+                retained_ = std::move(cb);
+        }
+
+        void fire_retained() {
+            auto callback = retained_;
+            if (callback)
+                callback();
+        }
+
+    private:
+        DeviceChangeCallback retained_;
+    } system;
+
+    std::atomic<int> calls{0};
+    {
+        AudioDeviceManager mgr;
+        auto token = mgr.subscribe_device_changes(
+            [&](const AudioDeviceManager::DeviceChangeEvent&) { ++calls; });
+        mgr.attach_audio_system(&system);
+    }
+
+    // AudioSystem implementations may retain a copied callback in an OS
+    // notifier even after unregistering it. The late call must be harmless.
+    system.fire_retained();
+    REQUIRE(calls.load() == 0);
+}
+
 // ── Enabled MIDI inputs: disconnect, reconnect, persistence ─────────────
 
 namespace {
