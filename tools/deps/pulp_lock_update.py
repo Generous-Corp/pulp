@@ -7,7 +7,7 @@
     python3 tools/deps/pulp_lock_update.py --check
 
 The lock gains an entry for every platform the release publishes that Pulp can
-name (vellum_release.PLATFORMS). A platform already in the lock must be in the
+name (vellum_release.published_platforms). A platform already in the lock must be in the
 release, so an entry is never dropped. Naming the pinned tag again adds the
 platforms a pin made without them left out. A new platform whose verified SDK
 archive cannot be staged is reported and gets no entry.
@@ -166,7 +166,7 @@ def verify_release(fetcher: Fetcher, tag: str, workdir: Path, vellum: dict, *,
             archive = release.fetch(fetcher, name, workdir / name)
             digest = release.digests[name]
             try:
-                manifest = archive_manifest_digest(archive, digest)
+                manifest = archive_manifest_digest(archive, digest, platform=platform, source_commit=sha)
             except (OSError, ValueError, tarfile.TarError) as error:
                 if platform not in vellum["sdk"]:
                     # Its bytes match the release, but Pulp could not stage it. That
