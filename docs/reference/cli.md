@@ -2399,6 +2399,12 @@ pulp audio waveform <file> --png <out.png> [--start s --end s --channel n --widt
 pulp audio validate summarize <file.wav> [--json] [--absolute-paths]
 pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
 pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase <hz,...> [--channel <n>] [--group-delay-expect <samples> [--group-delay-tolerance <samples>]] [--json]
+pulp audio validate doctor <file.wav> --aliasing --fundamental <hz> [--harmonics <n>]
+    [--max-alias-hz <hz>] [--max-alias-db <dBc>] [--channel <n>] [--offset <n>]
+    [--length <n>] [--json]
+pulp audio validate doctor <file.wav> --sidebands --carrier <hz> --modulation <hz>
+    [--max-order <n>] [--max-residual-db <dBc>] [--fft-length <n>]
+    [--channel <n>] [--offset <n>] [--json]
 pulp audio validate compare <reference.wav> <candidate.wav> [--mode null|spectral] [--tolerance <dbfs>] [--json]
 pulp audio validate assert <audio-run-dir-or-assertions.json>
 pulp audio compare <reference.wav> <candidate.wav> [--profile tonal-balance|added-hf|noise-roughness|graininess|stereo-width|transient-integrity] [--reference-role peer|golden] [--align none|latency|varispeed:R|stretch:R|pitch:S|ratio:auto] [--threshold <t>] [--json report.json]
@@ -2458,7 +2464,7 @@ same mistake as reading it as a pass.
 | `spectrogram` | Display-only spectrogram PNG of an audio file (STFT over memory-mapped windows, linear/log/mel axis, fixed palette, burned-in footer) with a `pulp.audio.image.v1` sidecar. Exit `2` when there is nothing to render |
 | `waveform` | Display-only peak waveform PNG from `WaveformOverview` levels with red clip markers at or above full scale, plus the same sidecar. Exit `2` when there is nothing to render |
 | `validate summarize` | Decode a WAV and print an agent-readable signal summary (peak/RMS/DC/dominant pitch); `--json` emits `pulp.audio.summarize.v1` with the input named by basename unless `--absolute-paths` |
-| `validate doctor` | Read THD/THD+N (`--thd`) or spectrum magnitude (`--response`) from one WAV. Use `--phase` with a dry reference for transfer phase and group delay. |
+| `validate doctor` | Read THD/THD+N (`--thd`) or spectrum magnitude (`--response`) from one WAV. Use `--phase` with a dry reference for transfer phase and group delay. Aliasing (`--aliasing`) reports resolved fold components, detection floor, residual and model limits. Sidebands (`--sidebands`) classify carrier ± modulation harmonics and residual in dBc. Loudness (`--loudness`) reports LUFS/LRA/sample and true peak with per-reading availability. |
 | `validate compare` | Check the worst channel of two WAVs against a dBFS limit. Use `null` for the peak sample difference or `spectral` for the RMS difference between whole-record magnitudes. |
 | `validate assert` | Re-check a stored `assertions.json` (or an `audio-run/` dir holding one); exits nonzero on any failing assertion |
 | `compare` | Advisory, agent-facing before/after judgment between two WAVs (measure → compare → judge). Delegates to the opt-in [Audio Quality Lab](../guides/audio-quality-lab.md) tool (no DSP links into the CLI); level-matches, runs one `--profile` axis (`tonal-balance` \| `added-hf` \| `noise-roughness` \| `graininess` \| `stereo-width` \| `transient-integrity`), prints a typed evidence envelope + verdict. Exits nonzero **only** when it could not measure (invalid), never for a judgment — distinct from the pass/fail `validate compare` gate. Prints an install hint + exit 1 when the tool is absent |
@@ -2468,6 +2474,13 @@ same mistake as reading it as a pass.
 Useful `excerpt-find` flags: `--text`, `--input`, `--model`, `--recursive`, `--top`, `--window-ms`, `--hop-ms`, `--min-score`, `--max-candidates-per-file`, `--bundle-out`, `--dry-run`. Inputs are WAV files or directories of WAV files today; unsupported files are reported as skipped. The `model`/`excerpt-find`/`read-bundle` subcommands accept `--json` for machine-readable output.
 
 The `validate` subcommands are the offline analysis CLI over captured audio. They analyze decoded WAV files and re-check `assertions.json` manifests (or directories containing one) with the reusable `pulp::audio-analysis` library — they do **not** instantiate a plugin (the generic CLI is not tied to a `Processor`; controlled-stimulus render is the test-side `RenderScenario`). The `assertions.json` schema is a `{"schema_version", "assertions": [...]}` document where each entry names a `check` (`not_silent`, `silent`, `no_nan_inf`, `peak_below`, `frequency_near`), a `file` (relative to the JSON), and the check's named tolerance.
+
+Aliasing and sideband Doctor runs accept only their own operation fields. A
+foreign flag or empty argument returns exit 2, with the same typed JSON refusal
+when `--json` is present, even if the flag appears before `--aliasing` or
+`--sidebands`. These two operations admit WAV input through a strict one-open
+callback and refuse a header that declares frames missing from the file. Other
+validate paths retain their existing decode policy.
 
 **Compare two captures**
 
@@ -2544,6 +2557,44 @@ numbers. Missing evidence returns 2 with a reason. Unavailable readings
 are omitted. MCP returns the same report in `structuredContent` and sets
 `isError` for both nonzero outcomes.
 
+`doctor --aliasing` fits the requested fundamental and harmonic series jointly. Harmonics
+below Nyquist are classified as legitimate, while higher harmonics are folded and
+classified as aliases. `--max-alias-hz` qualifies the audible band and defaults to
+20,000 Hz. The output keeps `detection_floor_db` separate from a measured
+`worst_alias_db`; a clean run omits worst-alias dB/Hz/index instead of reporting a
+sentinel. Colliding or edge landings, silence, an invalid band, or a series with no
+fold site return exit 2. `--harmonics` must include at least one harmonic at or above
+Nyquist. Thresholds are maximum dBc values, so `--max-alias-db -80` fails a component
+above -80 dBc. For low-level renders, use `--wav-format float32` so file
+quantization does not become the residual-noise floor.
+
+`doctor --sidebands` expects a steady carrier and modulation frequency. It reports
+the carrier's own power, the combined carrier ± k·modulation sidebands through
+`--max-order` (default 8), and residual in-band energy, all in dBc. A missing carrier,
+negative modulation, invalid FFT length, or capture too short for the FFT returns
+exit 2. `--max-residual-db` is a maximum dBc threshold. The two operation flags are
+mutually exclusive and both operation-specific frequency fields are required.
+
+The sideband measurement band is fixed at 20 Hz to 20 kHz. The evaluator requires
+a sample rate of at least 40 kHz, so a 24 kHz spur at 96 kHz is outside this
+measurement band and cannot establish a pass or failure.
+
+The sideband gate refuses unresolved expected lines, a tolerance that claims every
+usable in-band bin, a capture shorter than the requested FFT, an out-of-band or
+unresolvable carrier, and impractical FFT or order sizes. A spur outside the carrier
+window cannot establish carrier energy. Explicit `--modulation 0` remains the
+unmodulated control, and residual bins stay available for the negative control.
+
+Aliasing gates cover modeled harmonic orders only. For example, an injected 15.2 kHz
+fold from H8 at -20 dBc is outside `--harmonics 7`. The residual then exposes a
+model-limited measurement and the command returns exit 2 with `model_limited: true`.
+It must not call the capture alias-free. Increase the modeled order and rerun. If the
+refusal is caused by quantization residual, render the capture with
+`--wav-format float32` and rerun. A
+clean coherent 4.1 kHz fixture omits `worst_alias_*` scalars when no resolved peak
+clears the residual, while retaining `detection_floor_db`, `noise_db`, and
+per-component availability.
+
 `validate doctor --loudness --json` reports `integrated_lufs`, `lra_lu`, and
 `true_peak_dbtp` when each reading is available. It also reports the sample peak
 as `sample_peak_dbfs`. The `availability` object keeps an `available` flag and
@@ -2555,7 +2606,27 @@ reasons contain the input basename rather than a local absolute path.
 100 ms hop may be zero-padded for the meter, and `padded_frames` records how
 many zeros were used. Eligibility always uses the real frame count, so a file
 one sample below 400 ms cannot produce integrated LUFS and a file one sample
-below 3 s cannot produce LRA. Optional limits are
+below 3 s cannot produce LRA. Both minima also require the corresponding
+four or thirty complete hops of real samples after rounding the hop length
+to the nearest frame.
+
+Loudness range (LRA) estimates the 95th minus the 10th percentile in
+0.01 LU bins. Following [EBU Tech 3342 (2023), §§3.1 and 5](https://tech.ebu.ch/docs/tech/tech3342.pdf#page=7),
+the meter averages the linear energy of three-second windows at or above
+−70 LUFS. It sets the relative gate 20 LU below the loudness of that mean.
+Integrated LUFS has its own gate over 400 ms windows. The EBU file example
+recommends at least 1.5 s of trailing silence. Pulp adds no such tail.
+Only a partial final hop receives padding. Short programmes and transitions
+into silence can affect the percentile estimates.
+
+For example, run `pulp audio validate doctor levels.wav --loudness --lra-max 15 --json`
+on a 48 kHz mono float WAV with a 1 kHz sine at −12 dBFS peak for 6 s
+followed by −33 dBFS for 12 s. The range is about 21 LU, so the command
+returns 1 and `limits.lra_max.passed` is false. A 22 LU maximum passes.
+For an unavailable range, check `availability.lra_lu.reason` and capture
+at least three seconds of signal above the absolute gate.
+
+Optional limits are
 `--integrated-lufs-min`, `--integrated-lufs-max`, `--lra-max`, and
 `--true-peak-max`. When all required readings are available, a measured limit
 failure exits 1. If any required reading is unavailable, the command exits 2

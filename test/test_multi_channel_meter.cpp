@@ -111,7 +111,8 @@ TEST_CASE("MultiChannelMeter process and ballistics are allocation-free after pr
 
     {
         pulp::test::RtAllocationProbe probe;
-        for (int hop = 0; hop < 5; ++hop)
+        // Cross the first complete three-second window to exercise LRA too.
+        for (int hop = 0; hop < 31; ++hop)
             meter.process(channels, 2, static_cast<int>(left.size()));
         const auto& snapshot = meter.snapshot();
         (void) ballistics.update(snapshot, 0.016f);
@@ -703,6 +704,78 @@ TEST_CASE("MultiChannelMeter reports EBU short-term loudness and loudness range"
     REQUIRE(distributed_snapshot.short_term_valid);
     REQUIRE(distributed_snapshot.loudness_range_valid);
     REQUIRE(distributed_snapshot.loudness_range_lu > 10.0f);
+}
+
+TEST_CASE("MultiChannelMeter gates LRA from absolute-gated short-term energy",
+          "[signal][meter][loudness][lra][regression]") {
+    constexpr int rate = 48000;
+    MultiChannelMeter meter;
+    meter.prepare(rate, 1);
+    const auto feed = [&](float dbfs, int seconds) {
+        const auto tone =
+            pulp::test::audio::make_sine(1, rate, 1000.0f, rate, std::pow(10.0f, dbfs / 20.0f));
+        const float* channels[] = {tone.channel(0).data()};
+        for (int i = 0; i < seconds; ++i)
+            meter.process(channels, 1, rate);
+    };
+
+    // For a 25 LU step the three-second mean places the gate 25.18 LU
+    // below the loud section. A 400 ms mean would cut it off at 24.78 LU.
+    const auto measure_step = [&](int step) {
+        meter.reset();
+        feed(-12.0f, 6);
+        feed(-12.0f - step, 12);
+        REQUIRE(meter.snapshot().loudness_range_valid);
+        return meter.snapshot().loudness_range_lu;
+    };
+    for (const int step : {0, 6, 12, 18, 20, 21, 22, 23, 24, 25}) {
+        CAPTURE(step);
+        CHECK_THAT(measure_step(step), WithinAbs(step, 0.02));
+    }
+    // Above the cutoff, only the transition contributes to the range.
+    CHECK_THAT(measure_step(26), WithinAbs(6.9, 0.06));
+    CHECK_THAT(measure_step(30), WithinAbs(7.0, 0.06));
+
+    // Once all overlapping windows have drained, sub-gate windows must not
+    // lower the relative gate enough to bring the 30 LU shelf back.
+    feed(-90.0f, 4);
+    const auto before_tail = meter.snapshot().loudness_range_lu;
+    REQUIRE(before_tail < 10.0f);
+    feed(-90.0f, 60);
+    REQUIRE(meter.snapshot().loudness_range_valid);
+    CHECK(meter.snapshot().loudness_range_lu == before_tail);
+}
+
+TEST_CASE("MultiChannelMeter clears LRA energy on reset and needs a full qualifying window",
+          "[signal][meter][loudness][lra][regression]") {
+    constexpr int rate = 48000;
+    constexpr int frames = 3 * rate;
+    MultiChannelMeter meter;
+    meter.prepare(rate, 1);
+    const auto loud = pulp::test::audio::make_sine(1, frames, 1000.0f, rate, 0.5f);
+    const float* full[] = {loud.channel(0).data()};
+    meter.process(full, 1, frames);
+    REQUIRE(meter.snapshot().loudness_range_valid);
+    meter.reset();
+    REQUIRE_FALSE(meter.snapshot().loudness_range_valid);
+    const auto inaudible = pulp::test::audio::make_sine(1, frames, 1000.0f, rate, 1.0e-5f);
+    const float* below_gate[] = {inaudible.channel(0).data()};
+    meter.process(below_gate, 1, frames);
+    REQUIRE(meter.snapshot().short_term_valid);
+    REQUIRE_FALSE(meter.snapshot().loudness_range_valid);
+
+    // Stale energy from the loud programme would reject the new quiet one.
+    meter.reset();
+    const auto quiet = pulp::test::audio::make_sine(1, frames, 1000.0f, rate, 0.001f);
+    const float* start[] = {quiet.channel(0).data()};
+    const float* end[] = {start[0] + frames - 1};
+    meter.process(start, 1, frames - 1);
+    REQUIRE_FALSE(meter.snapshot().short_term_valid);
+    REQUIRE_FALSE(meter.snapshot().loudness_range_valid);
+    meter.process(end, 1, 1);
+    REQUIRE(meter.snapshot().short_term_valid);
+    REQUIRE(meter.snapshot().loudness_range_valid);
+    CHECK(meter.snapshot().loudness_range_lu == 0.0f);
 }
 
 TEST_CASE("MultiChannelMeter prepare clamps channel count and reset clears snapshot", "[signal][meter][issue-645]") {

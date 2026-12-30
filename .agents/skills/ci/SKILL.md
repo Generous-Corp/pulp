@@ -255,8 +255,8 @@ on a real PR. Do them in order.
    the drought alarm. See `docs/guides/release-watchdog.md`.
 
    `release-cli.yml` pins `softprops/action-gh-release` to the full upstream
-   tag commit, currently v3.0.6 at
-   `76df9a0d4636bcedaa4271df5a97749b18adabf5`. Review a pin bump against that
+   tag commit, currently v3.1.1 at
+   `4b16ca36ffa01f3b44351ceb81325d21f48602d5`. Review a pin bump against that
    exact upstream tag commit and add the corresponding Vellum expansion watch
    event before merging.
 
@@ -535,7 +535,10 @@ build in the mode is not written in `build.yml`: its Configure step asks
 `release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH"`, which
 reads `ui_from_vellum_platforms` in `release_product_matrix.json`, the list
 that also sets each release leg's mode. Both `darwin-arm64` and `darwin-x64`
-are Vellum UI legs. Each must have a matching `pulp.lock` SDK entry. The step exports the answer as
+are Vellum UI legs. Each must have a matching `pulp.lock` SDK entry. `darwin-x64`
+is built on Apple Silicon, so any project a release step configures against that
+SDK must set `CMAKE_OSX_ARCHITECTURES=x86_64`; the default, arm64, is refused by
+the Vellum package. The step exports the answer as
 `PULP_BUILD_UI_FROM_VELLUM` for the proof check below. A platform is ON only when
 it is in that list and `pulp.lock` pins a Vellum SDK for it. Adding a platform to
 the lock alone turns nothing on; list it once Pulp has been built in the mode
@@ -5204,7 +5207,7 @@ for this triad; full design in
 oversubscription, not a code bug.** The Studio runs up to `macos_vm_cap` (2, the
 Apple guest limit) concurrent build VMs. RELATIVE-timing / CPU-budget / benchmark
 tests (labels `performance`, `bench`, `quality-lab` — e.g. heritage-performance's
-"Representative chain stays within the shipping CPU budget", a ratio ≤ 2.0×1.05
+"Representative chain stays within the shipping CPU budget", a ratio ≤ 2.0×1.10
 vs an in-run baseline) tolerate steady load but NOT the load *variance* a sibling
 VM's bursty compile creates → they flake whenever 2 gate builds run at once. It is
 NOT a real failure and re-running makes it worse (adds load). Those labels are now
@@ -7297,6 +7300,11 @@ bisectable.
   is not re-dispatched, because the frozen sources fail identically every time.
   Fix it on main and let the next tag publish; re-dispatching that tag by hand
   only burns another release matrix.
+- **The reconciler retries an unknown release failure once.** If the retry fails
+  in the same job and step with the same first error line, the circuit opens. An
+  error that no re-run of the tag can change belongs in
+  `TAG_IMMUTABLE_FAILURE_SIGNATURES`, with a test that quotes the log, so it
+  stops at the first failure.
 - **Each incident entry carries a diagnosis: run, job › step, first error line,
   cause class, fix, verify** (`tools/scripts/release_failure_diagnosis.py`). For
   `ERROR: sha256 mismatch` it names the `tools/deps/manifest.json` line and both
@@ -10553,6 +10561,11 @@ What it does:
   row, or absent from three in a row) and comments once on the entry's issue. Remove them,
   and remove an entry when its fix lands. A shard in which every test skipped
   is incomplete. `postsubmit.yml` calls this workflow without the gate.
+- The first shard uploads `nightly-timing-tests` (kept three days): the
+  heritage CPU budget, the audio reader wake-up and the graph pacing tests, with
+  `COMMIT` and `SHA256SUMS`. The runner is a shared virtual Mac, so these timings
+  follow its load; a quiet Mac can rerun them from the archive without a build.
+  Take the archive only from a `schedule` run on `main`.
 - On a **failed** run, opens or updates a single de-duplicated
   tracking issue and auto-closes it on the next green run — the same
   watchdog pattern as `auto-release-watchdog.yml` and
