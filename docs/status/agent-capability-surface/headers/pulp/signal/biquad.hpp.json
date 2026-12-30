@@ -1,7 +1,7 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/biquad.hpp",
-  "fingerprint": "sha256:8722926408c65ee70ef3f27999ef25f9690dbdb973c61fef01dd899cfb6e1974",
+  "fingerprint": "sha256:38a651ffd4d25b553477e19ec5cd1109946223dfb3ae61771cc60622bd3ac734",
   "include": "pulp/signal/biquad.hpp",
   "disposition": "capability_support",
   "capability_keys": [

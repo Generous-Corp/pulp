@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -226,6 +227,10 @@ public:
         // snap_recursion_state()). No-op for any state >= 1e-15.
         s1_ = snap_recursion_state(b1_ * input - a1_ * output + s2_);
         s2_ = snap_recursion_state(b2_ * input - a2_ * output);
+        if (!std::isfinite(s1_) || !std::isfinite(s2_)) {
+            reset();
+            return output;
+        }
         history_valid_ = false;
         return output;
     }
@@ -263,7 +268,9 @@ public:
     // calls or a coefficient change derives an equivalent DF1 history from
     // the DF2T state (same future output in exact arithmetic), and every
     // block call leaves the DF2T state the sample path will continue from.
-    // Retuning therefore has the same (DF2T) transient on either path.
+    // Retuning therefore has the same (DF2T) transient on either path. If
+    // the conversion to DF2T exceeds the sample range, DF2T starts from zero
+    // and consecutive wide blocks retain their double history.
     //
     // Coefficients and state are held in locals: member state would otherwise
     // be stored and reloaded every sample because the buffer may alias it.
@@ -413,6 +420,8 @@ public:
     static void dispatch_pass(std::size_t count, BiquadT* left, BiquadT* right,
                               SampleType* left_buffer, SampleType* right_buffer,
                               std::size_t num_samples) noexcept {
+        if (num_samples == 0)
+            return;
         runtime::dispatch_count<kChainSectionsPerPass>(count, [&](auto sections) {
             dispatch_fixed<decltype(sections)::value>(left, right, left_buffer, right_buffer,
                                                       num_samples);
@@ -553,28 +562,21 @@ public:
             simd::set_lane(v, lane, snap_to_zero(simd::get_lane(v, lane)));
     }
 
-    // Match BiquadT::process()'s finite-input guard between sections of a
-    // cascade. The final section's output remains untouched so the caller can
-    // observe and recover from a non-finite result exactly as the sample path
-    // does.
-    template <typename V> static void sanitize_lanes(V& v) noexcept {
-        for (std::size_t lane = 0; lane < simd::lane_count<V>; ++lane) {
-            const auto value = simd::get_lane(v, lane);
-            const auto sample_limit =
-                static_cast<decltype(value)>(std::numeric_limits<SampleType>::max());
-            simd::set_lane(v, lane,
-                           std::isfinite(value) && std::abs(value) <= sample_limit
-                               ? value
-                               : decltype(value){0});
+    template <typename V> static auto finite_mask(V value) noexcept {
+        if constexpr (std::is_arithmetic_v<V>) {
+            return std::isfinite(value);
+        } else {
+            using E = decltype(simd::get_lane(value, 0));
+            constexpr E limit = std::numeric_limits<E>::max();
+            return (value <= limit) & (value >= -limit);
         }
     }
 
-    template <typename V> static void sanitize_nonfinite_lanes(V& v) noexcept {
-        for (std::size_t lane = 0; lane < simd::lane_count<V>; ++lane) {
-            const auto value = simd::get_lane(v, lane);
-            if (!std::isfinite(value))
-                simd::set_lane(v, lane, decltype(value){0});
-        }
+    template <typename V, typename Mask> static V mask_lanes(V value, Mask mask) noexcept {
+        if constexpr (std::is_arithmetic_v<V>)
+            return mask ? value : V{0};
+        else
+            return std::bit_cast<V>(std::bit_cast<Mask>(value) & mask);
     }
 
     // A sample-major pass of Count sections over Width channels, coefficients
@@ -623,20 +625,26 @@ public:
                 for (std::size_t k = 0; k < Count; ++k) {
                     v = step<Form>(v, b0[k], b1[k], b2[k], a1[k], a2[k], z0[k], z1[k], z2[k],
                                    z3[k]);
-                    for (std::size_t lane = 0; lane < Width; ++lane) {
-                        const auto value = simd::get_lane(v, lane);
-                        if (!std::isfinite(value)) {
-                            simd::set_lane(z0[k], lane, E{0});
-                            simd::set_lane(z1[k], lane, E{0});
-                            simd::set_lane(z2[k], lane, E{0});
-                            simd::set_lane(z3[k], lane, E{0});
+                    // Expose a final output fault to the caller.
+                    if constexpr (df1) {
+                        for (std::size_t lane = 0; lane < Width; ++lane) {
+                            if (!std::isfinite(simd::get_lane(v, lane))) {
+                                simd::set_lane(z0[k], lane, E{0});
+                                simd::set_lane(z1[k], lane, E{0});
+                                simd::set_lane(z2[k], lane, E{0});
+                                simd::set_lane(z3[k], lane, E{0});
+                                if (k + 1 < Count)
+                                    simd::set_lane(v, lane, E{0});
+                            }
                         }
-                    }
-                    if (k + 1 < Count) {
-                        if constexpr (Form == BlockForm::wide_df1)
-                            sanitize_nonfinite_lanes(v);
-                        else
-                            sanitize_lanes(v);
+                    } else {
+                        const auto finite_output = finite_mask(v);
+                        const auto finite_state =
+                            finite_output & finite_mask(z0[k]) & finite_mask(z1[k]);
+                        z0[k] = mask_lanes(z0[k], finite_state);
+                        z1[k] = mask_lanes(z1[k], finite_state);
+                        if (k + 1 < Count)
+                            v = mask_lanes(v, finite_output);
                     }
                 }
                 for (std::size_t lane = 0; lane < Width; ++lane)
@@ -748,15 +756,13 @@ public:
         const double sample_limit = static_cast<double>(std::numeric_limits<SampleType>::max());
         if (!std::isfinite(next_s1) || !std::isfinite(next_s2) ||
             std::abs(next_s1) > sample_limit || std::abs(next_s2) > sample_limit) {
-            // A wide DF1 history can be finite while the DF2T state that a
-            // scalar call would store is not representable in SampleType. Do
-            // not let that conversion create an infinity in recursive state;
-            // clear the section so the next sample starts from a finite state.
-            reset();
-            return;
+            // DF2T cannot continue from this history at sample precision.
+            // Keep the double history for the next wide block.
+            s1_ = s2_ = SampleType{0};
+        } else {
+            s2_ = snap_to_zero(static_cast<SampleType>(next_s2));
+            s1_ = snap_to_zero(static_cast<SampleType>(next_s1));
         }
-        s2_ = snap_to_zero(static_cast<SampleType>(next_s2));
-        s1_ = snap_to_zero(static_cast<SampleType>(next_s1));
         history_valid_ = true;
     }
 
