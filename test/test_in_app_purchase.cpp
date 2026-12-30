@@ -309,15 +309,22 @@ TEST_CASE("IapClient replacement keeps existing instance references valid",
           "[in-app-purchase][lifetime]") {
     struct LifetimeBackend final : IapClient {
         explicit LifetimeBackend(int& destroyed) : destroyed_(destroyed) {}
-        ~LifetimeBackend() override { ++destroyed_; }
-        bool is_available() const override { return true; }
-        std::string backend_id() const override { return "lifetime-test"; }
-        void request_products(const std::vector<std::string>&,
-                              ProductLookupCallback) override {}
+        ~LifetimeBackend() override {
+            ++destroyed_;
+        }
+        bool is_available() const override {
+            return true;
+        }
+        std::string backend_id() const override {
+            return "lifetime-test";
+        }
+        void request_products(const std::vector<std::string>&, ProductLookupCallback) override {}
         void purchase(const std::string&, PurchaseCallback) override {}
         void restore(RestoreCallback) override {}
         void set_observer(PurchaseObserver) override {}
-        bool finish_transaction(const std::string&) override { return true; }
+        bool finish_transaction(const std::string&) override {
+            return true;
+        }
         int& destroyed_;
     };
 
