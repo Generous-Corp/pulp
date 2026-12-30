@@ -2409,6 +2409,29 @@ class FailedReleaseEvidenceTest(ReleaseEvidenceFixture, unittest.TestCase):
         self.runs.append(dict(self.run, id=2))
         self.assertEqual(self.outcome()[0], "unverified")
 
+    def test_retry_starting_during_failure_evidence_holds(self):
+        original = self.gh
+        for path in ("/annotations?", "/logs"):
+            for new_run in (False, True):
+                with self.subTest(path=path, new_run=new_run):
+                    self.runs = [dict(self.run)]
+                    started = False
+
+                    def racing(repo, *args, **kwargs):
+                        nonlocal started
+                        if not started and any(path in arg for arg in args):
+                            started = True
+                            if new_run:
+                                self.runs.append(dict(self.run, id=2, status="queued", conclusion=None))
+                            else:
+                                self.runs[0].update(status="queued", conclusion=None, run_attempt=2)
+                        return original(repo, *args, **kwargs)
+
+                    with unittest.mock.patch.object(val, "_gh", side_effect=racing):
+                        self.assertEqual(val._release_outcome(Path("."), "v1.2.0", 1798583200),
+                                         ("unverified", 0))
+                    self.assertTrue(started)
+
     def test_retry_budget_matches_workflow(self):
         import release_reconcile as rr
         workflow = (HERE.parents[1] / ".github/workflows/release-reconcile.yml").read_text(encoding="utf-8")

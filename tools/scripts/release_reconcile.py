@@ -1182,8 +1182,6 @@ def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], obje
                 raise ValueError("conflicting target")
         if runs_this_tag(run, tag, dispatch.get(run["id"])):
             selected.append(run)
-    if runs != rows(run_path, "workflow_runs"):
-        raise ValueError("changing run snapshot")
     if not selected:
         return "pending", 0
     if any(run.get("status") != "completed" for run in selected):
@@ -1223,6 +1221,8 @@ def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], obje
     finished = [parse_ts(run["updated_at"]) for run in selected]
     if any(stamp.tzinfo is None or stamp < created for stamp in finished):
         raise ValueError("invalid completion time")
+    if runs != rows(run_path, "workflow_runs"):
+        raise ValueError("changing run snapshot")
     return "failed", max(int(stamp.timestamp()) for stamp in finished)
 
 
