@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <vector>
 
 using namespace pulp::signal;
@@ -878,6 +879,28 @@ TEST_CASE("MultichannelPhaseCoordinator64 rotates double channel groups",
     for (int k = 0; k < bins; k += 31) {
         REQUIRE(std::isfinite(left[static_cast<size_t>(k)].real()));
         REQUIRE(std::isfinite(right[static_cast<size_t>(k)].imag()));
+    }
+}
+
+TEST_CASE("MultichannelPhaseCoordinator recovers after a nonfinite input bin",
+          "[signal][phase-coordinator][nonfinite]") {
+    MultichannelPhaseCoordinator coordinator;
+    coordinator.prepare(256, 1);
+
+    constexpr int bins = 129;
+    std::array<std::complex<float>, bins> frame{};
+    std::complex<float>* frames[] = {frame.data()};
+    frame.fill({1.0f, 0.0f});
+    coordinator.process_group(frames, bins, 64, 64);
+
+    frame[1] = {std::numeric_limits<float>::quiet_NaN(), 0.0f};
+    coordinator.process_group(frames, bins, 64, 64);
+
+    frame.fill({1.0f, 0.0f});
+    coordinator.process_group(frames, bins, 64, 64);
+    for (const auto sample : frame) {
+        REQUIRE(std::isfinite(sample.real()));
+        REQUIRE(std::isfinite(sample.imag()));
     }
 }
 
