@@ -1584,7 +1584,12 @@ jobs:
           endforeach()
           find_package(Vellum CONFIG REQUIRED PATHS ${_pulp_vellum_hints})
           CMK
+            # The Intel SDK is built on an Apple Silicon runner. Without its own
+            # architecture the consumer defaults to arm64 and Vellum refuses it.
+            consumer_arch=arm64
+            if [ "$MATRIX_PLATFORM" = darwin-x64 ]; then consumer_arch=x86_64; fi
             cmake -S "$VELLUM_SMOKE" -B "$VELLUM_SMOKE/build" \
+              -DCMAKE_OSX_ARCHITECTURES="$consumer_arch" \
               -DCMAKE_PREFIX_PATH="$PWD/sdk-staging"
           fi
           # CMake rewrites install RPATHs while copying executables into the SDK.
