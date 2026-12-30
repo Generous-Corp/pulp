@@ -9,6 +9,45 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13270"></a>
+## [1.327.0] - 2026-12-29
+
+- release/version bump ([#14516](https://github.com/Generous-Corp/pulp/pull/14516))
+- lane/dsp audit format 2 ([#14514](https://github.com/Generous-Corp/pulp/pull/14514))
+- lane/pulp nightly timing archive ([#14512](https://github.com/Generous-Corp/pulp/pull/14512))
+- lane/dsp audit batch 1 ([#14495](https://github.com/Generous-Corp/pulp/pull/14495))
+- lane/dsp audit modulation 2 ([#14509](https://github.com/Generous-Corp/pulp/pull/14509))
+- dependabot/github_actions/github actions 577344995c ([#14480](https://github.com/Generous-Corp/pulp/pull/14480))
+- lane/dsp audit platform 2 ([#14508](https://github.com/Generous-Corp/pulp/pull/14508))
+- lane/dsp audit fixes 7 1 ([#14507](https://github.com/Generous-Corp/pulp/pull/14507))
+- lane/dsp audit batch 4 ([#14501](https://github.com/Generous-Corp/pulp/pull/14501))
+- lane/dsp audit batch 2 ([#14497](https://github.com/Generous-Corp/pulp/pull/14497))
+- lane/pulp sdk tool rpath 4 ([#14491](https://github.com/Generous-Corp/pulp/pull/14491))
+- feature/audio loudness integrated 20261229 ([#14500](https://github.com/Generous-Corp/pulp/pull/14500))
+- lane/dsp audit batch 3 ([#14499](https://github.com/Generous-Corp/pulp/pull/14499))
+- lane/pulp vellum evidence name ([#14496](https://github.com/Generous-Corp/pulp/pull/14496))
+- release/version bump ([#14494](https://github.com/Generous-Corp/pulp/pull/14494))
+- lane/dsp audit rt 1 ([#14492](https://github.com/Generous-Corp/pulp/pull/14492))
+- lane/pulp configure text obj ([#14487](https://github.com/Generous-Corp/pulp/pull/14487))
+- lane/dsp audit simd 1 ([#14484](https://github.com/Generous-Corp/pulp/pull/14484))
+- lane/dsp audit build corpus 1 ([#14490](https://github.com/Generous-Corp/pulp/pull/14490))
+- lane/pulp contrib ordering 2 ([#14489](https://github.com/Generous-Corp/pulp/pull/14489))
+- lane/pulp hydrate zombie group 2 ([#14481](https://github.com/Generous-Corp/pulp/pull/14481))
+- fix/installed vellum canonical directories 20261229 ([#14482](https://github.com/Generous-Corp/pulp/pull/14482))
+- lane/pulp intel ui vellum 2 ([#14486](https://github.com/Generous-Corp/pulp/pull/14486))
+- lane/pulp hook old setup pr ([#14452](https://github.com/Generous-Corp/pulp/pull/14452))
+- codex/audio measurement m5 20261229 m1 ([#14483](https://github.com/Generous-Corp/pulp/pull/14483))
+- lane/dsp audit platform 1 ([#14485](https://github.com/Generous-Corp/pulp/pull/14485))
+- lane/pulp clap resize query ([#14479](https://github.com/Generous-Corp/pulp/pull/14479))
+- lane/pulp auv3 intel bool ([#14478](https://github.com/Generous-Corp/pulp/pull/14478))
+- bot/vellum pin v0.2.15 ([#14455](https://github.com/Generous-Corp/pulp/pull/14455))
+- fix/bypass releases held midi ([#14460](https://github.com/Generous-Corp/pulp/pull/14460))
+- fix/rack verify selected pairs 20261229 ([#14473](https://github.com/Generous-Corp/pulp/pull/14473))
+- fix/clap generated macro names 20261229 ([#14472](https://github.com/Generous-Corp/pulp/pull/14472))
+- fix/forge rack preflight attempts 20261229 ([#14469](https://github.com/Generous-Corp/pulp/pull/14469))
+- feature/measure phase 20261229 ([#14461](https://github.com/Generous-Corp/pulp/pull/14461))
+- fix/rack carrier before gain 20261229 ([#14471](https://github.com/Generous-Corp/pulp/pull/14471))
+
 <a id="v13250"></a>
 ## [1.325.0] - 2026-12-29
 
@@ -15405,6 +15444,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.327.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.327.0
 [1.325.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.325.0
 [1.324.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.324.0
 [1.323.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.323.0

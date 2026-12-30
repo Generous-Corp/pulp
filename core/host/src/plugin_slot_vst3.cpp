@@ -1271,6 +1271,11 @@ void vst3_process_context_from(const format::ProcessContext& context, double sam
         state |= PC::kBarPositionValid;
         out.barPositionMusic = bar * bar_beats;
     }
+    // The host's own bar line beats one rebuilt from the current meter.
+    if (has(F::BarStart) && std::isfinite(context.bar_start_beats)) {
+        state |= PC::kBarPositionValid;
+        out.barPositionMusic = context.bar_start_beats;
+    }
     if (detail::transport_has_loop_range(context)) {
         state |= PC::kCycleValid;
         out.cycleStartMusic = context.loop_start_beats;

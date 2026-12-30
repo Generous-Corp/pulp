@@ -7,6 +7,7 @@
 // assertion here is about what the plugin itself saw or did.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <pulp/format/process_block.hpp>
@@ -854,4 +855,132 @@ TEST_CASE("LV2 slot can be destroyed with worker jobs queued and running",
     }
     // Queued jobs are discarded rather than worked, so teardown is quick.
     REQUIRE(std::chrono::steady_clock::now() - begin < std::chrono::seconds(2));
+}
+
+TEST_CASE("LV2 slot sends time:barBeat from the host bar start when it has one",
+          "[host][lv2][slot][lilv][transport][bar-start]") {
+    auto slot = load();
+    REQUIRE(slot->prepare(kRate, kFrames));
+    Block block;
+    // 6/8 at quarter 7.5 (eighth 15). A context without a validity mask counts
+    // bars of the meter from beat 0: eighth 15 is 3 into the bar at 12.
+    auto ctx = transport(7.5, true, 48000);
+    block.run(*slot, ctx);
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(3.0f, 1e-4f));
+
+    // The host's bar line at quarter 5 (eighth 10) after a meter change.
+    using F = fmt::TransportField;
+    for (auto field : {F::Playing, F::BeatPosition, F::TimeSignature, F::BarStart})
+        ctx.transport_validity.set(field);
+    ctx.bar_start_beats = 5.0;
+    ctx.transport_jump = true;
+    block.run(*slot, ctx);
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(5.0f, 1e-4f));
+}
+
+TEST_CASE("LV2 slot resends time:Position when the host bar start moves",
+          "[host][lv2][slot][lilv][transport][bar-start]") {
+    auto slot = load();
+    REQUIRE(slot->prepare(kRate, kFrames));
+    Block block;
+    using F = fmt::TransportField;
+    std::int64_t frame = 48000;
+    auto ctx = transport(5.0, true, frame);
+    for (auto field : {F::Playing, F::BeatPosition, F::TimeSignature, F::SamplePosition})
+        ctx.transport_validity.set(field);
+    // Continuous playback: each block starts where the last one ended.
+    const auto play = [&](double beats) {
+        ctx.position_beats = beats;
+        ctx.position_samples = frame;
+        block.run(*slot, ctx);
+        frame += kFrames;
+        return slot->get_parameter(kTimeMessages);
+    };
+
+    REQUIRE_THAT(play(5.0), WithinAbs(1.0f, 1e-6f));
+    REQUIRE_THAT(play(5.1), WithinAbs(1.0f, 1e-6f));
+
+    // The host starts to report it, then holds it for the rest of the bar.
+    ctx.transport_validity.set(F::BarStart);
+    ctx.bar_start_beats = 5.0;
+    REQUIRE_THAT(play(5.2), WithinAbs(2.0f, 1e-6f));
+    REQUIRE_THAT(play(7.9), WithinAbs(2.0f, 1e-6f));
+
+    // The next bar line.
+    ctx.bar_start_beats = 8.0;
+    REQUIRE_THAT(play(8.5), WithinAbs(3.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(1.0f, 1e-4f));
+    REQUIRE_THAT(play(8.6), WithinAbs(3.0f, 1e-6f));
+
+    // The host stops reporting it: resend the position without barBeat so the
+    // receiver clears the previous host bar start instead of retaining it.
+    ctx.transport_validity.set(F::BarStart, false);
+    REQUIRE_THAT(play(8.7), WithinAbs(4.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(-1.0f, 1e-4f));
+
+    // Losing beat validity with it must also send a clearing Position while
+    // the meter remains valid.
+    ctx.transport_validity.set(F::BarStart);
+    ctx.transport_validity.set(F::BeatPosition);
+    ctx.bar_start_beats = 8.0;
+    REQUIRE_THAT(play(8.8), WithinAbs(5.0f, 1e-6f));
+    ctx.transport_validity.set(F::BarStart, false);
+    ctx.transport_validity.set(F::BeatPosition, false);
+    ctx.transport_validity.set(F::TimeSignature, false);
+    REQUIRE_THAT(play(8.9), WithinAbs(6.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(-1.0f, 1e-4f));
+}
+
+TEST_CASE("LV2 slot resends time:Position when time:barBeat changes its source",
+          "[host][lv2][slot][lilv][transport][bar-start]") {
+    using F = fmt::TransportField;
+    const bool playing = GENERATE(false, true);
+    CAPTURE(playing);
+    auto slot = load();
+    REQUIRE(slot->prepare(kRate, kFrames));
+    Block block;
+    std::int64_t frame = 48000;
+    // 6/8 at quarter 7.5 (eighth 15), 3 into the bar counted from beat 0.
+    auto ctx = transport(7.5, playing, frame);
+    // Stopped, or playing on from the last block: nothing else asks for a send.
+    const auto run = [&] {
+        ctx.position_samples = frame;
+        block.run(*slot, ctx);
+        if (playing)
+            frame += kFrames;
+        return slot->get_parameter(kTimeMessages);
+    };
+    const auto mask = [&](bool bar_start) {
+        ctx.transport_validity = {};
+        for (auto field :
+             {F::Playing, F::Tempo, F::BeatPosition, F::TimeSignature, F::SamplePosition})
+            ctx.transport_validity.set(field);
+        ctx.transport_validity.set(F::BarStart, bar_start);
+    };
+
+    // No mask: counted.
+    REQUIRE_THAT(run(), WithinAbs(1.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(3.0f, 1e-4f));
+    REQUIRE_THAT(run(), WithinAbs(1.0f, 1e-6f));
+
+    // A mask without a bar start: left out, and the plug-in is told so.
+    mask(false);
+    REQUIRE_THAT(run(), WithinAbs(2.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(-1.0f, 1e-4f));
+    REQUIRE_THAT(run(), WithinAbs(2.0f, 1e-6f));
+
+    // Back to no mask.
+    ctx.transport_validity = {};
+    REQUIRE_THAT(run(), WithinAbs(3.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(3.0f, 1e-4f));
+
+    // The host's own bar start, at the 0 that is also recorded for a counted
+    // one: only the source tells them apart.
+    ctx.bar_start_beats = 0.0;
+    mask(true);
+    REQUIRE_THAT(run(), WithinAbs(4.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(15.0f, 1e-4f));
+    ctx.transport_validity = {};
+    REQUIRE_THAT(run(), WithinAbs(5.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(3.0f, 1e-4f));
 }

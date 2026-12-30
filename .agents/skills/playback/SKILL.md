@@ -58,6 +58,14 @@ revision/program generation in separate provenance.
 Compiler work-block size is scheduling only and must change neither key nor
 output. Never route `Stretch` through `Resample`, pad/trim a length mismatch, or
 fall back to `None`.
+Nested child tracks can produce overlapping audio clips whose ends are not
+ordered by start. `AudioTrackRendererProgram` prepares separate sample-end and
+host-end ordering flags. Use binary lookup only when its flag is true; otherwise
+scan for the first clip that has not ended. Preserve the stored clip order and
+sample kernels. The nested-tail regression in
+`test_playback_audio_renderer_conversion.cpp` compares full and partitioned
+renders at four sample rates, including singleton reads after a shorter clip.
+
 Gain and anchor-native fade durations live on the immutable Clip. Missing,
 mismatched, or over-capacity assets fail compilation instead of creating a
 silent placeholder.
@@ -1787,3 +1795,11 @@ return `InvalidAsset` for truncated input detected by the decoder. The general
 `AudioFileInfo::truncated` during inspection. Playback requests strict decode
 before a cut-off asset becomes indistinguishable from a short one. The FLAC
 and Ogg playback paths require a usable declared frame count.
+
+## Host bar start through projection
+
+`TransportRange::host_bar_start_beats` carries the host's bar start through
+`HostTransportProjector` back into `project_process_context`. A range after a
+loop wrap keeps it only if it starts in that bar. Without a host beat clock it
+is dropped, because the range's position then comes from the session tempo map. `MasterTransport` does not set
+it: `bar_start` there is a bar index, not a host-reported position.

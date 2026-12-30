@@ -77,6 +77,8 @@ namespace detail {
 constexpr double kTwoPi = 6.283185307179586477;
 
 [[nodiscard]] inline double wrap01(double x) noexcept {
+    if (!std::isfinite(x))
+        return 0.0;
     return x - std::floor(x);
 }
 
@@ -151,6 +153,8 @@ constexpr double kTwoPi = 6.283185307179586477;
 /// an interval is `(integral(to) - integral(from)) / (to - from)`.
 [[nodiscard]] inline double lfo_wave_integral(LfoWave wave, double phase,
                                               const LfoShapeParams& params = {}) noexcept {
+    if (!std::isfinite(phase))
+        return 0.0;
     const double whole = std::floor(phase);
     return whole * detail::wave_integral_per_cycle(wave, params) +
            detail::wave_integral_in_cycle(wave, phase - whole, params);

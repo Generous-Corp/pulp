@@ -444,12 +444,31 @@ class CacheSaveScopeTests(unittest.TestCase):
         cls.text = BUILD_WORKFLOW.read_text(encoding="utf-8")
 
     def _save_conditions(self) -> list[str]:
-        conditions = [
-            line.strip()
-            for line in self.text.splitlines()
-            if line.strip().startswith("if:") and "cache-primary-key" not in line
-        ]
-        return [c for c in conditions if "outputs.cache-hit != 'true'" in c]
+        # Found by the action they use, not by the words of the condition, so a
+        # save step cannot leave these checks by changing its condition. A step
+        # may start with `uses:` and have its condition after it.
+        lines = self.text.splitlines()
+        conditions = []
+        for index, line in enumerate(lines):
+            match = re.match(r"( +)(- )?uses: [\"']?actions/cache/save@", line)
+            if not match:
+                continue
+            dash = len(match[1]) if match[2] else len(match[1]) - 2
+            step_start = " " * dash + "- "
+            key_indent = " " * (dash + 2)
+            start = index
+            while not lines[start].startswith(step_start):
+                start -= 1
+            end = index + 1
+            while end < len(lines) and (
+                not lines[end].strip() or lines[end].startswith(key_indent)
+            ):
+                end += 1
+            keys = [lines[start].replace("- ", "  ", 1), *lines[start + 1 : end]]
+            conditions.append(
+                next((k.strip() for k in keys if k.startswith(key_indent + "if:")), "")
+            )
+        return conditions
 
     def test_both_save_steps_exist(self) -> None:
         self.assertIn("- name: Save FetchContent sources", self.text)
