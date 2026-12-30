@@ -6288,6 +6288,13 @@ They pushed out the Windows build ccache that PRs restore. So:
 - Guard both on `runner.environment == 'github-hosted'`. Self-hosted runners
   keep these paths on local disk.
 
+- Save a compiler cache when it is out of date, not when a CMake file changes.
+  `build.yml` saves after a main build with 150 or more misses. On 2026-12-28
+  and 29 its CMake-hash key kept two outdated entries: 25 pull request jobs each
+  compiled about 600 files again (17 minutes), while 15 saves of 1.3 GB went out.
+- Do not store an entry per commit from a workflow that only runs on main. The
+  non-Skia guard and CodeQL's overlay databases wrote about 800 MB a push.
+
 Check the budget with `gh api repos/Generous-Corp/pulp/actions/cache/usage` and
 `actions/caches?per_page=100`. An entry whose `ref` is a PR or
 `gh-readonly-queue` ref is quota nothing else can read.

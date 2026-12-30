@@ -92,6 +92,18 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(lines[1].startswith("ccache per-job json: {"), lines)
         self.assertIn('"misses": 3', lines[1])
 
+    def test_github_output_gets_the_misses_only_from_readable_snapshots(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            b = Path(tmp, "before.txt"); a = Path(tmp, "after.txt"); out = Path(tmp, "output")
+            b.write_text(snapshot(direct_cache_hit=100, cache_miss=1), encoding="utf-8")
+            a.write_text(snapshot(direct_cache_hit=160, cache_miss=4), encoding="utf-8")
+            out.write_text("earlier=1\n", encoding="utf-8")
+            good = self.run_tool("--github-output", str(out), str(b), str(a))
+            bad = self.run_tool("--github-output", str(out), str(Path(tmp, "absent.txt")), str(a))
+            written = out.read_text(encoding="utf-8")
+        self.assertEqual((good.returncode, bad.returncode), (0, 2), good.stderr)
+        self.assertEqual(written, "earlier=1\nmisses=3\n")
+
     def test_missing_snapshot_exits_2_without_a_per_job_line(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             a = Path(tmp, "after.txt")
