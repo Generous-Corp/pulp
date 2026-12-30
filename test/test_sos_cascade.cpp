@@ -272,8 +272,8 @@ TEST_CASE("SOS cascade sanitizes non-finite intermediate lanes without hiding fi
     SosCascadeT<float, 2> finite_wide;
     REQUIRE(finite_wide.prepare(2));
     const std::array<BiquadCoefficients, 2> compensating{{
-        {2.0f, 0.0f, 0.0f, 0.0f, 0.0f},
-        {0.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+        {4.0f, 0.0f, 0.0f, -0.5f, 0.0f},
+        {0.25f, 0.0f, 0.0f, 0.0f, 0.0f},
     }};
     REQUIRE(finite_wide.set_coefficients(std::span(compensating)) ==
             SosCascadeInstallStatus::installed);
