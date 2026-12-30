@@ -684,7 +684,8 @@ void StateKeeper::change_reported(bool from_restore) {
         // a later report is a real edit even before the Loading scope ends.
         if (loads_running_ != 0 && (!refused_ || refused_load_ != loads_begun_))
             return;
-        if (from_restore && refused_ && dirty_pending_from_restore_ && processor_ && processor_->state_dirty_generation() == dirty_restore_generation_)
+        if (from_restore && refused_ && dirty_pending_from_restore_ && processor_ &&
+            processor_->state_dirty_generation() == dirty_restore_generation_)
             dirty_pending_from_restore_ = false;
         else if (refused_)
             gave_up = forget_refused();
@@ -712,7 +713,8 @@ StateKeeper::Loading::Loading(StateKeeper& keeper, const state::StateStore& stor
     std::lock_guard<std::mutex> lock(keeper.mutex_);
     holding_ = keeper.refused_ != nullptr;
     begun_ = ++keeper.loads_begun_;
-    ++keeper.loads_running_; keeper.processor_ = &processor;
+    ++keeper.loads_running_;
+    keeper.processor_ = &processor;
 }
 
 StateKeeper::Loading::~Loading() {

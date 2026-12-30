@@ -820,14 +820,17 @@ public:
     /// though the usual caller is the editor or a file-load on the main thread.
     void flag_state_dirty() noexcept {
         state_dirty_.fetch_add(1, std::memory_order_release);
+        state_dirty_pending_.fetch_add(1, std::memory_order_release);
     }
     bool consume_state_dirty_flag() noexcept {
-        return state_dirty_.exchange(0, std::memory_order_acq_rel) != 0;
+        return state_dirty_pending_.exchange(0, std::memory_order_acq_rel) != 0;
     }
     bool state_dirty_pending() const noexcept {
-        return state_dirty_.load(std::memory_order_acquire) != 0;
+        return state_dirty_pending_.load(std::memory_order_acquire) != 0;
     }
-    std::uint64_t state_dirty_generation() const noexcept { return state_dirty_.load(std::memory_order_acquire); }
+    std::uint64_t state_dirty_generation() const noexcept {
+        return state_dirty_.load(std::memory_order_acquire);
+    }
 
     /// Process one buffer of audio. Called on the real-time audio thread.
     ///
@@ -1705,7 +1708,7 @@ public:
     std::atomic<bool> latency_changed_{false};
     std::atomic<bool> tail_changed_{false};
     std::atomic<bool> note_names_changed_{false};
-    std::atomic<std::uint64_t> state_dirty_{0};
+    std::atomic<std::uint64_t> state_dirty_{0}, state_dirty_pending_{0};
 };
 
 /// Records, for one adapter, whether an opted-out processor read

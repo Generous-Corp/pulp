@@ -1127,11 +1127,11 @@ TEST_CASE("StateKeeper preserves refused bytes for reports raised by restoration
     SECTION("repeated refusal") {
         REQUIRE_FALSE(rig.load(rig.song));
     }
-    rig.processor.during_load = [&] { rig.keeper.change_reported(true); };
+    rig.processor.during_load = [&] { rig.processor.flag_state_dirty(); };
     REQUIRE_FALSE(rig.load(rig.song));
-    CHECK(rig.save() == rig.song);
+    rig.processor.consume_state_dirty_flag();
     rig.keeper.change_reported(true);
-    CHECK(rig.save() != rig.song);
+    CHECK(rig.save() == rig.song);
 }
 
 TEST_CASE("StateKeeper preserves a deferred dirty report raised during restoration",

@@ -270,7 +270,8 @@ class StateKeeper {
     std::uint64_t loads_begun_ = 0;
     std::uint64_t refused_load_ = 0;
     bool dirty_pending_from_restore_ = false;
-    std::uint64_t dirty_restore_generation_ = 0; const Processor* processor_ = nullptr;
+    std::uint64_t dirty_restore_generation_ = 0;
+    const Processor* processor_ = nullptr;
 };
 
 } // namespace plugin_state_io
