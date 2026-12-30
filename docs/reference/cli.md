@@ -3400,6 +3400,11 @@ sh "$bootstrap_dir/install.sh" --version <version>
 
 To use another version on purpose, set `PULP_VELLUM_CLI` to its path.
 
+`pulp import-design --project <directory>` uses the pinned archive's importer
+directly. In that project-import mode, `VELLUM_SDK_ROOT` and `VELLUM_BACKEND`
+are cleared so the archive cannot inherit an unrelated activated SDK or
+backend.
+
 ### upgrade
 
 **Status**: usable

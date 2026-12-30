@@ -73,6 +73,81 @@ PY
   archive_import "--project=$panel"
   [ "$status" = 0 ] && cmp -s "$ir" "$work/expected-ir" ||
     fail "the matching artifact failed: $(cat "$work/out")"
+
+  # Each archive and project identity guard gets an independent negative
+  # control while every other input remains valid.
+  cp "$panel/framework.lock" "$work/valid-framework.lock"
+  archive_refusal() {
+    archive_import --project "$panel"
+    [ "$status" = "$1" ] && grep -q "$2" "$work/out" && cmp -s "$ir" "$work/expected-ir" ||
+      fail "$3: $(cat "$work/out")"
+    cp "$work/valid-framework.lock" "$panel/framework.lock"
+  }
+  cp "$sdk/design-ir/bin/vellum-backend.js" "$work/valid-importer.js"
+  printf '\n' >> "$sdk/design-ir/bin/vellum-backend.js"
+  archive_refusal 3 invalid_sdk_artifact "changed importer bytes were accepted"
+  cp "$work/valid-importer.js" "$sdk/design-ir/bin/vellum-backend.js"
+  mkdir -p "$sdk/bin"
+  : > "$sdk/bin/vellum-import-backend"
+  archive_refusal 3 invalid_sdk_artifact "an unexpected launcher was accepted"
+  rm "$sdk/bin/vellum-import-backend"
+  rmdir "$sdk/bin"
+
+  for identity in version target sourceCommit sha256; do
+    python3 - "$panel/framework.lock" "$identity" <<'PY'
+import json, sys
+from pathlib import Path
+path, identity = map(Path, sys.argv[1:])
+lock = json.loads(path.read_text(encoding="utf-8"))
+if identity == "version":
+    lock["framework"]["version"] = "0.0.0-invalid"
+else:
+    lock["framework"]["artifact"][identity] = "0" * 64
+path.write_text(json.dumps(lock), encoding="utf-8")
+PY
+    if [ "$identity" = version ]; then
+      archive_refusal 3 sdk_version_mismatch "a mismatched project version was accepted"
+    else
+      archive_refusal 3 sdk_artifact_mismatch "a mismatched project $identity was accepted"
+    fi
+  done
+
+  python3 - "$panel/framework.lock" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+lock = json.loads(path.read_text(encoding="utf-8"))
+framework = json.dumps(lock["framework"], separators=(",", ":"))
+path.write_text('{"framework":' + framework + ',"framework":' + framework + '}', encoding="utf-8")
+PY
+  archive_refusal 3 invalid_project_lock "duplicate valid project fields were accepted"
+
+  # The unverified local-development form is valid only with its complete
+  # identity tuple. Test each of its constrained fields independently.
+  python3 - "$panel/framework.lock" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+lock = json.loads(path.read_text(encoding="utf-8"))
+artifact = lock["framework"]["artifact"]
+artifact.update(verified=False, target="local-development", sha256=None, sourceCommit=None)
+path.write_text(json.dumps(lock), encoding="utf-8")
+PY
+  cp "$panel/framework.lock" "$work/valid-unverified.lock"
+  for identity in target sha256 sourceCommit; do
+    cp "$work/valid-unverified.lock" "$panel/framework.lock"
+    python3 - "$panel/framework.lock" "$identity" <<'PY'
+import json, sys
+from pathlib import Path
+path, identity = map(Path, sys.argv[1:])
+lock = json.loads(path.read_text(encoding="utf-8"))
+lock["framework"]["artifact"][identity] = "invalid" if identity == "target" else "not-null"
+path.write_text(json.dumps(lock), encoding="utf-8")
+PY
+    archive_refusal 3 sdk_artifact_mismatch "an invalid unverified project $identity was accepted"
+  done
+
+  cp "$work/valid-framework.lock" "$panel/framework.lock"
   mv "$panel/framework.wrong" "$panel/framework.lock"
   archive_import --project "$panel"
   [ "$status" = 3 ] && grep -q 'sdk_artifact_mismatch' "$work/out" && cmp -s "$ir" "$work/expected-ir" ||
