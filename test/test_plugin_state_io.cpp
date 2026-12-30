@@ -1146,6 +1146,18 @@ TEST_CASE("StateKeeper preserves a deferred dirty report raised during restorati
     CHECK(rig.save() != rig.song);
 }
 
+TEST_CASE("StateKeeper drops refusal after two coalesced dirty reports",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    rig.processor.during_load = [&] { rig.processor.flag_state_dirty(); };
+    REQUIRE_FALSE(rig.load(rig.song));
+    rig.processor.flag_state_dirty();
+    rig.processor.consume_state_dirty_flag();
+    rig.keeper.change_reported(true);
+    CHECK(rig.save() != rig.song);
+}
+
 TEST_CASE("StateKeeper remembers dirty reports without refused bytes",
           "[format][plugin-state][state-keeper]") {
     KeeperRig rig;
