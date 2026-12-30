@@ -112,7 +112,8 @@ TEST_CASE("AudioFormatReaderSource decodes blocks, offsets, EOF, loop, channel f
     // the tail, and the non-looping read head remains at EOF.
     auto after_tail = run_block(channels, 0, 8);
     for (const auto& channel : after_tail)
-        for (float sample : channel) REQUIRE(sample == 0.0f);
+        for (float sample : channel)
+            REQUIRE(sample == 0.0f);
     REQUIRE(src.get_next_read_position() == total);
 
     // Looping wraps the read head to 0 mid-block.
