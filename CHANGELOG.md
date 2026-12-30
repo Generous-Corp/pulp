@@ -9,6 +9,21 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13290"></a>
+## [1.329.0] - 2026-12-30
+
+- release/version bump ([#14564](https://github.com/Generous-Corp/pulp/pull/14564))
+- fix/au v2 long sysex 20261229 ([#14557](https://github.com/Generous-Corp/pulp/pull/14557))
+- lane/dsp audit reverb 2 ([#14553](https://github.com/Generous-Corp/pulp/pull/14553))
+- lane/dsp audit voices 1 ([#14556](https://github.com/Generous-Corp/pulp/pull/14556))
+- fix/runtime http dropped connection ([#14555](https://github.com/Generous-Corp/pulp/pull/14555))
+- feature/audio validate wav latency 20261230 ([#14547](https://github.com/Generous-Corp/pulp/pull/14547))
+- lane/dsp audit heritage 1 ([#14549](https://github.com/Generous-Corp/pulp/pull/14549))
+- lane/dsp audit timeline 1 ([#14548](https://github.com/Generous-Corp/pulp/pull/14548))
+- lane/dsp audit devices 1 ([#14541](https://github.com/Generous-Corp/pulp/pull/14541))
+- lane/dsp audit midi 1 ([#14538](https://github.com/Generous-Corp/pulp/pull/14538))
+- lane/dsp audit filters 2 ([#14519](https://github.com/Generous-Corp/pulp/pull/14519))
+
 <a id="v13280"></a>
 ## [1.328.0] - 2026-12-30
 
@@ -15463,6 +15478,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.329.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.329.0
 [1.328.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.328.0
 [1.327.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.327.0
 [1.325.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.325.0
