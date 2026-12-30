@@ -430,7 +430,6 @@ bool clap_init(const clap_plugin_t* plugin) {
     // Last, so a flag raised while the processor was being built or wired up is
     // not reported to the host as an edit. request_callback is thread-safe in
     // CLAP; mark_dirty then happens in clap_on_main_thread.
-    self->state_keeper.start();
     self->state_dirty.start(*self->processor, [self] {
         if (self->host && self->host->request_callback)
             self->host->request_callback(self->host);
@@ -2263,7 +2262,6 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
     // observe this block. In particular, a reset request retained across
     // bypass must keep tracker and allocator at the same boundary.
     if (render_lock && !bypassed) {
-        self->state_keeper.rendering();
         if (self->sidecar_reconcile_requested) {
             self->mpe.reset();
             self->sidecar_reconcile_requested = false;
@@ -2532,7 +2530,6 @@ void clap_on_main_thread(const clap_plugin_t* plugin) {
     }
 
     if (self->state_dirty.take()) {
-        self->state_keeper.change_reported(true);
         const auto* ext = static_cast<const clap_host_state_t*>(
             self->host->get_extension(self->host, CLAP_EXT_STATE));
         if (ext && ext->mark_dirty)
@@ -2565,7 +2562,9 @@ void clap_on_main_thread(const clap_plugin_t* plugin) {
 #include <pulp/runtime/log.hpp>
 
 #include <chrono>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 
 namespace pulp::format::clap_adapter {
@@ -2587,6 +2586,55 @@ LegacyClapGui& legacy_gui(PulpClapPlugin& plugin) {
 namespace pulp::format::clap_generic {
 
 using clap_adapter::legacy_gui;
+
+namespace {
+
+double gui_scale(const clap_adapter::LegacyClapGui& gui) noexcept {
+#if defined(__linux__)
+    return gui.scale_factor > 0.0 && std::isfinite(gui.scale_factor) ? gui.scale_factor : 1.0;
+#else
+    (void)gui;
+    return 1.0;
+#endif
+}
+
+uint32_t scale_size(uint32_t value, double scale) noexcept {
+    if (value == 0)
+        return 0;
+    const auto scaled = std::llround(static_cast<double>(value) * scale);
+    if (scaled <= 0)
+        return 1;
+    const auto max = static_cast<long long>(std::numeric_limits<uint32_t>::max());
+    return static_cast<uint32_t>(scaled > max ? max : scaled);
+}
+
+uint32_t unscale_size(uint32_t value, double scale) noexcept {
+    if (value == 0)
+        return 0;
+    const auto unscaled = std::llround(static_cast<double>(value) / scale);
+    if (unscaled <= 0)
+        return 1;
+    const auto max = static_cast<long long>(std::numeric_limits<uint32_t>::max());
+    return static_cast<uint32_t>(unscaled > max ? max : unscaled);
+}
+
+uint32_t host_width(const clap_adapter::LegacyClapGui& gui, uint32_t width) noexcept {
+    return scale_size(width, gui_scale(gui));
+}
+
+uint32_t host_height(const clap_adapter::LegacyClapGui& gui, uint32_t height) noexcept {
+    return scale_size(height, gui_scale(gui));
+}
+
+uint32_t view_width(const clap_adapter::LegacyClapGui& gui, uint32_t width) noexcept {
+    return unscale_size(width, gui_scale(gui));
+}
+
+uint32_t view_height(const clap_adapter::LegacyClapGui& gui, uint32_t height) noexcept {
+    return unscale_size(height, gui_scale(gui));
+}
+
+} // namespace
 
 bool gui_is_api_supported(const clap_plugin_t*, const char* api, bool is_floating) {
     if (pulp::format::detail::editor_launch_blocked_by_environment())
@@ -2628,7 +2676,9 @@ static bool request_host_resize(clap_adapter::PulpClapPlugin& plugin, uint32_t w
         gui = static_cast<const clap_host_gui_t*>(
             plugin.host->get_extension(plugin.host, CLAP_EXT_GUI));
     }
-    return gui && gui->request_resize && gui->request_resize(plugin.host, width, height);
+    const auto& state = legacy_gui(plugin);
+    return gui && gui->request_resize &&
+           gui->request_resize(plugin.host, host_width(state, width), host_height(state, height));
 }
 
 void install_editor_resize_handler(clap_adapter::PulpClapPlugin& plugin) {
@@ -2721,14 +2771,12 @@ bool gui_create(const clap_plugin_t* plugin, const char*, bool) {
     if (!p->processor || !p->processor->has_editor())
         return false;
 
-    p->state_keeper.window_probing(p->store, *p->processor);
     std::string editor_error;
     legacy_gui(*p).bridge = std::make_unique<ViewBridge>(
         *p->processor, p->store, p->owner_alive.capture(), ViewBridge::Options::hosted_editor());
     if (!legacy_gui(*p).bridge->open(&editor_error)) {
         runtime::log_error("CLAP editor: bridge->open failed ({})", editor_error);
         legacy_gui(*p).bridge.reset();
-        p->state_keeper.window_probe_cancel();
         return false;
     }
 
@@ -2739,7 +2787,13 @@ bool gui_create(const clap_plugin_t* plugin, const char*, bool) {
 
     legacy_gui(*p).editor_host = view::PluginViewHost::create(*legacy_gui(*p).bridge->view(), opts);
     if (legacy_gui(*p).editor_host) {
-        p->state_keeper.window_opened();
+#if defined(__linux__)
+        if (legacy_gui(*p).scale_stated)
+            legacy_gui(*p).editor_host->set_scale_factor(
+                static_cast<float>(legacy_gui(*p).scale_factor));
+        else
+            legacy_gui(*p).scale_factor = legacy_gui(*p).editor_host->scale_factor();
+#endif
         // Run editor automation, restore/reload, and scripted work per vsync.
         legacy_gui(*p).editor_host->set_idle_callback(
             make_editor_idle_pump(*legacy_gui(*p).bridge));
@@ -2776,7 +2830,6 @@ bool gui_create(const clap_plugin_t* plugin, const char*, bool) {
         runtime::log_error("CLAP editor: failed to create host");
         legacy_gui(*p).bridge->close();
         legacy_gui(*p).bridge.reset();
-        p->state_keeper.window_probe_cancel();
     }
     return legacy_gui(*p).editor_host != nullptr;
 }
@@ -2801,22 +2854,43 @@ void gui_destroy(const clap_plugin_t* plugin) {
     legacy_gui(*p).editor_visible = false;
 }
 
-bool gui_set_scale(const clap_plugin_t*, double) {
-    return false; // Cocoa uses logical pixels, no explicit scaling needed
+bool gui_set_scale(const clap_plugin_t* plugin, double scale) {
+#if defined(__linux__)
+    if (!plugin || !(scale > 0.0) || !std::isfinite(scale))
+        return false;
+    auto* p = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
+    if (!p || !p->processor)
+        return false;
+    auto& state = legacy_gui(*p);
+    state.scale_factor = scale;
+    state.scale_stated = true;
+    if (state.editor_host) {
+        state.editor_host->set_scale_factor(static_cast<float>(scale));
+        const auto size = state.editor_host->get_size();
+        if (size.width > 0 && size.height > 0)
+            (void)request_host_resize(*p, size.width, size.height);
+    }
+    return true;
+#else
+    (void)plugin;
+    (void)scale;
+    return false; // Apple and Windows retain their existing logical-pixel contract.
+#endif
 }
 
 bool gui_get_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* height) {
     auto* p = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
-    if (!p->processor)
+    if (!p || !p->processor || !width || !height)
         return false;
+    auto& state = legacy_gui(*p);
     if (legacy_gui(*p).bridge) {
         const auto& h = legacy_gui(*p).bridge->size_hints();
-        *width = h.preferred_width;
-        *height = h.preferred_height;
+        *width = host_width(state, h.preferred_width);
+        *height = host_height(state, h.preferred_height);
     } else {
         auto [w, ht] = p->processor->editor_size();
-        *width = w;
-        *height = ht;
+        *width = host_width(state, w);
+        *height = host_height(state, ht);
     }
     return true;
 }
@@ -2855,8 +2929,8 @@ bool gui_get_resize_hints(const clap_plugin_t* plugin, clap_gui_resize_hints_t* 
     const bool resizable = size_hints.min_width > 0 && size_hints.min_height > 0;
     const bool free_resize = resizable && size_hints.aspect_ratio <= 0.0;
     hints->preserve_aspect_ratio = !free_resize;
-    hints->aspect_ratio_width = size_hints.preferred_width;
-    hints->aspect_ratio_height = size_hints.preferred_height;
+    hints->aspect_ratio_width = host_width(legacy_gui(*p), size_hints.preferred_width);
+    hints->aspect_ratio_height = host_height(legacy_gui(*p), size_hints.preferred_height);
     return true;
 }
 
@@ -2870,6 +2944,9 @@ bool gui_adjust_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* hei
     if (size_hints.preferred_width == 0 || size_hints.preferred_height == 0) {
         return false;
     }
+    auto& state = legacy_gui(*p);
+    *width = view_width(state, *width);
+    *height = view_height(state, *height);
     // Free-resize contract: resizable (min>0) with aspect_ratio==0 means "any
     // ratio; drag freely within [min,max]". Clamp each axis independently, with NO
     // aspect snap, matching gui_get_resize_hints.preserve_aspect_ratio=false.
@@ -2884,6 +2961,8 @@ bool gui_adjust_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* hei
             *width = size_hints.max_width;
         if (size_hints.max_height > 0 && *height > size_hints.max_height)
             *height = size_hints.max_height;
+        *width = host_width(state, *width);
+        *height = host_height(state, *height);
         return true;
     }
     // Snap to the design aspect ratio, pick the largest box with the
@@ -2932,11 +3011,18 @@ bool gui_adjust_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* hei
         *height = size_hints.max_height;
         resnap();
     }
+    *width = host_width(state, *width);
+    *height = host_height(state, *height);
     return true;
 }
 
 bool gui_set_size(const clap_plugin_t* plugin, uint32_t width, uint32_t height) {
     auto* p = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
+    if (!p)
+        return false;
+    auto& state = legacy_gui(*p);
+    width = view_width(state, width);
+    height = view_height(state, height);
     if (legacy_gui(*p).bridge)
         legacy_gui(*p).bridge->resize(width, height);
     if (legacy_gui(*p).editor_host) {

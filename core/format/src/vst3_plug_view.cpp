@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <pluginterfaces/base/keycodes.h>
 #include <pulp/runtime/trace.hpp>
 #include <pulp/format/editor_idle_pump.hpp>
@@ -25,6 +26,36 @@
 namespace pulp::format::vst3 {
 
 using namespace Steinberg;
+
+#if defined(__linux__)
+namespace {
+
+double valid_scale(double scale) noexcept {
+    return scale > 0.0 && std::isfinite(scale) ? scale : 1.0;
+}
+
+uint32_t logical_to_pixels(uint32_t value, double scale) noexcept {
+    if (value == 0)
+        return 0;
+    const auto scaled = std::llround(static_cast<double>(value) * valid_scale(scale));
+    if (scaled <= 0)
+        return 1;
+    const auto max = static_cast<long long>(std::numeric_limits<uint32_t>::max());
+    return static_cast<uint32_t>(scaled > max ? max : scaled);
+}
+
+uint32_t pixels_to_logical(uint32_t value, double scale) noexcept {
+    if (value == 0)
+        return 0;
+    const auto unscaled = std::llround(static_cast<double>(value) / valid_scale(scale));
+    if (unscaled <= 0)
+        return 1;
+    const auto max = static_cast<long long>(std::numeric_limits<uint32_t>::max());
+    return static_cast<uint32_t>(unscaled > max ? max : unscaled);
+}
+
+} // namespace
+#endif
 
 #if defined(__linux__)
 // VST3 3.6.8's Linux contract gives the plug-in an IRunLoop through the host's
@@ -198,6 +229,12 @@ tresult PLUGIN_API PulpPlugView::attached(void* parent, FIDString type) {
         bridge_.close();
         return kResultFalse;
     }
+#if defined(__linux__)
+    if (scale_factor_stated_)
+        editor_host_->set_scale_factor(static_cast<float>(scale_factor_));
+    else
+        scale_factor_ = valid_scale(editor_host_->scale_factor());
+#endif
     // Run editor automation, restore/reload, and scripted work per vsync.
     editor_host_->set_idle_callback(make_editor_idle_pump(bridge_));
 
@@ -263,10 +300,20 @@ tresult PLUGIN_API PulpPlugView::attached(void* parent, FIDString type) {
                     Steinberg::ViewRect rect;
                     rect.left = 0;
                     rect.top = 0;
-                    rect.right =
-                        static_cast<Steinberg::int32>(requested_width);
-                    rect.bottom =
-                        static_cast<Steinberg::int32>(requested_height);
+                    rect.right = static_cast<Steinberg::int32>(
+#if defined(__linux__)
+                        logical_to_pixels(requested_width, scale_factor_)
+#else
+                        requested_width
+#endif
+                    );
+                    rect.bottom = static_cast<Steinberg::int32>(
+#if defined(__linux__)
+                        logical_to_pixels(requested_height, scale_factor_)
+#else
+                        requested_height
+#endif
+                    );
                     return plugFrame->resizeView(this, &rect) ==
                            Steinberg::kResultTrue;
                 });
@@ -332,8 +379,20 @@ tresult PLUGIN_API PulpPlugView::getSize(ViewRect* size) {
     const auto [width, height] = initial_size();
     size->left = 0;
     size->top = 0;
-    size->right = static_cast<int32>(width);
-    size->bottom = static_cast<int32>(height);
+    size->right = static_cast<int32>(
+#if defined(__linux__)
+        logical_to_pixels(width, scale_factor_)
+#else
+        width
+#endif
+    );
+    size->bottom = static_cast<int32>(
+#if defined(__linux__)
+        logical_to_pixels(height, scale_factor_)
+#else
+        height
+#endif
+    );
     return kResultTrue;
 }
 
@@ -358,6 +417,10 @@ tresult PLUGIN_API PulpPlugView::checkSizeConstraint(ViewRect* rect) {
     int32 w = rect->getWidth();
     int32 h = rect->getHeight();
     if (w <= 0 || h <= 0) return kResultFalse;
+#if defined(__linux__)
+    w = static_cast<int32>(pixels_to_logical(static_cast<uint32_t>(w), scale_factor_));
+    h = static_cast<int32>(pixels_to_logical(static_cast<uint32_t>(h), scale_factor_));
+#endif
 
     auto clamp = [](int32 v, uint32_t lo, uint32_t hi) {
         if (lo > 0 && v < static_cast<int32>(lo)) v = static_cast<int32>(lo);
@@ -374,8 +437,20 @@ tresult PLUGIN_API PulpPlugView::checkSizeConstraint(ViewRect* rect) {
     if (free_resize) {
         w = clamp(w, hints.min_width, hints.max_width);
         h = clamp(h, hints.min_height, hints.max_height);
-        rect->right = rect->left + w;
-        rect->bottom = rect->top + h;
+        rect->right =
+            rect->left +
+#if defined(__linux__)
+            static_cast<int32>(logical_to_pixels(static_cast<uint32_t>(w), scale_factor_));
+#else
+            w;
+#endif
+        rect->bottom =
+            rect->top +
+#if defined(__linux__)
+            static_cast<int32>(logical_to_pixels(static_cast<uint32_t>(h), scale_factor_));
+#else
+            h;
+#endif
         return kResultTrue;
     }
 
@@ -414,10 +489,42 @@ tresult PLUGIN_API PulpPlugView::checkSizeConstraint(ViewRect* rect) {
     const int32 h_clamped = clamp(h, hints.min_height, hints.max_height);
     if (h_clamped != h) { h = h_clamped; resnap(); }
 
-    rect->right = rect->left + w;
-    rect->bottom = rect->top + h;
+    rect->right = rect->left +
+#if defined(__linux__)
+                  static_cast<int32>(logical_to_pixels(static_cast<uint32_t>(w), scale_factor_));
+#else
+                  w;
+#endif
+    rect->bottom = rect->top +
+#if defined(__linux__)
+                   static_cast<int32>(logical_to_pixels(static_cast<uint32_t>(h), scale_factor_));
+#else
+                   h;
+#endif
     return kResultTrue;
 }
+
+#if defined(__linux__)
+tresult PLUGIN_API PulpPlugView::setContentScaleFactor(ScaleFactor factor) {
+    if (!(factor > 0.0f) || !std::isfinite(static_cast<double>(factor)))
+        return kResultFalse;
+    scale_factor_ = static_cast<double>(factor);
+    scale_factor_stated_ = true;
+    if (editor_host_)
+        editor_host_->set_scale_factor(static_cast<float>(scale_factor_));
+
+    // VST3 sizes are physical pixels on Linux. Ask the host to restate the
+    // current logical editor size at the new scale while retaining the view's
+    // logical layout and remembered size.
+    if (plugFrame != nullptr) {
+        const auto [width, height] = initial_size();
+        ViewRect resized(0, 0, static_cast<int32>(logical_to_pixels(width, scale_factor_)),
+                         static_cast<int32>(logical_to_pixels(height, scale_factor_)));
+        (void)plugFrame->resizeView(this, &resized);
+    }
+    return kResultTrue;
+}
+#endif
 
 tresult PLUGIN_API PulpPlugView::onKeyDown(char16 key, int16 keyCode, int16 modifiers) {
     // REAPER with "send all keyboard input to plug-in" OFF (its default) offers
@@ -474,8 +581,17 @@ tresult PLUGIN_API PulpPlugView::onSize(ViewRect* newSize) {
 
     auto result = CPluginView::onSize(newSize);
 
-    uint32_t w = static_cast<uint32_t>(newSize->getWidth());
-    uint32_t h = static_cast<uint32_t>(newSize->getHeight());
+    const auto host_width = newSize->getWidth();
+    const auto host_height = newSize->getHeight();
+    if (host_width <= 0 || host_height <= 0)
+        return result;
+#if defined(__linux__)
+    uint32_t w = pixels_to_logical(static_cast<uint32_t>(host_width), scale_factor_);
+    uint32_t h = pixels_to_logical(static_cast<uint32_t>(host_height), scale_factor_);
+#else
+    uint32_t w = static_cast<uint32_t>(host_width);
+    uint32_t h = static_cast<uint32_t>(host_height);
+#endif
     if (w != 0 && h != 0) {
         current_size_ = {w, h};
         ++host_sizes_;
