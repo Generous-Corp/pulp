@@ -1,0 +1,75 @@
+{
+  "id": "playback-host-bar-start",
+  "title": "Host bar start reaches playback and hosted plug-ins",
+  "classification": "public_sdk",
+  "delivery_state": "pending",
+  "claim_id": "lane/pulp-transport-bar-start",
+  "owned_paths": [
+    ".agents/skills/playback/SKILL.md",
+    "core/format/include/pulp/format/playback_context_projection.hpp",
+    "core/playback/include/pulp/playback/transport.hpp",
+    "docs/status/sequencer-exposure/rows/playback-host-bar-start.json",
+    "test/test_clap_slot_process_fidelity.cpp",
+    "test/test_host_transport_projector.cpp",
+    "test/test_vst3_slot_process_fidelity.cpp"
+  ],
+  "evidence": [
+    {
+      "path": "test/test_host_transport_projector.cpp",
+      "needles": [
+        "host bar start survives projection back into a ProcessContext",
+        "host bar start follows a loop wrap only into the reported bar"
+      ]
+    },
+    {
+      "path": "test/test_clap_slot_process_fidelity.cpp",
+      "needles": [
+        "CLAP slot forwards the host bar start instead of rebuilding it"
+      ]
+    },
+    {
+      "path": "test/test_vst3_slot_process_fidelity.cpp",
+      "needles": [
+        "VST3 slot forwards the host bar start instead of rebuilding it"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "exposed",
+      "rationale": "TransportRange carries the host's bar start to in-process playback consumers.",
+      "evidence": [
+        {
+          "kind": "sdk_header",
+          "path": "core/playback/include/pulp/playback/transport.hpp",
+          "needles": [
+            "double host_bar_start_beats",
+            "bool has_host_bar_start"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "in_process",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "Offline Timeline commands have no host transport."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "Offline Timeline tools have no host transport."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "The value comes from the host callback; no control operation sets or reads it."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "The reviewed transport header fingerprint records infrastructure used by audio hosts."
+    }
+  }
+}

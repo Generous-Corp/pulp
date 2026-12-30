@@ -5,6 +5,8 @@
 #               marks its installed components found (0.1.x did not, which
 #               is why the function checks them itself instead of requesting
 #               them);
+#   sysroot   : a project that searches packages only in its sysroot, as an
+#               iOS one does, still finds the package beside the SDK;
 #   no-dawn   : without the locked Dawn build the function refuses.
 #   cmake -DMODULE=<PulpGpuRuntimeRecord.cmake> -DRUNTIME_BUILD_DIR=<dir>
 #         -DSKIA_DIR=<dir> -DVERSION=<x.y.z> -DWORK_DIR=<dir> -P check_gpu_runtime_package_find.cmake
@@ -16,13 +18,18 @@ if(NOT _result EQUAL 0)
     message(FATAL_ERROR "installing gpu-runtime from ${RUNTIME_BUILD_DIR} failed: ${_error}")
 endif()
 set(_package_dir "${WORK_DIR}/prefix/lib/cmake/VellumGpuRuntime")
-foreach(_case function components no-dawn)
+foreach(_case function components sysroot no-dawn)
     set(_source "${WORK_DIR}/${_case}")
     file(MAKE_DIRECTORY "${_source}")
     if(_case STREQUAL "no-dawn")
         set(_skia "")
     else()
         set(_skia "${SKIA_DIR}")
+    endif()
+    set(_search "")
+    if(_case STREQUAL "sysroot")
+        file(MAKE_DIRECTORY "${_source}/sysroot")
+        set(_search "set(CMAKE_FIND_ROOT_PATH \"${_source}/sysroot\")\nset(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)\n")
     endif()
     if(_case STREQUAL "components")
         set(_find "find_package(VellumGpuRuntime ${VERSION} EXACT CONFIG REQUIRED COMPONENTS Device SkiaLogBridge PATHS \"${_package_dir}\" NO_DEFAULT_PATH)")
@@ -31,7 +38,7 @@ foreach(_case function components no-dawn)
     endif()
     file(WRITE "${_source}/CMakeLists.txt"
         "cmake_minimum_required(VERSION 3.24)\nproject(gpu_runtime_find_${_case} LANGUAGES NONE)\n"
-        "include(\"${MODULE}\")\nset(GPU_RUNTIME_SKIA_DIR \"${_skia}\")\n${_find}\n")
+        "include(\"${MODULE}\")\nset(GPU_RUNTIME_SKIA_DIR \"${_skia}\")\n${_search}${_find}\n")
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_source}" -B "${_source}/build"
         RESULT_VARIABLE _result OUTPUT_QUIET ERROR_VARIABLE _error)
     if(_case STREQUAL "no-dawn")

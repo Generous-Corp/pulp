@@ -6,8 +6,11 @@ namespace pulp::audio {
 
 void AudioFocusRegistry::Token::reset() noexcept {
     if (id_ != 0) {
+        if (state_ != nullptr)
+            state_->active.store(false, std::memory_order_release);
         AudioFocusRegistry::instance().unsubscribe(id_);
         id_ = 0;
+        state_.reset();
     }
 }
 
@@ -23,14 +26,15 @@ AudioFocusRegistry::Token AudioFocusRegistry::subscribe(Callback cb) {
 
     std::lock_guard<std::mutex> lock(mtx_);
     int id = next_id_++;
-    cbs_.emplace_back(id, std::move(cb));
-    return Token{id};
+    auto state = std::make_shared<Token::State>();
+    cbs_.push_back(Entry{id, state, std::move(cb)});
+    return Token{id, std::move(state)};
 }
 
 void AudioFocusRegistry::unsubscribe(int id) noexcept {
     std::lock_guard<std::mutex> lock(mtx_);
     for (auto it = cbs_.begin(); it != cbs_.end(); ++it) {
-        if (it->first == id) {
+        if (it->id == id) {
             cbs_.erase(it);
             return;
         }
@@ -45,18 +49,21 @@ void AudioFocusRegistry::publish(AudioFocusState state) {
     // unsubscribe) would otherwise deadlock on mtx_. Snapshot cost is
     // O(subscribers) but the number is tiny in practice (one per
     // audio stream + one or two tools).
-    std::vector<std::pair<int, Callback>> snapshot;
+    std::vector<Entry> snapshot;
     {
         std::lock_guard<std::mutex> lock(mtx_);
         snapshot = cbs_;
     }
-    for (auto& [id, cb] : snapshot) {
-        if (cb) cb(state);
+    for (auto& entry : snapshot) {
+        if (entry.state->active.load(std::memory_order_acquire) && entry.callback)
+            entry.callback(state);
     }
 }
 
 void AudioFocusRegistry::reset_for_test() {
     std::lock_guard<std::mutex> lock(mtx_);
+    for (const auto& entry : cbs_)
+        entry.state->active.store(false, std::memory_order_release);
     cbs_.clear();
     current_.store(static_cast<std::uint8_t>(AudioFocusState::gained),
                    std::memory_order_release);

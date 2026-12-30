@@ -23,6 +23,12 @@ permissions:
   security-events: write
   actions: read
 
+env:
+  # On main the action stores a base database per commit and language for a
+  # faster pull request analysis. Nothing here analyzes pull requests, so these
+  # entries (460 MB a commit) only pushed others out of the 10 GB cache.
+  CODEQL_ACTION_OVERLAY_ANALYSIS: "false"
+
 jobs:
   analyze:
     name: Analyze ${{ matrix.language }}

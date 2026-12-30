@@ -38,6 +38,7 @@ foreach(_pulp_format_target pulp-format-core pulp-format-view pulp-format)
     target_include_directories(${_pulp_format_target}
         PUBLIC
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../playback/include>
             $<INSTALL_INTERFACE:include>
     )
 endforeach()

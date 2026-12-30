@@ -98,8 +98,12 @@ VALIDATION_STEP_PREFIXES = (
 # A pinned-revision digest mismatch is a fact about the tag's tree: the pin and
 # the bytes it names are both frozen at the tag, so every retry recomputes the
 # same digest and fails identically. Re-running provably cannot change it.
+#
+# Vellum refuses a consumer built for another architecture than its package.
+# The consumer and the Vellum pin are both the tag's own.
 TAG_IMMUTABLE_FAILURE_SIGNATURES = (
     "does not match pinned revision",
+    "Vellum: unsupported target platform:",
 )
 
 # A compiler diagnostic against a source file is the same kind of fact: the
@@ -924,7 +928,7 @@ def collect(
                 run_states=tuple(r["status"] for r in tag_runs),
                 validation_failures=latest_validation_failures(
                     tag_runs, job_cache, log_fetcher=log_fetcher, timed_out=timed_out
-                ) + immutable + repeated_package_failures(
+                ) + immutable + repeated_failures(
                     tag_runs, job_cache, log_fetcher
                 ),
                 # A tag push produces one `push` run; every run beyond that is a
@@ -1206,25 +1210,24 @@ def fetch_job_log(
     return "", error
 
 
-# A `Package CLI` step that fails the same way on two separate runs of one tag
-# will keep failing until something changes: the build inputs are frozen in the
-# tag, and a dispatched run's packager is main's copy (release-cli.yml overlays
-# it), which a sweep cannot tell has been fixed. Re-dispatching unchanged only
-# repeats the result — v0.963.0 to v0.965.0 each failed `Package CLI (Unix)` with
+# A step that fails the same way on two separate runs of one tag will most likely
+# keep failing until something changes: the build inputs are frozen in the tag,
+# and a dispatched run's packager is main's copy (release-cli.yml overlays it),
+# which a sweep cannot tell has been fixed. Re-dispatching unchanged only repeats
+# the result: v0.963.0 to v0.965.0 each failed `Package CLI (Unix)` with
 # "wgpu native library not found" and were re-dispatched hourly, seven ~2-hour
 # matrices, before the packager fix reached main. So an identical repeat opens
 # the circuit: the incident names the error, a human (or a redrive) dispatches
 # once after the fix lands, and a passing run clears it. One failure stays on
-# the retry path, since a runner can die mid-package.
-PACKAGE_STEP_PREFIX = "Package CLI"
+# the retry path, since a runner can die mid-step.
 
 
-def repeated_package_failures(
+def repeated_failures(
     runs: Iterable[dict],
     job_cache: dict[int, list[dict]],
     log_fetcher: Callable[[int | None], str],
 ) -> tuple[str, ...]:
-    """Signatures of package failures that repeated across runs of one tag."""
+    """Job, step and first error of failures that repeated across runs of one tag."""
     seen: dict[tuple[str, str, str], set[int]] = {}
     for run in runs:
         if run.get("status") != "completed":
@@ -1237,8 +1240,6 @@ def repeated_package_failures(
             if int(job.get("run_attempt", 1)) != latest or job.get("conclusion") != "failure":
                 continue
             step = _first_failed_step(job)
-            if not step.startswith(PACKAGE_STEP_PREFIX):
-                continue
             # Only an error inside the failing step is evidence. Without one
             # (no log, or a step that was lost or cancelled) two failures cannot be shown
             # to be the same, so the tag stays on the retry path.

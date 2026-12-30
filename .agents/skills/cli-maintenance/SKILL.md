@@ -36,6 +36,12 @@ Use `pulp audio render` for offline plugin audio. Standalone smoke and plugin
 validator launches pass `PULP_AUDIO_DEVICE=null` alongside their headless
 settings.
 
+For `pulp audio validate doctor`, keep operation-specific flags isolated. The
+aliasing and sidebands handlers reject foreign flags and empty arguments with
+typed exit 2 JSON, while summarize, phase and compare retain their legacy decode
+policy. Keep the CLI and MCP operation fields synchronized through the shared
+`pulp_audio_validate` route.
+
 For AAX validation, use the shared runner and require a fresh result JSON for
 each selected test. The process exit code and console banner alone cannot
 confirm completion.
@@ -458,7 +464,7 @@ In that mode `pulp-cpp` loads a Vellum dylib: its GPU recipes link
 keeps that library inside the bundled Vellum SDK
 (`share/pulp/vellum-sdk/<version>/sdk/lib`), not in `lib/`, so `pulp-cli`
 carries a second install rpath to that directory (`tools/cli/CMakeLists.txt`,
-`tools/cli/cmake/PulpCliVellumRuntime.cmake`). The CLI's own install script
+`tools/cmake/PulpVellumRuntime.cmake`). The CLI's own install script
 (`tools/cli/cmake_install.cmake`, the CLI-only staging surface) also copies the
 provider and the Vellum libraries it loads (found by following `otool -L`) to
 that path when they are not already there; `cli-only-install-launches`
@@ -4300,6 +4306,11 @@ WITHOUT opening a real audio device — `prepare_render_state()` then
 under the RT trap build). Keep the extraction behavior-preserving — the full
 standalone suite (start/apply-config/transport) is the regression gate.
 
+Direct test-signal output must reuse the block generated for processor input.
+Keep the processor call so MIDI and transport still arrive. The callback test
+in `test/test_standalone_rt.cpp` compares a known sine against uneven blocks
+and a repeated generator reset at 44.1, 48, 96 and 192 kHz.
+
 ## A CTest case that shells out to a CLI command must not require `planning/`
 
 The `planning` submodule is private and optional — a public clone, a fresh
@@ -4425,6 +4436,22 @@ on the same verdict. The CLI takes reference then candidate. MCP `file` is
 the candidate. Check the same gain error at two dBFS limits. A shifted
 impulse should pass `spectral` and fail `null`. Preserve the human null
 output. The separate `pulp_audio_compare` tool stays advisory.
+
+The loudness doctor follows the same envelope. Use a strict finite parser for
+new limits so an empty token or an underflow such as `1e-400` cannot become
+zero, and keep the existing parser for legacy doctor verbs. Include the shared
+Doctor `schema_version`, `analyzer`, and basename `scenario` fields. Omit
+unavailable numeric readings on exit 2, keep the per-reading availability
+reasons, and redact absolute input paths from JSON reasons unless an explicit
+absolute-path mode exists. The default BS.1770 channel order is
+L/R/C/LFE/Ls/Rs/Lrs/Rrs for supported layouts, with LFE excluded from
+loudness. Pair the CLI controls with the `pulp_audio_validate` MCP route.
+
+Check `--lra-max 15` with a 1 kHz sine at −12 dBFS for 6 s then −33 dBFS
+for 12 s. Expect 21 LU and exit 1. Using integrated LUFS to gate LRA
+discards the quiet section and can yield a false pass. Derive the threshold
+from the mean energy of eligible three-second windows. Preserve the real
+frame count when completing a partial hop.
 
 Catch the refusal narrowly. The spectral analyzers throw `std::invalid_argument`
 from `require()` and nothing else — no other exception type reaches the CLI from

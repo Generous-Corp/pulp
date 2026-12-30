@@ -185,6 +185,38 @@ TEST_CASE("AudioFocusRegistry: callback that drops its own token does not deadlo
     SUCCEED("no deadlock");
 }
 
+TEST_CASE("AudioFocusRegistry: reset suppresses copied callbacks", "[audio][focus]") {
+    AudioFocusRegistry::instance().reset_for_test();
+    int first_count = 0;
+    int second_count = 0;
+    auto first = AudioFocusRegistry::instance().subscribe([&](AudioFocusState) {
+        ++first_count;
+        AudioFocusRegistry::instance().reset_for_test();
+    });
+    auto second =
+        AudioFocusRegistry::instance().subscribe([&](AudioFocusState) { ++second_count; });
+
+    AudioFocusRegistry::instance().publish(AudioFocusState::duck);
+    REQUIRE(first_count == 1);
+    REQUIRE(second_count == 0);
+    second.reset();
+    first.reset();
+}
+
+TEST_CASE("AudioFocusRegistry: a moved token still stops its copied callback", "[audio][focus]") {
+    AudioFocusRegistry::instance().reset_for_test();
+    AudioFocusRegistry::Token moved;
+    int second_count = 0;
+    auto first = AudioFocusRegistry::instance().subscribe([&](AudioFocusState) { moved.reset(); });
+    auto second =
+        AudioFocusRegistry::instance().subscribe([&](AudioFocusState) { ++second_count; });
+    AudioFocusRegistry::Token constructed(std::move(second));
+    moved = std::move(constructed);
+
+    AudioFocusRegistry::instance().publish(AudioFocusState::duck);
+    REQUIRE(second_count == 0);
+}
+
 TEST_CASE("AudioFocusRegistry: multiple subscribers all receive the signal",
           "[audio][focus][issue-334]") {
     AudioFocusRegistry::instance().reset_for_test();

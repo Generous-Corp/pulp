@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.326.0
+    VERSION 1.328.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -1139,6 +1139,8 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS AND
     if(TARGET pulp-control-broker)
         add_dependencies(pulp-control-broker pulp-control-standalone-host)
     endif()
+    include(${PULP_ROOT_DIR}/tools/cmake/PulpVellumRuntime.cmake)
+    pulp_set_vellum_runtime_rpath(pulp-control-standalone-host "${CMAKE_INSTALL_LIBEXECDIR}/pulp")
     install(TARGETS pulp-control-standalone-host
         RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/pulp
         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)

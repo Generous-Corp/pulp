@@ -1795,3 +1795,11 @@ return `InvalidAsset` for truncated input detected by the decoder. The general
 `AudioFileInfo::truncated` during inspection. Playback requests strict decode
 before a cut-off asset becomes indistinguishable from a short one. The FLAC
 and Ogg playback paths require a usable declared frame count.
+
+## Host bar start through projection
+
+`TransportRange::host_bar_start_beats` carries the host's bar start through
+`HostTransportProjector` back into `project_process_context`. A range after a
+loop wrap keeps it only if it starts in that bar. Without a host beat clock it
+is dropped, because the range's position then comes from the session tempo map. `MasterTransport` does not set
+it: `bar_start` there is a bar index, not a host-reported position.
