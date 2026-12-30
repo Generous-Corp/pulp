@@ -238,10 +238,13 @@ Files alone cannot establish whether the host report changed mid-render.
 
 ## The two policies
 
-**`delayed-null`** (use with `--input-signal noise`) sweeps a candidate delay D,
-subtracts `input[n - D]` from the output, and takes the D that nulls best. It
-checks every sample, so it catches a plugin that is delayed *and* subtly wrong.
-It requires a pass-through/dry mode.
+**`delayed-null`** (use with `--input-signal noise:9`) sweeps a candidate delay D,
+subtracts `input[n - D]` from the output, and takes the D that nulls best.
+Use pass-through or dry mode. Each candidate is scored over the same interval,
+starting at the maximum search delay. That allows a filter in a controlled
+render to settle. Audio Doctor also checks the winning delay from the start
+of both WAVs so a matching tail cannot hide a shifted attack. Set
+`DelayedNullOptions::require_full_capture` in C++ for the same check.
 
 **`marker`** (use with `--input-signal impulse`) finds the single onset in the
 output and subtracts its position in the input. Use it when the plugin *reshapes*
@@ -278,8 +281,8 @@ noise throughout the capture, for example `--input-signal noise:9`.
 
 Read `ambiguity_margin_db` as the separation from the next best integer
 delay. The default requires at least 12 dB, so 2 dB is inconclusive.
-Check `null_depth_db` for the worse residual over the scoring window
-and the full capture.
+`null_depth_db` reports the residual over the scoring window. If a full
+capture check also runs, it reports the worse of the two residuals.
 
 **The marker policy is not sample-exact in the same way.** It depends on an onset
 threshold, so a slow attack or a plugin that smears the transient can shift the

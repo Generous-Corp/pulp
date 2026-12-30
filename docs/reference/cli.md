@@ -2769,10 +2769,11 @@ pulp audio render --plugin My.clap --out /tmp/o.wav --duration-ms 500 \
 Two policies:
 
 - **`delayed-null`** (the default with `noise`) nulls the output against the
-  input delayed by *D*, sweeping *D*. It checks **every sample**, so a
-  one-sample misreport fails. It requires the plugin to be in a declared
-  pass-through / bypass / fully-dry mode for the render — arrange that with
-  `--param`.
+  input delayed by *D*, sweeping *D*. The common window begins at the maximum
+  search delay to allow filter settling. A one-sample misreport fails at
+  zero tolerance. Set the plugin to pass-through, bypass or fully dry using
+  `--param`. To check the start of a saved recording too, use Audio Doctor
+  with `--latency --reference`.
 - **`marker`** (the default with `impulse`) finds the single onset in the output
   and subtracts its position in the input. Weaker (one onset, not every sample),
   but it works for plugins that *reshape* the signal — a convolver, a filter —

@@ -383,6 +383,7 @@ TEST_CASE("Latency contract: an uncaptured loud tail cannot conceal a bad delay 
     auto output = make_silence(1, 128);
     DelayedNullOptions options;
     options.max_delay_samples = 64;
+    options.require_full_capture = true;
     for (int i = 0; i < 64; ++i) {
         input.channel(0)[i] = (i % 7 < 3 ? 0.0001f : -0.0001f);
         input.channel(0)[i + 64] = 0.875f;
@@ -414,7 +415,7 @@ TEST_CASE("Latency contract: an uncaptured loud tail cannot conceal a bad delay 
     CHECK(attack.contract_outcome == LatencyContractOutcome::inconclusive);
 }
 
-TEST_CASE("Latency contract: the winning delay must also explain the beginning",
+TEST_CASE("Latency contract: a full capture must also explain the beginning",
           "[audio][contract][latency][latency-prefix]") {
     auto input = make_white_noise(1, 128, 1792, 0.25f);
     input.channel(0)[0] = 0.75f;
@@ -423,6 +424,8 @@ TEST_CASE("Latency contract: the winning delay must also explain the beginning",
     std::copy(input.channel(0).begin(), input.channel(0).end(), output.channel(0).begin());
     DelayedNullOptions options;
     options.max_delay_samples = 3;
+    const auto settled = options;
+    options.require_full_capture = true;
     REQUIRE(measure_delayed_passthrough(input, output, 0, options).contract_outcome ==
             LatencyContractOutcome::satisfied);
 
@@ -445,6 +448,12 @@ TEST_CASE("Latency contract: the winning delay must also explain the beginning",
     CHECK(moved.contract_outcome == LatencyContractOutcome::inconclusive);
     CHECK_FALSE(moved.measured_samples.has_value());
     CHECK_FALSE(moved.reason.empty());
+    // A controlled render can allow settling before the common window.
+    const auto stable = measure_delayed_passthrough(input, output, 0, settled);
+    CHECK(stable.contract_outcome == LatencyContractOutcome::satisfied);
+    CHECK(stable.measured_samples == 0);
+    CHECK(measure_delayed_passthrough(input, output, 1, settled).contract_outcome ==
+          LatencyContractOutcome::violated);
 
     // The first D samples of a D-sample delayed capture must be quiet.
     std::copy_n(input.channel(0).begin(), 126, output.channel(0).begin() + 2);
@@ -989,6 +998,7 @@ TEST_CASE("Latency evidence refuses non-finite input outside the scoring window"
         auto dry = wet;
         dry.channel(0)[0] = std::numeric_limits<float>::infinity();
         DelayedNullOptions options;
+        options.require_full_capture = true;
         options.max_delay_samples = 32;
         const auto result = measure_delayed_passthrough(dry, wet, 0, options);
         CHECK(result.contract_outcome == LatencyContractOutcome::inconclusive);

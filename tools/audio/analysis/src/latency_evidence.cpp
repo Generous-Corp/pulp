@@ -262,24 +262,25 @@ LatencyEvidence measure_delayed_passthrough(const pulp::audio::Buffer<float>& in
         return e;
     }
 
-    // The common window makes candidates comparable. Before accepting its
-    // winner, verify the whole capture so a shifted attack or startup glitch
-    // cannot disappear into the interval reserved for the search.
-    const double full_db = to_dbfs(residual_norm_at(best_delay, 0) /
-                                   buffer_norm(input, shape.channels, shape.frames - best_delay));
-    if (full_db > options.null_floor_db) {
-        auto e = not_measurable(kPolicy,
-                                "the delay found after the search window does not "
-                                "explain the full capture. Check the leading audio.",
-                                reported_samples);
-        e.null_depth_db = full_db;
-        return e;
-    }
-
     LatencyEvidence e;
     e.policy = kPolicy;
-    // Keep the weaker null. A perfect tail must not hide a real startup residual.
-    e.null_depth_db = std::max(best_db, full_db);
+    e.null_depth_db = best_db;
+    // An independent capture can hide a shifted attack before the scoring
+    // window. A controlled passband probe can legitimately need filter settling.
+    if (options.require_full_capture) {
+        const double full_db =
+            to_dbfs(residual_norm_at(best_delay, 0) /
+                    buffer_norm(input, shape.channels, shape.frames - best_delay));
+        if (full_db > options.null_floor_db) {
+            auto failure = not_measurable(kPolicy,
+                                          "the winning delay does not explain the full "
+                                          "capture. Check the leading audio.",
+                                          reported_samples);
+            failure.null_depth_db = full_db;
+            return failure;
+        }
+        e.null_depth_db = std::max(best_db, full_db);
+    }
     if (competitor_delay >= 0) e.ambiguity_margin_db = competitor_db - best_db;
     settle_verdict(e, best_delay, reported_samples, options.tolerance_samples);
     return e;

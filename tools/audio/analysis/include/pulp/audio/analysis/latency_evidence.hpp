@@ -80,7 +80,7 @@ enum class LatencyPolicy {
     /// Compare the output against the input delayed by D, sweeping D. Requires
     /// the processor to be in a declared identity / bypass / fully-dry mode:
     /// the output must actually BE a delayed copy of the input. This is the
-    /// strongest policy — it checks every sample, not just an onset.
+    /// strongest policy. It checks every sample in a common scoring window.
     delayed_passthrough_null,
     /// The author declares a unique input marker and any intrinsic response
     /// offset (e.g. leading silence in a known IR). Measures
@@ -136,10 +136,9 @@ struct LatencyEvidence {
 
     /// Residual level in dB relative to the input aligned at the winning
     /// delay. Exclude any dry tail beyond the end of the recording.
-    /// A measured delay reports the larger residual from the common search
-    /// window and the full capture, including the start from rest. A pure
-    /// delay line nulls to the float noise floor. An STFT or oversampler
-    /// can leave a measurable reconstruction residual.
+    /// The residual covers the common search window. With
+    /// `require_full_capture`, it is the larger of the window residual and
+    /// the whole recording residual, including the start from rest.
     std::optional<double> null_depth_db;
 
     /// Difference in dB between the winning and second-best residuals
@@ -194,14 +193,18 @@ struct DelayedNullOptions {
     double ambiguity_margin_db = 12.0;
     /// |measured - reported| may not exceed this and still be a match.
     std::int64_t tolerance_samples = 0;
+    /// Also check the winning delay from rest. Use for paired captures of
+    /// a pure delay. Controlled renders can allow a filter to settle during
+    /// the initial search interval by leaving this false.
+    bool require_full_capture = false;
 };
 
 /// Sweep the delay D that best explains `output` as a copy of `input`, and
 /// compare it against `reported_samples`.
 ///
 /// The processor must be in a declared identity / bypass / fully-dry mode, so
-/// that its output genuinely is its input, delayed. Every sample is checked, so
-/// a one-sample misreport fails.
+/// that its output genuinely is its input, delayed. The common window starts
+/// at `max_delay_samples`. Set `require_full_capture` to check startup too.
 ///
 /// Returns evidence with the policy, measurement, and verdict filled in.
 /// `report_status` / `reported_samples` / observation fields are the caller's to

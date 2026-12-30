@@ -703,6 +703,7 @@ int run_file_latency(const std::vector<std::string>& args) {
         return emit(audio::measure_marker_offset(input, output, reported, options));
     }
     audio::DelayedNullOptions options;
+    options.require_full_capture = true;
     options.max_delay_samples = *maximum;
     options.tolerance_samples = tolerance;
     return emit(audio::measure_delayed_passthrough(input, output, reported, options));
