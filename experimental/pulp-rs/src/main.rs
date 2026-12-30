@@ -44,7 +44,7 @@ enum Command {
     /// Environment diagnostics; Rust-native for `--versions --json`.
     Doctor(DoctorArgs),
 
-    /// Render offline audio and validate phase, group delay, levels and spectral differences.
+    /// Render offline audio and validate phase, group delay, loudness, aliasing, sidebands and spectral differences.
     #[command(disable_help_flag = true)]
     Audio(PkgTailArgs),
 

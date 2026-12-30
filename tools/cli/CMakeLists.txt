@@ -139,6 +139,7 @@ add_executable(pulp-cli
     cmd_audio_inspect.cpp
     cmd_audio_plugin_inspect.cpp
     cmd_audio_validate.cpp
+    audio_loudness.cpp
     cmd_audio_compare.cpp
     cmd_version.cpp
     cmd_dev.cpp
@@ -415,7 +416,7 @@ install(TARGETS pulp-cli RUNTIME DESTINATION "${_pulp_cli_install_bindir}")
 # so a CLI-only prefix launches too.
 if(APPLE AND PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
     include(GNUInstallDirs)
-    include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliVellumRuntime.cmake)
+    include(${PULP_ROOT_DIR}/tools/cmake/PulpVellumRuntime.cmake)
     pulp_cli_stage_vellum_provider(pulp-cli "${_pulp_cli_install_bindir}")
 endif()
 

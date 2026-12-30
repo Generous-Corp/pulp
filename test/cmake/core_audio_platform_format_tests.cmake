@@ -29,6 +29,13 @@ unset(_pulp_core_format_group_libs)
 pulp_add_test_suite(pulp-test-wav-metadata GROUP pulp-test-group-cap-audio
     LIBRARIES pulp::audio)
 
+# Direct numeric coverage for the shared RIFF/RF64 chunk walk. Decoder and
+# layout-report tests exercise this code indirectly; this target pins the
+# cursor bounds, truncation warning and RF64 size resolution itself.
+pulp_add_test_suite(pulp-test-wave-layout GROUP pulp-test-group-cap-audio
+    SOURCES test_wave_layout.cpp
+    LIBRARIES pulp::audio)
+
 pulp_add_test_suite(pulp-test-offline-processor-edges GROUP pulp-test-group-cap-audio
     LIBRARIES pulp::audio)
 

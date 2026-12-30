@@ -2684,6 +2684,7 @@ TEST_CASE("CLAP transport state maps into ProcessContext",
     REQUIRE(g_capturing->captured_context.has_transport(TransportField::SamplePosition));
     REQUIRE(g_capturing->captured_context.has_transport(TransportField::TimeSignature));
     REQUIRE(g_capturing->captured_context.has_transport(TransportField::Bar));
+    REQUIRE_FALSE(g_capturing->captured_context.has_transport(TransportField::BarStart));
     REQUIRE_FALSE(g_capturing->captured_context.has_transport(TransportField::LoopRange));
     REQUIRE_FALSE(g_capturing->captured_context.has_transport(TransportField::HostTime));
     REQUIRE_FALSE(g_capturing->captured_context.has_transport(TransportField::FrameRate));
@@ -2756,6 +2757,56 @@ TEST_CASE("CLAP transport without seconds timeline leaves sample position unset"
     REQUIRE(g_capturing->captured_context.has_transport(TransportField::BeatPosition));
     REQUIRE_FALSE(g_capturing->captured_context.has_transport(
         TransportField::SamplePosition));
+}
+
+TEST_CASE("CLAP transport publishes the host bar start with the beats timeline",
+          "[clap][transport][bar-start]") {
+    g_pending_opts_mpe = false;
+    g_pending_opts_ump = false;
+    Harness h(make_capturing);
+
+    clap_event_transport_t transport{};
+    transport.header = make_header(sizeof(transport), CLAP_EVENT_TRANSPORT, 0);
+    transport.flags = CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_TIME_SIGNATURE;
+    // 3/4 after one 4/4 bar. Beat time is fixed-point, so there is no
+    // non-finite value for the adapter to refuse.
+    transport.song_pos_beats = 5 * CLAP_BEATTIME_FACTOR;
+    transport.bar_start = 4 * CLAP_BEATTIME_FACTOR;
+    transport.bar_number = 1;
+    transport.tsig_num = 3;
+    transport.tsig_denom = 4;
+    const auto run = [&] {
+        REQUIRE(h.run_custom(nullptr, nullptr, &h.audio_in, 1, &h.audio_out, 1, Harness::kFrames,
+                             &transport) == CLAP_PROCESS_CONTINUE);
+    };
+
+    run();
+    REQUIRE(g_capturing->captured_context.has_transport(TransportField::BarStart));
+    REQUIRE(g_capturing->captured_context.bar_start_beats == 4.0);
+    REQUIRE(g_capturing->captured_context.bar == 1);
+
+    transport.flags = CLAP_TRANSPORT_HAS_TIME_SIGNATURE;
+    run();
+    REQUIRE_FALSE(g_capturing->captured_context.has_transport(TransportField::BarStart));
+
+    // Without a meter, or with a bar_start the playhead is not inside, the
+    // field was not filled in.
+    transport.flags = CLAP_TRANSPORT_HAS_BEATS_TIMELINE;
+    run();
+    REQUIRE_FALSE(g_capturing->captured_context.has_transport(TransportField::BarStart));
+    transport.flags = CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_TIME_SIGNATURE;
+    transport.bar_start = 0;
+    run();
+    REQUIRE_FALSE(g_capturing->captured_context.has_transport(TransportField::BarStart));
+
+    // Exactly on the next bar line, the previous bar's start is stale.
+    transport.bar_start = 4 * CLAP_BEATTIME_FACTOR;
+    transport.song_pos_beats = 7 * CLAP_BEATTIME_FACTOR;
+    run();
+    REQUIRE_FALSE(g_capturing->captured_context.has_transport(TransportField::BarStart));
+    transport.bar_start = 7 * CLAP_BEATTIME_FACTOR;
+    run();
+    REQUIRE(g_capturing->captured_context.bar_start_beats == 7.0);
 }
 
 TEST_CASE("CLAP transport preserves valid zero positions",
