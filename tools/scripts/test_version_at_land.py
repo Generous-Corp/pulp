@@ -2268,14 +2268,14 @@ class FailedReleaseEvidenceTest(unittest.TestCase):
         self.run = dict(id=1, event="push", head_branch="v1.2.0",
                         status="completed", conclusion="failure", run_attempt=1,
                         created_at="2026-12-29T22:27:50Z", updated_at="2026-12-29T23:29:05Z")
-        self.job = dict(id=10, name="CLI darwin-x64", status="completed",
+        self.job = dict(id=10, name="CLI intel", status="completed",
                         conclusion="failure", run_attempt=1,
                         check_run_url="https://api.github.com/repos/example/project/check-runs/10",
                         steps=[dict(name="Build SDK tarball (Unix)", conclusion="failure")])
         self.runs = [self.run]
         self.releases = [[]]
         self.annotations = [[]]
-        self.log = "Vellum: unsupported target platform: darwin-x64"
+        self.log = "Vellum: unsupported target platform: mac-x64"
         self.bad = None
         self.patch = unittest.mock.patch.dict(os.environ, GITHUB_REPOSITORY="example/project")
         self.patch.start()
