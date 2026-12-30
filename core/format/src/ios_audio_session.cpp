@@ -2,8 +2,15 @@
 
 #include <pulp/runtime/log.hpp>
 
+#include <mutex>
+
 namespace pulp::format {
 namespace {
+
+std::mutex& callback_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
 
 IosAudioSessionListener& current_listener() {
     static IosAudioSessionListener listener;
@@ -13,11 +20,16 @@ IosAudioSessionListener& current_listener() {
 } // namespace
 
 void set_ios_audio_session_listener(IosAudioSessionListener listener) {
+    std::lock_guard lock(callback_mutex());
     current_listener() = std::move(listener);
 }
 
 bool emit_ios_audio_session_event(const PulpIosAudioSessionEvent& event) {
-    const auto& l = current_listener();
+    IosAudioSessionListener l;
+    {
+        std::lock_guard lock(callback_mutex());
+        l = current_listener();
+    }
     if (!l) return false;
     l(event);
     return true;
@@ -53,6 +65,7 @@ static void* g_user_data = nullptr;
 
 void pulp_ios_audio_session_set_callback(PulpIosAudioSessionCallback cb,
                                          void* user_data) {
+    std::lock_guard lock(pulp::format::callback_mutex());
     g_callback = cb;
     g_user_data = user_data;
 }
@@ -63,7 +76,14 @@ void pulp_ios_audio_session_emit(const PulpIosAudioSessionEvent* event) {
     // callback remains as a lower-level hook for non-C++ consumers (e.g.
     // tests written in plain C).
     if (pulp::format::emit_ios_audio_session_event(*event)) return;
-    if (g_callback) g_callback(event, g_user_data);
+    PulpIosAudioSessionCallback callback = nullptr;
+    void* user_data = nullptr;
+    {
+        std::lock_guard lock(pulp::format::callback_mutex());
+        callback = g_callback;
+        user_data = g_user_data;
+    }
+    if (callback) callback(event, user_data);
 }
 
 }  // extern "C"
