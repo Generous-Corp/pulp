@@ -658,16 +658,15 @@ TEST_CASE("adaptive record stretch keeps unity gain through its final overlap",
                 SampleHeritageProfile profile;
                 profile.profile_id = "neutral.adaptive-constant";
                 profile.host_sample_rate = rate;
-                profile.record_commit.push_back({
-                    SampleHeritageBlockDomain::RecordCommit, false,
-                    SampleHeritageRecordCommitAdaptiveStretchBlock{
-                        .factor = 2.0,
-                        .decision_hop_samples = 8,
-                        .search_radius_samples = 4,
-                        .search_stride_samples = 1,
-                        .crossfade_samples = crossfade}});
-                const auto result = commit_sample_heritage_recording(
-                    profile, read_view(source), rate, provenance());
+                profile.record_commit.push_back({SampleHeritageBlockDomain::RecordCommit, false,
+                                                 SampleHeritageRecordCommitAdaptiveStretchBlock{
+                                                     .factor = 2.0,
+                                                     .decision_hop_samples = 8,
+                                                     .search_radius_samples = 4,
+                                                     .search_stride_samples = 1,
+                                                     .crossfade_samples = crossfade}});
+                const auto result = commit_sample_heritage_recording(profile, read_view(source),
+                                                                     rate, provenance());
                 REQUIRE(result.valid());
                 REQUIRE(result.asset->audio().num_samples() == frames * 2);
                 for (const auto sample : result.asset->audio().channel(0))
