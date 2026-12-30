@@ -56,7 +56,8 @@ LoopRegion playback_region_for(const SampleVoiceRenderState& state,
 
 bool one_shot_position_finished(const LoopRegion& region,
                                 double position) noexcept {
-    return region.playback_mode == LoopPlaybackMode::OneShot &&
+    return (region.playback_mode == LoopPlaybackMode::OneShot ||
+            region.playback_mode == LoopPlaybackMode::ReverseOnce) &&
            (position < static_cast<double>(region.start_frame) ||
             position >= static_cast<double>(region.end_frame));
 }
@@ -75,7 +76,8 @@ double playback_step_for(const LoopRegion& region,
             ? source_sample_rate / host_rate
             : 1.0;
     const double step = playback_rate * rate_ratio;
-    return region.playback_mode == LoopPlaybackMode::Reverse ? -step : step;
+    return (region.playback_mode == LoopPlaybackMode::Reverse ||
+            region.playback_mode == LoopPlaybackMode::ReverseOnce) ? -step : step;
 }
 
 std::uint32_t source_channel_for(std::uint32_t source_channels,
@@ -116,9 +118,7 @@ inline float interp_read(const float* source,
                          const LoopRegion& region,
                          double position) noexcept {
     if (source == nullptr || source_frames == 0) return 0.0f;
-    if (region.playback_mode == LoopPlaybackMode::OneShot &&
-        (position < static_cast<double>(region.start_frame) ||
-         position >= static_cast<double>(region.end_frame))) {
+    if (one_shot_position_finished(region, position)) {
         return 0.0f;
     }
 
