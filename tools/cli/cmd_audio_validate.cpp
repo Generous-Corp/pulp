@@ -84,10 +84,12 @@ void print_validate_usage() {
                  "[--lra-max <lu>] [--true-peak-max <dbtp>]\n";
     std::cout
         << "      Example: pulp audio validate doctor capture.wav --loudness --json "
-           "--integrated-lufs-max -14\n"
+           "--integrated-lufs-max -14 --lra-max 15\n"
            "      Reports integrated LUFS, LRA in LU, sample peak in dBFS and true peak in dBTP.\n"
            "      Integrated LUFS needs at least 0.4 s and four rounded 100 ms hops of real "
            "audio.\n"
+           "      LRA estimates the 95th minus 10th percentile of gated 3 s windows.\n"
+           "      The gate is 20 LU below the mean energy level of windows at or above -70 LUFS.\n"
            "      LRA needs at least 3.0 s and thirty rounded hops. A final partial hop may be "
            "zero-padded,\n"
            "      but padding never grants eligibility. Read availability and the reason for each "
@@ -827,8 +829,11 @@ std::string loudness_report_json(const std::string& file,
     }
     root.setMember("padding_policy", measurement.padding_policy);
     root.setMember("methodology",
-                   "BS.1770 gated integrated loudness and LRA via MultiChannelMeter; "
-                   "8-phase 129-tap true peak; sample peak over real frames. "
+                   "MultiChannelMeter measures BS.1770 gated integrated loudness. "
+                   "LRA estimates the 95th minus 10th percentile in 0.01 LU bins. "
+                   "Its relative gate is 20 LU below the loudness of the mean linear energy "
+                   "of 3 s windows at or above -70 LUFS. "
+                   "True peak uses an 8-phase 129-tap filter. Sample peak uses real frames. "
                    "Default channel order is L/R/C/LFE/Ls/Rs/Lrs/Rrs for supported layouts, "
                    "with LFE excluded from BS.1770 loudness. "
                    "Only the final partial 100 ms loudness hop is zero-padded, and "

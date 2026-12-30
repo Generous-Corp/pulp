@@ -2606,7 +2606,27 @@ reasons contain the input basename rather than a local absolute path.
 100 ms hop may be zero-padded for the meter, and `padded_frames` records how
 many zeros were used. Eligibility always uses the real frame count, so a file
 one sample below 400 ms cannot produce integrated LUFS and a file one sample
-below 3 s cannot produce LRA. Optional limits are
+below 3 s cannot produce LRA. Both minima also require the corresponding
+four or thirty complete hops of real samples after rounding the hop length
+to the nearest frame.
+
+Loudness range (LRA) estimates the 95th minus the 10th percentile in
+0.01 LU bins. Following [EBU Tech 3342 (2023), §§3.1 and 5](https://tech.ebu.ch/docs/tech/tech3342.pdf#page=7),
+the meter averages the linear energy of three-second windows at or above
+−70 LUFS. It sets the relative gate 20 LU below the loudness of that mean.
+Integrated LUFS has its own gate over 400 ms windows. The EBU file example
+recommends at least 1.5 s of trailing silence. Pulp adds no such tail.
+Only a partial final hop receives padding. Short programmes and transitions
+into silence can affect the percentile estimates.
+
+For example, run `pulp audio validate doctor levels.wav --loudness --lra-max 15 --json`
+on a 48 kHz mono float WAV with a 1 kHz sine at −12 dBFS peak for 6 s
+followed by −33 dBFS for 12 s. The range is about 21 LU, so the command
+returns 1 and `limits.lra_max.passed` is false. A 22 LU maximum passes.
+For an unavailable range, check `availability.lra_lu.reason` and capture
+at least three seconds of signal above the absolute gate.
+
+Optional limits are
 `--integrated-lufs-min`, `--integrated-lufs-max`, `--lra-max`, and
 `--true-peak-max`. When all required readings are available, a measured limit
 failure exits 1. If any required reading is unavailable, the command exits 2

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261229-audio-loudness-lra-gate-watch",
+  "created_at": "2026-12-29T18:06:49Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging"
+  ],
+  "rationale": "The audio validation entries in docs/status/cli-commands.yaml and docs/status/tools.yaml describe how Pulp gates loudness range. The change leaves design import, rendering and packaging ownership unchanged.",
+  "tests": [
+    "build/test/pulp-test-multi-channel-meter",
+    "build/test/pulp-test-cli-audio-validate",
+    "build/test/pulp-test-mcp-server '[loudness-doctor]'",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
