@@ -102,8 +102,7 @@ public:
         history_pos_ = (history_pos_ + 1) % kHistory;
         if (history_count_ < kHistory) ++history_count_;
 
-        if (history_count_ < 9 || total < 1e-9)
-        {
+        if (history_count_ < 9 || total < 1e-9) {
             // Silent frames still consume the interval between onset resets.
             if (refractory_remaining_ > 0)
                 --refractory_remaining_;

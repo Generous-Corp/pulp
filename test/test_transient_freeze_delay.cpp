@@ -10,15 +10,15 @@
 // from the in-loop processor's latency, feedback stays bounded at the
 // stability clamp, and freeze gates feedback recirculation.
 
-#include <catch2/catch_test_macros.hpp>
+#include <atomic>
 #include <catch2/catch_template_test_macros.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <cmath>
+#include <complex>
 #include <pulp/signal/pitched_feedback_delay.hpp>
 #include <pulp/signal/realtime_pitch_time_processor.hpp>
 #include <pulp/signal/transient_phase_policy.hpp>
-#include <atomic>
-#include <cmath>
-#include <complex>
 #include <random>
 #include <vector>
 

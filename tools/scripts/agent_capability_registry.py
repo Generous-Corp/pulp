@@ -197,7 +197,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     {'include': 'pulp/audio/sample_heritage_voice_dsp.hpp', 'fingerprint': 'sha256:ce2acce9f6864255ae7d1c3734bd8f69d0e25b184e6eea42f94c39b4d0f3c623', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Typed per-voice heritage block execution with prepared coefficients and fixed filter storage; shared sampler processing infrastructure.'},
     {
         'include': 'pulp/signal/transient_phase_policy.hpp',
-        'fingerprint': 'sha256:888c2696f7f0c4318f98908b5fc0dd2930e3331794b70d74507a08e71ea175a5',
+        'fingerprint': 'sha256:cd0c79e7d294f06c7c35fdfac4f65f8ccdfca65321d0f383a8d48f824b33837a',
         'disposition': 'infrastructure',
         'capability_keys': [],
         'rationale': 'Prepared spectral-flux detector for phase reset control; counts silent analysis frames toward its refractory interval without allocating. No independent generator capability.',
