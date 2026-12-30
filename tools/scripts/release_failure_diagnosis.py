@@ -30,7 +30,7 @@ _GENERIC_ERRORS = (
 )
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?")
 _ERRORISH = re.compile(
-    r"(^##\[error\])|(^ERROR\b)|(^error\b)|(\berror(?: C\d{4})?:)|(^FAIL(?:ED)?\b)|(Traceback \(most recent call last\))"
+    r"(^##\[error\])|(^ERROR\b)|(^error\b)|(\berror(?: C\d{4})?:)|(^FAIL(?:ED)?\b)|(^CMake Error\b)|(Traceback \(most recent call last\))"
     # A shell's own refusal carries no "error" token: `./setup.sh: line 789:
     # unzip: command not found` is the whole explanation when a runner image
     # drops a tool.
