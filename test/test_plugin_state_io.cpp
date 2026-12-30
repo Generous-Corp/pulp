@@ -63,8 +63,7 @@ public:
 
     std::vector<uint8_t> serialize_plugin_state() const override {
         ++serialize_calls;
-        if (throw_on_serialize ||
-            (throw_after_serialize > 0 && serialize_calls > throw_after_serialize))
+        if (throw_on_serialize)
             throw std::runtime_error("serialize");
         return std::vector<uint8_t>(plugin_state.begin(), plugin_state.end());
     }
@@ -87,7 +86,6 @@ public:
     int deserialize_calls = 0;
     mutable int serialize_calls = 0;
     bool throw_on_serialize = false;
-    int throw_after_serialize = 0;
     bool throw_on_deserialize = false;
     std::vector<uint8_t> last_payload;
 };
@@ -1116,33 +1114,6 @@ TEST_CASE("StateKeeper drops a refusal for a pending dirty report before host de
     rig.processor.refused = "song";
     REQUIRE_FALSE(rig.load(rig.song));
     rig.processor.flag_state_dirty();
-    CHECK(rig.save() != rig.song);
-}
-
-TEST_CASE("StateKeeper preserves refused bytes for reports raised by restoration",
-          "[format][plugin-state][state-keeper]") {
-    KeeperRig rig;
-    rig.processor.refused = "song";
-    SECTION("first refusal") {}
-    SECTION("repeated refusal") {
-        REQUIRE_FALSE(rig.load(rig.song));
-    }
-    rig.processor.during_load = [&] { rig.processor.flag_state_dirty(); };
-    REQUIRE_FALSE(rig.load(rig.song));
-    rig.processor.consume_state_dirty_flag();
-    rig.keeper.change_reported(true);
-    CHECK(rig.save() == rig.song);
-}
-
-TEST_CASE("StateKeeper preserves a deferred dirty report raised during restoration",
-          "[format][plugin-state][state-keeper]") {
-    KeeperRig rig;
-    rig.processor.refused = "song";
-    rig.processor.during_load = [&] { rig.processor.flag_state_dirty(); };
-    REQUIRE_FALSE(rig.load(rig.song));
-    rig.processor.flag_state_dirty();
-    rig.processor.consume_state_dirty_flag();
-    rig.keeper.change_reported(true);
     CHECK(rig.save() != rig.song);
 }
 

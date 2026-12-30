@@ -199,7 +199,6 @@ class StateKeeper {
         bool holding_ = false; ///< the keeper already held a refused state
         bool keep_ = true;
         std::uint64_t begun_ = 0;
-        bool dirty_pending_ = false;
     };
 
     /// Forget everything; the processor was just built.
@@ -249,6 +248,8 @@ class StateKeeper {
 
     bool untouched(const state::StateStore& store, const Processor& processor,
                    std::shared_ptr<const Snapshot>* observed = nullptr);
+    /// A report is waiting that the refused restore did not raise. Under mutex_.
+    bool edited_since_refusal(const Processor& processor) const;
     /// Drop baseline and refused state. @return true when there was one.
     bool forget_refused();
 

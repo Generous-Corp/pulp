@@ -7,6 +7,7 @@
 #include <pulp/format/processor.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -240,6 +241,22 @@ template <typename Make> void check_state_keeper(Make make) {
         host->tell_host();
         REQUIRE_FALSE(host->processor->state_dirty_pending());
         CHECK((reopen(host->save()).work.empty()));
+    }
+    SECTION("a report raised by a refused load, and not delivered before it ends") {
+        auto host = make();
+        auto* processor = host->processor;
+        processor->refused = "song";
+        processor->during_load = [=] { processor->flag_state_dirty(); };
+        for (int loads = GENERATE(1, 2); loads > 0; --loads)
+            host->load(song);
+        REQUIRE(processor->state_dirty_pending());
+        const bool edited = GENERATE(false, true);
+        processor->fail_to_save = GENERATE(false, true);
+        if (edited)
+            processor->flag_state_dirty();
+        if (GENERATE(false, true)) // the host is told before it saves
+            host->tell_host();
+        CHECK((host->save() == song) != edited);
     }
     SECTION("a new instance gives a damaged state back unchanged") {
         Bytes damaged = song;

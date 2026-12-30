@@ -696,6 +696,12 @@ void StateKeeper::change_reported(bool from_restore) {
         log_given_up();
 }
 
+bool StateKeeper::edited_since_refusal(const Processor& processor) const {
+    return processor.state_dirty_pending() &&
+           !(dirty_pending_from_restore_ &&
+             processor.state_dirty_generation() == dirty_restore_generation_);
+}
+
 bool StateKeeper::forget_refused() {
     used_.store(true, std::memory_order_relaxed);
     baseline_.reset();
@@ -708,7 +714,6 @@ bool StateKeeper::forget_refused() {
 StateKeeper::Loading::Loading(StateKeeper& keeper, const state::StateStore& store,
                               const Processor& processor)
     : keeper_(keeper) {
-    dirty_pending_ = processor.state_dirty_pending();
     untouched_ = keeper.untouched(store, processor);
     std::lock_guard<std::mutex> lock(keeper.mutex_);
     holding_ = keeper.refused_ != nullptr;
@@ -731,7 +736,7 @@ bool StateKeeper::untouched(const state::StateStore& store, const Processor& pro
         std::lock_guard<std::mutex> lock(mutex_);
         before = baseline_;
         holding = refused_ != nullptr;
-        if (holding && processor.state_dirty_pending() && !dirty_pending_from_restore_)
+        if (holding && edited_since_refusal(processor))
             gave_up = forget_refused();
     }
     if (gave_up) {
@@ -785,7 +790,7 @@ StateKeeper::Save StateKeeper::prepare_save(const state::StateStore& store,
         // The adapter may not have delivered a pending dirty edge yet. Check
         // it before copying refused_ so a post-refusal edit cannot be saved
         // as the rejected bytes.
-        if (refused_ && processor.state_dirty_pending() && !dirty_pending_from_restore_)
+        if (refused_ && edited_since_refusal(processor))
             gave_up = forget_refused();
     }
     if (gave_up)
@@ -893,8 +898,10 @@ void StateKeeper::refused(std::span<const uint8_t> bytes, const state::StateStor
     // restore gate here, so none can start now.
     if (!loading.holding_ && used_.load(std::memory_order_relaxed))
         return;
+    // Untouched before the load, so a waiting report is a restore's, not an edit.
+    // Read before the snapshot: a report raised beside it must count as an edit.
+    const auto generation = processor.state_dirty_generation();
     auto now = capture(store, processor);
-    const bool pending_from_restore = !loading.dirty_pending_ && processor.state_dirty_pending();
     auto kept =
         std::make_shared<const Refused>(Refused{Bytes(bytes.begin(), bytes.end()), container});
     {
@@ -903,8 +910,8 @@ void StateKeeper::refused(std::span<const uint8_t> bytes, const state::StateStor
             now = std::make_shared<const Snapshot>(Snapshot{now->store, nullptr});
         refused_ = std::move(kept);
         refused_load_ = loading.begun_;
-        dirty_pending_from_restore_ = pending_from_restore;
-        dirty_restore_generation_ = processor.state_dirty_generation();
+        dirty_pending_from_restore_ = processor.state_dirty_pending();
+        dirty_restore_generation_ = generation;
         baseline_ = std::move(now);
     }
     runtime::log_warn("State: the plug-in could not read its saved state; "
