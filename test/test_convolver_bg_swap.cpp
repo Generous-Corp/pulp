@@ -982,3 +982,27 @@ TEST_CASE("PartitionedConvolver long IR swap records bounded history migration t
     // but a multi-tens-of-milliseconds migration is an unmistakable RT risk.
     REQUIRE(worst < smoke_ceiling);
 }
+
+TEST_CASE("Synchronous convolver loading starts a cold stream after a crossfade",
+          "[signal][convolver][bg-swap][reload]") {
+    constexpr std::size_t block = 64;
+    const std::vector<float> first{1.0f}, second{0.5f}, replacement{0.25f};
+    PartitionedConvolver conv;
+    ConvolverIrSwapper swapper;
+    conv.load_ir(first.data(), first.size(), block);
+    conv.set_crossfade(8 * block);
+    REQUIRE(swapper.stage_ir(second.data(), second.size(), block));
+    REQUIRE(conv.try_swap_ir(swapper));
+    std::vector<float> input(block, 1.0f), output(block);
+    conv.process(input.data(), output.data(), block);
+
+    conv.load_ir(replacement.data(), replacement.size(), block);
+    conv.process(input.data(), output.data(), block);
+    for (float sample : output)
+        REQUIRE_THAT(sample, WithinAbs(0.25f, 1e-6f));
+
+    REQUIRE(swapper.stage_ir(first.data(), first.size(), block));
+    REQUIRE(conv.try_swap_ir(swapper));
+    conv.process(input.data(), output.data(), block);
+    REQUIRE_THAT(output.front(), WithinAbs(0.25f, 1e-6f));
+}

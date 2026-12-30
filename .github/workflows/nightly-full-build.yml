@@ -335,6 +335,36 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      - name: Pack the timing tests
+        # This runner is a shared virtual Mac, so its CPU timings follow its
+        # load. A Mac without that load can rerun these tests from the archive
+        # without a build. The programs link system libraries only. A tar keeps
+        # their execute bits, which an artifact upload drops.
+        if: always() && matrix.shard == 1 && steps.build.outputs.status == 'pass'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pack="${RUNNER_TEMP}/timing-tests"
+          mkdir -p "${pack}/bin" "${pack}/tools"
+          cp "${BUILD_DIR}/test/pulp-test-sample-heritage-shipping-gates" \
+              "${BUILD_DIR}/test/pulp-test-audio-reader-idle-wakeups" "${pack}/bin/"
+          cp tools/test_graph_paced_timing_matrix.py tools/graph_paced_timing_matrix.py \
+              tools/graph_performance_qualification.py "${pack}/tools/"
+          printf '%s\n' "${GITHUB_SHA}" > "${pack}/COMMIT"
+          (cd "${pack}" && find . -type f -exec shasum -a 256 {} +) > "${RUNNER_TEMP}/SHA256SUMS"
+          mv "${RUNNER_TEMP}/SHA256SUMS" "${pack}/"
+          # Without the `._` files macOS tar adds for extended attributes.
+          COPYFILE_DISABLE=1 tar -czf "${pack}.tar.gz" -C "${RUNNER_TEMP}" timing-tests
+
+      - name: Upload the timing tests
+        if: always() && matrix.shard == 1 && steps.build.outputs.status == 'pass'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: nightly-timing-tests
+          path: ${{ runner.temp }}/timing-tests.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Fail the shard on a broken build or an incomplete ctest
         # After the uploads, so the diagnostics exist. A completed ctest with
         # only known failing tests passes; a failed build, an unlisted failing

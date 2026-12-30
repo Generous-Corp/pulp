@@ -220,7 +220,8 @@ SubgraphTemplate definition() {
 std::unique_ptr<VoiceBankBinding>
 make_bank(const VoiceTemplateSchema& authored, VoiceBankBindingResult& status,
           SubgraphTemplate declared = definition(),
-          midi::MpeConfig config = midi::MpeConfig::standard_lower()) {
+          midi::MpeConfig config = midi::MpeConfig::standard_lower(),
+          double sample_rate = 48000.0) {
     auto owner = std::make_unique<MpeVoiceBankOwner<ProbeVoice>>(
         [](ProbeVoice& voice, std::uint32_t) -> std::unique_ptr<format::Processor> {
             return std::make_unique<ProbeProcessor>(voice);
@@ -228,7 +229,7 @@ make_bank(const VoiceTemplateSchema& authored, VoiceBankBindingResult& status,
         std::array<VoiceBankInputEndpoint, 4>{
             {{"note_in", 0}, {"pitch", 1}, {"pressure", 2}, {"timbre", 3}}});
     return VoiceBankBinding::prepare(authored, std::move(declared), std::move(owner), "audio_out",
-                                     48000, 256, status, config);
+                                     sample_rate, 256, status, config);
 }
 
 const auto& owner(const VoiceBankBinding& bank) {

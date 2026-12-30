@@ -55,7 +55,8 @@ static const Command commands[] = {
     {"cache", "Manage SDK and asset cache", cmd_cache},
     {"bench", "Compare plugin bundles with paired controls and statistics", cmd_bench},
     {"audio",
-     "Render offline audio and validate phase, group delay, loudness, levels and spectral "
+     "Render offline audio and validate phase, group delay, loudness, levels, aliasing, sidebands "
+     "and spectral "
      "differences",
      cmd_audio},
 #if PULP_ENABLE_PROJECT_PACKAGE

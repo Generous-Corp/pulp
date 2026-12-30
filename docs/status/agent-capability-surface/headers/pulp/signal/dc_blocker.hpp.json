@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/dc_blocker.hpp",
-  "fingerprint": "sha256:ac4362c67c262ca48625cb2eb3e07cbd3fd5a40579f18a97845b9787d1449b89",
+  "fingerprint": "sha256:da3409d6883d50cdf79ac7c55b9d3eb6d78ed3d9f43cdd1a13629227f62745b8",
   "include": "pulp/signal/dc_blocker.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "One-pole DC removal used by audio processors; a bounded DSP primitive with finite recursive history and no separate installed agent capability."
 }
