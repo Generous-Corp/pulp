@@ -2,20 +2,31 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from core_ui_ownership import STAYS, OwnershipError, ownership, repository_file, repository_path
+from core_ui_ownership import (
+    STAYS, OwnershipError, ownership, read_export_pin, repository_file, repository_path,
+)
 from release_artifact_contents import ContentError, ProductMatrix
 from release_build_matrix import MatrixLegError, vellum_ui_mode
 
 MATRIX = "tools/scripts/release_product_matrix.json"
 LOCK = "pulp.lock"
 VIEW = "core/view"
-LEGACY_BUILD = re.compile(
-    r"-D\s*PULP_UI_FROM_VELLUM_IN_TREE(?::BOOL)?\s*=\s*[\"']?(?:OFF|FALSE|NO|0)\b", re.I
+UI_MODE = re.compile(
+    r"""-D\s*["']?PULP_UI_FROM_VELLUM_IN_TREE(?::\w+)?\s*=\s*([^\s;)]*)""", re.I
 )
+
+
+def verified_exports(root: Path, paths: set[str]) -> tuple[list[str], list[str]]:
+    pin, _, exported = read_export_pin(root, paths)
+    receipt = repository_file(root, pin["receipt_path"], "export receipt", paths)
+    if hashlib.sha256(receipt.read_bytes()).hexdigest() != pin.get("receipt_sha256"):
+        raise OwnershipError("export receipt digest missing or does not match pin")
+    return pin["frozen_paths"], exported
 
 
 def platform_blockers(root: Path, paths: set[str], census: dict, host_root: str) -> dict:
@@ -44,6 +55,7 @@ def platform_blockers(root: Path, paths: set[str], census: dict, host_root: str)
             problems.append("release platforms still select the Pulp UI")
 
     workflows = []
+    unresolved = []
     for path in sorted(paths):
         if path.startswith(".github/workflows/") and path.endswith((".yaml", ".yml")):
             try:
@@ -51,13 +63,22 @@ def platform_blockers(root: Path, paths: set[str], census: dict, host_root: str)
             except (OwnershipError, OSError, UnicodeError) as error:
                 problems.append(f"cannot read workflow {path}: {error}")
                 continue
-            if any(LEGACY_BUILD.search(re.split(r"(?:^|\s)#", line, maxsplit=1)[0])
-                   for line in source.splitlines()):
+            # A shell or matrix value cannot prove the UI mode of every job.
+            source = re.sub(r"[\\\x60]\r?\n", "", source)
+            commands = "\n".join(re.split(r"(?:^|\s)#", line, maxsplit=1)[0]
+                                 for line in source.splitlines())
+            values = {value.strip("\"'").upper() for value in UI_MODE.findall(commands)}
+            off = {"OFF", "FALSE", "NO", "0"}
+            if values & off:
                 workflows.append(path)
+            if values - off - {"ON", "TRUE", "YES", "1"}:
+                unresolved.append(path)
     if workflows:
         problems.append("workflows still request the Pulp UI")
+    if unresolved:
+        problems.append("workflow UI modes are unresolved")
     return {"platform_ui_edges": edges, "legacy_release_platforms": legacy,
-            "legacy_workflows": workflows, "problems": problems}
+            "legacy_workflows": workflows, "unresolved_workflows": unresolved, "problems": problems}
 
 
 @dataclass
@@ -80,19 +101,19 @@ class ViewPacket:
             packet.files = {path for path in paths if path == prefix or path.startswith(prefix + "/")}
             if not packet.files:
                 raise OwnershipError(f"no tracked files under {prefix}")
+            verified_exports(root, paths)
             owners, problems = ownership(root)
             packet.problems.extend(problems)
             for path in sorted(packet.files):
                 repository_file(root, path, "view removal", paths)
                 if path not in owners or owners[path]["owner"] == STAYS:
                     packet.protected.append(path)
-                name = PurePosixPath(path).name
-                if name != "CMakeLists.txt":
-                    packet.spellings.add(name)
-                if "/include/" in path:
-                    public = path.split("/include/", 1)[1]
-                    packet.spellings.add(public)
-                    packet.spellings.add(public.removeprefix("pulp/view/"))
+                # A private include root can start at any parent of the header.
+                parts = PurePosixPath(path).parts
+                for index in range(1, len(parts)):
+                    spelling = "/".join(parts[index:])
+                    if spelling != "CMakeLists.txt":
+                        packet.spellings.add(spelling)
         except (OwnershipError, OSError, ValueError, TypeError, KeyError) as error:
             packet.protected = sorted(packet.files)
             packet.problems.append(str(error))

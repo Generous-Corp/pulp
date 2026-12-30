@@ -29,12 +29,13 @@ from pathlib import Path, PurePosixPath
 
 from changed_surface_inventory import _CMakeSyntaxError, _cmake_commands
 from pulp_ui_render_boundary import RENDER_2D, RENDER_HOLD, RenderBoundary
-from core_ui_ownership import DATA_PATH, STAYS, OwnershipError, ownership, read_export_pin, repository_file
-from pulp_ui_removal import VIEW, ViewPacket, platform_blockers
+from core_ui_ownership import (
+    DATA_PATH, PIN_PATH, ROOTS, STAYS, OwnershipError, ownership, repository_file,
+)
+from pulp_ui_removal import VIEW, ViewPacket, platform_blockers, verified_exports
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMAND = "python3 tools/scripts/pulp_ui_deletion_inventory.py"
-PIN_PATH = ".github/vellum-export-receipt/pin.json"
 ORIGINAL_SUBSYSTEMS = (
     "core/canvas", "core/render", "core/view", "core/view/js",
     "core/timeline_view", "tools/import-design", "tools/design-ab", "tools/design",
@@ -802,12 +803,7 @@ def canvas_removal_readiness(root: Path) -> dict:
         unpinned.append(PIN_PATH)
     else:
         try:
-            pin, _, exported = read_export_pin(root, tracked)
-            frozen = pin["frozen_paths"]
-            if "receipt_sha256" in pin:
-                receipt = repository_file(root, pin["receipt_path"], "export receipt", tracked)
-                if hashlib.sha256(receipt.read_bytes()).hexdigest() != pin["receipt_sha256"]:
-                    raise OwnershipError("export receipt digest does not match pin")
+            frozen, exported = verified_exports(root, tracked)
             for path in exported:
                 if not (path.startswith("core/canvas/") or
                         (path.startswith("core/render/") and
@@ -826,6 +822,16 @@ def canvas_removal_readiness(root: Path) -> dict:
         problems.append("exported Canvas/2D sources are not pinned")
     if missing:
         problems.append("exported Canvas/2D sources are missing")
+
+    # A receipt can omit a tracked source. Check ownership independently so a
+    # missing manifest cannot hide the receipt's own missing or unpinned paths.
+    roots = tuple(directory + "/" for directory in ROOTS)
+    if any(path.startswith(roots) for path in tracked):
+        try:
+            _, ownership_problems = ownership(root)
+            problems.extend(ownership_problems)
+        except OwnershipError as error:
+            problems.append(f"cannot determine UI ownership: {error}")
 
     return {
         "schema_version": 1,

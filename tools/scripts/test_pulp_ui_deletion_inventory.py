@@ -665,14 +665,13 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
 
     @staticmethod
     def _removal_files(exported):
+        receipt = json.dumps({"files": [{"pulp_path": path} for path in exported]})
         return {
             ".github/vellum-export-receipt/pin.json": json.dumps({
                 "schema_version": 1, "receipt_path": ".github/vellum-export-receipt/receipt.json",
-                "frozen_paths": exported,
+                "frozen_paths": exported, "receipt_sha256": hashlib.sha256(receipt.encode()).hexdigest(),
             }),
-            ".github/vellum-export-receipt/receipt.json": json.dumps({
-                "files": [{"pulp_path": path} for path in exported],
-            }),
+            ".github/vellum-export-receipt/receipt.json": receipt,
             "tools/scripts/core_ui_ownership.json": json.dumps({"schema_version": 1, "groups": []}),
             "tools/scripts/vellum_d3_units.json": json.dumps({"units": []}),
         }
@@ -685,7 +684,12 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
             pin_path = root / ".github/vellum-export-receipt/pin.json"
             pin = json.loads(pin_path.read_bytes())
             receipt = root / pin["receipt_path"]
-            pin["receipt_sha256"] = hashlib.sha256(receipt.read_bytes()).hexdigest()
+            digest = pin.pop("receipt_sha256")
+            pin_path.write_text(json.dumps(pin), encoding="utf-8")
+            no_digest = canvas_removal_readiness(root)
+            self.assertFalse(no_digest["ready"])
+            self.assertIn("digest", no_digest["unpinned_export_sources"][0])
+            pin["receipt_sha256"] = digest
             pin_path.write_text(json.dumps(pin), encoding="utf-8")
             self.assertTrue(canvas_removal_readiness(root)["ready"])
             receipt.write_text('{"files":[]}', encoding="utf-8")
@@ -714,13 +718,58 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
                 self.assertFalse(report["ready"])
                 self.assertIn(reason, " ".join(report["problems"]))
 
+    def test_canvas_removal_refuses_unowned_sources_even_with_matching_digest(self):
+        path = "core/canvas/src/omitted.cpp"
+        files = {**self._removal_files([]), path: "// missing from receipt\n"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+            omitted = canvas_removal_readiness(root)
+            self.assertFalse(omitted["ready"])
+            self.assertIn("no owner: " + path, " ".join(omitted["problems"]))
+            self.assertEqual(omitted["unpinned_export_sources"], [])
+            subprocess.run(["git", "rm", "-q", "-f", "--", "tools/scripts/core_ui_ownership.json"],
+                           cwd=root, check=True)
+            unknown = canvas_removal_readiness(root)
+            self.assertFalse(unknown["ready"])
+            self.assertIn("cannot determine UI ownership", " ".join(unknown["problems"]))
+
+    def test_removal_refuses_unresolved_workflow_modes(self):
+        path = ".github/workflows/build.yml"
+        explicit = "run: cmake -DPULP_UI_FROM_VELLUM_IN_TREE=ON .\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, {**self._removal_files([]), path: explicit})
+            self.assertTrue(canvas_removal_readiness(root)["ready"])
+            for mode in ("$ui_mode", '"$UI"', "$" + "{{ matrix.ui }}"):
+                (root / path).write_text(explicit.replace("=ON", "=" + mode), encoding="utf-8")
+                report = canvas_removal_readiness(root)
+                self.assertFalse(report["ready"])
+                self.assertEqual(report["unresolved_workflows"], [path])
+
+    def test_view_removal_finds_private_include_suffixes(self):
+        header = "core/view/src/widgets/panel.hpp"
+        files = {
+            **self._removal_files([header]), header: "#pragma once\n",
+            "test/CMakeLists.txt": "target_include_directories(probe PRIVATE ../core/view/src)\n",
+            "test/probe.cpp": "",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+            self.assertTrue(view_removal_readiness(root, header)["ready"])
+            (root / "test/probe.cpp").write_text('#include "widgets/panel.hpp"\n', encoding="utf-8")
+            report = view_removal_readiness(root, header)
+            self.assertFalse(report["ready"])
+            self.assertEqual(report["remaining_references"][0]["references"], ["widgets/panel.hpp"])
+
     def test_removal_uses_release_recipe_and_lock_together(self):
-        from pulp_ui_removal import MATRIX, LOCK
+        from pulp_ui_removal import LOCK, MATRIX
+        from release_build_matrix import runner_platform
+
+        platform = runner_platform("macOS", "ARM64")
         matrix = {
-            "platforms": ["darwin-arm64"], "ui_from_vellum_platforms": ["darwin-arm64"],
+            "platforms": [platform], "ui_from_vellum_platforms": [platform],
             "contract_floor": "1.0.0", "pulp_library_stems": ["pulp-audio"],
             "platform_library_stems": {}, "common_sdk_members": [],
-            "platform_sdk_members": {"darwin": ["AudioUnit"]},
+            "platform_sdk_members": {platform: ["AudioUnit"]},
         }
         lock = (ROOT / LOCK).read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as directory:
@@ -732,9 +781,9 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
             (root / MATRIX).write_text(json.dumps(matrix), encoding="utf-8")
             blocked = canvas_removal_readiness(root)
             self.assertFalse(blocked["ready"])
-            self.assertEqual(blocked["legacy_release_platforms"], ["darwin-arm64"])
+            self.assertEqual(blocked["legacy_release_platforms"], [platform])
             (root / LOCK).write_text("{}", encoding="utf-8")
-            matrix["ui_from_vellum_platforms"] = ["darwin-arm64"]
+            matrix["ui_from_vellum_platforms"] = [platform]
             (root / MATRIX).write_text(json.dumps(matrix), encoding="utf-8")
             self.assertFalse(canvas_removal_readiness(root)["ready"])
 
@@ -824,16 +873,16 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
         def check(extra=None, receipt_files=None, frozen=None):
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
+                receipt = json.dumps({"files": receipt_files or []})
                 files = {
                     LEDGER: "",
                     ".github/vellum-export-receipt/pin.json": json.dumps({
+                        "receipt_sha256": hashlib.sha256(receipt.encode()).hexdigest(),
                         "schema_version": 1,
                         "receipt_path": ".github/vellum-export-receipt/receipt.json",
                         "frozen_paths": frozen or [],
                     }),
-                    ".github/vellum-export-receipt/receipt.json": json.dumps({
-                        "files": receipt_files or [],
-                    }),
+                    ".github/vellum-export-receipt/receipt.json": receipt,
                 }
                 files.update(extra or {})
                 for name, contents in files.items():

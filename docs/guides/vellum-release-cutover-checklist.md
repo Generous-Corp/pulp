@@ -137,9 +137,12 @@ python3 tools/scripts/pulp_ui_deletion_inventory.py --check-view-removal
 Pass a repository-relative view file or directory after `--check-view-removal`
 to include callers in the rest of the view tree. The report separates
 Pulp-owned files, including editor attachments, from removal candidates.
-Both checks report platform dependencies, release modes, workflows that
-request the old UI, and CMake files the scanner could not read. The canvas
-check also verifies that exported 2D sources are present and pinned.
+Both checks reject platform dependencies, legacy release modes, and CMake
+files the scanner could not read. They also reject workflow flags that
+request the old UI or leave the choice to an unresolved variable. Both
+verify the export receipt against its pinned digest. The canvas check
+requires the exported 2D sources to be present and pinned and checks
+ownership separately to catch tracked sources missing from the receipt.
 
 Use `--census` to inspect callers across the UI, tools, build options and
 renderer dependencies. Use `--check-zero` to require an empty census. These
