@@ -2589,6 +2589,12 @@ flag array, in `release_product_matrix.json` (darwin-arm64 stems) and in the
 conditional `PULP_SDK_TARGETS` append in `PulpInstallRules.cmake`, or the SDK
 archive silently omits it.
 
+## Check a packaged SDK with a consumer of the same architecture
+
+The Intel macOS SDK is packaged on Apple Silicon. A test consumer that names no
+architecture is configured for arm64, and the Vellum package refuses it. Pass
+`-DCMAKE_OSX_ARCHITECTURES=x86_64` when checking `darwin-x64`.
+
 ## SDK archives are built by archive_sdk.py, never tar or Compress-Archive
 
 Every member mtime and the gzip header are set to the source commit time by

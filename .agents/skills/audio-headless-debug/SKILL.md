@@ -43,6 +43,7 @@ These were built deliberately for exactly this. Reaching for a hand-written
 | Fundamental-frequency check | `estimate_frequency()` / `assert_frequency_near()` | `audio_metrics.hpp` / `audio_assertions.hpp` |
 | Human-readable buffer report | `summarize(metrics)` | `audio_metrics.hpp` |
 | Glitch/artifact + "audio doctor" detection | `audio_artifacts.hpp`, `audio_doctor_artifacts.hpp` | `tools/audio/analysis/` |
+| Check a saved latency report against aligned WAVs | `pulp audio validate doctor wet.wav --latency --reference dry.wav --reported-samples 13 --json` or MCP `pulp_audio_validate` with `operation` set to `latency` | Use unity-gain broadband noise or a single pulse with `--latency-policy marker`. Only `audio render --latency-report` observes the plug-in’s report during processing. |
 | Magnitude response / THD / phase + group delay from rendered buffers | `response_relative_to_input()`, `measure_thd()`, `measure_group_delay()` (gate on `defined_at(hz)` for delay, and the stricter `phase_defined_at(hz)` for phase — a stopband reports undefined, and the accessors return NaN) | `pulp/audio/analysis/audio_spectrum.hpp` |
 | Command-line: render/inspect/compare a WAV without writing C++ | **`pulp audio validate <summarize\|doctor\|compare\|assert>`** (assert checks: `no_nan_inf`, `not_silent`, `silent`, `peak_below`, `frequency_near`) | `tools/cli/cmd_audio_validate.cpp` |
 | What a file's bytes declare before decoding it (container, header fields, region offsets, spec violations, decoder verdict, decode-limit fact) | **`pulp audio inspect <file> [--json]`** / `pulp::audio::inspect_audio_file_layout` | `tools/cli/cmd_audio_inspect.cpp`, `core/audio/include/pulp/audio/audio_file_layout.hpp` |
@@ -62,6 +63,11 @@ table: malformed, non-finite, silent, or under-length input must fail as a typed
 result before any `ModalSpec` is published. A successful extraction is a
 deterministic evidence artifact, not realtime processor state or a DAW adapter
 probe.
+
+Audio Doctor aliasing and sideband operations are strict measurement paths. They
+reject operation-foreign flags and empty arguments, refuse partial WAV captures,
+and preserve typed exit-2 evidence. Summarize, phase and compare keep their
+existing decode behavior.
 
 Rule of thumb: if you typed `std::sqrt`, `* x[i]`, or `20.0 * log10` in a test,
 stop — `analyze()` already did it correctly. The only thing you author is the

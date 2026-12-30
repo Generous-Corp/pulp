@@ -8,10 +8,10 @@
 #include <pulp/audio/source.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <vector>
 
 namespace pulp::audio {
 
@@ -20,6 +20,8 @@ namespace pulp::audio {
 /// Loops back to 0 when `set_looping(true)` is set and the read head
 /// reaches the end. Past-end reads on non-looping sources fill the
 /// remainder of the requested block with silence.
+/// Call prepare_to_play() off the audio thread because it decodes the file.
+/// Prepare again after replacing or reopening the reader to play the new file.
 class AudioFormatReaderSource : public PositionableAudioSource {
 public:
     AudioFormatReaderSource() = default;
@@ -40,11 +42,11 @@ public:
     // ── AudioSource ────────────────────────────────────────────────────────
 
     void prepare_to_play(int /*samples_per_block*/, double /*sample_rate*/) override {
-        // Decode before callbacks begin. MemoryMappedAudioReader::read_frames
-        // serializes through a mutex and may allocate its fallback cache, so it
-        // cannot be called from get_next_audio_block().
         prepared_data_.reset();
-        if (reader_) prepared_data_ = reader_->read_all();
+        if (reader_) {
+            prepared_data_ = reader_->read_all();
+            prepared_length_ = reader_->info().num_frames;
+        }
     }
 
     void release_resources() override {
@@ -60,10 +62,10 @@ public:
             zero_fill(out, num_channels, start_sample, num_samples);
             return;
         }
+        const uint64_t length = prepared_length_;
         int frames_filled = 0;
         while (frames_filled < num_samples) {
             const int remaining = num_samples - frames_filled;
-            const uint64_t length = get_total_length();
             uint64_t available = 0;
             if (length > read_pos_) available = length - read_pos_;
             const int chunk = (length == 0)
@@ -76,22 +78,23 @@ public:
                     read_pos_ = 0;
                     continue;
                 }
-                // No more data and not looping → silence the rest.
                 zero_fill(out, num_channels,
                           start_sample + frames_filled, num_samples - frames_filled);
                 return;
             }
             for (uint32_t c = 0; c < num_channels; ++c) {
                 float* destination = out.channel_ptr(c) + start_sample + frames_filled;
-                const auto* source = c < prepared_data_->channels.size()
-                    ? &prepared_data_->channels[c]
-                    : nullptr;
-                for (int i = 0; i < chunk; ++i) {
-                    const auto frame = read_pos_ + static_cast<uint64_t>(i);
-                    destination[i] = source && frame < source->size()
-                        ? (*source)[static_cast<std::size_t>(frame)]
-                        : 0.0f;
+                int copied = 0;
+                if (c < prepared_data_->channels.size()) {
+                    const auto& source = prepared_data_->channels[c];
+                    if (read_pos_ < source.size()) {
+                        const auto offset = static_cast<std::size_t>(read_pos_);
+                        copied =
+                            static_cast<int>(std::min<std::size_t>(chunk, source.size() - offset));
+                        std::copy_n(source.data() + offset, copied, destination);
+                    }
                 }
+                std::fill_n(destination + copied, chunk - copied, 0.0f);
             }
             read_pos_ += static_cast<uint64_t>(chunk);
             frames_filled += chunk;
@@ -112,6 +115,8 @@ public:
     uint64_t get_next_read_position() const override { return read_pos_; }
 
     uint64_t get_total_length() const override {
+        if (prepared_data_)
+            return prepared_length_;
         if (!reader_) return 0;
         return reader_->info().num_frames;
     }
@@ -130,6 +135,7 @@ private:
 
     std::shared_ptr<MemoryMappedAudioReader> reader_;
     std::optional<AudioFileData> prepared_data_;
+    uint64_t prepared_length_ = 0;
     uint64_t read_pos_ = 0;
     bool looping_ = false;
 };

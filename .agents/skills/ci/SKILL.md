@@ -535,7 +535,10 @@ build in the mode is not written in `build.yml`: its Configure step asks
 `release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH"`, which
 reads `ui_from_vellum_platforms` in `release_product_matrix.json`, the list
 that also sets each release leg's mode. Both `darwin-arm64` and `darwin-x64`
-are Vellum UI legs. Each must have a matching `pulp.lock` SDK entry. The step exports the answer as
+are Vellum UI legs. Each must have a matching `pulp.lock` SDK entry. `darwin-x64`
+is built on Apple Silicon, so any project a release step configures against that
+SDK must set `CMAKE_OSX_ARCHITECTURES=x86_64`; the default, arm64, is refused by
+the Vellum package. The step exports the answer as
 `PULP_BUILD_UI_FROM_VELLUM` for the proof check below. A platform is ON only when
 it is in that list and `pulp.lock` pins a Vellum SDK for it. Adding a platform to
 the lock alone turns nothing on; list it once Pulp has been built in the mode
@@ -6285,6 +6288,13 @@ They pushed out the Windows build ccache that PRs restore. So:
 - Guard both on `runner.environment == 'github-hosted'`. Self-hosted runners
   keep these paths on local disk.
 
+- Save a compiler cache when it is out of date, not when a CMake file changes.
+  `build.yml` saves after a main build with 150 or more misses. On 2026-12-28
+  and 29 its CMake-hash key kept two outdated entries: 25 pull request jobs each
+  compiled about 600 files again (17 minutes), while 15 saves of 1.3 GB went out.
+- Do not store an entry per commit from a workflow that only runs on main. The
+  non-Skia guard and CodeQL's overlay databases wrote about 800 MB a push.
+
 Check the budget with `gh api repos/Generous-Corp/pulp/actions/cache/usage` and
 `actions/caches?per_page=100`. An entry whose `ref` is a PR or
 `gh-readonly-queue` ref is quota nothing else can read.
@@ -7290,6 +7300,11 @@ bisectable.
   is not re-dispatched, because the frozen sources fail identically every time.
   Fix it on main and let the next tag publish; re-dispatching that tag by hand
   only burns another release matrix.
+- **The reconciler retries an unknown release failure once.** If the retry fails
+  in the same job and step with the same first error line, the circuit opens. An
+  error that no re-run of the tag can change belongs in
+  `TAG_IMMUTABLE_FAILURE_SIGNATURES`, with a test that quotes the log, so it
+  stops at the first failure.
 - **Each incident entry carries a diagnosis: run, job › step, first error line,
   cause class, fix, verify** (`tools/scripts/release_failure_diagnosis.py`). For
   `ERROR: sha256 mismatch` it names the `tools/deps/manifest.json` line and both

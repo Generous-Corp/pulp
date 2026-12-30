@@ -551,11 +551,91 @@
                 "kind": "option"
               },
               {
+                "name": "--latency",
+                "kind": "flag"
+              },
+              {
+                "name": "--reported-samples",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-policy",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-tolerance",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-expect",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-max-delay",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-marker",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-intrinsic",
+                "kind": "option"
+              },
+              {
                 "name": "--group-delay-expect",
                 "kind": "option"
               },
               {
                 "name": "--group-delay-tolerance",
+                "kind": "option"
+              },
+              {
+                "name": "--aliasing",
+                "kind": "flag"
+              },
+              {
+                "name": "--sidebands",
+                "kind": "flag"
+              },
+              {
+                "name": "--harmonics",
+                "kind": "option"
+              },
+              {
+                "name": "--max-alias-hz",
+                "kind": "option"
+              },
+              {
+                "name": "--max-alias-db",
+                "kind": "option"
+              },
+              {
+                "name": "--offset",
+                "kind": "option"
+              },
+              {
+                "name": "--length",
+                "kind": "option"
+              },
+              {
+                "name": "--carrier",
+                "kind": "option"
+              },
+              {
+                "name": "--modulation",
+                "kind": "option"
+              },
+              {
+                "name": "--max-order",
+                "kind": "option"
+              },
+              {
+                "name": "--fft-length",
+                "kind": "option"
+              },
+              {
+                "name": "--max-residual-db",
                 "kind": "option"
               },
               {
@@ -5572,7 +5652,7 @@
       {
         "name": "claude-marketplace:pulp",
         "disposition": "pulp-owned",
-        "version": "0.581.0",
+        "version": "0.583.0",
         "source": "./",
         "min_cli_version": "0.31.0",
         "registration_keys": [
@@ -5587,13 +5667,13 @@
           "version"
         ],
         "catalog_name": "pulp",
-        "catalog_version": "0.581.0",
+        "catalog_version": "0.583.0",
         "catalog_metadata_version": "1.0.0"
       },
       {
         "name": "claude-plugin:pulp",
         "disposition": "pulp-owned",
-        "version": "0.581.0",
+        "version": "0.583.0",
         "commands": "./.claude/commands",
         "skills": "./.agents/skills",
         "registration_keys": [

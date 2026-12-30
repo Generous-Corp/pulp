@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/multichannel_phase_coordinator.hpp",
-  "fingerprint": "sha256:e6ee02f7a7b55e37d58a37aef83f778d6e1bfe8b7337c4f20eb98dcb29d9f84b",
+  "fingerprint": "sha256:f6a7e9d251de4201e6f0bae88e9993527ceda039941eb89e1fab54930cafaaa1",
   "include": "pulp/signal/multichannel_phase_coordinator.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Prepared phase propagation and channel-coherent spectral rotation helper; realtime infrastructure rather than an independent generator capability."
 }

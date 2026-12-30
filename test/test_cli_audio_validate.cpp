@@ -14,14 +14,19 @@
 #include "support/wav_fixture_builders.hpp"
 
 #include <catch2/catch_approx.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <choc/text/choc_JSON.h>
 #include <pulp/audio/audio_file.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
+#include <initializer_list>
 #include <limits>
 #include <numbers>
+#include <random>
+#include <span>
 #include <utility>
 
 using namespace pulp_test_cli;
@@ -46,6 +51,49 @@ fs::path write_sine_wav(const fs::path& path, double hz, double sample_rate,
     }
     REQUIRE(pulp::audio::write_wav_file(path.string(), data));
     return path;
+}
+
+template <typename Generator>
+fs::path write_generated_wav(const fs::path& path, double sample_rate, int frames,
+                             Generator generator) {
+    pulp::audio::AudioFileData data;
+    data.sample_rate = static_cast<uint32_t>(sample_rate);
+    data.channels.resize(1);
+    auto& ch = data.channels[0];
+    ch.resize(static_cast<std::size_t>(frames));
+    for (int i = 0; i < frames; ++i)
+        ch[static_cast<std::size_t>(i)] =
+            static_cast<float>(generator(i, static_cast<double>(i) / sample_rate));
+    REQUIRE(pulp::audio::write_wav_file(path.string(), data, pulp::audio::WavBitDepth::Float32));
+    return path;
+}
+
+fs::path write_tones_wav(const fs::path& path, double sample_rate, int frames,
+                         std::span<const std::pair<double, double>> tones) {
+    return write_generated_wav(path, sample_rate, frames, [&](int, double t) {
+        double value = 0.0;
+        for (const auto& [hz, amplitude] : tones)
+            value += amplitude * std::sin(2.0 * std::numbers::pi * hz * t);
+        return value;
+    });
+}
+
+fs::path write_am_wav(const fs::path& path, double sample_rate, int frames, double carrier_hz,
+                      double modulation_hz, double depth, double spur_hz, double spur_amplitude) {
+    return write_generated_wav(path, sample_rate, frames, [&](int, double t) {
+        const double am = (1.0 + depth * std::sin(2.0 * std::numbers::pi * modulation_hz * t)) *
+                          std::sin(2.0 * std::numbers::pi * carrier_hz * t);
+        const double spur = spur_amplitude * std::sin(2.0 * std::numbers::pi * spur_hz * t);
+        return am + spur;
+    });
+}
+
+fs::path write_nyquist_sideband_wav(const fs::path& path, double sample_rate, int frames,
+                                    double carrier_hz, double nyquist_amplitude) {
+    return write_generated_wav(path, sample_rate, frames, [&](int i, double t) {
+        return 0.5 * std::sin(2.0 * std::numbers::pi * carrier_hz * t) +
+               nyquist_amplitude * ((i & 1) == 0 ? 1.0 : -1.0);
+    });
 }
 
 std::string write_comparison_wav(const fs::path& path, std::vector<std::vector<float>> channels,
@@ -82,6 +130,50 @@ choc::value::Value compare_json(std::vector<std::string> args, int code) {
 
 fs::path temp_wav(const std::string& name) {
     return fs::temp_directory_path() / ("pulp-cli-audio-validate-" + name);
+}
+
+pulp_test_cli::ProcessResult run_doctor(const fs::path& file,
+                                        const std::vector<std::string>& options) {
+    std::vector<std::string> args{"audio", "validate", "doctor", file.string()};
+    args.insert(args.end(), options.begin(), options.end());
+    return run_pulp(args);
+}
+
+pulp_test_cli::ProcessResult run_doctor(const fs::path& file,
+                                        std::initializer_list<std::string> options) {
+    return run_doctor(file, std::vector<std::string>(options));
+}
+
+pulp_test_cli::ProcessResult run_operation(const fs::path& file, const char* operation,
+                                           const char* first_flag, const char* first_value,
+                                           const char* second_flag, const char* second_value,
+                                           std::initializer_list<std::string> extra = {}) {
+    std::vector<std::string> options{operation, first_flag, first_value, second_flag, second_value};
+    options.insert(options.end(), extra.begin(), extra.end());
+    options.emplace_back("--json");
+    return run_doctor(file, options);
+}
+
+pulp_test_cli::ProcessResult run_aliasing(const fs::path& file, const char* fundamental,
+                                          const char* harmonics,
+                                          std::initializer_list<std::string> extra = {}) {
+    return run_operation(file, "--aliasing", "--fundamental", fundamental, "--harmonics", harmonics,
+                         extra);
+}
+
+pulp_test_cli::ProcessResult run_sidebands(const fs::path& file, const char* carrier,
+                                           const char* modulation,
+                                           std::initializer_list<std::string> extra = {}) {
+    return run_operation(file, "--sidebands", "--carrier", carrier, "--modulation", modulation,
+                         extra);
+}
+
+choc::value::Value expect_refusal(const pulp_test_cli::ProcessResult& result) {
+    REQUIRE(result.exit_code == 2);
+    const auto json = choc::json::parse(result.stdout_output);
+    CHECK(json["exit_code"].getWithDefault<int64_t>(-1) == 2);
+    CHECK_FALSE(json["available"].getWithDefault<bool>(true));
+    return json;
 }
 
 std::string json_escape(const std::string& value) {
@@ -183,13 +275,31 @@ TEST_CASE("audio help leads to a runnable paired phase measurement",
         REQUIRE(r.exit_code == 0);
         CHECK(r.stdout_output.find("--phase") != std::string::npos);
         CHECK(r.stdout_output.find("--reference") != std::string::npos);
+        CHECK(r.stdout_output.find("--aliasing") != std::string::npos);
+        CHECK(r.stdout_output.find("--sidebands") != std::string::npos);
         CHECK(r.stdout_output.find("--loudness") != std::string::npos);
+        if (args.size() > 1 && args[1] == "validate") {
+            CHECK(r.stdout_output.find("--harmonics 64") != std::string::npos);
+            CHECK(r.stdout_output.find("--max-order 8") != std::string::npos);
+            CHECK(r.stdout_output.find("no modeled fold sites") != std::string::npos);
+            CHECK(r.stdout_output.find("largest power of two") != std::string::npos);
+            CHECK(r.stdout_output.find("20 Hz to 20 kHz") != std::string::npos);
+            CHECK(r.stdout_output.find("at least 40 kHz") != std::string::npos);
+            CHECK(r.stdout_output.find("--offset 0 frames") != std::string::npos);
+            CHECK(r.stdout_output.find("--length is aliasing-only") != std::string::npos);
+            CHECK(r.stdout_output.find("--wav-format float32") != std::string::npos);
+            CHECK(
+                r.stdout_output.find("Example: pulp audio validate doctor tone.wav --sidebands") !=
+                std::string::npos);
+        }
         CHECK(r.stderr_output.find("Unknown") == std::string::npos);
     }
     const auto doctor_help = run_pulp({"audio", "validate", "doctor", "--help"});
     REQUIRE(doctor_help.exit_code == 0);
     CHECK(doctor_help.stdout_output.find("LUFS") != std::string::npos);
     CHECK(doctor_help.stdout_output.find("LRA") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("--lra-max 15") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("-70 LUFS") != std::string::npos);
     CHECK(doctor_help.stdout_output.find("dBTP") != std::string::npos);
     CHECK(doctor_help.stdout_output.find("0.4 s") != std::string::npos);
     CHECK(doctor_help.stdout_output.find("3.0 s") != std::string::npos);
@@ -308,6 +418,363 @@ TEST_CASE("audio doctor recovers transfer phase and rejects a one-sample delay f
         const auto mixed = run_pulp({"audio", "validate", "doctor", "--json", wet, "--phase", "750",
                                      "--reference", dry, "--channel", "1", "--loudness"});
         CHECK(mixed.exit_code == 2);
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("audio help explains how to check a reported latency against two files",
+          "[cli][shellout][audio-validate][file-latency][latency-help]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    for (const auto& args :
+         std::vector<std::vector<std::string>>{{"--help"},
+                                               {"audio", "--help"},
+                                               {"audio", "validate", "--help"},
+                                               {"audio", "validate", "doctor", "--help"}}) {
+        const auto r = run_pulp(args);
+        REQUIRE(r.exit_code == 0);
+        if (args.size() == 1) {
+            CHECK(r.stdout_output.find("group delay, latency") != std::string::npos);
+            continue;
+        }
+        CHECK(r.stdout_output.find("wet.wav --latency --reference dry.wav "
+                                   "--reported-samples 13 --json") != std::string::npos);
+        if (args.size() == 2) {
+            CHECK(r.stdout_output.find("--input-signal impulse:0 --latency-report latency.json") !=
+                  std::string::npos);
+            CHECK(r.stdout_output.find("audio render --help") != std::string::npos);
+        } else {
+            // The example must not mask a broken option in the usage line.
+            CHECK(r.stdout_output.find("<wet.wav> --latency --reference <dry.wav>") !=
+                  std::string::npos);
+            CHECK(r.stdout_output.find("--latency-policy delayed-null|marker") !=
+                  std::string::npos);
+        }
+        CHECK(r.stderr_output.find("Unknown") == std::string::npos);
+    }
+}
+
+TEST_CASE("offline latency distinguishes a false report, drift and an inconclusive capture",
+          "[cli][shellout][audio-validate][file-latency]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-paired-latency");
+    fs::create_directories(dir);
+    const auto write = [&](const std::string& name, const std::vector<float>& input, int delay,
+                           unsigned rate = 48000, int channels = 1) {
+        pulp::audio::AudioFileData file;
+        file.sample_rate = rate;
+        file.channels.resize(channels, std::vector<float>(input.size()));
+        auto& out = file.channels.back();
+        std::copy_n(input.begin(), input.size() - delay, out.begin() + delay);
+        const auto path = dir / name;
+        REQUIRE(
+            pulp::audio::write_wav_file(path.string(), file, pulp::audio::WavBitDepth::Float32));
+        return path.string();
+    };
+    // Keep the CLI oracle independent of the renderer and its PRNG.
+    std::mt19937 generator(12345);
+    std::vector<float> samples(1001);
+    for (float& sample : samples)
+        sample = static_cast<float>(generator() >> 8) / 16777216.0f - 0.5f;
+    const auto dry = write("dry.wav", samples, 0);
+    const auto wet = write("delayed sample.wav", samples, 13);
+    const auto check = [&](const std::string& input, const std::string& output,
+                           std::vector<std::string> flags, int code) {
+        flags.insert(flags.begin(), {"audio", "validate", "doctor", output, "--latency",
+                                     "--reference", input, "--json"});
+        const auto r = run_pulp(flags);
+        INFO(r.stderr_output);
+        INFO(r.stdout_output);
+        REQUIRE(r.exit_code == code);
+        const auto doc = choc::json::parse(r.stdout_output);
+        CHECK(doc["exit_code"].get<int>() == code);
+        if (code == 2)
+            CHECK(r.stderr_output.find("Cannot measure") != std::string::npos);
+        CHECK(doc["available"].getBool() == (code != 2));
+        CHECK(doc["reason"].getString().empty() == (code == 0));
+        CHECK(doc["gates_failure"].getBool() == (code != 0));
+        CHECK(doc["contract_outcome"].getString() == (code == 2   ? "inconclusive"
+                                                      : code == 1 ? "violated"
+                                                                  : "satisfied"));
+        for (const auto key :
+             {"reported_samples", "final_reported_samples", "measured_samples", "delta_samples",
+              "expected_samples", "null_depth_db", "ambiguity_margin_db", "tolerance_samples",
+              "max_delay_samples", "input_marker_frame", "intrinsic_response_offset"}) {
+            CAPTURE(key);
+            const auto state = doc["availability"][key];
+            CHECK(state["available"].getBool() == doc.hasObjectMember(key));
+            CHECK(state["reason"].getString().empty() == doc.hasObjectMember(key));
+        }
+        return doc;
+    };
+
+    SECTION("timing options without a measurement selector give a usable refusal") {
+        const auto missing = [&](const char* option, const char* value, const char* selector) {
+            CAPTURE(option);
+            const auto r = run_pulp(
+                {"audio", "validate", "doctor", wet, "--reference", dry, option, value, "--json"});
+            INFO(r.stderr_output);
+            CHECK(r.exit_code == 2);
+            if (r.exit_code != 2)
+                return;
+            const auto doc = choc::json::parse(r.stdout_output);
+            CHECK(doc["exit_code"].get<int>() == 2);
+            CHECK_FALSE(doc["available"].getBool());
+            CHECK(doc["reason"].getString().find(selector) != std::string_view::npos);
+        };
+        missing("--reported-samples", "13", "--latency");
+        missing("--latency-policy", "marker", "--latency");
+    }
+    SECTION("the default search fits three seconds of stereo without relaxing an explicit limit") {
+        samples.resize(3 * 48000);
+        for (auto& x : samples)
+            x = static_cast<float>(generator() >> 8) / 16777216.0f - 0.5f;
+        const auto before = write("dry-stereo.wav", samples, 0, 48000, 2);
+        const auto after = write("wet-stereo.wav", samples, 13, 48000, 2);
+        const auto capped =
+            check(before, after, {"--reported-samples", "13", "--latency-max-delay", "8192"}, 2);
+        CHECK_FALSE(capped.hasObjectMember("measured_samples"));
+        const auto automatic = check(before, after, {"--reported-samples", "13"}, 0);
+        CHECK(automatic["measured_samples"].get<int>() == 13);
+        const auto limit = automatic["max_delay_samples"].get<int>();
+        REQUIRE(limit >= 13);
+        REQUIRE(limit < 8192);
+        const auto cost = [&](int n) { return (samples.size() - n) * 2ULL * (n + 1); };
+        CHECK(cost(limit) <= (1ULL << 31));
+        CHECK(cost(limit + 1) > (1ULL << 31));
+    }
+    SECTION("independent latency resource limits refuse each operand") {
+        // A complete PCM16 file occupies half its decoded size. Extend the
+        // file after its marker so the test need not allocate the samples.
+        const auto impulse = [&](std::uint16_t channels, std::uint32_t frames) {
+            using namespace pulp_test::wav;
+            const auto path =
+                dir / (std::to_string(channels) + "-" + std::to_string(frames) + ".wav");
+            const auto size = frames * channels * 2u;
+            auto header = make_wav(make_format(1, channels, 48000, 16), {0, 64});
+            set_u32(header, 4, 36u + size);
+            set_u32(header, 40, size);
+            std::ofstream out(path, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(header.data()),
+                      static_cast<std::streamsize>(header.size()));
+            out.close();
+            REQUIRE(out.good());
+            fs::resize_file(path, 44u + size);
+            return path.string();
+        };
+        const std::vector<std::string> flags{"--latency-policy", "marker", "--reported-samples",
+                                             "0"};
+        for (const bool test_size : {true, false}) {
+            CAPTURE(test_size);
+            const auto limit = test_size ? impulse(1, 1u << 24) : impulse(64, 128);
+            const auto over = test_size ? impulse(1, (1u << 24) + 1) : impulse(65, 128);
+            CHECK(check(limit, limit, flags, 0)["measured_samples"].get<int>() == 0);
+            const auto input = check(over, wet, flags, 2);
+            const auto output = check(dry, over, flags, 2);
+            CHECK(input["reason"].getString().starts_with(
+                "Reference exceeds 64 MiB decoded or 64 channels"));
+            CHECK(output["reason"].getString().starts_with(
+                "Output exceeds 64 MiB decoded or 64 channels"));
+            CHECK_FALSE(input.hasObjectMember("measured_samples"));
+            CHECK_FALSE(output.hasObjectMember("measured_samples"));
+        }
+    }
+    SECTION("the explicit search ceiling is tested independently of the comparison budget") {
+        // Even the rejected request leaves 64 scoring frames and needs
+        // only 65,538 * 64 comparisons, well inside the work budget.
+        samples.resize(65537 + 64);
+        for (float& sample : samples)
+            sample = static_cast<float>(generator() >> 8) / 16777216.0f - 0.5f;
+        const auto audio = write("search.wav", samples, 0);
+        const auto at =
+            check(audio, audio, {"--reported-samples", "0", "--latency-max-delay", "65536"}, 0);
+        CHECK(at["measured_samples"].get<int>() == 0);
+        const auto over =
+            check(audio, audio, {"--reported-samples", "0", "--latency-max-delay", "65537"}, 2);
+        CHECK(over["reason"].getString().find("maximum 65536") != std::string_view::npos);
+        CHECK_FALSE(over.hasObjectMember("measured_samples"));
+    }
+    SECTION("a report of zero is different from no report") {
+        const auto zero = check(dry, dry, {"--reported-samples", "0"}, 0);
+        CHECK(zero["measured_samples"].get<int>() == 0);
+        CHECK(zero["reported_samples"].get<int>() == 0);
+        CHECK(zero["report_observation"].getString() == "unobservable");
+        CHECK(zero["observation_mode"].getString() == "none");
+        CHECK_FALSE(zero.hasObjectMember("final_reported_samples"));
+        const auto absent = check(dry, wet, {}, 2);
+        CHECK_FALSE(absent.hasObjectMember("reported_samples"));
+        CHECK_FALSE(absent["availability"]["reported_samples"]["available"].getBool());
+        CHECK(absent["measured_samples"].get<int>() == 13);
+        CHECK(absent["availability"]["measured_samples"]["available"].getBool());
+    }
+    SECTION("measured, reported and expected samples are independent") {
+        const auto pass =
+            check(dry, wet, {"--reported-samples", "13", "--latency-expect", "13"}, 0);
+        CHECK(pass["policy"].getString() == "delayed_passthrough_null");
+        CHECK(pass["report_source"].getString() == "caller");
+        CHECK(pass["report_status"].getString() == "available");
+        CHECK(pass["measured_samples"].get<int>() == 13);
+        CHECK(pass["delta_samples"].get<int>() == 0);
+        CHECK(pass["null_depth_db"].get<double>() < -100.0);
+        CHECK(pass["ambiguity_margin_db"].get<double>() > 12.0);
+        for (const auto key : {"reported_samples", "measured_samples", "delta_samples",
+                               "expected_samples", "null_depth_db", "ambiguity_margin_db"}) {
+            CHECK(pass["availability"][key]["available"].getBool());
+            CHECK(pass["availability"][key]["reason"].getString().empty());
+        }
+        const auto fail = check(dry, wet, {"--reported-samples", "12"}, 1);
+        CHECK(fail["delta_samples"].get<int>() == 1);
+        CHECK(fail["measurement_status"].getString() == "mismatch");
+        const auto drift =
+            check(dry, wet, {"--reported-samples", "13", "--latency-expect", "12"}, 1);
+        CHECK(drift["measurement_status"].getString() == "match");
+        CHECK(drift["expected_samples"].get<int>() == 12);
+        const auto pinned = check(
+            dry, wet,
+            {"--reported-samples", "14", "--latency-expect", "12", "--latency-tolerance", "1"}, 1);
+        CHECK(pinned["measurement_status"].getString() == "match");
+        CHECK(pinned["report_observation"].getString() == "unobservable");
+        const auto reason = pinned["reason"].getString();
+        CHECK(reason.find("measured 13") != std::string_view::npos);
+        CHECK(reason.find("supplied 14") != std::string_view::npos);
+        CHECK(reason.find("expected 12") != std::string_view::npos);
+        CHECK(reason.find("host") == std::string_view::npos);
+        CHECK(reason.find("changed") == std::string_view::npos);
+        check(dry, wet, {"--reported-samples", "12", "--latency-tolerance", "1"}, 0);
+        check(dry, wet, {"--reported-samples", "13", "--latency-max-delay", "8"}, 2);
+    }
+    SECTION("a latency assertion allows small residuals but rejects non-unity processing") {
+        // Aperiodic signs keep energy constant over all search windows.
+        for (auto& sample : samples)
+            sample = sample < 0 ? -0.25f : 0.25f;
+        const auto input = write("bipolar.wav", samples, 0);
+        for (float error : {0.0005f, 0.002f}) {
+            auto scaled = samples;
+            for (auto& sample : scaled)
+                sample *= 1.0f - error;
+            const int code = error < 0.001f ? 0 : 2;
+            const auto reading =
+                check(input, write("scaled.wav", scaled, 0), {"--reported-samples", "0"}, code);
+            CHECK(reading.hasObjectMember("measured_samples") == (code == 0));
+            REQUIRE(reading.hasObjectMember("null_depth_db"));
+            CHECK(std::abs(reading["null_depth_db"].get<double>() - 20.0 * std::log10(error)) <
+                  0.01);
+        }
+    }
+    SECTION("an incomplete WAV cannot pass by matching the other file's frame count") {
+        check(dry, wet, {"--reported-samples", "13"}, 0);
+        samples.push_back(0.0f);
+        const auto partial = [&](const std::string& name, int offset) {
+            const auto path = write(name, samples, offset);
+            fs::resize_file(path, fs::file_size(path) - sizeof(float));
+            return path;
+        };
+        const auto in = check(partial("partial-in.wav", 0), wet, {"--reported-samples", "13"}, 2);
+        const auto out =
+            check(dry, partial("partial-out.wav", 13), {"--reported-samples", "13"}, 2);
+        for (const auto* result : {&in, &out}) {
+            CHECK_FALSE(result->hasObjectMember("measured_samples"));
+            CHECK((*result)["reason"].getString().find("truncated") != std::string_view::npos);
+            CHECK((*result)["policy"].getString() == "delayed_passthrough_null");
+        }
+    }
+    SECTION("a matching tail cannot prove a single delay for the whole capture") {
+        samples[0] = samples[1] = 0.0f;
+        samples[2] = 0.9f;
+        const auto before = write("stable.wav", samples, 0);
+        const auto clean =
+            check(before, before, {"--reported-samples", "0", "--latency-max-delay", "8"}, 0);
+        std::swap(samples[2], samples[3]);
+        const auto after = write("drift.wav", samples, 0);
+        const auto drift =
+            check(before, after, {"--reported-samples", "0", "--latency-max-delay", "8"}, 2);
+        CHECK_FALSE(drift.hasObjectMember("measured_samples"));
+        CHECK(drift["null_depth_db"].get<double>() > -60.0);
+        CHECK_FALSE(drift.hasObjectMember("delta_samples"));
+        CHECK(drift["availability"]["ambiguity_margin_db"]["available"].getBool());
+        REQUIRE(drift.hasObjectMember("ambiguity_margin_db"));
+        CHECK(drift["ambiguity_margin_db"].get<double>() ==
+              clean["ambiguity_margin_db"].get<double>());
+    }
+    SECTION("marker latency subtracts a declared intrinsic response") {
+        std::vector<float> impulse(1001);
+        impulse[20] = 0.25f;
+        const auto input = write("impulse.wav", impulse, 0);
+        const auto output = write("response.wav", impulse, 18);
+        const std::vector<std::string> flags{
+            "--latency-policy",    "marker", "--latency-marker",   "20",
+            "--latency-intrinsic", "5",      "--reported-samples", "13"};
+        const auto report = check(input, output, flags, 0);
+        CHECK(report["policy"].getString() == "marker_offset");
+        REQUIRE(report.hasObjectMember("marker_assumption"));
+        CHECK(report["marker_assumption"].getString().find("first output onset") !=
+              std::string_view::npos);
+        CHECK(report["measured_samples"].get<int>() == 13);
+        CHECK_FALSE(report.hasObjectMember("null_depth_db"));
+        CHECK_FALSE(report["availability"]["null_depth_db"]["available"].getBool());
+        CHECK_FALSE(report["availability"]["null_depth_db"]["reason"].getString().empty());
+        check(input, write("early.wav", impulse, 17), flags, 1);
+        check(input, write("premature.wav", impulse, 4), flags, 2);
+        // An isolated click can coincide with the report even when the response is late.
+        auto click = impulse;
+        click[100] = 0.25f;
+        const auto ambiguous = check(input, write("two-onsets.wav", click, 18), flags, 2);
+        CHECK_FALSE(ambiguous.hasObjectMember("measured_samples"));
+        CHECK_FALSE(ambiguous.hasObjectMember("delta_samples"));
+        CHECK(ambiguous["reason"].getString().find("output onset") != std::string_view::npos);
+        click[100] = 0.0f;
+        click[21] = -0.125f;
+        check(input, write("one-region.wav", click, 18), flags, 0);
+        // A short final frame after the onset used to leave a perfect match.
+        auto longer = impulse;
+        longer.push_back(0.0f);
+        const auto partial = write("partial-marker.wav", longer, 18);
+        fs::resize_file(partial, fs::file_size(output));
+        const auto refused = check(input, partial, flags, 2);
+        CHECK(refused["policy"].getString() == "marker_offset");
+        CHECK(refused["reason"].getString().find("truncated") != std::string_view::npos);
+        // A corrupt sample after a valid marker must not be ignored.
+        impulse.back() = std::numeric_limits<float>::quiet_NaN();
+        check(write("bad-input.wav", impulse, 0), output, flags, 2);
+        impulse.back() = 0.0f;
+        impulse[90] = 0.25f;
+        check(write("duplicate.wav", impulse, 0), output, flags, 2);
+    }
+    SECTION("ambiguous, silent, malformed and incompatible captures yield no verdict") {
+        for (std::size_t i = 0; i < samples.size(); ++i)
+            samples[i] = (i % 8 == 0) ? 0.5f : 0.0f;
+        const auto periodic = write("periodic.wav", samples, 0);
+        const auto ambiguous = check(periodic, periodic, {"--reported-samples", "0"}, 2);
+        CHECK_FALSE(ambiguous.hasObjectMember("measured_samples"));
+        CHECK_FALSE(ambiguous["availability"]["measured_samples"]["reason"].getString().empty());
+        CHECK(ambiguous["availability"]["ambiguity_margin_db"]["available"].getBool());
+        CHECK(ambiguous["ambiguity_margin_db"].get<double>() < 12.0);
+        const auto silence = write("silent.wav", std::vector<float>(samples.size()), 0);
+        check(silence, silence, {"--reported-samples", "0"}, 2);
+        std::vector<float> pulse(samples.size());
+        pulse[499] = 0.5f;
+        const auto noEvidence =
+            check(write("outside.wav", pulse, 0), silence, {"--reported-samples", "0"}, 2);
+        CHECK_FALSE(noEvidence.hasObjectMember("measured_samples"));
+        CHECK_FALSE(noEvidence["availability"]["null_depth_db"]["available"].getBool());
+        CHECK_FALSE(noEvidence["availability"]["null_depth_db"]["reason"].getString().empty());
+        const auto onEdge = check(write("near.wav", pulse, 0), write("edge.wav", pulse, 1),
+                                  {"--reported-samples", "1"}, 0);
+        CHECK(onEdge["measured_samples"].get<int>() == 1);
+        for (const auto& bad :
+             {write("rate.wav", samples, 0, 44100), write("stereo.wav", samples, 0, 48000, 2),
+              write("short.wav", std::vector<float>(32), 0), (dir / "absent.wav").string()})
+            check(dry, bad, {"--reported-samples", "13"}, 2);
+        for (const auto value : {"-1", "2.5", "nan", "2147483648"})
+            check(dry, wet, {"--reported-samples", value}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--latency-intrinsic", "1"}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--latency-max-delay", "0"}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--latency-policy", "other"}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--reported-samples", "14"}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--phase", "750"}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--latency-policy", "--json"}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--latency-tolerance"}, 2);
     }
     fs::remove_all(dir);
 }
@@ -707,6 +1174,245 @@ TEST_CASE("audio validate doctor refuses cleanly when it cannot measure",
     }
 }
 
+TEST_CASE("audio validate doctor aliasing reports clean bounds and injected folds",
+          "[cli][shellout][audio-validate][aliasing]") {
+    if (!binary_exists()) {
+        SKIP("pulp not built");
+    }
+    constexpr double sample_rate = 48000.0;
+    constexpr int frames = 48000; // 4.1 kHz is exactly coherent for this length
+    const std::vector<std::pair<double, double>> clean_tones{
+        {4100.0, 0.25}, {8200.0, 0.125}, {12300.0, 1.0 / 12.0}, {16400.0, 0.0625}, {20500.0, 0.05}};
+    const auto clean =
+        write_tones_wav(temp_wav("alias-clean.wav"), sample_rate, frames, clean_tones);
+    auto clean_result = run_aliasing(clean, "4100", "20");
+    REQUIRE(clean_result.exit_code == 0);
+    const auto clean_json = choc::json::parse(clean_result.stdout_output);
+    CHECK(clean_json["passed"].getWithDefault<bool>(false));
+    CHECK(clean_json["num_harmonics"].getWithDefault<int64_t>(0) == 20);
+    for (const auto* key : {"worst_alias_db", "worst_alias_hz", "worst_alias_index"})
+        CHECK_FALSE(clean_json.hasObjectMember(key));
+    CHECK_FALSE(
+        clean_json["availability"]["worst_alias_db"]["available"].getWithDefault<bool>(true));
+    CHECK(clean_json.hasObjectMember("max_alias_frequency_hz"));
+    CHECK(clean_json.hasObjectMember("detection_floor_db"));
+    CHECK(clean_json["availability"]["num_harmonics"]["available"].getWithDefault<bool>(false));
+    const auto partial =
+        write_tones_wav(temp_wav("alias-partial.wav"), sample_rate, frames, clean_tones);
+    const auto partial_size = fs::file_size(partial);
+    REQUIRE(partial_size > 4u);
+    fs::resize_file(partial, partial_size - 4u);
+    const auto partial_result = run_aliasing(partial, "4100", "20");
+    REQUIRE(partial_result.exit_code == 2);
+    const auto partial_json = choc::json::parse(partial_result.stdout_output);
+    CHECK_FALSE(partial_json["available"].getWithDefault<bool>(true));
+    CHECK(partial_json["reason"].getWithDefault<std::string>("").find("truncated") !=
+          std::string::npos);
+    CHECK(partial_result.stderr_output.find("partial WAV") != std::string::npos);
+    auto tones_with_fold = clean_tones;
+    tones_with_fold.emplace_back(19300.0, 0.025); // h=7 of 4.1 kHz folds here
+    const auto folded =
+        write_tones_wav(temp_wav("alias-folded.wav"), sample_rate, frames, tones_with_fold);
+    auto folded_result = run_aliasing(folded, "4100", "20", {"--max-alias-db", "-40"});
+    REQUIRE(folded_result.exit_code == 1);
+    const auto folded_json = choc::json::parse(folded_result.stdout_output);
+    CHECK_FALSE(folded_json["passed"].getWithDefault<bool>(true));
+    CHECK(folded_json.hasObjectMember("worst_alias_db"));
+    CHECK(folded_json.hasObjectMember("worst_alias_hz"));
+    CHECK(folded_json["availability"]["worst_alias_db"]["reason"]
+              .getWithDefault<std::string>("x")
+              .empty());
+    const auto no_sites = run_aliasing(clean, "4100", "20", {"--max-alias-hz", "1000"});
+    REQUIRE(no_sites.exit_code == 2);
+    CHECK(no_sites.stderr_output.find("no modeled fold sites") != std::string::npos);
+    const auto windowed =
+        write_tones_wav(temp_wav("alias-window.wav"), sample_rate, 20019, clean_tones);
+    const auto exact_window =
+        run_aliasing(windowed, "4100", "20", {"--offset", "10019", "--length", "10000"});
+    REQUIRE(exact_window.exit_code == 0);
+    const auto exact_window_json = choc::json::parse(exact_window.stdout_output);
+    CHECK(exact_window_json["analysis_offset"].getWithDefault<int64_t>(-1) == 10019);
+    CHECK(exact_window_json["analysis_length"].getWithDefault<int64_t>(-1) == 10000);
+    const auto overrun_window =
+        run_aliasing(windowed, "4100", "20", {"--offset", "10020", "--length", "10000"});
+    REQUIRE(overrun_window.exit_code == 2);
+    CHECK(overrun_window.stderr_output.find("analysis_length exceeds") != std::string::npos);
+    const auto to_end_window =
+        run_aliasing(windowed, "4100", "20", {"--offset", "10019", "--length", "0"});
+    REQUIRE(to_end_window.exit_code == 0);
+    const auto to_end_json = choc::json::parse(to_end_window.stdout_output);
+    CHECK(to_end_json["analysis_length"].getWithDefault<int64_t>(-1) == 10000);
+    const auto below_floor = run_aliasing(clean, "4100", "20", {"--max-alias-db", "-201"});
+    REQUIRE(below_floor.exit_code == 2);
+    const auto below_floor_json = choc::json::parse(below_floor.stdout_output);
+    CHECK_FALSE(below_floor_json["available"].getWithDefault<bool>(true));
+    CHECK(below_floor_json["reason"].getWithDefault<std::string>("").find(
+              "below the supported detection floor") != std::string::npos);
+    auto unmodeled_fold = clean_tones;
+    unmodeled_fold.emplace_back(15200.0, 0.025);
+    const auto model_limited =
+        write_tones_wav(temp_wav("alias-model-limited.wav"), sample_rate, frames, unmodeled_fold);
+    const auto model_limited_result =
+        run_aliasing(model_limited, "4100", "7", {"--max-alias-db", "-40"});
+    REQUIRE(model_limited_result.exit_code == 2);
+    const auto model_limited_json = choc::json::parse(model_limited_result.stdout_output);
+    CHECK(model_limited_json["model_limited"].getWithDefault<bool>(false));
+    CHECK_FALSE(model_limited_json["passed"].getWithDefault<bool>(true));
+    CHECK(model_limited_json["reason"].getWithDefault<std::string>("").find(
+              "increase --harmonics") != std::string::npos);
+    CHECK(model_limited_json["reason"].getWithDefault<std::string>("").find(
+              "--wav-format float32") != std::string::npos);
+    const auto foreign_alias =
+        run_doctor(clean, {"--max-residual-db", "-200", "--aliasing", "--fundamental", "4100",
+                           "--harmonics", "20", "--json"});
+    REQUIRE(foreign_alias.exit_code == 2);
+    const auto foreign_alias_json = choc::json::parse(foreign_alias.stdout_output);
+    CHECK_FALSE(foreign_alias_json["available"].getWithDefault<bool>(true));
+    CHECK(foreign_alias_json["reason"].getWithDefault<std::string>("").find("not valid") !=
+          std::string::npos);
+    const auto empty_argument =
+        run_doctor(clean, {"", "--aliasing", "--fundamental", "4100", "--json"});
+    REQUIRE(empty_argument.exit_code == 2);
+    const auto empty_json = choc::json::parse(empty_argument.stdout_output);
+    CHECK_FALSE(empty_json["available"].getWithDefault<bool>(true));
+    for (const auto& invalid_limit :
+         {std::string{}, std::string{"1e-400"}, std::string{"-1e-400"}}) {
+        const auto invalid = run_aliasing(clean, "4100", "64", {"--max-alias-db", invalid_limit});
+        REQUIRE(invalid.exit_code == 2);
+        const auto invalid_json = choc::json::parse(invalid.stdout_output);
+        CHECK(invalid_json["exit_code"].getWithDefault<int64_t>(-1) == 2);
+        CHECK_FALSE(invalid_json["available"].getWithDefault<bool>(true));
+    }
+    const auto valid_limit = run_aliasing(folded, "4100", "64", {"--max-alias-db", "-10"});
+    REQUIRE(valid_limit.exit_code == 0);
+    const auto valid_json = choc::json::parse(valid_limit.stdout_output);
+    CHECK(valid_json["passed"].getWithDefault<bool>(false));
+    CHECK(valid_json["threshold_db"].getWithDefault<double>(0.0) == -10.0);
+}
+TEST_CASE("audio validate doctor aliasing marks the 3 kHz collision inconclusive",
+          "[cli][shellout][audio-validate][aliasing]") {
+    if (!binary_exists()) {
+        SKIP("pulp not built");
+    }
+    const auto wav =
+        write_sine_wav(temp_wav("alias-collision-3000.wav"), 3000.0, 48000.0, 48000, 1.0f, false);
+    const auto result = run_aliasing(wav, "3000", "20");
+    const auto json = expect_refusal(result);
+    CHECK(json["has_unresolved_in_band_alias"].getWithDefault<bool>(false));
+    CHECK(json["reason"].getWithDefault<std::string>("").find("unresolved") != std::string::npos);
+    CHECK_FALSE(json.hasObjectMember("worst_alias_hz"));
+    auto human = run_doctor(wav, {"--aliasing", "--fundamental", "3000", "--harmonics", "20"});
+    REQUIRE(human.exit_code == 2);
+    CHECK(human.stdout_output.find("inconclusive") != std::string::npos);
+    CHECK(human.stdout_output.find("clean") == std::string::npos);
+}
+TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation flags",
+          "[cli][shellout][audio-validate][sidebands]") {
+    if (!binary_exists()) {
+        SKIP("pulp not built");
+    }
+    const auto wav =
+        write_am_wav(temp_wav("sidebands.wav"), 48000.0, 65536, 1000.0, 64.0, 0.5, 5000.0, 0.1);
+    auto missing_modulation = run_doctor(wav, {"--sidebands", "--carrier", "1000", "--json"});
+    REQUIRE(missing_modulation.exit_code == 2);
+    REQUIRE(missing_modulation.stderr_output.find("--modulation") != std::string::npos);
+    for (const auto& [flag, value] :
+         std::array<std::pair<const char*, const char*>, 4>{{{"--channel", "bad"},
+                                                             {"--max-residual-db", ""},
+                                                             {"--max-residual-db", "1e-400"},
+                                                             {"--max-residual-db", "-1e-400"}}}) {
+        const auto malformed = run_doctor(wav, {flag, value, "--sidebands", "--carrier", "1500",
+                                                "--modulation", "187.5", "--json"});
+        const auto json = expect_refusal(malformed);
+        CHECK(json["analyzer"].getWithDefault<std::string>("") == "modulation_sidebands");
+    }
+    auto mixed = run_sidebands(wav, "1000", "64", {"--aliasing", "--fundamental", "3000"});
+    REQUIRE(mixed.exit_code == 2);
+    REQUIRE(mixed.stderr_output.find("exactly one") != std::string::npos);
+    auto fault =
+        run_sidebands(wav, "1000", "64", {"--max-residual-db", "-60", "--fft-length", "65536"});
+    REQUIRE(fault.exit_code == 1);
+    const auto fault_json = choc::json::parse(fault.stdout_output);
+    CHECK_FALSE(fault_json["passed"].getWithDefault<bool>(true));
+    CHECK(fault_json["availability"]["residual_db"]["reason"]
+              .getWithDefault<std::string>("x")
+              .empty());
+    const auto parent_example = run_sidebands(wav, "1000", "64");
+    REQUIRE(parent_example.exit_code == 1);
+    const auto parent_example_json = choc::json::parse(parent_example.stdout_output);
+    CHECK(parent_example_json["fft_length"].getWithDefault<int64_t>(0) == 16384);
+    CHECK_FALSE(parent_example_json["passed"].getWithDefault<bool>(true));
+    const auto offset_fixture = write_am_wav(temp_wav("sidebands-offset.wav"), 48000.0, 8205,
+                                             4100.0, 500.0, 0.5, 5000.0, 0.1);
+    const auto auto_offset = run_sidebands(offset_fixture, "4100", "500",
+                                           {"--offset", "4109", "--max-residual-db", "-10"});
+    REQUIRE(auto_offset.exit_code == 0);
+    const auto auto_offset_json = choc::json::parse(auto_offset.stdout_output);
+    CHECK(auto_offset_json["fft_length"].getWithDefault<int64_t>(0) == 4096);
+    const auto explicit_offset =
+        run_sidebands(offset_fixture, "4100", "500",
+                      {"--offset", "4109", "--fft-length", "4096", "--max-residual-db", "-10"});
+    REQUIRE(explicit_offset.exit_code == 0);
+    CHECK(choc::json::parse(explicit_offset.stdout_output)["fft_length"].getWithDefault<int64_t>(
+              0) == 4096);
+    const auto explicit_overrun =
+        run_sidebands(offset_fixture, "4100", "500", {"--offset", "4109", "--fft-length", "8192"});
+    REQUIRE(explicit_overrun.exit_code == 2);
+    CHECK(explicit_overrun.stderr_output.find("fit inside") != std::string::npos);
+    const auto unresolved_lines = run_sidebands(wav, "9000", "6000", {"--fft-length", "64"});
+    REQUIRE(unresolved_lines.exit_code == 2);
+    CHECK(unresolved_lines.stderr_output.find("unresolved") != std::string::npos);
+    const auto no_residual_bins = run_sidebands(wav, "9000", "0", {"--fft-length", "16"});
+    REQUIRE(no_residual_bins.exit_code == 2);
+    CHECK(no_residual_bins.stderr_output.find("no residual bins") != std::string::npos);
+    const auto off_carrier =
+        write_tones_wav(temp_wav("sidebands-off-carrier.wav"), 48000.0, 65536,
+                        std::array<std::pair<double, double>, 1>{{{1100.0, 1.0}}});
+    const auto off_carrier_result = run_sidebands(off_carrier, "1000", "0");
+    REQUIRE(off_carrier_result.exit_code == 2);
+    CHECK(off_carrier_result.stderr_output.find("no resolvable energy at the carrier") !=
+          std::string::npos);
+    const auto explicit_zero =
+        write_tones_wav(temp_wav("sidebands-unmodulated.wav"), 48000.0, 65536,
+                        std::array<std::pair<double, double>, 1>{{{1000.0, 0.5}}});
+    const auto explicit_zero_result = run_sidebands(explicit_zero, "1000", "0");
+    REQUIRE(explicit_zero_result.exit_code == 0);
+    const auto explicit_zero_json = choc::json::parse(explicit_zero_result.stdout_output);
+    CHECK(explicit_zero_json["modulation_hz"].getWithDefault<double>(-1.0) == 0.0);
+    const auto nyquist = write_nyquist_sideband_wav(temp_wav("sidebands-nyquist-40k.wav"), 40000.0,
+                                                    16384, 5000.0, 0.03125);
+    const auto nyquist_result =
+        run_sidebands(nyquist, "5000", "0", {"--fft-length", "16384", "--max-residual-db", "-22"});
+    REQUIRE(nyquist_result.exit_code == 1);
+    const auto nyquist_json = choc::json::parse(nyquist_result.stdout_output);
+    CHECK_FALSE(nyquist_json["passed"].getWithDefault<bool>(true));
+    CHECK_THAT(nyquist_json["residual_db"].getWithDefault<double>(0.0),
+               Catch::Matchers::WithinAbs(-21.0721, 0.1));
+    const auto malformed_before_json =
+        run_doctor(wav, {"--sidebands", "--carrier", "1000", "--max-order", "oops", "--json"});
+    expect_refusal(malformed_before_json);
+    const auto oversized = run_sidebands(wav, "1000", "64", {"--fft-length", "1048577"});
+    REQUIRE(oversized.exit_code == 2);
+    CHECK(oversized.stderr_output.find("supported analysis limit") != std::string::npos);
+    for (const auto& foreign : std::vector<std::vector<std::string>>{
+             {"--max-alias-db", "-200"}, {"--length", "64"}, {"--fundamental", "10"}}) {
+        std::vector<std::string> options{"--sidebands", "--carrier", "1000", "--modulation", "64"};
+        options.insert(options.end(), foreign.begin(), foreign.end());
+        options.push_back("--json");
+        const auto foreign_json = expect_refusal(run_doctor(wav, options));
+        CHECK(foreign_json["reason"].getWithDefault<std::string>("").find("not valid") !=
+              std::string::npos);
+    }
+    for (const auto& invalid_limit :
+         {std::string{}, std::string{"1e-400"}, std::string{"-1e-400"}}) {
+        expect_refusal(run_sidebands(wav, "1000", "64", {"--max-residual-db", invalid_limit}));
+    }
+    const auto valid_limit = run_sidebands(wav, "1000", "64", {"--max-residual-db", "-10"});
+    REQUIRE(valid_limit.exit_code == 0);
+    const auto valid_json = choc::json::parse(valid_limit.stdout_output);
+    CHECK(valid_json["passed"].getWithDefault<bool>(false));
+    CHECK(valid_json["threshold_db"].getWithDefault<double>(0.0) == -10.0);
+}
 TEST_CASE("audio validate doctor --loudness reports calibrated LUFS, LRA and true peak",
           "[cli][shellout][audio-validate][loudness]") {
     if (!binary_exists())
@@ -754,6 +1460,34 @@ TEST_CASE("audio validate doctor --loudness measures a non-zero loudness range",
     const auto report = loudness_json(result);
     REQUIRE(report["lra_lu"].get<double>() > 10.0);
     REQUIRE(report["integrated_lufs"].get<double>() > -30.0);
+}
+
+TEST_CASE("audio validate doctor --loudness retains the quiet shelf in a 21 LU step",
+          "[cli][shellout][audio-validate][loudness][lra]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+
+    constexpr int rate = 48000;
+    auto samples = sine_samples(1000.0, rate, 6 * rate, std::pow(10.0, -12.0 / 20.0));
+    const auto quiet = sine_samples(1000.0, rate, 12 * rate, std::pow(10.0, -33.0 / 20.0));
+    samples.insert(samples.end(), quiet.begin(), quiet.end());
+    const auto wav = write_float_wav(temp_wav("loudness-21-lu.wav"), rate, samples);
+    for (const int limit : {15, 22}) {
+        CAPTURE(limit);
+        const auto result = run_pulp({"audio", "validate", "doctor", wav.string(), "--loudness",
+                                      "--lra-max", std::to_string(limit), "--json"});
+        const auto report = loudness_json(result);
+        REQUIRE(result.exit_code == (limit == 15 ? 1 : 0));
+        CHECK(report["exit_code"].get<int>() == result.exit_code);
+        CHECK(report["available"].getBool());
+        CHECK(report["limits"]["lra_max"]["passed"].getBool() == (limit == 22));
+        CHECK(report["lra_lu"].get<double>() == Catch::Approx(21.0).margin(0.02));
+        CHECK(report["integrated_lufs"].get<double>() == Catch::Approx(-15.113).margin(0.01));
+        CHECK(report["true_peak_dbtp"].get<double>() == Catch::Approx(-12.0).margin(0.01));
+        CHECK(report["frames"].getInt64() == 864000);
+        CHECK(report["padded_frames"].getInt64() == 0);
+        CHECK(report["methodology"].getString().find("mean linear energy") != std::string::npos);
+    }
 }
 
 TEST_CASE("audio validate doctor --loudness excludes the LFE from LUFS",

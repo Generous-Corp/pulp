@@ -16,7 +16,9 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -499,6 +501,49 @@ bool audio_number(const choc::value::ValueView& v) {
     return (v.isFloat() || v.isInt()) && std::isfinite(v.get<double>());
 }
 
+std::string validate_latency(const choc::value::Value& params, const std::string& file) {
+    const auto ref = params["reference"];
+    if (!ref.isString() || ref.getString().empty() || ref.getString().front() == '-' ||
+        ref.getString().find('\0') != std::string_view::npos)
+        return validation_refusal("Use reference for the dry file path");
+    std::vector<std::string> args{
+        "audio",     "validate", "doctor",      file,
+        "--latency", "--json",   "--reference", std::string(ref.getString())};
+    std::string error;
+    params.getView().visitObjectMembers([&](std::string_view key,
+                                            const choc::value::ValueView& value) {
+        if (key == "operation" || key == "file" || key == "reference")
+            return;
+        if (key == "latency_policy") {
+            if (!value.isString() ||
+                (value.getString() != "delayed-null" && value.getString() != "marker")) {
+                error = "Choose latency_policy delayed-null or marker";
+                return;
+            }
+            args.emplace_back("--latency-policy");
+            args.emplace_back(value.getString());
+            return;
+        }
+        if (key != "reported_samples" && key != "latency_tolerance" && key != "latency_expect" &&
+            key != "latency_marker" && key != "latency_intrinsic" && key != "latency_max_delay") {
+            error = "Unexpected latency option: " + std::string(key);
+            return;
+        }
+        if (!value.isInt() || value.get<std::int64_t>() < 0 ||
+            value.get<std::int64_t>() > std::numeric_limits<int>::max()) {
+            error = "Pass a nonnegative integer sample count in " + std::string(key);
+            return;
+        }
+        auto flag = "--" + std::string(key);
+        std::replace(flag.begin(), flag.end(), '_', '-');
+        args.push_back(std::move(flag));
+        args.push_back(choc::json::toString(value, false));
+    });
+    if (!error.empty())
+        return validation_refusal(error);
+    return run_audio_validation(args);
+}
+
 std::string validate_phase(const choc::value::Value& params, const std::string& file) {
     const auto ref = params["reference"];
     if (!ref.isString() || ref.getString().empty() || ref.getString().front() == '-' ||
@@ -536,6 +581,91 @@ std::string validate_phase(const choc::value::Value& params, const std::string& 
             error = "Expected a numeric value for " + std::string(key) + " and an integer channel";
             return;
         }
+        auto flag = "--" + std::string(key);
+        std::replace(flag.begin(), flag.end(), '_', '-');
+        args.push_back(flag);
+        args.push_back(choc::json::toString(value, false));
+    });
+    if (!error.empty())
+        return validation_refusal(error);
+    return run_audio_validation(args);
+}
+
+std::string validate_aliasing(const choc::value::Value& params, const std::string& file) {
+    const auto fundamental = params["fundamental"];
+    if (!audio_number(fundamental) || fundamental.get<double>() <= 0.0)
+        return validation_refusal("Aliasing requires a finite positive fundamental");
+
+    std::vector<std::string> args{
+        "audio",  "validate",   "doctor",        file,
+        "--json", "--aliasing", "--fundamental", choc::json::toString(fundamental, false)};
+    std::string error;
+    params.getView().visitObjectMembers([&](std::string_view key, const auto& value) {
+        if (key == "operation" || key == "file" || key == "fundamental")
+            return;
+        if (key == "harmonics") {
+            if (!value.isInt() || value.template get<int>() < 1 || value.template get<int>() > 1024)
+                error = "harmonics must be an integer from 1 to 1024";
+        } else if (key == "max_alias_hz") {
+            if (!audio_number(value) || value.template get<double>() <= 0.0)
+                error = "max_alias_hz must be a finite positive frequency";
+        } else if (key == "max_alias_db") {
+            if (!audio_number(value))
+                error = "max_alias_db must be a finite dBc threshold";
+        } else if (key == "channel" || key == "offset" || key == "length") {
+            if (!value.isInt() || value.template get<int>() < 0)
+                error = std::string(key) + " must be a nonnegative integer";
+        } else {
+            error = "Unknown aliasing option: " + std::string(key);
+        }
+        if (!error.empty())
+            return;
+        auto flag = "--" + std::string(key);
+        std::replace(flag.begin(), flag.end(), '_', '-');
+        args.push_back(flag);
+        args.push_back(choc::json::toString(value, false));
+    });
+    if (!error.empty())
+        return validation_refusal(error);
+    return run_audio_validation(args);
+}
+
+std::string validate_sidebands(const choc::value::Value& params, const std::string& file) {
+    const auto carrier = params["carrier"];
+    const auto modulation = params["modulation"];
+    if (!audio_number(carrier) || carrier.get<double>() <= 0.0)
+        return validation_refusal("Sidebands require a finite positive carrier");
+    if (!audio_number(modulation) || modulation.get<double>() < 0.0)
+        return validation_refusal("Sidebands require a finite nonnegative modulation");
+
+    std::vector<std::string> args{"audio",        "validate",
+                                  "doctor",       file,
+                                  "--json",       "--sidebands",
+                                  "--carrier",    choc::json::toString(carrier, false),
+                                  "--modulation", choc::json::toString(modulation, false)};
+    std::string error;
+    params.getView().visitObjectMembers([&](std::string_view key, const auto& value) {
+        if (key == "operation" || key == "file" || key == "carrier" || key == "modulation")
+            return;
+        if (key == "max_order") {
+            if (!value.isInt() || value.template get<int>() < 0 || value.template get<int>() > 256)
+                error = "max_order must be an integer from 0 to 256";
+        } else if (key == "fft_length") {
+            if (!value.isInt() || value.template get<int>() < 16 ||
+                value.template get<int>() > (1 << 20) ||
+                (value.template get<int>() & (value.template get<int>() - 1)) != 0)
+                error = "fft_length must be a power of two from 16 through 1048576";
+        } else if (key == "max_residual_db") {
+            if (!audio_number(value))
+                error = "max_residual_db must be a finite dBc threshold";
+        } else if (key == "channel" || key == "offset") {
+            if (!value.isInt() || value.template get<int>() < 0)
+                error = std::string(key) + " must be a nonnegative integer";
+        } else {
+            error = "Unknown sidebands option: " + std::string(key);
+        }
+        if (!error.empty())
+            return;
         auto flag = "--" + std::string(key);
         std::replace(flag.begin(), flag.end(), '_', '-');
         args.push_back(flag);
@@ -621,8 +751,14 @@ std::string handle_audio_validate(const std::string& params_json) {
     if (file.empty() || file.front() == '-' || file.find('\0') != std::string::npos)
         return validation_refusal("Pass the captured file path in file");
     const auto operation = params["operation"].getString();
+    if (operation == "latency")
+        return validate_latency(params, file);
     if (operation == "phase")
         return validate_phase(params, file);
+    if (operation == "aliasing")
+        return validate_aliasing(params, file);
+    if (operation == "sidebands")
+        return validate_sidebands(params, file);
     if (operation == "loudness")
         return validate_loudness(params, file);
     if (operation == "compare")

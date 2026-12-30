@@ -1,9 +1,9 @@
 {
   "domain": "audio",
   "source": "core/audio/include/pulp/audio/format_reader_source.hpp",
-  "fingerprint": "sha256:05e678cb06bc288af20851ad8d521d7b4129e43d3edd83a90434e6aafd2a6b96",
+  "fingerprint": "sha256:f1fd84976b31a5acf3688bc82715ca56ab263fc2dc3ad69f4362b3052bbc52ad",
   "include": "pulp/audio/format_reader_source.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Positionable audio-file playback source; preparation owns decoding and callbacks read immutable samples without reader locks or allocation."
+  "rationale": "Seekable file-source adapter that decodes during preparation and copies samples during playback without reader access."
 }

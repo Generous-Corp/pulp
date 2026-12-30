@@ -194,6 +194,18 @@ public:
         const int count = static_cast<int>(
             std::min<std::size_t>(modes.size(), static_cast<std::size_t>(max_modes_)));
         const double fs = sample_rate_;
+        // A mode removed from the active set may still have a ringing phasor
+        // in its state lanes.  If it is later reintroduced, that stale state
+        // would sound as an unsolicited hit.  Preserve state for modes that
+        // remain active (the retune contract), but clear lanes that are being
+        // activated again after a count decrease.
+        if (count > mode_count_) {
+            for (int m = mode_count_; m < count; ++m) {
+                const auto i = static_cast<std::size_t>(m);
+                u_[i] = SampleType{0};
+                v_[i] = SampleType{0};
+            }
+        }
         for (int m = 0; m < count; ++m) {
             const auto i = static_cast<std::size_t>(m);
             const double freq = std::clamp(static_cast<double>(modes[i].freq_hz),

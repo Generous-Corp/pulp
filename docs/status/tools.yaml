@@ -160,14 +160,14 @@ tools:
 - name: audio-validate
   path: tools/cli/cmd_audio_validate.cpp
   category: audio
-  use_when: Measure transfer phase/group delay, loudness (LUFS/LRA/sample and true peak), or summarize, compare and gate offline audio. MCP pulp_audio_validate supports phase, loudness and compare.
-  invocation: pulp audio validate doctor <out.wav> --loudness [--json]
-  inputs: A rendered WAV (see `pulp run --audio-capture-rolling` for steady-state capture) or an artifact bundle. Phase and comparison additionally need matching dry/reference files.
-  outputs: 'summarize: metrics; doctor: response/THD, phase/group-delay, or loudness JSON (integrated LUFS, LRA LU, sample peak dBFS, true peak dBTP, per-reading availability, duration, padding and methodology); loudness refusals use exit 2 with JSON reasons; compare: deterministic pass/fail null/spectral gate; assert: assertions.json verdicts.'
+  use_when: Measure transfer phase and group delay, paired-file latency evidence, modeled alias folds, modulation sidebands or loudness (integrated LUFS, separately gated LRA, sample peak and true peak). Summarize and compare WAVs. MCP pulp_audio_validate supports phase, latency, aliasing, sidebands, loudness and compare.
+  invocation: pulp audio validate doctor wet.wav --latency --reference dry.wav --reported-samples 13 --json
+  inputs: A rendered WAV (see `pulp run --audio-capture-rolling` for steady-state capture) or an artifact bundle. Phase and latency need matching dry and wet files. Latency delayed-null needs broadband passthrough audio or marker needs one known onset. Aliasing requires a modeled fold order. Sidebands require an in-band carrier and explicit modulation frequency. Use --loudness with an optional --lra-max in LU.
+  outputs: 'summarize: metrics; doctor: phase/group delay, measured-versus-reported latency evidence, response/THD, alias components with detection floor and residual/model-limit evidence, sideband/residual dBc, or loudness JSON with integrated LUFS, LRA in LU, sample peak in dBFS, true peak in dBTP, per-reading availability, duration, padding and methodology; compare: deterministic pass/fail null/spectral gate; assert: assertions.json verdicts.'
   availability: always
   skill: audio-harness
   docs: reference/cli.md
-  blind_spots: Loudness refuses incomplete windows, unsupported rates, non-finite samples and finite samples above 1e6 before returning numbers. Phase gaps can interrupt unwrapped phase while later group delay remains valid. Spectral comparison ignores phase, requires signal and can reflect truncation.
+  blind_spots: A spectral gap interrupts unwrapped phase. Group delay can remain valid at later bins. Paired-file latency cannot prove host-report stability, and delayed-null applies only to a declared passthrough or fully dry path. Aliasing gates only modeled harmonic orders. A strong unmodeled fold is model-limited and exits 2. Sideband windows must leave residual bins and resolve expected lines; explicit modulation 0 is the unmodulated control. LRA needs three seconds of real audio and thirty rounded hops. Incomplete windows and unsupported rates return exit 2 and preserve available readings. Non-finite samples and magnitudes above 1e6 invalidate all readings. Spectral comparison ignores phase, requires signal and can reflect truncation.
 - name: gpu-audio-evidence
   path: tools/scripts/gpu_audio_p4_evidence.py
   category: audio

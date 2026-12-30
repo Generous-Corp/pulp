@@ -27,6 +27,7 @@
 #include <cmath>
 #include <string>
 #include <thread>
+#include <span>
 #include <vector>
 
 using pulp::host::PluginFormat;
@@ -626,4 +627,55 @@ TEST_CASE("AUv3 slot counts host edits that did not fit the next-block queue", "
     const auto after_drain = slot->dropped_parameter_edit_count();
     slot->set_parameter(time, 0.75f);
     CHECK(slot->dropped_parameter_edit_count() == after_drain);
+}
+
+TEST_CASE("AUv3 slot reports the host bar start to the unit's musical context",
+          "[host][auv3][transport][bar-start]") {
+    REQUIRE(register_tree_unit());
+    pulp::host::AuV3LoadOptions in_process;
+    in_process.out_of_process = false;
+    PluginInfo info;
+    info.format = PluginFormat::AudioUnitV3;
+    info.unique_id = "aufx:PTtr:PlHp";
+    auto slot = pulp::host::load_auv3_plugin(info, in_process);
+    REQUIRE(slot);
+    REQUIRE(slot->prepare(kRate, kFrames));
+    AUAudioUnit* unit = audio_unit(*slot);
+    REQUIRE(unit != nil);
+
+    std::vector<float> in_l(kFrames), in_r(kFrames), out_l(kFrames), out_r(kFrames);
+    std::array<const float*, 2> in_ptrs{in_l.data(), in_r.data()};
+    std::array<float*, 2> out_ptrs{out_l.data(), out_r.data()};
+    std::array<fmt::ProcessBusBufferView<const float>, 1> ins{};
+    std::array<fmt::ProcessBusBufferView<float>, 1> outs{};
+    ins[0].buffer = pulp::audio::BufferView<const float>(in_ptrs.data(), 2, kFrames);
+    outs[0].buffer = pulp::audio::BufferView<float>(out_ptrs.data(), 2, kFrames);
+    pulp::midi::MidiBuffer midi_in, midi_out;
+    pulp::host::ParameterEventQueue params;
+
+    fmt::ProcessContext ctx;
+    ctx.sample_rate = kRate;
+    ctx.num_samples = kFrames;
+    ctx.position_beats = 5.0;
+    ctx.time_sig_numerator = 3;
+    ctx.time_sig_denominator = 4;
+    using F = fmt::TransportField;
+    ctx.transport_validity.set(F::BeatPosition);
+    ctx.transport_validity.set(F::TimeSignature);
+
+    const auto downbeat = [&] {
+        fmt::ProcessBuffers buffers{fmt::ProcessBusBufferSet<const float>{std::span(ins)},
+                                    fmt::ProcessBusBufferSet<float>{std::span(outs)}};
+        slot->process(buffers, midi_in, midi_out, params, kFrames, ctx);
+        double value = -1.0;
+        REQUIRE(unit.musicalContextBlock != nil);
+        REQUIRE(unit.musicalContextBlock(nullptr, nullptr, nullptr, nullptr, nullptr, &value));
+        return value;
+    };
+
+    // Without a host bar start the slot counts the meter from beat 0.
+    CHECK(downbeat() == 3.0);
+    ctx.bar_start_beats = 4.0;
+    ctx.transport_validity.set(F::BarStart);
+    CHECK(downbeat() == 4.0);
 }

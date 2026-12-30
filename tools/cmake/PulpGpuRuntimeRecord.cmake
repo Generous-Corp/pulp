@@ -376,8 +376,10 @@ endfunction()
 # GPU_RUNTIME_SKIA_DIR (or GPU_RUNTIME_RENDERER_ARCHIVE) must name the locked
 # Dawn build before the call.
 function(pulp_find_gpu_runtime_package version dir out_error)
+    # <dir> is a host path. A cross-compiling consumer (iOS) restricts package
+    # searches to its sysroot, which would hide it.
     find_package(VellumGpuRuntime ${version} EXACT CONFIG QUIET
-        PATHS "${dir}" NO_DEFAULT_PATH)
+        PATHS "${dir}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
     set(_error "")
     if(NOT VellumGpuRuntime_FOUND)
         set(_error "no VellumGpuRuntime ${version} package in ${dir}")
