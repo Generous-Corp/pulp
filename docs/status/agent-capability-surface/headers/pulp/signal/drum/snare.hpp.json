@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/drum/snare.hpp",
-  "fingerprint": "sha256:d2d65499d7f607bb891fbbee478207b288a92ab3afc5c4e23fc86d6af40810e6",
+  "fingerprint": "sha256:e55e37830553d407a68b448fde28718b2292ae3b30454107f9664a46e7852bf3",
   "include": "pulp/signal/drum/snare.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Existing drum catalog voice implementation; zero layer levels clear their envelope while positive level updates preserve the current strike. No new authoring capability."
 }
