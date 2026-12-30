@@ -197,7 +197,8 @@ inline accessor, a side table in `detail`, a comment) fails the
 mismatch" until the new digest is accepted the same way. Format-adapter work
 that never touches a capability still trips it; budget the
 `--accept-fingerprint pulp/format/processor.hpp` + `--write` + `--check` step
-into any change to that header.
+into any change to that header. Run the script without `python3 -I`: it imports
+modules beside it, and isolated mode hides them (`ModuleNotFoundError`).
 
 ## Why open PRs no longer conflict on these files
 
