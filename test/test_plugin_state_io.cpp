@@ -1110,6 +1110,31 @@ TEST_CASE("StateKeeper drops a refusal when a dirty report follows it during the
     CHECK(rig.save() != rig.song);
 }
 
+TEST_CASE("StateKeeper preserves refused bytes for reports raised by restoration",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    SECTION("first refusal") {}
+    SECTION("repeated refusal") { REQUIRE_FALSE(rig.load(rig.song)); }
+    rig.processor.during_load = [&] { rig.keeper.change_reported(); };
+    REQUIRE_FALSE(rig.load(rig.song));
+    CHECK(rig.save() == rig.song);
+    rig.keeper.change_reported();
+    CHECK(rig.save() != rig.song);
+}
+
+TEST_CASE("StateKeeper remembers dirty reports without refused bytes",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    SECTION("no load") {}
+    SECTION("empty load") { REQUIRE_FALSE(rig.load({})); }
+    rig.keeper.change_reported();
+    CHECK_FALSE(rig.untouched());
+    rig.processor.refused = "song";
+    REQUIRE_FALSE(rig.load(rig.song));
+    CHECK(rig.save() != rig.song);
+}
+
 TEST_CASE("StateKeeper keeps the last of two refused states",
           "[format][plugin-state][state-keeper]") {
     KeeperRig rig;

@@ -214,12 +214,27 @@ template <typename Make> void check_state_keeper(Make make) {
         host->load(song);
         CHECK((reopen(host->save()).work == "mine"));
     }
+    SECTION("a dirty report delivered during restoration keeps the refused state") {
+        auto host = make();
+        host->processor->refused = "song";
+        SECTION("first load") {}
+        SECTION("another refused load") { host->load(song); }
+        host->processor->during_load = [&] {
+            host->processor->flag_state_dirty();
+            host->tell_host();
+        };
+        host->load(song);
+        CHECK(host->save() == song);
+    }
     SECTION("a dirty report after a refusal drops the refused state") {
         auto host = make();
         host->processor->refused = "song";
         host->load(song);
+        SECTION("unchanged empty payload") {}
+        SECTION("payload unavailable") { host->processor->fail_to_save = true; }
         host->processor->flag_state_dirty();
         host->tell_host();
+        REQUIRE_FALSE(host->processor->state_dirty_pending());
         CHECK((reopen(host->save()).work.empty()));
     }
     SECTION("a new instance gives a damaged state back unchanged") {

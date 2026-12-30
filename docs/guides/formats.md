@@ -80,7 +80,9 @@ less than it was (`plugin_state_io::StateKeeper`):
   their own knobs in the same way, so automation that has moved a parameter by
   the time of the save counts as a difference too. The log says when the bytes
   are kept and when they are given up. If a second state is refused meanwhile,
-  its bytes take the place of the first.
+  its bytes take the place of the first. A dirty report delivered after refusal
+  also gives up the bytes, even if the payload is unchanged or cannot be saved.
+  Reports delivered during restoration, before refusal, do not count as edits.
 
 An instance counts as new until it has rendered a block, loaded a state, had a
 parameter moved from its default, called `flag_state_dirty()`, or changed since
