@@ -199,6 +199,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     {'include': 'pulp/audio/sample_heritage_engine.hpp', 'fingerprint': 'sha256:be05157c7cc2d5d1d48f418e78f80350a96db7376e7ebf3996c359d8365487d1', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Prepared sampler heritage execution and fixed-capacity filter state; processing infrastructure behind the sampler rather than an independent authoring capability.'},
     {'include': 'pulp/audio/sample_heritage_voice_dsp.hpp', 'fingerprint': 'sha256:ce2acce9f6864255ae7d1c3734bd8f69d0e25b184e6eea42f94c39b4d0f3c623', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Typed per-voice heritage block execution with prepared coefficients and fixed filter storage; shared sampler processing infrastructure.'},
     {
+        'include': 'pulp/signal/transient_phase_policy.hpp',
+        'fingerprint': 'sha256:cd0c79e7d294f06c7c35fdfac4f65f8ccdfca65321d0f383a8d48f824b33837a',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Prepared spectral-flux detector for phase reset control; counts silent analysis frames toward its refractory interval without allocating. No independent generator capability.',
+    },
+    {
         "include": "pulp/signal/dc_blocker.hpp",
         "fingerprint": "sha256:da3409d6883d50cdf79ac7c55b9d3eb6d78ed3d9f43cdd1a13629227f62745b8",
         "disposition": "infrastructure",
