@@ -141,7 +141,7 @@ target and is never linked into a plugin.
 it and prove its claim:
 
 ```bash
-cmake --build build --target SuperConvolver_CLAP -j"$(getconf _NPROCESSORS_ONLN)"
+tools/ci/governed-build.sh cmake --build build --target SuperConvolver_CLAP
 
 pulp audio render \
   --plugin "build/CLAP/SuperConvolver.clap" --format clap \
@@ -231,7 +231,10 @@ caught.
 evidence, and an unproven or disproven claim comes back as an **error** — an
 agent cannot mistake it for a pass.
 
----
+For saved WAVs, use `pulp audio validate doctor wet.wav --latency --reference dry.wav --reported-samples 13 --json`
+or `pulp_audio_validate` with `operation="latency"`. Pass a report from the
+host. A measured mismatch exits 1. Missing or ambiguous evidence exits 2.
+Files alone cannot establish whether the host report changed mid-render.
 
 ## The two policies
 
@@ -268,19 +271,15 @@ measurement but a clamp: its residual is exactly zero, and −200 is the reporte
 silence floor.) Both clear the bar by a wide margin. If your DSP genuinely cannot
 null below −60 dB in its own dry mode, use the marker policy instead.
 
-**The delay must be unambiguous.** A stimulus that repeats every P samples nulls
-just as well at delay D as at D+P, so the delay is not recoverable and any answer
-is a coin flip. The tool detects this: if a competing delay nulls within 12 dB of
-the winner, it refuses. This is why the stimulus must be broadband and aperiodic
-— use `noise` or `impulse`, never `sine` (the CLI rejects a sine under
-delayed-null for exactly this reason). Measured margins on real runs are 140 dB
-(STFT) and 203 dB (delay line), i.e. nowhere near ambiguous.
+**The delay must be unambiguous.** A signal that repeats every P samples
+can fit two delays P samples apart equally well. Even a ramp can end in
+a flat region where adjacent delays tie. For delayed-null, use seeded
+noise throughout the capture, for example `--input-signal noise:9`.
 
-The evidence artifact reports both numbers — `null_depth_db` and
-`ambiguity_margin_db` — so you never have to take the verdict on faith. A
-measurement that passed with a 2 dB margin technically cleared the bar and is
-still one small change away from being a coin flip; the artifact lets you see
-that, and an agent should treat it as a finding.
+Read `ambiguity_margin_db` as the separation from the next best integer
+delay. The default requires at least 12 dB, so 2 dB is inconclusive.
+Check `null_depth_db` for the worse residual over the scoring window
+and the full capture.
 
 **The marker policy is not sample-exact in the same way.** It depends on an onset
 threshold, so a slow attack or a plugin that smears the transient can shift the
@@ -333,11 +332,11 @@ not something a plugin should carry code to do. Both the `pulp` CLI and
 C++ test helper, and the MCP tool. One implementation, three surfaces, one
 verdict.
 
-**One honest gap:** because it is tool-tier, it is not installed with the SDK. A
-downstream project consuming Pulp as an SDK can use `pulp audio render
---latency-report` (the CLI ships), but cannot currently `#include` the C++
-evaluators and call `evaluate_reported_latency()` from its own test suite. If you
-want that, say so — it is a packaging decision, not a technical obstacle.
+SDK test targets can link `Pulp::audio-analysis` and include
+`<pulp/audio/analysis/latency_evidence.hpp>`. Call `measure_delayed_passthrough`
+or `measure_marker_offset` in `pulp::test::audio` with your two buffers and
+the report in samples. The scenario wrapper `evaluate_reported_latency()`
+lives in the source tree under `test/support/`.
 
 ## See also
 

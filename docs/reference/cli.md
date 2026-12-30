@@ -2405,6 +2405,10 @@ pulp audio validate doctor <file.wav> --aliasing --fundamental <hz> [--harmonics
 pulp audio validate doctor <file.wav> --sidebands --carrier <hz> --modulation <hz>
     [--max-order <n>] [--max-residual-db <dBc>] [--fft-length <n>]
     [--channel <n>] [--offset <n>] [--json]
+pulp audio validate doctor <wet.wav> --latency --reference <dry.wav>
+    [--reported-samples <n>] [--latency-policy delayed-null|marker]
+    [--latency-tolerance <n>] [--latency-expect <n>] [--latency-max-delay <n>]
+    [--latency-marker <n>] [--latency-intrinsic <n>] [--json]
 pulp audio validate compare <reference.wav> <candidate.wav> [--mode null|spectral] [--tolerance <dbfs>] [--json]
 pulp audio validate assert <audio-run-dir-or-assertions.json>
 pulp audio compare <reference.wav> <candidate.wav> [--profile tonal-balance|added-hf|noise-roughness|graininess|stereo-width|transient-integrity] [--reference-role peer|golden] [--align none|latency|varispeed:R|stretch:R|pitch:S|ratio:auto] [--threshold <t>] [--json report.json]
@@ -2464,7 +2468,7 @@ same mistake as reading it as a pass.
 | `spectrogram` | Display-only spectrogram PNG of an audio file (STFT over memory-mapped windows, linear/log/mel axis, fixed palette, burned-in footer) with a `pulp.audio.image.v1` sidecar. Exit `2` when there is nothing to render |
 | `waveform` | Display-only peak waveform PNG from `WaveformOverview` levels with red clip markers at or above full scale, plus the same sidecar. Exit `2` when there is nothing to render |
 | `validate summarize` | Decode a WAV and print an agent-readable signal summary (peak/RMS/DC/dominant pitch); `--json` emits `pulp.audio.summarize.v1` with the input named by basename unless `--absolute-paths` |
-| `validate doctor` | Read THD/THD+N (`--thd`) or spectrum magnitude (`--response`) from one WAV. Use `--phase` with a dry reference for transfer phase and group delay. Aliasing (`--aliasing`) reports resolved fold components, detection floor, residual and model limits. Sidebands (`--sidebands`) classify carrier ± modulation harmonics and residual in dBc. Loudness (`--loudness`) reports LUFS/LRA/sample and true peak with per-reading availability. |
+| `validate doctor` | Read THD/THD+N (`--thd`) or spectrum magnitude (`--response`) from one WAV. Use `--phase` with a dry reference for transfer phase and group delay. Use `--latency` with paired dry/wet files to compare measured delay with a reported sample count. Aliasing (`--aliasing`) reports resolved fold components, detection floor, residual and model limits. Sidebands (`--sidebands`) classify carrier ± modulation harmonics and residual in dBc. Loudness (`--loudness`) reports LUFS/LRA/sample and true peak with per-reading availability. |
 | `validate compare` | Check the worst channel of two WAVs against a dBFS limit. Use `null` for the peak sample difference or `spectral` for the RMS difference between whole-record magnitudes. |
 | `validate assert` | Re-check a stored `assertions.json` (or an `audio-run/` dir holding one); exits nonzero on any failing assertion |
 | `compare` | Advisory, agent-facing before/after judgment between two WAVs (measure → compare → judge). Delegates to the opt-in [Audio Quality Lab](../guides/audio-quality-lab.md) tool (no DSP links into the CLI); level-matches, runs one `--profile` axis (`tonal-balance` \| `added-hf` \| `noise-roughness` \| `graininess` \| `stereo-width` \| `transient-integrity`), prints a typed evidence envelope + verdict. Exits nonzero **only** when it could not measure (invalid), never for a judgment — distinct from the pass/fail `validate compare` gate. Prints an install hint + exit 1 when the tool is absent |
@@ -2481,6 +2485,46 @@ when `--json` is present, even if the flag appears before `--aliasing` or
 `--sidebands`. These two operations admit WAV input through a strict one-open
 callback and refuse a header that declares frames missing from the file. Other
 validate paths retain their existing decode policy.
+
+**Measure latency from paired captures**
+
+Use `--latency` when a dry reference and a wet capture already exist. The
+files must have the same sample rate, channel count and frame count. Pass the
+host or plug-in report with `--reported-samples`, including zero. The result
+uses the same latency-evidence schema as `audio render --latency-report` and
+adds an `availability` status with a reason for each reading. Each WAV must fit
+within 64 MiB when decoded to float and contain at most 64 channels.
+
+```sh
+pulp audio validate doctor wet.wav --latency --reference dry.wav \
+    --reported-samples 13 --json
+```
+
+`delayed-null` searches for the delay that best nulls the wet file against the
+dry file. Use it only for a declared bypass or fully dry path driven by
+broadband noise starting from rest. Search delays from zero to
+`--latency-max-delay` (default the smaller of 8192 and half the frame count).
+Allow 3 to 65536 samples and leave at least 64 frames after that limit. Lower it
+for long files. The search allows up to 2³¹ sample comparisons. The winning
+delay must explain the search window and the full capture to within −60 dB,
+and beat the next integer delay by at least 12 dB in the search window.
+
+Use `--latency-policy marker` for one known onset. The measured delay is the
+output onset frame minus `--latency-marker` and `--latency-intrinsic` (both
+default to zero). Each file must have one contiguous region with an absolute
+sample value of at least 0.001 on any channel. Exclude unrelated clicks.
+
+`delta_samples` is measured minus reported. Use `--latency-expect` to
+check the report against an intended value too. Both checks allow
+`--latency-tolerance` samples of error (default zero). A measured mismatch
+exits 1. A missing report,
+ambiguous delay, non-finite sample, mismatched pair or unsupported policy exits
+2 with the reason preserved in JSON. Paired files cannot prove that a host
+latency query remained stable during the render. Use `audio render
+--latency-report` for that direct bundle-level observation.
+
+In MCP, call `pulp_audio_validate` with
+`{"operation":"latency","file":"wet.wav","reference":"dry.wav","reported_samples":13}`.
 
 **Compare two captures**
 

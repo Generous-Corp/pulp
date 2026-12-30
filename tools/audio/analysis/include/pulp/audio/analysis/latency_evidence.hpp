@@ -131,22 +131,20 @@ struct LatencyEvidence {
     // Both are populated by the delayed-null policy only; the marker policy
     // finds an onset rather than nulling, so neither number exists for it.
     //
-    // They are the difference between "the measurement passed" and "the
-    // measurement passed, and here is how far it was from being a coin flip."
-    // An agent reading the artifact should treat a 2 dB margin as a hair's
-    // breadth from ambiguous even though it technically cleared the bar.
+    // The margin is the separation itself. At the default 12 dB minimum,
+    // a 2 dB margin is inconclusive.
 
-    /// Residual level at the winning delay, relative to the input, in dB. How
-    /// completely the delayed input explains the output. A pure delay line
-    /// nulls to the float noise floor; DSP that reconstructs the signal (an
-    /// STFT, an oversampler) leaves a real residual and nulls less deeply.
+    /// Residual level in dB relative to the input aligned at the winning
+    /// delay. Exclude any dry tail beyond the end of the recording.
+    /// A measured delay reports the larger residual from the common search
+    /// window and the full capture, including the start from rest. A pure
+    /// delay line nulls to the float noise floor. An STFT or oversampler
+    /// can leave a measurable reconstruction residual.
     std::optional<double> null_depth_db;
 
-    /// How much worse the best COMPETING delay nulled, in dB — the winner's
-    /// margin of victory. Large means the delay is pinned; small means another
-    /// delay explained the audio nearly as well, and the answer is a guess
-    /// dressed up as a fact. Below `DelayedNullOptions::ambiguity_margin_db`
-    /// the measurement is refused outright as `not_measurable`.
+    /// Difference in dB between the winning and second-best residuals
+    /// over the common search window. Below `DelayedNullOptions::ambiguity_margin_db`
+    /// the delay is ambiguous and the measurement returns `not_measurable`.
     std::optional<double> ambiguity_margin_db;
 
     /// An optional INTENDED latency, independent of what the processor reports.
@@ -190,7 +188,7 @@ struct DelayedNullOptions {
     /// not, the processor is doing something other than passing audio through
     /// and the policy reports not_measurable rather than guessing.
     double null_floor_db = -60.0;
-    /// The best delay must beat every non-adjacent competing delay by at least
+    /// The best delay must beat every other integer delay by at least
     /// this margin. This is what stops a periodic stimulus (a pure sine nulls
     /// just as well one period late) from producing a confident wrong answer.
     double ambiguity_margin_db = 12.0;
@@ -227,6 +225,9 @@ struct MarkerOffsetOptions {
     /// |sample| at or above this linear level counts as the onset.
     double onset_threshold = 1e-3;
     std::int64_t tolerance_samples = 0;
+    /// Require a single above-threshold region in the captured response. Leave
+    /// false for controlled renders where later crossings can be intentional.
+    bool require_unique_output_onset = false;
 };
 
 /// Measure delay as `output_onset - input_marker - intrinsic_response_offset`
