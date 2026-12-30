@@ -293,7 +293,8 @@ void validate_appledouble(const std::uint8_t* data, std::size_t size,
 // Restrict the id spelling to Rack's nonnegative JSON-safe integers.
 bool is_module_directory(std::string_view path) {
     constexpr std::string_view prefix = "modules/";
-    if (path.substr(0, prefix.size()) != prefix) return false;
+    if (path.substr(0, prefix.size()) != prefix)
+        return false;
     const auto id = path.substr(prefix.size());
     return !id.empty() && (id.size() == 1 || id.front() != '0') &&
            (id.size() < 16 || (id.size() == 16 && id <= "9007199254740991")) &&
@@ -301,14 +302,13 @@ bool is_module_directory(std::string_view path) {
 }
 
 bool has_wave_envelope(const std::uint8_t* data, std::size_t size) {
-    if (size < 12) return false;
-    const auto body_size = static_cast<std::uint32_t>(data[4]) |
-        (static_cast<std::uint32_t>(data[5]) << 8) |
-        (static_cast<std::uint32_t>(data[6]) << 16) |
-        (static_cast<std::uint32_t>(data[7]) << 24);
+    if (size < 12)
+        return false;
+    const auto body_size =
+        static_cast<std::uint32_t>(data[4]) | (static_cast<std::uint32_t>(data[5]) << 8) |
+        (static_cast<std::uint32_t>(data[6]) << 16) | (static_cast<std::uint32_t>(data[7]) << 24);
     const std::string_view header(reinterpret_cast<const char*>(data), 12);
-    return header.substr(0, 4) == "RIFF" && header.substr(8, 4) == "WAVE" &&
-           body_size == size - 8;
+    return header.substr(0, 4) == "RIFF" && header.substr(8, 4) == "WAVE" && body_size == size - 8;
 }
 
 std::vector<std::uint8_t> read_patch_json(
@@ -397,9 +397,9 @@ std::vector<std::uint8_t> read_patch_json(
     if (!found)
         throw std::runtime_error(
             "Rack patch archive contains no regular root patch.json");
-    if (found_modules && (wavetables.empty() ||
-            std::any_of(wavetables.begin(), wavetables.end(),
-                        [](const auto& table) { return !table.second; })))
+    if (found_modules &&
+        (wavetables.empty() || std::any_of(wavetables.begin(), wavetables.end(),
+                                           [](const auto& table) { return !table.second; })))
         throw std::runtime_error("tar contains an incomplete Rack wavetable directory");
     if (found_root_appledouble && !found_root_directory)
         throw std::runtime_error(

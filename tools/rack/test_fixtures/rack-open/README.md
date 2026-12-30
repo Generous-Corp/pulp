@@ -28,6 +28,19 @@ after checking the RIFF/WAVE envelope and byte count. It returns only
 covers every original byte, including the table. Other module assets remain
 unsupported.
 
+The layout was checked against Rack 2.6.6 Pro's bundled `template.vcv`
+(SHA-256 `8bf78064adccf8d969320191bac43cb2b206e1807cad86036362819d83394de6`).
+Its archive directory lists these members in order. The stock patch and its
+audio are not distributed here.
+
+| Member | Bytes |
+| --- | ---: |
+| `./` | 0 |
+| `./modules/` | 0 |
+| `./patch.json` | 13646 |
+| `./modules/1878679374588749/` | 0 |
+| `./modules/1878679374588749/wavetable.wav` | 2092 |
+
 The `traversal`, `absolute`, `symlink`, `hardlink`, `nonregular`, `oversized`,
 `duplicate`, `checksum`, `trailing`, `root-directory-payload`,
 `nested-directory`, `extra-root-regular`, and `extra-nested-regular` variants
