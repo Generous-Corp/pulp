@@ -85,9 +85,8 @@ less than it was (`plugin_state_io::StateKeeper`):
 An instance counts as new until it has rendered a block, loaded a state, had a
 parameter moved from its default, called `flag_state_dirty()`, or changed since
 its window opened. After that it simply keeps what it has when it refuses a
-state. The second rule does not apply
-to an AU v2 processor that overrides `class_info_owns_plugin_state()`, nor to a
-processor whose bytes differ each time they are written.
+state. The second rule does not apply to a processor whose bytes differ each
+time they are written.
 
 When `deserialize_plugin_state()` refuses halfway, the adapter puts the
 processor back by loading what it had just saved. If that save threw, there is
