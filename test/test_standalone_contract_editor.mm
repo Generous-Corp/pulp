@@ -791,6 +791,9 @@ TEST_CASE("Command-W closes the native Audio/MIDI settings and nothing else does
         CHECK_FALSE(press(@"w", 0, NO));
         CHECK_FALSE(press(@"W", NSEventModifierFlagCommand | NSEventModifierFlagShift, NO));
         CHECK_FALSE(press(@"w", NSEventModifierFlagCommand | NSEventModifierFlagOption, NO));
+
+        // A held Command-W must not close the window a second time.
+        CHECK_FALSE(press(@"w", NSEventModifierFlagCommand, YES));
         CHECK(closes == 0);
 
         // Caps Lock changes the letter's case, not the shortcut.
