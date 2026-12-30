@@ -83,15 +83,15 @@ PY
       fail "$3: $(cat "$work/out")"
     cp "$work/valid-framework.lock" "$panel/framework.lock"
   }
-  cp "$sdk/design-ir/bin/vellum-backend.js" "$work/valid-importer.js"
-  printf '\n' >> "$sdk/design-ir/bin/vellum-backend.js"
+  cp "$real_sdk/design-ir/bin/vellum-backend.js" "$work/valid-importer.js"
+  printf '\n' >> "$real_sdk/design-ir/bin/vellum-backend.js"
   archive_refusal 3 invalid_sdk_artifact "changed importer bytes were accepted"
-  cp "$work/valid-importer.js" "$sdk/design-ir/bin/vellum-backend.js"
-  mkdir -p "$sdk/bin"
-  : > "$sdk/bin/vellum-import-backend"
+  cp "$work/valid-importer.js" "$real_sdk/design-ir/bin/vellum-backend.js"
+  mkdir -p "$real_sdk/bin"
+  : > "$real_sdk/bin/vellum-import-backend"
   archive_refusal 3 invalid_sdk_artifact "an unexpected launcher was accepted"
-  rm "$sdk/bin/vellum-import-backend"
-  rmdir "$sdk/bin"
+  rm "$real_sdk/bin/vellum-import-backend"
+  rmdir "$real_sdk/bin"
 
   for identity in version target sourceCommit sha256; do
     python3 - "$panel/framework.lock" "$identity" <<'PY'
