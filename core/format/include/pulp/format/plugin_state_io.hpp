@@ -243,7 +243,7 @@ class StateKeeper {
     /// the last good payload for a later save fallback.
     void accepted_without_payload();
     void refused(std::span<const uint8_t> bytes, const state::StateStore& store,
-                 const Processor& processor, const Loading& loading, int container = 0);
+                 Processor& processor, const Loading& loading, int container = 0);
 
   private:
     struct Snapshot {
@@ -272,7 +272,6 @@ class StateKeeper {
     std::uint64_t loads_begun_ = 0;
     std::uint64_t refused_load_ = 0;
     bool dirty_pending_from_restore_ = false;
-    std::uint32_t dirty_restore_generation_ = 0;
     const Processor* processor_ = nullptr;
 };
 

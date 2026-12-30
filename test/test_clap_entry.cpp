@@ -2709,7 +2709,8 @@ struct StateKeeperClapHost {
     std::vector<uint8_t> save() {
         MemoryStream sink;
         clap_ostream_t out{.ctx = &sink, .write = stream_write};
-        CHECK(state->save(plugin, &out) != sink.bytes.empty());
+        const bool saved = state->save(plugin, &out);
+        CHECK(saved != sink.bytes.empty());
         return sink.bytes;
     }
     void load(const std::vector<uint8_t>& bytes) {

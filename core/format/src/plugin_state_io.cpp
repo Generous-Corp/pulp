@@ -700,7 +700,7 @@ void StateKeeper::change_reported(bool from_restore) {
         if (loads_running_ != 0 && (!refused_ || refused_load_ != loads_begun_))
             return;
         if (from_restore && refused_ && dirty_pending_from_restore_ && processor_ &&
-            processor_->state_dirty_generation() == dirty_restore_generation_)
+            !processor_->state_dirty_since_mark())
             dirty_pending_from_restore_ = false;
         else if (refused_)
             gave_up = forget_refused();
@@ -713,8 +713,7 @@ void StateKeeper::change_reported(bool from_restore) {
 
 bool StateKeeper::edited_since_refusal(const Processor& processor) const {
     return processor.state_dirty_pending() &&
-           !(dirty_pending_from_restore_ &&
-             processor.state_dirty_generation() == dirty_restore_generation_);
+           (!dirty_pending_from_restore_ || processor.state_dirty_since_mark());
 }
 
 bool StateKeeper::forget_refused() {
@@ -901,7 +900,7 @@ void StateKeeper::accepted_without_payload() {
 }
 
 void StateKeeper::refused(std::span<const uint8_t> bytes, const state::StateStore& store,
-                          const Processor& processor, const Loading& loading, int container) {
+                          Processor& processor, const Loading& loading, int container) {
     if (!loading.untouched_ || !loading.keep_ || bytes.empty())
         return;
     // The first block may have run since the load began. The adapter holds its
@@ -909,8 +908,8 @@ void StateKeeper::refused(std::span<const uint8_t> bytes, const state::StateStor
     if (!loading.holding_ && used_.load(std::memory_order_relaxed))
         return;
     // Untouched before the load, so a waiting report is a restore's, not an edit.
-    // Read before the snapshot: a report raised beside it must count as an edit.
-    const auto generation = processor.state_dirty_generation();
+    // Marked before the snapshot: a report raised beside it must count as an edit.
+    processor.mark_state_dirty_seen();
     auto now = capture(store, processor);
     auto kept =
         std::make_shared<const Refused>(Refused{Bytes(bytes.begin(), bytes.end()), container});
@@ -921,7 +920,6 @@ void StateKeeper::refused(std::span<const uint8_t> bytes, const state::StateStor
         refused_ = std::move(kept);
         refused_load_ = loading.begun_;
         dirty_pending_from_restore_ = processor.state_dirty_pending();
-        dirty_restore_generation_ = generation;
         baseline_ = std::move(now);
     }
     runtime::log_warn("State: the plug-in could not read its saved state; "
