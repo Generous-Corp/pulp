@@ -116,6 +116,43 @@ printf '%s\n' "$real_sdk" ui build --out out > "$work/expected"
 cmp -s "$work/argv" "$work/expected" ||
   fail "bundled Vellum got: $(cat "$work/argv"); expected: $(cat "$work/expected")"
 
+# Only a Pulp staging receipt authorizes the unpacked archive. A nominal
+# version and a plausible folder layout alone cannot substitute for it.
+mkdir -p "$sdk/design-ir/bin"
+: > "$sdk/vellum_backend.py"
+: > "$sdk/design-ir/bin/vellum-backend.js"
+printf '{"schema":"vellum.sdk-artifact.v1","framework_version":"%s","cli_api":1}\n' "$pin" > "$sdk/metadata.json"
+bundle_import() {
+  rm -f "$work/argv" "$work/legacy-argv"
+  status=0
+  env -u PULP_VELLUM_CLI VELLUM_STUB_ARGV="$work/argv" VELLUM_SDK_ROOT="$work/unrelated" \
+    PATH=/usr/bin:/bin "$work/bin/pulp-cpp" import-design "$@" > "$work/out" 2>&1 || status=$?
+  [ ! -e "$work/legacy-argv" ] || fail "a bundled project import reached the legacy helper"
+}
+bundle_import --project "$work/project" panel.json --json
+[ "$status" = 3 ] && [ ! -f "$work/argv" ] && grep -q 'invalid_sdk_artifact' "$work/out" ||
+  fail "missing archive receipt reached the CLI: $(cat "$work/out")"
+printf 'untrusted\n' > "$sdk/pulp-sdk-manifest.txt"
+bundle_import --project="$work/project" panel.json
+[ "$status" = 3 ] && [ ! -f "$work/argv" ] || fail "an unpinned receipt reached the CLI"
+rm "$sdk/pulp-sdk-manifest.txt"
+for entry in vellum_backend.py design-ir/bin/vellum-backend.js; do
+  mv "$sdk/$entry" "$work/absent"
+  bundle_import --project "$work/project" panel.json
+  [ "$status" = 2 ] && [ ! -f "$work/argv" ] && grep -qF "$entry" "$work/out" ||
+    fail "missing $entry was not reported: $(cat "$work/out")"
+  mv "$work/absent" "$sdk/$entry"
+done
+
+# Activated SDKs still own their own validation, even for a malformed manifest.
+printf 'invalid\n' > "$sdk/install-manifest.json"
+bundle_import --project "$work/project" panel.json
+printf '%s\n' "$real_sdk" import --project "$work/project" panel.json > "$work/expected"
+[ "$status" = 5 ] && cmp -s "$work/argv" "$work/expected" ||
+  fail "activation was ignored: $(cat "$work/out")"
+rm "$sdk/install-manifest.json" "$sdk/vellum_backend.py" "$sdk/design-ir/bin/vellum-backend.js" "$sdk/metadata.json"
+rmdir "$sdk/design-ir/bin" "$sdk/design-ir"
+
 # PULP_VELLUM_CLI wins over the bundle.
 rm -f "$work/argv"
 status=0
