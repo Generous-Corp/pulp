@@ -1272,6 +1272,7 @@ tresult PLUGIN_API PulpVst3Processor::initialize(FUnknown* context) {
     poll_active_ = std::make_shared<std::atomic<bool>>(false);
     deferred_delivery_posted_ = std::make_shared<std::atomic<bool>>(false);
 
+    state_keeper_.start();
     return kResultOk;
 }
 
@@ -1312,6 +1313,8 @@ IPlugView* PLUGIN_API PulpVst3Processor::createView(FIDString name) {
             runtime::log_info("VST3 editor: disabled in headless/CI/test environment");
             return nullptr;
         }
+        if (processor_)
+            state_keeper_.window_opening(store_, *processor_);
         // A processor with an editor factory opens its editor through the
         // editor-host contract; create_view() stays the path without one.
         if (processor_) {
@@ -1847,6 +1850,7 @@ void PulpVst3Processor::deliver_pending_dirty() {
     // next drain would re-deliver a stale dirty long after the change.
     if (!processor_->consume_state_dirty_flag())
         return;
+    state_keeper_.change_reported();
     // setDirty lives on IComponentHandler2, not IComponentHandler, so it has to
     // be queried off the handler the host gave us. Hosts that only implement the
     // v1 interface return null here and the edge is dropped.
@@ -3175,6 +3179,8 @@ tresult PLUGIN_API PulpVst3Processor::process(ProcessData& data) {
     // audio thread stopped. On contention pass the input through rather than
     // read plugin state a restore is halfway through rewriting.
     auto render_lock = state_restore_gate_.lock_for_render();
+    if (render_lock)
+        state_keeper_.rendering();
     if (!render_lock) {
         if (native_f64) {
             passthrough_block(output64_view, input64_view);
@@ -3401,8 +3407,8 @@ tresult PLUGIN_API PulpVst3Processor::getState(IBStream* stream) {
     // pending restart (alongside the paced poll and the latency/tail queries).
     schedule_host_notifications(InlineFallback::allowed);
     if (!processor_) return kResultFalse;
-    auto data = plugin_state_io::serialize(
-        store_, *processor_, plugin_state_io::StoreLayout::processor_owned_when_declared);
+    auto data = state_keeper_.save(store_, *processor_,
+                                   plugin_state_io::StoreLayout::processor_owned_when_declared);
     int32 written;
     return stream->write(data.data(), static_cast<int32>(data.size()), &written);
 }
@@ -3411,8 +3417,9 @@ tresult PLUGIN_API PulpVst3Processor::setState(IBStream* stream) {
     // Read all data from stream
     std::vector<uint8_t> data;
     char buf[4096];
-    int32 read_count;
-    while (stream->read(buf, sizeof(buf), &read_count) == kResultOk && read_count > 0) {
+    int32 read_count = 0;
+    tresult read = kResultOk;
+    while ((read = stream->read(buf, sizeof(buf), &read_count)) == kResultOk && read_count > 0) {
         data.insert(data.end(), buf, buf + read_count);
     }
     if (!processor_) return kResultFalse;
@@ -3425,13 +3432,20 @@ tresult PLUGIN_API PulpVst3Processor::setState(IBStream* stream) {
     // deserialize: those writes are equally the host's, not the user's.
     const ScopedHostParameterWrite host_write;
 
+    plugin_state_io::StateKeeper::Loading loading(state_keeper_, store_, *processor_);
+    // Streams end with kResultOk or kResultFalse. Anything else is an error, and
+    // bytes cut short by one are not the host's state to apply or give back.
+    if (read != kResultOk && read != kResultFalse) {
+        loading.do_not_keep();
+        return kResultFalse;
+    }
     {
         // Hosts call setState while the plug-in is active and rendering, so
         // hold the gate across the restore: acquiring it proves no audio
         // callback is inside process(), which is the condition
         // Processor::deserialize_plugin_state() is documented to run under.
         auto restore_lock = state_restore_gate_.lock_for_restore();
-        if (!plugin_state_io::deserialize(data, store_, *processor_))
+        if (!state_keeper_.load(data, store_, *processor_, loading))
             return kResultFalse;
     }
 

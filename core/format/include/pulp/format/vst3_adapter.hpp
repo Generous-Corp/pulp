@@ -28,6 +28,7 @@
 #include <pluginterfaces/base/ibstream.h>
 
 #include <pulp/events/plugin_main_thread.hpp>
+#include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/host_parameter_edit.hpp>
 #include <pulp/format/state_restore_gate.hpp>
@@ -396,6 +397,8 @@ class PulpVst3Processor : public Steinberg::Vst::SingleComponentEffect,
     // Keeps a host setState() off the processor while process() is inside it.
     // Declared after processor_ so it outlives every render that consults it.
     StateRestoreGate state_restore_gate_;
+    // Keeps saved work from being replaced by less than it was.
+    plugin_state_io::StateKeeper state_keeper_;
     // Declared after processor_ so reverse member destruction retires retained
     // editor handles before either referenced object is released.
     runtime::AliveToken owner_alive_;

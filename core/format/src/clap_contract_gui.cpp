@@ -144,6 +144,7 @@ bool gui_create(const clap_plugin_t* plugin, const char* api, bool is_floating) 
     };
     const auto idle = gui->host_timer != nullptr ? ContractEditorSession::IdleSource::host_driven
                                                  : ContractEditorSession::IdleSource::self_paced;
+    self->state_keeper.window_opening(self->store, *self->processor);
     gui->session = ContractEditorSession::create(*self->processor, self->store,
                                                  *self->editor_factory, std::move(hooks), idle);
     if (!gui->session)
