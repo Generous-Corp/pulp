@@ -360,12 +360,12 @@ void render_host_beat_mapped_track(const AudioTrackRendererProgram& track,
         const auto document_tick =
             range_tick_start + (range_tick_end - range_tick_start) * fraction;
         const auto document_position = tempo_map.fractional_ticks_to_samples(document_tick);
-        const auto ended = [&tempo_map, document_position](const AudioClipRendererProgram& candidate) {
-            const auto end =
-                candidate.time_domain == AudioClipRendererProgram::TimeDomain::Musical
-                    ? tempo_map.fractional_ticks_to_samples(
-                          static_cast<long double>(candidate.musical_tick_end.value))
-                    : static_cast<long double>(candidate.timeline_end());
+        const auto ended = [&tempo_map,
+                            document_position](const AudioClipRendererProgram& candidate) {
+            const auto end = candidate.time_domain == AudioClipRendererProgram::TimeDomain::Musical
+                                 ? tempo_map.fractional_ticks_to_samples(
+                                       static_cast<long double>(candidate.musical_tick_end.value))
+                                 : static_cast<long double>(candidate.timeline_end());
             return end <= document_position;
         };
         auto clip = track.host_ends_ordered()

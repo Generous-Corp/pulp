@@ -888,17 +888,14 @@ TEST_CASE("nested audio clips retain their tails across render partitions") {
     for (const auto rate : {44'100u, 48'000u, 96'000u, 192'000u}) {
         const auto frames = rate / 2;
         auto long_clip = musical_media_clip(100, 0, kTicksPerQuarter, 3, frames);
-        auto short_clip = musical_media_clip(101, kTicksPerQuarter / 10,
-                                             kTicksPerQuarter / 10, 3, frames / 10);
-        auto child = take(Sequence::create(
-            {20}, "child", TickDuration{kTicksPerQuarter},
-            {take(Track::create({11}, "long", {long_clip})),
-             take(Track::create({12}, "short", {short_clip}))}));
-        auto placement = take(Clip::create({102}, {0}, {kTicksPerQuarter},
-                                           SequenceRef{{20}, {0}}));
-        auto root = take(Sequence::create(
-            {2}, "root", TickDuration{kTicksPerQuarter},
-            {take(Track::create({10}, "parent", {placement}))}));
+        auto short_clip =
+            musical_media_clip(101, kTicksPerQuarter / 10, kTicksPerQuarter / 10, 3, frames / 10);
+        auto child = take(Sequence::create({20}, "child", TickDuration{kTicksPerQuarter},
+                                           {take(Track::create({11}, "long", {long_clip})),
+                                            take(Track::create({12}, "short", {short_clip}))}));
+        auto placement = take(Clip::create({102}, {0}, {kTicksPerQuarter}, SequenceRef{{20}, {0}}));
+        auto root = take(Sequence::create({2}, "root", TickDuration{kTicksPerQuarter},
+                                          {take(Track::create({10}, "parent", {placement}))}));
         ProjectInput input;
         input.id = {1};
         input.next_item_id = 1000;
@@ -909,8 +906,9 @@ TEST_CASE("nested audio clips retain their tails across render partitions") {
         input.assets = {asset};
         auto project = std::make_shared<const Project>(take(Project::create(std::move(input))));
         const std::array points{TempoPoint{{0}, 120.0}};
-        CompiledFixture compiled(project, shared_compiled_tempo_map(points, {rate, 1}),
-                                 pool({{3, audio_data({std::vector<float>(frames, 0.25f)}, rate)}}));
+        CompiledFixture compiled(
+            project, shared_compiled_tempo_map(points, {rate, 1}),
+            pool({{3, audio_data({std::vector<float>(frames, 0.25f)}, rate)}}));
         auto program = compiled.store.read();
         for (const bool host_mapped : {false, true}) {
             auto render = [&](std::uint32_t start, std::uint32_t count) {
@@ -921,11 +919,12 @@ TEST_CASE("nested audio clips retain their tails across render partitions") {
                 auto& range = state.ranges[0];
                 range.host_beat_mapping = host_mapped;
                 range.has_precise_host_ticks = host_mapped;
-                range.host_tick_start = static_cast<double>(
-                    program->tempo_map().fractional_samples_to_ticks(start));
+                range.host_tick_start =
+                    static_cast<double>(program->tempo_map().fractional_samples_to_ticks(start));
                 range.host_tick_end = static_cast<double>(
                     program->tempo_map().fractional_samples_to_ticks(start + count));
-                const auto status = ArrangementAudioRenderer::process(*program, state, output.view());
+                const auto status =
+                    ArrangementAudioRenderer::process(*program, state, output.view());
                 REQUIRE((status == AudioRenderStatus::Rendered ||
                          (count == 0 && status == AudioRenderStatus::InvalidOutput)));
                 return output.storage[0];
@@ -937,10 +936,11 @@ TEST_CASE("nested audio clips retain their tails across render partitions") {
             std::uint32_t start = 0;
             for (std::size_t i = 0; start < frames; ++i) {
                 constexpr std::array sizes{0u, 1u, 17u, 63u, 257u, 3u};
-                const auto count = std::min(host_mapped ? frames / 2 : sizes[i % sizes.size()],
-                                            frames - start);
+                const auto count =
+                    std::min(host_mapped ? frames / 2 : sizes[i % sizes.size()], frames - start);
                 const auto block = render(start, count);
-                INFO("rate=" << rate << " host=" << host_mapped << " start=" << start << " count=" << count);
+                INFO("rate=" << rate << " host=" << host_mapped << " start=" << start
+                             << " count=" << count);
                 REQUIRE(std::equal(block.begin(), block.end(), whole.begin() + start));
                 start += count;
             }

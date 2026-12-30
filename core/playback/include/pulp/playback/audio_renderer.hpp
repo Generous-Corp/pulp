@@ -189,8 +189,12 @@ class AudioTrackRendererProgram {
     std::span<const AudioClipRendererProgram> clips() const noexcept {
         return clips_;
     }
-    bool sample_ends_ordered() const noexcept { return sample_ends_ordered_; }
-    bool host_ends_ordered() const noexcept { return host_ends_ordered_; }
+    bool sample_ends_ordered() const noexcept {
+        return sample_ends_ordered_;
+    }
+    bool host_ends_ordered() const noexcept {
+        return host_ends_ordered_;
+    }
 
   private:
     friend class ProgramCompilerTask;
@@ -206,7 +210,8 @@ class AudioTrackRendererProgram {
             const auto& previous = clips_[i - 1];
             const auto& current = clips_[i];
             sample_ends_ordered_ &= previous.timeline_end() <= current.timeline_end();
-            host_ends_ordered_ &= previous.time_domain == current.time_domain &&
+            host_ends_ordered_ &=
+                previous.time_domain == current.time_domain &&
                 (current.time_domain == AudioClipRendererProgram::TimeDomain::Musical
                      ? previous.musical_tick_end <= current.musical_tick_end
                      : previous.timeline_end() <= current.timeline_end());
