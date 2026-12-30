@@ -36,6 +36,12 @@ Use `pulp audio render` for offline plugin audio. Standalone smoke and plugin
 validator launches pass `PULP_AUDIO_DEVICE=null` alongside their headless
 settings.
 
+For `pulp audio validate doctor`, keep operation-specific flags isolated. The
+aliasing and sidebands handlers reject foreign flags and empty arguments with
+typed exit 2 JSON, while summarize, phase and compare retain their legacy decode
+policy. Keep the CLI and MCP operation fields synchronized through the shared
+`pulp_audio_validate` route.
+
 For AAX validation, use the shared runner and require a fresh result JSON for
 each selected test. The process exit code and console banner alone cannot
 confirm completion.
@@ -4300,6 +4306,11 @@ WITHOUT opening a real audio device — `prepare_render_state()` then
 under the RT trap build). Keep the extraction behavior-preserving — the full
 standalone suite (start/apply-config/transport) is the regression gate.
 
+Direct test-signal output must reuse the block generated for processor input.
+Keep the processor call so MIDI and transport still arrive. The callback test
+in `test/test_standalone_rt.cpp` compares a known sine against uneven blocks
+and a repeated generator reset at 44.1, 48, 96 and 192 kHz.
+
 ## A CTest case that shells out to a CLI command must not require `planning/`
 
 The `planning` submodule is private and optional — a public clone, a fresh
@@ -4435,6 +4446,12 @@ reasons, and redact absolute input paths from JSON reasons unless an explicit
 absolute-path mode exists. The default BS.1770 channel order is
 L/R/C/LFE/Ls/Rs/Lrs/Rrs for supported layouts, with LFE excluded from
 loudness. Pair the CLI controls with the `pulp_audio_validate` MCP route.
+
+Check `--lra-max 15` with a 1 kHz sine at −12 dBFS for 6 s then −33 dBFS
+for 12 s. Expect 21 LU and exit 1. Using integrated LUFS to gate LRA
+discards the quiet section and can yield a false pass. Derive the threshold
+from the mean energy of eligible three-second windows. Preserve the real
+frame count when completing a partial hop.
 
 Catch the refusal narrowly. The spectral analyzers throw `std::invalid_argument`
 from `require()` and nothing else — no other exception type reaches the CLI from

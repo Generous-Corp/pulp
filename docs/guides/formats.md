@@ -1077,6 +1077,31 @@ CLAP beat-timeline discontinuities are diffed against the previous block and set
 `transport_jump`, so processors that use `should_reset_dsp_state()` can reset
 delay, lookahead, or oscillator state on host seeks.
 
+### Bar start
+
+`ProcessContext::bar_start_beats` is the start, in quarter notes, of the bar
+that holds the block's first frame. Use it to place bar lines: a count from
+beat 0 is wrong once the session has changed time signature. It is meaningful
+only when `has_transport(TransportField::BarStart)` is true, and no adapter
+computes it from the meter. When position and meter are known, a reported value
+is accepted only if the playhead lies in the bar it starts, so a stale or
+unfilled downbeat is left unavailable.
+
+REAPER (measured in 7.86) sends AU v2 plug-ins a wrong downbeat after any bar that is not counted in
+quarter notes, such as 7/8 or 2/2. One block cannot show whether it is right, so
+AU v2 leaves the bar start unavailable in REAPER.
+
+| Format | Source |
+|--------|--------|
+| VST3 | `barPositionMusic`, while `kBarPositionValid` is set |
+| AU v2 | `currentMeasureDownBeat` from the musical-time host callback; dropped for a render slice that has left that bar |
+| AU v3 | `currentMeasureDownbeatPosition` from `musicalContextBlock` |
+| CLAP | `bar_start`, with both the beats timeline and a time signature |
+| LV2 | `time:beat - time:barBeat` when one `time:Position` carries both; dropped once the advanced position leaves the bar |
+| AAX, WAM, standalone, offline render | unavailable |
+
+It changes at every bar line and raises no change, jump or reset flag.
+
 ---
 
 ## Audio precision (f32 / f64)

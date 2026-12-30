@@ -8152,6 +8152,7 @@
         "core/playback/src/sequence_content_lowerer.hpp",
         "core/playback/src/track_audio_program_compiler.cpp",
         "core/playback/src/track_audio_program_compiler.hpp",
+        "test/test_playback_audio_renderer_conversion.cpp",
         "docs/status/agent-capability-surface.json",
         "docs/status/sequencer-exposure.json",
         "test/test_timeline_nesting_playback.cpp",
@@ -8178,14 +8179,17 @@
         {
           "path": "core/playback/include/pulp/playback/audio_renderer.hpp",
           "needles": [
-            "source_frame_phase_end"
+            "source_frame_phase_end",
+            "sample_ends_ordered_",
+            "host_ends_ordered_"
           ]
         },
         {
           "path": "core/playback/src/audio_renderer_render.cpp",
           "needles": [
             "source_frame_phase_end",
-            "musical_phase_source_position"
+            "musical_phase_source_position",
+            "find_if_not(clips.begin(), clips.end(), ended)"
           ]
         },
         {
@@ -8199,6 +8203,18 @@
           "needles": [
             "Trimmed nested resampling media reads the conformed sub-span",
             "Trimmed nested resampling media rejects elapsed-sample source offsets"
+          ]
+        },
+        {
+          "path": "test/test_playback_audio_renderer_conversion.cpp",
+          "needles": [
+            "nested audio clips retain their tails across render partitions"
+          ]
+        },
+        {
+          "path": ".agents/skills/playback/SKILL.md",
+          "needles": [
+            "Nested child tracks can produce overlapping audio clips"
           ]
         },
         {

@@ -3324,6 +3324,12 @@ Each trigger runs a deliberately different slice of the matrix:
 | required direct `macos` context | yes | yes | no |
 | Writes to GitHub's cloud cache | no | no | Linux + Windows only |
 
+A push run saves the ccache only when it had to compile 150 files or more, or
+restored nothing. Jobs restore the newest entry. An entry goes out of date when
+`main` changes a widely included header, so the misses of the build decide, not a
+hash of the CMake files. The repository's cache holds 10 GB and an entry is
+1.3 GB, so a save that brings nothing pushes out an entry that others need.
+
 ### Why the push run has no macOS leg
 
 main's macOS health is already measured, by the merge queue. The queue lands

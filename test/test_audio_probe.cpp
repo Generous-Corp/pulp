@@ -490,6 +490,30 @@ TEST_CASE("Boundary report distinguishes processor / boundary / device faults",
         REQUIRE(report.text.find("output buffer not copied") != std::string::npos);
     }
 
+    SECTION("standalone silence without a processor snapshot stays silent") {
+        for (const bool have_device : {false, true}) {
+            BoundaryReportInputs in;
+            in.standalone_boundary =
+                make_snap(AudioProbeStage::kStandaloneOutputBoundary, 0.0f, 38);
+            if (have_device)
+                in.device = DeviceStatsView{};
+            const auto report = build_boundary_report(in);
+            REQUIRE(report.diagnosis == BoundaryDiagnosis::kStandaloneBoundarySilent);
+            REQUIRE(report.text.find("Processor output: no probe") != std::string::npos);
+            REQUIRE(report.text.find("standalone boundary is silent") != std::string::npos);
+            REQUIRE(report.text.find("output buffer not copied") == std::string::npos);
+            REQUIRE(report.text.find("signal present") == std::string::npos);
+        }
+    }
+
+    SECTION("standalone signal does not require a processor snapshot") {
+        BoundaryReportInputs in;
+        in.standalone_boundary = make_snap(AudioProbeStage::kStandaloneOutputBoundary, 0.3f, 0);
+        REQUIRE(build_boundary_report(in).diagnosis == BoundaryDiagnosis::kSignalPresent);
+        in.device = DeviceStatsView{};
+        REQUIRE(build_boundary_report(in).diagnosis == BoundaryDiagnosis::kDeviceProblem);
+    }
+
     SECTION("signal present but device xruns → device diagnosis") {
         BoundaryReportInputs in;
         in.processor_output =
