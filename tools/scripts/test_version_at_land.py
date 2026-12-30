@@ -1340,7 +1340,7 @@ class PrRouteTest(unittest.TestCase):
         self.assertEqual(status, "pending")
         origin_sha = subprocess.run(
             ["git", "-C", str(self.origin), "rev-parse", val.BUMP_BRANCH],
-            capture_output=True, text=True, check=True).stdout.strip()
+            capture_output=True, text=True, check=True, encoding="utf-8").stdout.strip()
         self.assertEqual(origin_sha, queued_sha,
                          "clobbered the queued bump PR head with a force-push")
         self.assertFalse(fake.did("pr", "merge"))  # never armed theirs
@@ -1354,7 +1354,7 @@ class PrRouteTest(unittest.TestCase):
                        check=True)
         self._config(other)
         _git(other, "checkout", "-q", "-b", val.BUMP_BRANCH)
-        (other / "MAYBE_QUEUED.txt").write_text("could be a queued PR head\n")
+        (other / "MAYBE_QUEUED.txt").write_text("could be a queued PR head\n", encoding="utf-8")
         _git(other, "add", "-A")
         _git(other, "commit", "--no-verify", "-q", "-m", "maybe-queued head")
         _git(other, "push", "-q", "origin", f"HEAD:{val.BUMP_BRANCH}")
@@ -1366,7 +1366,7 @@ class PrRouteTest(unittest.TestCase):
         self.assertEqual(status, "exhausted")
         origin_sha = subprocess.run(
             ["git", "-C", str(self.origin), "rev-parse", val.BUMP_BRANCH],
-            capture_output=True, text=True, check=True).stdout.strip()
+            capture_output=True, text=True, check=True, encoding="utf-8").stdout.strip()
         self.assertEqual(origin_sha, pre_sha,
                          "force-reclaimed a branch while PR state was unknown")
 
@@ -1421,7 +1421,7 @@ class PrRouteTest(unittest.TestCase):
 
     def test_pr_route_preserves_draft_hold_and_fails_closed(self) -> None:
         _git(self.clone, "checkout", "-q", "-b", val.BUMP_BRANCH)
-        (self.clone / "STALE_BUMP.txt").write_text("held draft head\n")
+        (self.clone / "STALE_BUMP.txt").write_text("held draft head\n", encoding="utf-8")
         _git(self.clone, "add", "--", "STALE_BUMP.txt")
         _git(self.clone, "commit", "--no-verify", "-q", "-m", "held draft")
         _git(self.clone, "push", "-q", "origin", f"HEAD:{val.BUMP_BRANCH}")
@@ -2399,7 +2399,7 @@ class FailedReleaseEvidenceTest(unittest.TestCase):
 
     def test_retry_budget_matches_workflow(self):
         import release_reconcile as rr
-        workflow = (HERE.parents[1] / ".github/workflows/release-reconcile.yml").read_text()
+        workflow = (HERE.parents[1] / ".github/workflows/release-reconcile.yml").read_text(encoding="utf-8")
         self.assertIn(f"MAX_ATTEMPTS: '{rr.DEFAULT_MAX_ATTEMPTS}'", workflow)
 
 
@@ -2916,7 +2916,7 @@ class RefreshDerivedTest(unittest.TestCase):
         os.chdir(self.repo)
         self.derived = self.repo / "docs/status/pulp-tooling-disposition.json"
         self.derived.parent.mkdir(parents=True, exist_ok=True)
-        self.derived.write_text('{"version": "STALE"}\n')
+        self.derived.write_text('{"version": "STALE"}\n', encoding="utf-8")
         self.r.commit("seed derived inventory")
 
     def tearDown(self):
@@ -2929,7 +2929,7 @@ class RefreshDerivedTest(unittest.TestCase):
         real inventory's content."""
         script = self.repo / "tools/scripts/pulp_tooling_disposition.py"
         script.parent.mkdir(parents=True, exist_ok=True)
-        script.write_text(body)
+        script.write_text(body, encoding="utf-8")
         self.r.commit("install stub regenerator")
 
     def _install_ledger_regenerator(self, body: str) -> None:
@@ -2937,7 +2937,7 @@ class RefreshDerivedTest(unittest.TestCase):
         pinned-path inventory and a git log per row."""
         script = self.repo / "tools/scripts/gpu_handoff_provenance.py"
         script.parent.mkdir(parents=True, exist_ok=True)
-        script.write_text(body)
+        script.write_text(body, encoding="utf-8")
         self.r.commit("install stub ledger regenerator")
 
     def test_refreshes_derived_file_when_a_version_moves(self):
@@ -2952,7 +2952,7 @@ class RefreshDerivedTest(unittest.TestCase):
         self.assertIn("docs/status/pulp-tooling-disposition.json", edited,
                       "a regenerated derived file must be reported as edited, "
                       "or the bump commit will not include it")
-        self.assertIn("REGENERATED", self.derived.read_text())
+        self.assertIn("REGENERATED", self.derived.read_text(encoding="utf-8"))
 
     def test_no_version_moved_means_no_regeneration(self):
         # Regenerating on a no-op plan would sweep unrelated working-tree drift
@@ -2964,7 +2964,7 @@ class RefreshDerivedTest(unittest.TestCase):
         )
         edited = val._write_plan(self.repo, CONFIG, [])
         self.assertEqual(edited, [])
-        self.assertNotIn("SHOULD-NOT-RUN", self.derived.read_text())
+        self.assertNotIn("SHOULD-NOT-RUN", self.derived.read_text(encoding="utf-8"))
 
     def test_unchanged_derived_file_is_not_reported_as_edited(self):
         # The real regenerator is idempotent, so an unchanged file is the norm
@@ -2983,7 +2983,7 @@ class RefreshDerivedTest(unittest.TestCase):
         receipt = self.repo / "docs/validation/gpu-handoff-provenance/receipt.json"
         for f in (ledger, receipt):
             f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text("STALE\n")
+            f.write_text("STALE\n", encoding="utf-8")
         self._install_regenerator("pass\n")
         self._install_ledger_regenerator(
             "import pathlib\n"
@@ -2998,8 +2998,8 @@ class RefreshDerivedTest(unittest.TestCase):
         self.assertIn("docs/status/gpu-vellum-handoff.yaml", edited)
         self.assertIn("docs/validation/gpu-handoff-provenance/receipt.json",
                       edited)
-        self.assertIn("REPINNED", ledger.read_text())
-        self.assertIn("REPINNED", receipt.read_text())
+        self.assertIn("REPINNED", ledger.read_text(encoding="utf-8"))
+        self.assertIn("REPINNED", receipt.read_text(encoding="utf-8"))
 
     # ── receipt churn ──────────────────────────────────────────────────────
     #
@@ -3015,11 +3015,11 @@ class RefreshDerivedTest(unittest.TestCase):
         receipt = self.repo / "docs/validation/gpu-handoff-provenance/receipt.json"
         for f in (ledger, receipt):
             f.parent.mkdir(parents=True, exist_ok=True)
-        ledger.write_text(ledger_text)
+        ledger.write_text(ledger_text, encoding="utf-8")
         receipt.write_text(json.dumps({
             "handoff_sha256": hashlib.sha256(ledger_text.encode()).hexdigest(),
             "source_commit": "0" * 40,
-        }, indent=2) + "\n")
+        }, indent=2) + "\n", encoding="utf-8")
         self.r.commit("seed a bound ledger pair")
         return ledger, receipt
 
@@ -3048,14 +3048,14 @@ class RefreshDerivedTest(unittest.TestCase):
 
     def test_a_source_commit_only_receipt_rewrite_is_not_carried(self):
         ledger, receipt = self._seed_bound_pair()
-        before = receipt.read_text()
+        before = receipt.read_text(encoding="utf-8")
         self._install_restamping_regenerator()
         edited = self._bump()
         self.assertNotIn("docs/validation/gpu-handoff-provenance/receipt.json",
                          edited,
                          "a source_commit-only rewrite would put a churn diff "
                          "in every bump commit")
-        self.assertEqual(receipt.read_text(), before,
+        self.assertEqual(receipt.read_text(encoding="utf-8"), before,
                          "HEAD's receipt bytes must be restored")
         self.assertIn(".claude-plugin/plugin.json", edited,
                       "the version write itself must still be reported")
@@ -3070,7 +3070,7 @@ class RefreshDerivedTest(unittest.TestCase):
         self.assertIn("docs/status/gpu-vellum-handoff.yaml", edited)
         self.assertIn("docs/validation/gpu-handoff-provenance/receipt.json",
                       edited)
-        self.assertIn("f" * 40, receipt.read_text())
+        self.assertIn("f" * 40, receipt.read_text(encoding="utf-8"))
 
     def test_an_unbound_committed_receipt_is_still_rewritten(self):
         """The guard's second condition, controlled: an unmoved ledger whose
@@ -3079,13 +3079,13 @@ class RefreshDerivedTest(unittest.TestCase):
         ledger, receipt = self._seed_bound_pair()
         receipt.write_text(json.dumps({
             "handoff_sha256": "deadbeef", "source_commit": "0" * 40,
-        }, indent=2) + "\n")
+        }, indent=2) + "\n", encoding="utf-8")
         self.r.commit("break the binding")
         self._install_restamping_regenerator()
         edited = self._bump()
         self.assertIn("docs/validation/gpu-handoff-provenance/receipt.json",
                       edited)
-        self.assertIn("f" * 40, receipt.read_text())
+        self.assertIn("f" * 40, receipt.read_text(encoding="utf-8"))
 
     def test_absent_ledger_is_not_an_error(self):
         # Most fixture repos carry no ledger at all. An entry whose subject is
@@ -3108,7 +3108,7 @@ class RefreshDerivedTest(unittest.TestCase):
         # The changelog lands with the bump rather than in a post-tag PR of its
         # own, so a bump that skips it leaves CHANGELOG.md behind the tags.
         changelog = self.repo / "CHANGELOG.md"
-        changelog.write_text("# Changelog\n\nSTALE\n")
+        changelog.write_text("# Changelog\n\nSTALE\n", encoding="utf-8")
         self._install_regenerator("pass\n")
         bindir = self.repo.parent / f"{self.repo.name}-bin"
         bindir.mkdir()
@@ -3116,7 +3116,8 @@ class RefreshDerivedTest(unittest.TestCase):
         shim.write_text(
             "#!/bin/sh\n"
             '[ "$1 $2" = "changelog regenerate" ] || exit 64\n'
-            "printf '# Changelog\\n\\n## [0.5.1]\\n' > CHANGELOG.md\n"
+            "printf '# Changelog\\n\\n## [0.5.1]\\n' > CHANGELOG.md\n",
+            encoding="utf-8",
         )
         shim.chmod(0o755)
         old_path = os.environ.get("PATH", "")
@@ -3129,7 +3130,7 @@ class RefreshDerivedTest(unittest.TestCase):
             os.environ["PATH"] = old_path
             shutil.rmtree(bindir)
         self.assertIn("CHANGELOG.md", edited)
-        self.assertIn("## [0.5.1]", changelog.read_text())
+        self.assertIn("## [0.5.1]", changelog.read_text(encoding="utf-8"))
 
     def test_a_failing_regenerator_does_not_abort_the_bump(self):
         # The bot is the single writer for versions; a wedged bot stops every
