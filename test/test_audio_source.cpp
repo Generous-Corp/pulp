@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace pulp::audio;
@@ -210,6 +211,43 @@ TEST_CASE("AudioSourcePlayer keeps a prepared file across callback re-preparatio
     }
     REQUIRE_THAT(output.channel(0)[0], WithinAbs(0.1f, 3e-4f));
     REQUIRE_THAT(output.channel(0)[3], WithinAbs(0.4f, 3e-4f));
+
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("AudioFormatReaderSource publishes snapshots across concurrent callbacks",
+          "[audio][source][format-reader][concurrency]") {
+    const auto path = fr_tmp_wav();
+    AudioFileData data;
+    data.sample_rate = 48000;
+    data.channels = {{0.25f, 0.5f, 0.75f, 1.0f}};
+    REQUIRE(write_wav_file(path.string(), data));
+
+    auto reader = std::make_shared<MemoryMappedAudioReader>();
+    REQUIRE(reader->open(path.string()));
+    AudioFormatReaderSource source(reader);
+    REQUIRE(source.prepare_file());
+
+    std::atomic<bool> running{true};
+    std::atomic<bool> invalid_sample{false};
+    std::thread callback([&] {
+        Buffer<float> output(1, 4);
+        while (running.load(std::memory_order_relaxed)) {
+            source.get_next_audio_block(output.view(), 0, 4);
+            for (float sample : output.channel(0)) {
+                if (!fr_near(sample, 0.25f) && !fr_near(sample, 0.5f) &&
+                    !fr_near(sample, 0.75f) && !fr_near(sample, 1.0f) && sample != 0.0f)
+                    invalid_sample.store(true, std::memory_order_relaxed);
+            }
+            source.set_next_read_position(0);
+        }
+    });
+
+    for (int i = 0; i < 200; ++i)
+        REQUIRE(source.prepare_file());
+    running.store(false, std::memory_order_relaxed);
+    callback.join();
+    REQUIRE_FALSE(invalid_sample.load(std::memory_order_relaxed));
 
     std::filesystem::remove(path);
 }

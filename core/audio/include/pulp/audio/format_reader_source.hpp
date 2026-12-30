@@ -8,10 +8,11 @@
 #include <pulp/audio/source.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
+#include <thread>
 
 namespace pulp::audio {
 
@@ -27,14 +28,17 @@ class AudioFormatReaderSource : public PositionableAudioSource {
   public:
     AudioFormatReaderSource() = default;
 
+    ~AudioFormatReaderSource() override {
+        publish_snapshot(nullptr);
+    }
+
     explicit AudioFormatReaderSource(std::shared_ptr<MemoryMappedAudioReader> reader)
         : reader_(std::move(reader)) {}
 
     void set_reader(std::shared_ptr<MemoryMappedAudioReader> reader) {
         reader_ = std::move(reader);
-        read_pos_ = 0;
-        prepared_data_.reset();
-        prepared_length_ = 0;
+        publish_snapshot(nullptr);
+        read_pos_.store(0, std::memory_order_relaxed);
     }
 
     /// Non-owning accessor — useful when the caller already owns the
@@ -53,8 +57,10 @@ class AudioFormatReaderSource : public PositionableAudioSource {
         auto decoded = reader_->read_all();
         if (!decoded)
             return false;
-        prepared_length_ = decoded->num_frames();
-        prepared_data_ = std::move(decoded);
+        auto snapshot = std::make_unique<PreparedSnapshot>();
+        snapshot->length = decoded->num_frames();
+        snapshot->data = std::move(*decoded);
+        publish_snapshot(snapshot.release());
         return true;
     }
 
@@ -65,18 +71,21 @@ class AudioFormatReaderSource : public PositionableAudioSource {
     void get_next_audio_block(BufferView<float> out, int start_sample, int num_samples) override {
         if (num_samples <= 0 || out.num_channels() == 0)
             return;
+        CallbackSnapshot callback_snapshot(*this);
+        const auto* snapshot = callback_snapshot.snapshot;
         const auto num_channels = static_cast<uint32_t>(out.num_channels());
-        if (!prepared_data_) {
+        if (!snapshot) {
             zero_fill(out, num_channels, start_sample, num_samples);
             return;
         }
-        const uint64_t length = prepared_length_;
+        const uint64_t length = snapshot->length;
+        auto read_pos = read_pos_.load(std::memory_order_relaxed);
         int frames_filled = 0;
         while (frames_filled < num_samples) {
             const int remaining = num_samples - frames_filled;
             uint64_t available = 0;
-            if (length > read_pos_)
-                available = length - read_pos_;
+            if (length > read_pos)
+                available = length - read_pos;
             const int chunk =
                 (length == 0)
                     ? remaining
@@ -84,7 +93,7 @@ class AudioFormatReaderSource : public PositionableAudioSource {
                                                    available, static_cast<uint64_t>(remaining))));
             if (chunk <= 0) {
                 if (looping_ && length > 0) {
-                    read_pos_ = 0;
+                    read_pos = 0;
                     continue;
                 }
                 zero_fill(out, num_channels, start_sample + frames_filled,
@@ -94,10 +103,10 @@ class AudioFormatReaderSource : public PositionableAudioSource {
             for (uint32_t c = 0; c < num_channels; ++c) {
                 float* destination = out.channel_ptr(c) + start_sample + frames_filled;
                 int copied = 0;
-                if (c < prepared_data_->channels.size()) {
-                    const auto& source = prepared_data_->channels[c];
-                    if (read_pos_ < source.size()) {
-                        const auto offset = static_cast<std::size_t>(read_pos_);
+                if (c < snapshot->data.channels.size()) {
+                    const auto& source = snapshot->data.channels[c];
+                    if (read_pos < source.size()) {
+                        const auto offset = static_cast<std::size_t>(read_pos);
                         copied =
                             static_cast<int>(std::min<std::size_t>(chunk, source.size() - offset));
                         std::copy_n(source.data() + offset, copied, destination);
@@ -105,12 +114,13 @@ class AudioFormatReaderSource : public PositionableAudioSource {
                 }
                 std::fill_n(destination + copied, chunk - copied, 0.0f);
             }
-            read_pos_ += static_cast<uint64_t>(chunk);
+            read_pos += static_cast<uint64_t>(chunk);
             frames_filled += chunk;
-            if (looping_ && length > 0 && read_pos_ >= length) {
-                read_pos_ = 0;
+            if (looping_ && length > 0 && read_pos >= length) {
+                read_pos = 0;
             }
         }
+        read_pos_.store(read_pos, std::memory_order_relaxed);
     }
 
     // ── PositionableAudioSource ────────────────────────────────────────────
@@ -119,16 +129,17 @@ class AudioFormatReaderSource : public PositionableAudioSource {
         const uint64_t length = get_total_length();
         if (length > 0 && new_position > length)
             new_position = length;
-        read_pos_ = new_position;
+        read_pos_.store(new_position, std::memory_order_relaxed);
     }
 
     uint64_t get_next_read_position() const override {
-        return read_pos_;
+        return read_pos_.load(std::memory_order_relaxed);
     }
 
     uint64_t get_total_length() const override {
-        if (prepared_data_)
-            return prepared_length_;
+        CallbackSnapshot callback_snapshot(*this);
+        if (callback_snapshot.snapshot)
+            return callback_snapshot.snapshot->length;
         if (!reader_)
             return 0;
         return reader_->info().num_frames;
@@ -142,6 +153,39 @@ class AudioFormatReaderSource : public PositionableAudioSource {
     }
 
   private:
+    struct PreparedSnapshot {
+        AudioFileData data;
+        uint64_t length = 0;
+    };
+
+    static_assert(std::atomic<PreparedSnapshot*>::is_always_lock_free);
+    static_assert(std::atomic<uint32_t>::is_always_lock_free);
+
+    struct CallbackSnapshot {
+        explicit CallbackSnapshot(const AudioFormatReaderSource& owner) : owner(owner) {
+            owner.active_callbacks_.fetch_add(1, std::memory_order_seq_cst);
+            snapshot = owner.published_snapshot_.load(std::memory_order_seq_cst);
+        }
+
+        ~CallbackSnapshot() {
+            owner.active_callbacks_.fetch_sub(1, std::memory_order_seq_cst);
+        }
+
+        const AudioFormatReaderSource& owner;
+        const PreparedSnapshot* snapshot = nullptr;
+    };
+
+    static void delete_snapshot(PreparedSnapshot* snapshot) {
+        delete snapshot;
+    }
+
+    void publish_snapshot(PreparedSnapshot* replacement) {
+        auto* previous = published_snapshot_.exchange(replacement, std::memory_order_seq_cst);
+        while (active_callbacks_.load(std::memory_order_seq_cst) != 0)
+            std::this_thread::yield();
+        delete_snapshot(previous);
+    }
+
     static void zero_fill(BufferView<float>& out, uint32_t num_channels, int start, int count) {
         for (uint32_t c = 0; c < num_channels; ++c) {
             float* p = out.channel_ptr(c) + start;
@@ -151,9 +195,9 @@ class AudioFormatReaderSource : public PositionableAudioSource {
     }
 
     std::shared_ptr<MemoryMappedAudioReader> reader_;
-    std::optional<AudioFileData> prepared_data_;
-    uint64_t prepared_length_ = 0;
-    uint64_t read_pos_ = 0;
+    mutable std::atomic<PreparedSnapshot*> published_snapshot_{nullptr};
+    mutable std::atomic<uint32_t> active_callbacks_{0};
+    std::atomic<uint64_t> read_pos_{0};
     bool looping_ = false;
 };
 
