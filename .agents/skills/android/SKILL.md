@@ -17,8 +17,9 @@ requires:
 The Android MIDI FIFO stores each event in a fixed-size byte array. Validate
 the incoming payload length before copying and reject a payload larger than
 that array. Truncating an oversized message changes its MIDI meaning, while
-copying it without the check overruns the event storage. The native MIDI tests
-cover null, empty, and oversized payloads on the host build.
+copying it without the check overruns the event storage. The Android-targeted
+native MIDI regression covers oversized payload rejection; host builds cover
+the BLE MIDI registry lifecycle separately.
 
 Build, deploy, and debug Pulp on Android. This skill captures the architecture decisions and hard-won gotchas from the Android platform bringup.
 
