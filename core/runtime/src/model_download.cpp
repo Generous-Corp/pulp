@@ -108,6 +108,8 @@ DownloadResult download_file(const DownloadRequest& req, const DownloadProgressF
 
 #else
 
+#include "http_transport.hpp"
+
 #include <pulp/runtime/cancel.hpp>
 
 #include <mbedtls/sha256.h>
@@ -190,10 +192,8 @@ const char* system_ca_path() {
     return nullptr;
 }
 
-} // namespace
-
-DownloadResult download_file(const DownloadRequest& req, const DownloadProgressFn& on_progress,
-                             const CancelToken* cancel) {
+DownloadResult transfer(const DownloadRequest& req, const DownloadProgressFn& on_progress,
+                        const CancelToken* cancel, const char* ca) {
     DownloadResult r;
     r.path = req.dest;
 
@@ -341,6 +341,7 @@ DownloadResult download_file(const DownloadRequest& req, const DownloadProgressF
         redirect_location.clear();
 
         httplib::Client cli(cur_shp);
+        cli.set_socket_options(detail::prepare_http_socket);
         cli.set_follow_location(false);
         cli.set_keep_alive(true);
         // Always bound the CONNECT phase (see download_connect_timeout_seconds):
@@ -354,10 +355,15 @@ DownloadResult download_file(const DownloadRequest& req, const DownloadProgressF
         if (req.timeout_seconds > 0) {
             cli.set_read_timeout(req.timeout_seconds, 0);
         }
-        if (const char* ca = system_ca_path()) cli.set_ca_cert_path(ca);
+        if (ca)
+            cli.set_ca_cert_path(ca);
         cli.enable_server_certificate_verification(true);
 
-        result = cli.Get(cur_path, headers, response_handler, content_receiver);
+        try {
+            result = cli.Get(cur_path, headers, response_handler, content_receiver);
+        } catch (const detail::HttpSocketRefused&) {
+            result = {}; // reported below like any other transport error
+        }
 
         if (!is_redirect) break;
         if (redirects_left-- <= 0) {
@@ -443,6 +449,18 @@ DownloadResult download_file(const DownloadRequest& req, const DownloadProgressF
     r.bytes = static_cast<std::uint64_t>(fs::file_size(req.dest, ec));
     r.ok = true;
     return r;
+}
+
+} // namespace
+
+DownloadResult download_file(const DownloadRequest& req, const DownloadProgressFn& on_progress,
+                             const CancelToken* cancel) {
+    return transfer(req, on_progress, cancel, system_ca_path());
+}
+
+DownloadResult detail::download_file_trusting(const DownloadRequest& req,
+                                              const std::string& ca_file) {
+    return transfer(req, {}, nullptr, ca_file.c_str());
 }
 
 } // namespace pulp::runtime

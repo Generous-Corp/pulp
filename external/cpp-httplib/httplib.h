@@ -177,8 +177,14 @@
 #define CPPHTTPLIB_RECV_FLAGS 0
 #endif
 
+// Local change: a send to a reset connection must not raise SIGPIPE where the
+// platform can say so per call. Apple systems use a socket option instead.
 #ifndef CPPHTTPLIB_SEND_FLAGS
+#if defined(__linux__)
+#define CPPHTTPLIB_SEND_FLAGS MSG_NOSIGNAL
+#else
 #define CPPHTTPLIB_SEND_FLAGS 0
+#endif
 #endif
 
 #ifndef CPPHTTPLIB_LISTEN_BACKLOG
@@ -17750,7 +17756,8 @@ inline int mbedtls_net_send_cb(void *ctx, const unsigned char *buf,
     return MBEDTLS_ERR_NET_SEND_FAILED;
   }
 #else
-  auto ret = send(sock, buf, len, 0);
+  // Local change: honour CPPHTTPLIB_SEND_FLAGS for TLS as well.
+  auto ret = send(sock, buf, len, CPPHTTPLIB_SEND_FLAGS);
   if (ret < 0) {
     if (errno == EAGAIN || errno == EWOULDBLOCK) {
       return MBEDTLS_ERR_SSL_WANT_WRITE;
