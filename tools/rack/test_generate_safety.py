@@ -396,7 +396,7 @@ class RackLaunchSafety(SdkIsolatedTestCase):
                     sentinel.write_bytes(b"keep")
                     result = subprocess.run(
                         [str(HERE / "build_rack_patch_decode.sh"), str(output)],
-                        capture_output=True, text=True, timeout=60)
+                        capture_output=True, encoding="utf-8", timeout=60)
                     self.assertEqual(b"keep", sentinel.read_bytes()[:8])
                     self.assertNotEqual(0, result.returncode)
                     self.assertIn("directory", result.stderr)
