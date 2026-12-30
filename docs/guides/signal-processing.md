@@ -388,9 +388,18 @@ PolyBLEP anti-aliasing reduces aliasing artifacts on saw, square, and triangle w
 
 ## 4. Filters
 
+Biquad, SOS cascade, DC blocker, TPT, and Hilbert quadrature processing replace
+nonfinite input samples with zero before updating recursive history. Finite input
+samples follow the usual recurrence while the state stays representable.
+
 ### Biquad
 
 Standard second-order IIR filter (biquad). Supports 8 filter types. Uses Direct Form II Transposed implementation.
+
+If a DF2T state exceeds the sample range, the affected section starts its next
+sample from zero. Short float blocks keep their DF1 history in double across
+block boundaries. If that history cannot be converted to float DF2T state,
+switching to DF2T or retuning starts the affected section from zero.
 
 ```cpp
 signal::Biquad lpf;
