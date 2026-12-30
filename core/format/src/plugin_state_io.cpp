@@ -675,7 +675,7 @@ void StateKeeper::window_probe_cancel() noexcept {
     provisional_baseline_.reset();
 }
 
-void StateKeeper::change_reported() {
+void StateKeeper::change_reported(bool from_restore) {
     bool gave_up = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -684,7 +684,7 @@ void StateKeeper::change_reported() {
         // a later report is a real edit even before the Loading scope ends.
         if (loads_running_ != 0 && (!refused_ || refused_load_ != loads_begun_))
             return;
-        if (refused_ && dirty_pending_from_restore_)
+        if (from_restore && refused_ && dirty_pending_from_restore_)
             dirty_pending_from_restore_ = false;
         else if (refused_)
             gave_up = forget_refused();

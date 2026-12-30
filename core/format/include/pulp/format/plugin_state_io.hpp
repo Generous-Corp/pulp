@@ -226,7 +226,7 @@ class StateKeeper {
     void window_probe_cancel() noexcept;
 
     /// The adapter took a raised Processor::flag_state_dirty(). Main thread.
-    void change_reported();
+    void change_reported(bool from_restore = false);
 
     [[nodiscard]] Save prepare_save(const state::StateStore& store, const Processor& processor);
 

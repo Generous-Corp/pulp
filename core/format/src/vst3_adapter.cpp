@@ -1863,7 +1863,7 @@ void PulpVst3Processor::deliver_pending_dirty() {
     // next drain would re-deliver a stale dirty long after the change.
     if (!processor_->consume_state_dirty_flag())
         return;
-    state_keeper_.change_reported();
+    state_keeper_.change_reported(true);
     // setDirty lives on IComponentHandler2, not IComponentHandler, so it has to
     // be queried off the handler the host gave us. Hosts that only implement the
     // v1 interface return null here and the edge is dropped.

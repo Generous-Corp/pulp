@@ -2532,7 +2532,7 @@ void clap_on_main_thread(const clap_plugin_t* plugin) {
     }
 
     if (self->state_dirty.take()) {
-        self->state_keeper.change_reported();
+        self->state_keeper.change_reported(true);
         const auto* ext = static_cast<const clap_host_state_t*>(
             self->host->get_extension(self->host, CLAP_EXT_STATE));
         if (ext && ext->mark_dirty)
