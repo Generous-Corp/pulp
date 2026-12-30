@@ -133,6 +133,9 @@ updated to the directories.
   In `pulp/signal/units.hpp`, the beat-division mapping is capability support.
   The one-pole coefficient calculation is a scalar conversion, so precision
   changes there update the header fingerprint and keep the existing capability key.
+  `pulp/signal/modal_bank.hpp` is infrastructure. Check that retunes preserve
+  active resonator state and that reactivated modes start silent before
+  refreshing its fingerprint.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by

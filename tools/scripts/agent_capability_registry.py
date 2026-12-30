@@ -1724,6 +1724,16 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
+        "include": "pulp/signal/modal_bank.hpp",
+        "fingerprint": "sha256:9121b356e978159a66ccd3dcd05d7403071615d8b13b01f08fccedb428dd7eec",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Realtime modal resonator bank with fixed-capacity storage and mode state "
+            "management. The bank has no independent agent capability."
+        ),
+    },
+    {
         "include": "pulp/signal/two_pole_resonator.hpp",
         "fingerprint": "sha256:46c762aca702becc33f51ad1a0db963ee84a3b397e6202a859944c619d9bc2ec",
         "disposition": "infrastructure",
