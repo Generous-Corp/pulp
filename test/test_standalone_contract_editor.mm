@@ -767,13 +767,13 @@ TEST_CASE("Command-W closes the native Audio/MIDI settings and nothing else does
         REQUIRE(settings != nil);
 
         __block int closes = 0;
-        id observer = [NSNotificationCenter.defaultCenter
-            addObserverForName:NSWindowWillCloseNotification
-                        object:settings
-                         queue:nil
-                    usingBlock:^(NSNotification*) {
-                      ++closes;
-                    }];
+        id observer =
+            [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
+                                                            object:settings
+                                                             queue:nil
+                                                        usingBlock:^(NSNotification*) {
+                                                          ++closes;
+                                                        }];
         const auto press = [&](NSString* key, NSEventModifierFlags flags, BOOL repeat) {
             NSEvent* event = [NSEvent keyEventWithType:NSEventTypeKeyDown
                                               location:NSZeroPoint

@@ -36,9 +36,9 @@ void restore_standalone_settings_focus(NSApplication* application, NSInteger win
 
 @implementation PulpSettingsWindow
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
-    const NSEventModifierFlags modifiers = event.modifierFlags &
-        (NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption |
-         NSEventModifierFlagControl);
+    const NSEventModifierFlags modifiers =
+        event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift |
+                               NSEventModifierFlagOption | NSEventModifierFlagControl);
     if (event.type == NSEventTypeKeyDown && modifiers == NSEventModifierFlagCommand &&
         !event.isARepeat &&
         [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"w"]) {
