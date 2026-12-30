@@ -5,6 +5,15 @@ description: Import designs from Figma, Stitch, v0, Pencil, React Native, or Cla
 
 # Import Design
 
+Use `pulp import-design --project <directory>` for an existing Vellum
+project. Both project flag spellings go to `vellum import` even if an
+older file importer is installed. An unpacked Pulp SDK supplies its
+dispatcher and DesignIR package through the checked Vellum archive.
+Retain the project's artifact identity. If the archive or a required file
+is missing, restore the matching SDK or select a compatible installation
+with `PULP_VELLUM_CLI`. A file import without a project has a separate
+output contract.
+
 On macOS, the installed import tool uses an executable-relative rpath to
 find the Vellum libraries under `share/pulp/vellum-sdk`. If you move the
 tool's install directory, pass its new destination to
