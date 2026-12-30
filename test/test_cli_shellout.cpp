@@ -15,6 +15,7 @@
 
 #include <pulp/audio/audio_file.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <optional>
 #include <thread>
@@ -2661,6 +2662,13 @@ TEST_CASE("pulp with update.mode=manual prints the manual notice",
         SKIP("pulp not built");
     }
 
+    // CI switches the update check off for the whole job; this case needs it.
+    // The fresh check time keeps it from asking GitHub.
+    ScopedEnvVar update_disabled("PULP_UPDATE_CHECK_DISABLED");
+    update_disabled.unset();
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count();
     auto tmp = pulp::test::make_unique_temp_dir("pulp-shellout-mode-manual");
     {
         std::ofstream cfg(tmp / "config.toml");
@@ -2670,7 +2678,7 @@ TEST_CASE("pulp with update.mode=manual prints the manual notice",
         std::ofstream cache(tmp / "update-cache.json");
         cache << "{\n"
               << "  \"schema\": 1,\n"
-              << "  \"last_check_epoch_sec\": 1713638400,\n"
+              << "  \"last_check_epoch_sec\": " << now << ",\n"
               << "  \"latest_version\": \"99.99.99\",\n"
               << "  \"release_notes_url\": \"https://example.invalid/\",\n"
               << "  \"banner_shown_for_version\": \"\"\n"
