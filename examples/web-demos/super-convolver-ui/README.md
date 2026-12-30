@@ -49,13 +49,22 @@ The source subset, the link flags, and the export table are in
 
 The same editor can take its views, canvas, renderer and browser host from an
 installed Vellum SDK that carries the web view library (`web/view/`). It needs
-the Emscripten release that library was built with, which configure checks:
+the Emscripten release that library was built with. Configure checks the
+compiler version. For a local SDK build, use the directory containing the
+package's `include` and `lib` folders.
 
 ```sh
 emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui \
   -DPULP_WEB_UI=ON -DPULP_WEB_UI_FROM_VELLUM=ON -DCMAKE_BUILD_TYPE=Release \
   -DVellumWebView_ROOT=<sdk>/web/view -DPULP_WEBUI_CHOC_INCLUDE=<dir containing choc/>
 ```
+
+When `pulp.lock` has a `vellum.sdk.web-wasm32` entry, omit
+`-DVellumWebView_ROOT` to fetch the pinned release. For offline builds supply
+`-DPULP_VELLUM_SDK_ARCHIVE=<file.tar.gz>`. The build stores the checked payload
+under its own `_deps/vellum-web` directory. A supplied `VellumWebView_ROOT` must
+match the same manifest. If a staged file changes, configure in a clean build
+directory using the original archive.
 
 No `SKIA_DIR` is needed, and there is no `.data` file: the library links its ICU
 data. `browser-test/validate.mjs` runs unchanged. `PULP_WEBUI_SKIA_SIMD` and

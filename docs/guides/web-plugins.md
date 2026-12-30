@@ -23,8 +23,7 @@ and controlling parameters — but is not yet hosted in a browser.
 
 ## Building without the browser editor
 
-The standalone web CMake projects default to `PULP_WEB_UI=OFF`. This keeps Pulp's
-web target headless while Vellum's web host is being built. WAM and WebCLAP still
+The standalone web CMake projects default to `PULP_WEB_UI=OFF`. WAM and WebCLAP still
 build their DSP modules and worklets, and the web-player shell renders its
 generated parameter grid.
 
@@ -33,8 +32,12 @@ for the existing contract by configuring with `-DPULP_WEB_UI=ON`. That opt-in
 keeps the editor module and raster benchmark available until Vellum's host
 replaces them.
 
-Adding `-DPULP_WEB_UI_FROM_VELLUM=ON` builds the editor on a Vellum SDK that
-carries the web view library, instead of on Pulp's own views and browser host.
+Adding `-DPULP_WEB_UI_FROM_VELLUM=ON` builds the editor with Vellum's web view
+library. When `pulp.lock` pins `vellum.sdk.web-wasm32`, configure fetches the
+matching archive or checks the local file named by `PULP_VELLUM_SDK_ARCHIVE`.
+It verifies the archive, the source revision and the web manifest before reading
+the SDK's CMake files. Builds recheck the staged files, including headers and
+static libraries. Without a web pin, supply a local `VellumWebView_ROOT`.
 See the [SuperConvolver README](../../examples/web-demos/super-convolver-ui/README.md#on-a-vellum-sdk).
 
 The [browser editor contract](../../examples/web-demos/super-convolver-ui/editor-contract.md)

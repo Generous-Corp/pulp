@@ -5,14 +5,22 @@ Configures a small project with a stand-in for the SDK's package. No Emscripten.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import pathlib
 import re
 import subprocess
+import tarfile
 import tempfile
 import unittest
+from unittest import mock
+
+import vellum_web_sdk
 
 # A change to any of these runs this test.
 DECLARED_SCRIPT_INPUTS = (
+    "tools/scripts/vellum_web_sdk.py", "tools/scripts/bundle_vellum_sdk.py",
+    "tools/deps/pulp_lock.py", "tools/deps/vellum_release.py",
     "tools/cmake/PulpWebOptions.cmake", "tools/cmake/PulpWebUi.cmake", "integrations/pulp-vellum/cmake/PulpWebUiVellum.cmake",
     "examples/web-demos/super-convolver-ui/CMakeLists.txt", "examples/web-demos/wasm-build/browser-test/CMakeLists.txt")
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -35,6 +43,9 @@ class WebUiFromVellum(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = pathlib.Path(temporary.name)
+        self.lock = self.root / "pulp.lock"
+        self.data = {"schema": "pulp.lock.v2", "render_toolchain": {"lock_digest": "0" * 64},
+                     "vellum": {"tag": "v1.2.3", "sha": "a" * 40, "sdk": {}, "gpu_runtime": {}}}
         files = {"CMakeLists.txt": PROJECT.format(root=ROOT.as_posix()), "entry.cpp": "",
                  "choc/text/choc_JSON.h": "",
                  "sdk/lib/cmake/VellumWebView/VellumWebViewConfig.cmake": PACKAGE}
@@ -43,15 +54,146 @@ class WebUiFromVellum(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
 
-    def configure(self, project: str = "", **changes: str) -> tuple[int, str]:
+    def configure(self, project: str = "", build=None, **changes: str) -> tuple[int, str]:
+        self.lock.write_text(json.dumps(self.data), encoding="utf-8")
         options = {"EMSCRIPTEN": "1", "PULP_WEB_UI": "ON", "PULP_WEB_UI_FROM_VELLUM": "ON",
+                   "PULP_VELLUM_LOCK_FILE": str(self.lock),
                    "VellumWebView_ROOT": f"{self.root}/sdk", "PULP_WEBUI_CHOC_INCLUDE": str(self.root), **changes}
-        build = tempfile.mkdtemp(dir=self.root)
+        build = build or tempfile.mkdtemp(dir=self.root)
         result = subprocess.run(
             ["cmake", "-S", str(ROOT / project) if project else str(self.root), "-B", build,
              *(f"-D{name}={value}" for name, value in options.items())],
             text=True, encoding="utf-8", capture_output=True, check=False)
         return result.returncode, " ".join((result.stdout + result.stderr).split())
+
+    def package(self):
+        web = self.root / "web"
+        view = web / "view"
+        files = {"NOTICE.md": "notice", "include/vellum/web/browser_window_host.hpp": "// editor",
+                 "lib/libvellum_web_view.a": "view"}
+        for part in ("Config", "Editor", "Targets", "Targets-release"):
+            files[f"lib/cmake/VellumWebView/VellumWebView{part}.cmake"] = (
+                PACKAGE + 'message(STATUS "locked-editor")' if part == "Config" else "# helper")
+        entries = {}
+        for name, text in files.items():
+            path = view / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text.encode())
+            entries[f"view/{name}"] = {"size": len(text), "sha256": hashlib.sha256(text.encode()).hexdigest()}
+        manifest = json.dumps({"schema": "vellum.web-payload.v1", "source_commit": "a" * 40,
+                               "files": {}, "view": entries}).encode()
+        (web / "manifest.json").write_bytes(manifest)
+        archive = self.root / "archive.tar.gz"
+        with tarfile.open(archive, "w:gz") as target:
+            target.add(web, arcname="web")
+        pin = {"url": "https://github.com/Generous-Corp/vellum/releases/download/v1.2.3/"
+                      "vellum-sdk-1.2.3-web-wasm32.tar.gz",
+               "digest": hashlib.sha256(archive.read_bytes()).hexdigest(),
+               "manifest_digest": hashlib.sha256(manifest).hexdigest()}
+        self.data["vellum"]["sdk"]["web-wasm32"] = pin
+        return archive, pin
+
+    def test_locked_package_wins_over_a_cached_config_and_checks_every_reuse(self):
+        archive, pin = self.package()
+        build = self.root / "editor build"
+        args = {"build": build, "VellumWebView_ROOT": "", "PULP_VELLUM_SDK_ARCHIVE": str(archive),
+                "VellumWebView_DIR": str(self.root / "sdk/lib/cmake/VellumWebView")}
+        code, out = self.configure(**args)
+        self.assertEqual(code, 0, out)
+        self.assertIn("locked-editor", out)
+        staged = build / "_deps/vellum-web" / pin["digest"]
+        config = staged / "view/lib/cmake/VellumWebView/VellumWebViewConfig.cmake"
+        original = config.read_bytes()
+        config.write_text('message(FATAL_ERROR "executed changed package")', encoding="utf-8")
+        code, out = self.configure(**args)
+        self.assertNotEqual(code, 0)
+        self.assertIn("changed or unexpected web SDK file", out)
+        self.assertNotIn("executed changed package", out)
+        config.write_bytes(original)
+        code, out = self.configure(**args)
+        self.assertEqual(code, 0, out)
+        archive.write_bytes(archive.read_bytes() + b"x")
+        code, out = self.configure(**args)
+        self.assertNotEqual(code, 0)
+        self.assertIn("archive digest differs", out)
+
+    def test_locked_archive_checks_the_manifest_and_refuses_duplicate_members_and_links(self):
+        archive, pin = self.package()
+
+        def errors():
+            return vellum_web_sdk.pulp_lock.validate(
+                self.data, platform="web-wasm32", sdk_archive=archive)
+
+        self.assertEqual(errors(), [])
+        digest = pin["manifest_digest"]
+        pin["manifest_digest"] = "1" * 64
+        self.assertIn("manifest_digest mismatch", str(errors()))
+        pin["manifest_digest"] = digest
+
+        web = self.root / "web"
+        for repeated in (True, False):
+            with self.subTest(repeated=repeated):
+                with tarfile.open(archive, "w:gz") as target:
+                    target.add(web, arcname="web")
+                    if repeated:
+                        target.add(web / "manifest.json", arcname="web/manifest.json")
+                    else:
+                        link = tarfile.TarInfo("web/link")
+                        link.type = tarfile.SYMTYPE
+                        link.linkname = "manifest.json"
+                        target.addfile(link)
+                pin["digest"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+                self.assertIn("invalid or repeated web SDK member", str(errors()))
+
+    def test_a_local_package_cannot_override_the_pin(self):
+        archive, pin = self.package()
+        args = {"VellumWebView_ROOT": str(self.root / "web/view")}
+        code, out = self.configure(**args)
+        self.assertEqual(code, 0, out)
+        self.assertIn("locked-editor", out)
+        for field, value, reason in (("manifest_digest", "1" * 64, "manifest digest differs"),
+                                     ("url", pin["url"].replace("web-wasm32", "linux-x64"), "release asset")):
+            old, pin[field] = pin[field], value
+            code, out = self.configure(**args)
+            self.assertNotEqual(code, 0)
+            self.assertIn(reason, out)
+            pin[field] = old
+        library = self.root / "web/view/lib/libvellum_web_view.a"
+        library.write_bytes(b"edit")
+        code, out = self.configure(**args)
+        self.assertNotEqual(code, 0)
+        self.assertIn("changed or unexpected web SDK file", out)
+        self.data["vellum"]["sdk"].clear()
+        code, out = self.configure(PULP_VELLUM_SDK_ARCHIVE=str(archive))
+        self.assertNotEqual(code, 0)
+        self.assertIn("no web-wasm32 SDK", out)
+
+    def test_pinned_download_checks_published_checksum_then_reuses_only_the_verified_payload(self):
+        archive, pin = self.package()
+        self.lock.write_text(json.dumps(self.data), encoding="utf-8")
+        build = self.root / "consumer"
+        url = pin["url"]
+        base, name = url.rsplit("/", 1)
+        sums = f"{base}/SHA256SUMS"
+        assets = {sums: f"{'b' * 64}  {name}\n".encode(), url: archive.read_bytes()}
+        calls = []
+
+        def download(source, path):
+            calls.append(source)
+            path.write_bytes(assets[source])
+
+        with mock.patch.object(vellum_web_sdk.release.Fetcher, "download", side_effect=download):
+            with self.assertRaisesRegex(vellum_web_sdk.release.Refusal, "publishes"):
+                vellum_web_sdk.resolve(self.lock, build, None, None)
+            self.assertEqual(calls, [sums])
+            assets[sums] = f"{pin['digest']}  {name}\n".encode()
+            view = vellum_web_sdk.resolve(self.lock, build, None, None)
+            self.assertTrue((view / "lib/libvellum_web_view.a").is_file())
+            self.assertEqual(vellum_web_sdk.resolve(self.lock, build, None, None), view)
+            (view / "extra.hpp").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "unexpected web SDK file"):
+                vellum_web_sdk.resolve(self.lock, build, None, None)
+            self.assertEqual(calls, [sums, sums, url])
 
     def test_the_editor_is_handed_to_the_sdk_helper(self) -> None:
         code, output = self.configure()
