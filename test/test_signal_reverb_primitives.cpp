@@ -20,8 +20,7 @@ int delay_window(int sample_rate) {
     return sample_rate / 20;
 }
 
-template <typename Sample>
-struct Primitives {
+template <typename Sample> struct Primitives {
     explicit Primitives(int sample_rate) {
         chorus.prepare(static_cast<Sample>(sample_rate));
         reverb.prepare(static_cast<Sample>(sample_rate));
@@ -49,8 +48,8 @@ struct Primitives {
 template <typename Sample>
 void require_same_output(const std::array<Sample, 5>& actual,
                          const std::array<Sample, 5>& expected) {
-    constexpr std::array kChannels{"chorus left", "chorus right", "reverb left",
-                                   "reverb right", "phaser"};
+    constexpr std::array kChannels{"chorus left", "chorus right", "reverb left", "reverb right",
+                                   "phaser"};
     for (std::size_t channel = 0; channel < actual.size(); ++channel) {
         INFO(kChannels[channel]);
         REQUIRE(std::isfinite(actual[channel]));
@@ -66,9 +65,9 @@ TEMPLATE_TEST_CASE("reverb primitives recover from non-finite audio",
     for (const int sample_rate : kSampleRates) {
         CAPTURE(sample_rate);
         const int window = delay_window(sample_rate);
-        for (const Sample invalid : {std::numeric_limits<Sample>::quiet_NaN(),
-                                     std::numeric_limits<Sample>::infinity(),
-                                     -std::numeric_limits<Sample>::infinity()}) {
+        for (const Sample invalid :
+             {std::numeric_limits<Sample>::quiet_NaN(), std::numeric_limits<Sample>::infinity(),
+              -std::numeric_limits<Sample>::infinity()}) {
             CAPTURE(invalid);
             Primitives<Sample> candidate(sample_rate);
             Primitives<Sample> reference(sample_rate);
@@ -129,7 +128,8 @@ TEMPLATE_TEST_CASE("reverb recovers when a non-finite sample returns from a dela
     }
 }
 
-TEMPLATE_TEST_CASE("reverb primitives repeat after reset", "[signal][reverb][reset]", float, double) {
+TEMPLATE_TEST_CASE("reverb primitives repeat after reset", "[signal][reverb][reset]", float,
+                   double) {
     using Sample = TestType;
     for (const int sample_rate : kSampleRates) {
         Primitives<Sample> candidate(sample_rate);
