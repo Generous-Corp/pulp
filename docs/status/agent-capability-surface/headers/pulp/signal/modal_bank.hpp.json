@@ -5,5 +5,5 @@
   "include": "pulp/signal/modal_bank.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Realtime modal resonator bank storage and lifecycle contract; stateful DSP infrastructure without an independent exported capability."
+  "rationale": "Realtime modal resonator bank with fixed-capacity storage and mode state management. The bank has no independent agent capability."
 }
