@@ -743,8 +743,20 @@ public:
         hy1_ = y1;
         hy2_ = y2;
         const double b1 = b1_, b2 = b2_, a1 = a1_, a2 = a2_;
-        s2_ = snap_to_zero(static_cast<SampleType>(b2 * x1 - a2 * y1));
-        s1_ = snap_to_zero(static_cast<SampleType>(b1 * x1 - a1 * y1 + b2 * x2 - a2 * y2));
+        const double next_s2 = b2 * x1 - a2 * y1;
+        const double next_s1 = b1 * x1 - a1 * y1 + b2 * x2 - a2 * y2;
+        const double sample_limit = static_cast<double>(std::numeric_limits<SampleType>::max());
+        if (!std::isfinite(next_s1) || !std::isfinite(next_s2) ||
+            std::abs(next_s1) > sample_limit || std::abs(next_s2) > sample_limit) {
+            // A wide DF1 history can be finite while the DF2T state that a
+            // scalar call would store is not representable in SampleType. Do
+            // not let that conversion create an infinity in recursive state;
+            // clear the section so the next sample starts from a finite state.
+            reset();
+            return;
+        }
+        s2_ = snap_to_zero(static_cast<SampleType>(next_s2));
+        s1_ = snap_to_zero(static_cast<SampleType>(next_s1));
         history_valid_ = true;
     }
 

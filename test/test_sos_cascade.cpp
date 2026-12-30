@@ -280,6 +280,7 @@ TEST_CASE("SOS cascade sanitizes non-finite intermediate lanes without hiding fi
     std::array<float, 1> finite_buffer{huge};
     finite_wide.process(finite_buffer.data(), finite_buffer.size());
     REQUIRE(finite_buffer[0] == huge);
+    REQUIRE(std::isfinite(finite_wide.process(0.125f)));
 
     SosCascadeT<float, 1> final_fault;
     REQUIRE(final_fault.prepare(1));
