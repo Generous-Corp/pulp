@@ -2548,6 +2548,40 @@ class PrRouteSpacingTest(unittest.TestCase):
                         if 60 <= minute < 360:
                             self.assertIn(state, result[3]["spacing"])
 
+    def test_plugin_only_and_unreadable_sdk_keep_normal_spacing(self) -> None:
+        landed = self._land_bump_then_fix()
+        deadline = landed + 360 * 60
+        now = landed + 150 * 60
+        config = self._cfg()
+        no_sdk = replace(config, surfaces=[s for s in config.surfaces if s.name != "sdk"])
+        with unittest.mock.patch.object(val, "_verified_last_bump", return_value=("bump", landed)), \
+             unittest.mock.patch.object(val, "_current_at_base") as current, \
+             unittest.mock.patch.object(val, "_release_outcome",
+                                        return_value=("failed", landed + 3600)) as evidence:
+            for cfg, versions, reason in (
+                (config, ("1.2.0", "1.2.0"), "plugin-only"),
+                (no_sdk, (), "unverified"),
+                (config, (None, "1.2.0"), "unverified"),
+                (config, ("1.2.0", None), "unverified"),
+            ):
+                with self.subTest(versions=versions, reason=reason):
+                    current.reset_mock(side_effect=True)
+                    current.side_effect = versions
+                    evidence.reset_mock()
+                    self.assertEqual(val.release_spacing_epoch(
+                        self.clone, cfg, "HEAD", landed, 360, now), (deadline, reason))
+                    evidence.assert_not_called()
+                    self.assertEqual(current.call_count, len(versions))
+
+            current.side_effect = lambda sha, sdk: "1.2.0"
+            status, _, fake, report = self._drain(
+                landed, queue=0, minutes_after=150,
+                spacing_reader=val.release_spacing_epoch)
+            self.assertEqual(status, "spaced")
+            self.assertIn("plugin-only", report["spacing"])
+            self.assertFalse(fake.did("pr", "create"))
+            evidence.assert_not_called()
+
     def test_a_due_plugin_patch_waits_out_the_spacing(self) -> None:
         val._gh = _FakeGh(open_prs=0)
         self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
