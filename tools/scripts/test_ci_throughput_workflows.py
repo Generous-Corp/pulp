@@ -1170,6 +1170,17 @@ class HostedAdvisoryTriggerPolicyTests(unittest.TestCase):
         env = re.search(r"(?ms)^    env:\n(.*?)(?=^    \S)", job)[1]
         self.assertRegex(env, r'(?m)^      PULP_UPDATE_CHECK_DISABLED: "1"$')
 
+    def test_local_test_runs_never_ask_github_for_a_newer_pulp(self) -> None:
+        for name, runs in (("gates.sh", "gates_rerun_failed.py"), ("local_diff_cover.sh", "ctest")):
+            with self.subTest(script=name):
+                code = [
+                    line.strip()
+                    for line in (ROOT / "tools" / "scripts" / name).read_text(encoding="utf-8").splitlines()
+                    if not line.lstrip().startswith("#")
+                ]
+                switch = code.index("export PULP_UPDATE_CHECK_DISABLED=1")
+                self.assertLess(switch, next(i for i, line in enumerate(code) if runs in line))
+
     def test_build_merge_group_omits_the_advisory_linux_leg(self) -> None:
         text = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
         self.assertIn('if macos_only or EVENT_NAME == "merge_group":', text)
