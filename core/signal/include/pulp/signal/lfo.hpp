@@ -123,7 +123,7 @@ public:
     // ── lifecycle ────────────────────────────────────────────────────────────
 
     void prepare(double sample_rate) {
-        sample_rate_ = sample_rate > 0.0 ? sample_rate : 1.0;
+        sample_rate_ = std::isfinite(sample_rate) && sample_rate > 0.0 ? sample_rate : 1.0;
         update_increment_();
         update_stage_lengths_();
         reset();
@@ -160,7 +160,7 @@ public:
     /// clamped by a low sample rate is restored by a later `prepare()` at a
     /// higher one instead of being silently lost.
     void set_rate_hz(double hz) {
-        requested_rate_hz_ = hz;
+        requested_rate_hz_ = std::isnan(hz) ? 0.0 : hz;
         update_increment_();
     }
 
@@ -168,6 +168,10 @@ public:
     /// transport read feeds every synced object in the plugin;
     /// `units::division_to_samples()` does the arithmetic.
     void set_period_samples(double samples) {
+        if (std::isnan(samples)) { // stopped, like an infinite period
+            set_rate_hz(0.0);
+            return;
+        }
         const double min_period = 1.0 / kMaxRateFraction;
         increment_ = 1.0 / std::max(samples, min_period);
         rate_hz_ = increment_ * sample_rate_;
@@ -215,7 +219,7 @@ public:
     /// overrides `set_wave()`. At integer positions the output is bit-identical
     /// to the corresponding pure wave.
     void set_shape_morph(float m) {
-        shape_morph_ = std::clamp(m, 0.0f, 3.0f);
+        shape_morph_ = std::isnan(m) ? 0.0f : std::clamp(m, 0.0f, 3.0f);
         morph_enabled_ = true;
     }
 
@@ -223,16 +227,22 @@ public:
     bool shape_morph_enabled() const { return morph_enabled_; }
 
     /// Duty cycle of the square wave.
-    void set_pulse_width(float pw) { pulse_width_ = std::clamp(pw, 0.05f, 0.95f); }
+    void set_pulse_width(float pw) {
+        pulse_width_ = std::isnan(pw) ? 0.5f : std::clamp(pw, 0.05f, 0.95f);
+    }
 
     /// Rise/fall skew of the triangle. 0 is symmetric; +1 pushes the peak to
     /// the end of the cycle (a ramp up with a cliff), -1 to the start.
-    void set_tri_bias(float b) { tri_bias_ = std::clamp(b, -1.0f, 1.0f); }
+    void set_tri_bias(float b) {
+        tri_bias_ = std::isnan(b) ? 0.0f : std::clamp(b, -1.0f, 1.0f);
+    }
 
     /// Crossfade the chosen waveform against a per-cycle sample-and-hold random
     /// value — "how random is this LFO" as one control. Works with every wave,
     /// including the random ones.
-    void set_random_blend(float b) { random_blend_ = std::clamp(b, 0.0f, 1.0f); }
+    void set_random_blend(float b) {
+        random_blend_ = std::isnan(b) ? 0.0f : std::clamp(b, 0.0f, 1.0f);
+    }
 
     /// Targets latched per cycle in `smooth_random`. 1 is the plain
     /// one-target-per-cycle glide; higher values latch N targets per cycle and
@@ -250,11 +260,15 @@ public:
     // ── phase & stereo ───────────────────────────────────────────────────────
 
     /// Output phase offset in cycles (0..1); present a 0-360 degree control.
-    void set_phase_offset(double cycles01) { phase_offset_ = wrap01(cycles01); }
+    void set_phase_offset(double cycles01) {
+        phase_offset_ = std::isfinite(cycles01) ? wrap01(cycles01) : 0.0;
+    }
 
     /// Offset of the right output in `next_stereo()`, in cycles. Present a
     /// +/-180 degree control; 0.25 is quadrature.
     void set_stereo_offset(double cycles01) {
+        if (!std::isfinite(cycles01))
+            cycles01 = 0.0;
         if constexpr (kEffectConvention)
             phase_offset_ = wrap01(cycles01);
         else
@@ -266,21 +280,21 @@ public:
     /// Silence (a neutral output) before the LFO starts. Phase does not advance
     /// during the delay, so the wave always begins at its own start.
     void set_delay_ms(double ms) {
-        delay_ms_ = std::clamp(ms, 0.0, 120000.0);
+        delay_ms_ = std::isnan(ms) ? 0.0 : std::clamp(ms, 0.0, 120000.0);
         update_stage_lengths_();
         restart_if_idle_();
     }
 
     /// Depth ramps 0 -> 1 over this time once the delay expires.
     void set_fade_in_ms(double ms) {
-        fade_in_ms_ = std::clamp(ms, 0.0, 120000.0);
+        fade_in_ms_ = std::isnan(ms) ? 0.0 : std::clamp(ms, 0.0, 120000.0);
         update_stage_lengths_();
         restart_if_idle_();
     }
 
     /// Depth ramps back to 0 after the repeat count is exhausted.
     void set_fade_out_ms(double ms, bool enabled) {
-        fade_out_ms_ = std::clamp(ms, 0.0, 120000.0);
+        fade_out_ms_ = std::isnan(ms) ? 0.0 : std::clamp(ms, 0.0, 120000.0);
         fade_out_enabled_ = enabled;
         update_stage_lengths_();
     }

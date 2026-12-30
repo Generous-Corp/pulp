@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <vector>
 
 using namespace pulp::signal;
@@ -881,6 +882,28 @@ TEST_CASE("MultichannelPhaseCoordinator64 rotates double channel groups",
     }
 }
 
+TEST_CASE("MultichannelPhaseCoordinator recovers after a nonfinite input bin",
+          "[signal][phase-coordinator][nonfinite]") {
+    MultichannelPhaseCoordinator coordinator;
+    coordinator.prepare(256, 1);
+
+    constexpr int bins = 129;
+    std::array<std::complex<float>, bins> frame{};
+    std::complex<float>* frames[] = {frame.data()};
+    frame.fill({1.0f, 0.0f});
+    coordinator.process_group(frames, bins, 64, 64);
+
+    frame[1] = {std::numeric_limits<float>::quiet_NaN(), 0.0f};
+    coordinator.process_group(frames, bins, 64, 64);
+
+    frame.fill({1.0f, 0.0f});
+    coordinator.process_group(frames, bins, 64, 64);
+    for (const auto sample : frame) {
+        REQUIRE(std::isfinite(sample.real()));
+        REQUIRE(std::isfinite(sample.imag()));
+    }
+}
+
 TEST_CASE("RealtimePitchTimeProcessor64 processes double buffers",
           "[signal][realtime-pitch][f64]") {
     RealtimePitchTimeConfig config;
@@ -908,4 +931,64 @@ TEST_CASE("RealtimePitchTimeProcessor64 processes double buffers",
         saw_signal = saw_signal || std::abs(v) > 1e-10;
     }
     REQUIRE(saw_signal);
+}
+
+TEST_CASE("Realtime pitch preserves output across long and changing callbacks",
+          "[signal][pitch-time][callback-partition]") {
+    constexpr int length = 98304;
+    for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        for (const float pitch : {0.0f, 5.0f}) {
+            CAPTURE(rate, pitch);
+            RealtimePitchTimeConfig config;
+            config.quality = PitchTimeQuality::low_latency;
+            config.max_block = 32768;
+            RealtimePitchTimeProcessor processor;
+            REQUIRE(processor.prepare(rate, config) == PitchTimePrepareStatus::prepared);
+            std::vector<float> input(length), reference(length), output(length);
+            for (int i = 0; i < length; ++i)
+                input[i] = static_cast<float>(0.4 * std::sin(2.0 * kPi * 317 * i / rate));
+            const auto render = [&](std::vector<float>& result, bool varied,
+                                    bool in_place = false) {
+                processor.reset();
+                processor.set_pitch_semitones(pitch);
+                if (in_place)
+                    result = input;
+                const long allocations_before = g_alloc_count.load();
+                int cursor = 0;
+                int call = 0;
+                constexpr int schedule[] = {32768, 1, 511, 16384, 0, 67};
+                while (cursor < length) {
+                    const int frames =
+                        std::min(length - cursor, varied ? schedule[call++ % 6] : 256);
+                    const float* source = (in_place ? result.data() : input.data()) + cursor;
+                    float* destination = result.data() + cursor;
+                    processor.process(&source, &destination, frames);
+                    cursor += frames;
+                }
+                REQUIRE(g_alloc_count.load() == allocations_before);
+            };
+            render(reference, false);
+            // Reprepare gives both renders the same initial control history.
+            REQUIRE(processor.prepare(rate, config) == PitchTimePrepareStatus::prepared);
+            render(output, true);
+            float error = 0.0f;
+            float peak = 0.0f;
+            for (int i = 0; i < length; ++i) {
+                REQUIRE(std::isfinite(output[i]));
+                error = std::max(error, std::abs(reference[i] - output[i]));
+                peak = std::max(peak, std::abs(reference[i]));
+            }
+            CAPTURE(error, peak);
+            REQUIRE(peak > 0.1f);
+            REQUIRE(error < 1e-5f);
+            REQUIRE(processor.prepare(rate, config) == PitchTimePrepareStatus::prepared);
+            render(output, true, true);
+            float in_place_error = 0.0f;
+            for (int i = 0; i < length; ++i) {
+                REQUIRE(std::isfinite(output[i]));
+                in_place_error = std::max(in_place_error, std::abs(reference[i] - output[i]));
+            }
+            REQUIRE(in_place_error < 1e-5f);
+        }
+    }
 }

@@ -8,7 +8,9 @@ description: The measurement surface for ALL Pulp DSP and audio-pipeline work â€
 | Agent question | First command | Limit |
 |---|---|---|
 | How do I excite a plug-in? | `pulp audio render --help` â†’ `--input-signal stepped-levels:1000,-36,-6,-36` (MCP `input_signal`) | Use equal frame counts per level. For pink noise always supply a seed. |
+| What is the programme loudness? | `pulp audio validate doctor capture.wav --loudness --json` or `pulp_audio_validate` with `{"operation":"loudness","file":"capture.wav"}` | Integrated LUFS needs at least 400 ms and four rounded 100 ms hops of real audio. LRA needs at least 3 s and thirty rounded hops. Zero padding completes a final partial hop for measurement and never grants eligibility. Add `--lra-max 15` or MCP `lra_max: 15` to fail a complete measurement above 15 LU. |
 | Does the filter delay different frequencies? | `pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json` (MCP `pulp_audio_validate`, operation `phase`) | Use aligned impulse captures. Check `availability` for phase and delay separately. Add `--group-delay-expect 7` to test seven samples of lag. |
+| How do I gate aliasing or modulation sidebands? | `pulp audio validate doctor tone.wav --aliasing --fundamental 4100 --harmonics 20 --json` or `--sidebands --carrier 1000 --modulation 64 --json` | Aliasing gates modeled orders only and keeps residual/model-limit evidence. Sideband limits and model-limited examples are in [the CLI reference](../../docs/reference/cli.md). |
 | Did the spectrum change even if phase shifted? | `pulp audio validate compare reference.wav candidate.wav --mode spectral --tolerance -60 --json` (MCP `pulp_audio_validate`, operation `compare`) | Match rates, channels and lengths. Complete tails matter. Use `null` to catch timing and polarity. |
 
 ## Paired plugin measurements
@@ -1445,6 +1447,9 @@ rate, block size and modulation rate, because the block rate is the thing that
 moves. The first consumer was Spectr's Bank LFO, which read -8 dB of residual
 re a 1 kHz carrier at 1/256 beat before its spectral targets took the
 interval mean.
+
+The CLI and MCP aliasing and sideband details, limits, and examples are in the
+offline Audio Doctor section of `docs/reference/cli.md`.
 
 ## Proving reported latency
 

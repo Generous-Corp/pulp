@@ -224,11 +224,13 @@ build_process_context(const ProcessData& data, const ProcessSetup& setup, int32 
             ctx.transport_validity.set(pulp::format::TransportField::FrameRate);
         }
 
-        // Derive bar index from position_beats + time-sig. VST3 also
-        // exposes `barPositionMusic` directly when kBarPositionValid is
-        // set, but that is the quarter-note position of the last bar
-        // start, not a bar index. Deriving matches `ProcessContext::bar`
-        // and stays consistent with the AU/CLAP paths.
+        // Quarter-note position of the last bar start.
+        if (state & Steinberg::Vst::ProcessContext::kBarPositionValid)
+            pulp::format::detail::set_host_bar_start(ctx, pc->barPositionMusic);
+
+        // Derive the bar index from position_beats + time-sig.
+        // `barPositionMusic` is a position, not an index, and deriving matches
+        // `ProcessContext::bar` on the AU path.
         if (ctx.has_transport(pulp::format::TransportField::BeatPosition) &&
             ctx.has_transport(pulp::format::TransportField::TimeSignature)) {
             ctx.transport_validity.set(pulp::format::TransportField::Bar,

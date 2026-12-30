@@ -1,7 +1,7 @@
 {
   "domain": "audio",
   "source": "core/audio/include/pulp/audio/async_block_worker.hpp",
-  "fingerprint": "sha256:1b91118a46365bbfc75a00a7676897e8552f6880593911839cd4ec94af340cc2",
+  "fingerprint": "sha256:2ba9d6c9c42ee5f623ec69e5ab1c2bef277facec58f56e1ad2354a1e3d598fae",
   "include": "pulp/audio/async_block_worker.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],

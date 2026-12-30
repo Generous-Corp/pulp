@@ -68,6 +68,10 @@ AudioScopeAcquisition acquire_audio_scope_window(
         add_warning(out.warnings, "empty_source");
         return out;
     }
+    if (!source.has_valid_channels()) {
+        add_warning(out.warnings, "invalid_source_channels");
+        return out;
+    }
 
     std::size_t channel = config.selected_channel;
     if (channel >= source.num_channels()) {

@@ -36,13 +36,14 @@ foreach(_needle
     endif()
 endforeach()
 
-file(READ "${PULP_SOURCE_DIR}/integrations/pulp-vellum/CMakeLists.txt" _vellum_integration)
+file(READ "${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake"
+    _vellum_integration)
 string(FIND "${_vellum_integration}"
     "pulp_register_macho_linked_runtime_dependency_target(Vellum::SkiaDawnProvider)"
     _vellum_provider_registration)
 if(_vellum_provider_registration EQUAL -1)
     list(APPEND _failures
-        "integrations/pulp-vellum/CMakeLists.txt: Vellum's Mach-O provider is not registered for runtime staging")
+        "PulpVellumEditorPackage.cmake: Vellum's Mach-O provider is not registered for runtime staging")
 endif()
 
 # The retired Vellum D15 provider leaves no linked-runtime staging behind: no

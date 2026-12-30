@@ -4,9 +4,13 @@
 // tail so downstream code sees a deterministic, full-sized buffer.
 
 #include <pulp/audio/frame_fill.hpp>
+#include "../core/audio/platform/android/demo_synth.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
+#include <span>
 #include <vector>
 
 using pulp::audio::zero_fill_short_read;
@@ -101,4 +105,34 @@ TEST_CASE("zero_fill_short_read: negative total_frames is a no-op",
     float buf[4] = {0.5f, 0.5f, 0.5f, 0.5f};
     zero_fill_short_read(buf, 0, /*total=*/-1, 2);
     for (float v : buf) REQUIRE(v == 0.5f);
+}
+
+TEST_CASE("Android demo saw tracks requested pitch at every supported rate",
+          "[audio][android][demo-synth][numeric]") {
+    constexpr float frequency = 440.0f;
+    for (const float sample_rate : {44100.0f, 48000.0f, 96000.0f, 192000.0f}) {
+        CAPTURE(sample_rate);
+        float phase = 0.0f;
+        auto render = [&](std::span<float> block) {
+            for (float& sample : block)
+                sample = pulp::demo::advance_saw_phase(phase, frequency, sample_rate);
+        };
+
+        std::array<float, 1024> whole{};
+        render(whole);
+        const auto crossing = std::adjacent_find(
+            whole.begin(), whole.end(), [](float a, float b) { return a < 0.0f && b >= 0.0f; });
+        REQUIRE(crossing != whole.end());
+        CHECK(crossing - whole.begin() + 1 == static_cast<int>(sample_rate / frequency + 0.5f));
+
+        phase = 0.0f;
+        std::array<float, whole.size()> partitioned{};
+        auto remaining = std::span<float>(partitioned);
+        for (const std::size_t count : {1, 37, 113}) {
+            render(remaining.first(count));
+            remaining = remaining.subspan(count);
+        }
+        render(remaining);
+        CHECK(partitioned == whole);
+    }
 }

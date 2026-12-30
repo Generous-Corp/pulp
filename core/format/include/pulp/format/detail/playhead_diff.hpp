@@ -120,6 +120,28 @@ inline bool classify_ordinary_loop_wrap(
     return std::abs(ctx.position_beats - expected_wrapped) <= tolerance;
 }
 
+/// Publish a host-reported bar start in quarter notes. A non-finite value is
+/// not a position, so the field stays unavailable. When the position and meter
+/// are known, the playhead must also lie in the bar the value starts: a host
+/// that reports success with an unfilled or previous-bar downbeat is refused.
+/// Call after writing the position and time signature.
+inline void set_host_bar_start(ProcessContext& ctx, double quarter_notes) noexcept {
+    if (!std::isfinite(quarter_notes))
+        return;
+    if (ctx.has_transport(TransportField::BeatPosition) &&
+        ctx.has_transport(TransportField::TimeSignature) && ctx.time_sig_numerator > 0 &&
+        ctx.time_sig_denominator > 0) {
+        // Absorbs hosts that derive the bar line from float values.
+        constexpr double kTolerance = 1.0e-5;
+        const double into_bar = ctx.position_beats - quarter_notes;
+        const double bar_length = 4.0 * ctx.time_sig_numerator / ctx.time_sig_denominator;
+        if (!(into_bar > -kTolerance && into_bar < bar_length))
+            return;
+    }
+    ctx.bar_start_beats = quarter_notes;
+    ctx.transport_validity.set(TransportField::BarStart);
+}
+
 /// Derive `ctx.bar` from `ctx.position_beats` + the active time
 /// signature, when the host does not supply a precomputed bar.
 ///
@@ -128,7 +150,7 @@ inline bool classify_ordinary_loop_wrap(
 /// `ProcessContext::bar`.
 ///
 /// Returns whether a representable bar was derived. Adapters that already
-/// have a host-provided bar (VST3 `barPositionMusic`) should write `ctx.bar`
+/// have a host-provided bar index (CLAP `bar_number`) should write `ctx.bar`
 /// directly and skip this helper. Skips work safely when the time signature is degenerate
 /// (numerator <= 0 or denominator <= 0), or the beat position is non-finite
 /// or beyond the int64 bar range, by leaving `ctx.bar` at 0.

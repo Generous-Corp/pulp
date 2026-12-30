@@ -8,9 +8,11 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <utility>
@@ -1787,7 +1789,9 @@ TEST_CASE("MCP trace analyzer leaves time and output headroom for CLI-owned clea
     ScopedEnvVar status_env("PULP_TEST_GPU_PROBE_STATUS", "0");
     ScopedEnvVar delay_env("PULP_TEST_GPU_PROBE_DELAY_MS", "150");
     ScopedEnvVar flood_env("PULP_TEST_GPU_PROBE_STDERR_BYTES", "131072");
-    ScopedTraceAnalyzeProcessLimits scaled_limits({500, 256 * 1024});
+    // The copied CLI waits 150 ms. The rest is for starting a new program,
+    // which may be slow for an x86_64 build under Rosetta.
+    ScopedTraceAnalyzeProcessLimits scaled_limits({10000, 256 * 1024});
 
     const auto response = handle_request(tool_call(
         "62", "pulp_trace_analyze",
@@ -4047,6 +4051,124 @@ TEST_CASE("MCP phase keeps measured failures distinct from missing evidence",
          2);
 }
 
+TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
+          "[mcp][tools][audio][aliasing][sidebands]") {
+    const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
+    require_contains(tools, R"("required":["operation","file"])");
+    require_contains(tools, R"("enum":["phase","aliasing","sidebands","loudness","compare"])");
+    require_contains(tools, "fixed 20 Hz to 20 kHz band");
+    require_contains(tools, "sample rate >=40 kHz");
+
+    CliProjectRoot project(built_cli());
+    ScopedCurrentPath cwd(project.path());
+    using namespace pulp_test::wav;
+    const auto write_wav = [](const std::string& path, double sample_rate, int frames,
+                              auto sample_at) {
+        Bytes samples;
+        for (int i = 0; i < frames; ++i) {
+            const double value = sample_at(i, sample_rate);
+            append_sample(samples, static_cast<std::int16_t>(std::lround(value * 32767.0)));
+        }
+        const auto bytes =
+            make_wav(make_format(1u, 1u, static_cast<std::uint32_t>(sample_rate), 16u), samples);
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(out.good());
+    };
+    write_wav("alias.wav", 48000.0, 48000, [](int i, double rate) {
+        return 0.25 * std::sin(2.0 * std::numbers::pi * 4100.0 * i / rate);
+    });
+    write_wav("sidebands-nyquist.wav", 40000.0, 16384, [](int i, double rate) {
+        const double t = static_cast<double>(i) / rate;
+        return 0.5 * std::sin(2.0 * std::numbers::pi * 5000.0 * t) +
+               0.03125 * ((i & 1) == 0 ? 1.0 : -1.0);
+    });
+    const auto call = [&](const std::string& args) {
+        const auto response = handle_request(tool_call("74", "pulp_audio_validate", args));
+        INFO(response);
+        const auto doc = choc::json::parse(response);
+        REQUIRE(doc["result"].hasObjectMember("structuredContent"));
+        return choc::value::Value(doc["result"]["structuredContent"]);
+    };
+    const auto refused = [&](const std::string& args, std::string_view reason) {
+        const auto value = call(args);
+        CHECK(value["exit_code"].get<int>() == 2);
+        CHECK_FALSE(value["available"].getBool());
+        if (!reason.empty())
+            CHECK(value["reason"].getString().find(reason) != std::string::npos);
+        return value;
+    };
+    const auto alias =
+        call(R"({"operation":"aliasing","file":"alias.wav","fundamental":4100,"harmonics":20})");
+    CHECK(alias["exit_code"].get<int>() == 0);
+    CHECK(alias["available"].getBool());
+    CHECK(alias["num_harmonics"].get<int>() == 20);
+    CHECK(alias["availability"]["detection_floor_db"]["available"].getBool());
+    const auto nyquist = call(
+        R"({"operation":"sidebands","file":"sidebands-nyquist.wav","carrier":5000,"modulation":0,"fft_length":16384,"max_residual_db":-22})");
+    CHECK(nyquist["exit_code"].get<int>() == 1);
+    CHECK_FALSE(nyquist["passed"].getBool());
+    CHECK(std::abs(nyquist["residual_db"].get<double>() - (-21.0721)) < 0.1);
+
+    refused(R"({"operation":"aliasing","file":"alias.wav"})", "fundamental");
+    refused(R"({"operation":"sidebands","file":"alias.wav","carrier":4100})", "modulation");
+    refused(
+        R"({"operation":"aliasing","file":"alias.wav","fundamental":4100,"max_residual_db":-200})",
+        "Unknown aliasing option");
+    refused(
+        R"({"operation":"sidebands","file":"alias.wav","carrier":4100,"modulation":0,"fundamental":10})",
+        "Unknown sidebands option");
+    refused(R"({"operation":"aliasing","file":"","fundamental":4100})", {});
+}
+
+TEST_CASE("MCP audio validate rejects literal numeric underflow",
+          "[mcp][tools][audio][phase-doctor]") {
+    CliProjectRoot project(built_cli());
+    ScopedCurrentPath cwd(project.path());
+    using namespace pulp_test::wav;
+    const auto write = [](const std::string& path, int onset) {
+        Bytes samples;
+        for (int i = 0; i < 256; ++i)
+            append_sample(samples, static_cast<std::int16_t>(i == onset ? 8192 : 0));
+        const auto bytes = make_wav(make_format(1u, 1u, 48000u, 16u), samples);
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(out.good());
+    };
+    write("dry.wav", 9);
+    write("wet.wav", 16);
+
+    const auto call = [](const std::string& args) {
+        const auto response = handle_request(tool_call("74", "pulp_audio_validate", args));
+        INFO(response);
+        const auto doc = choc::json::parse(response);
+        REQUIRE(doc["result"].hasObjectMember("structuredContent"));
+        return choc::value::Value(doc["result"]["structuredContent"]);
+    };
+    for (const auto literal : {"1e-400", "-1e-400"}) {
+        const auto refused = call(
+            std::string(
+                R"({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750],"group_delay_expect":)") +
+            literal + "}");
+        CHECK(refused["exit_code"].get<int>() == 2);
+        CHECK_FALSE(refused["available"].getBool());
+        CHECK(refused["reason"].getString().find("underflow") != std::string::npos);
+    }
+    const auto zero = call(
+        R"({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750],"group_delay_expect":0})");
+    CHECK(zero["exit_code"].get<int>() == 1);
+    const auto representable = call(
+        R"({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750],"group_delay_expect":1e-200})");
+    CHECK(representable["exit_code"].get<int>() == 1);
+
+    write("1e-400.wav", 16);
+    const auto quoted_path = call(
+        R"({"operation":"phase","file":"1e-400.wav","reference":"dry.wav","frequencies_hz":[750]})");
+    CHECK(quoted_path["exit_code"].get<int>() == 0);
+}
+
 TEST_CASE("MCP advertises comparison on the shared validator", "[mcp][tools][audio][spectral]") {
     const auto list =
         choc::json::parse(handle_request(R"({"jsonrpc":"2.0","id":5,"method":"tools/list"})"));
@@ -4172,6 +4294,84 @@ TEST_CASE("MCP render accepts offline stimulus requests outside a source tree",
     const auto response = handle_request(tool_call(
         "74", "pulp_audio_render", R"({"plugin":"unused.clap","input_signal":"impulse:0"})"));
     require_contains(response, "exactly one of duration_ms / duration_frames");
+}
+
+TEST_CASE("MCP loudness uses one operation route and preserves CLI evidence",
+          "[mcp][tools][audio][loudness-doctor]") {
+    const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
+    require_contains(tools, R"("name":"pulp_audio_validate")");
+    require_contains(tools, R"("enum":["phase","aliasing","sidebands","loudness","compare"])");
+    require_contains(tools, "integrated_lufs_max");
+
+    CliProjectRoot project(built_cli());
+    ScopedCurrentPath cwd(project.path());
+    using namespace pulp_test::wav;
+    const auto write_capture = [](const char* name, std::size_t frames) {
+        constexpr std::size_t rate = 48000;
+        const double loud = std::pow(10.0, -12.0 / 20.0);
+        const double quiet = std::pow(10.0, -33.0 / 20.0);
+        Bytes samples;
+        samples.reserve(frames * sizeof(float));
+        for (std::size_t i = 0; i < frames; ++i) {
+            const auto level = i < 6 * rate ? loud : quiet;
+            const auto sample = level * std::sin(2.0 * std::numbers::pi * 1000.0 * i / rate);
+            append_sample(samples, static_cast<float>(sample));
+        }
+        const auto bytes = make_wav(make_format(3u, 1u, rate, 32u), samples);
+        std::ofstream out(name, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(out.good());
+    };
+
+    const auto call = [&](const std::string& args, int code) {
+        const auto response = handle_request(tool_call("75", "pulp_audio_validate", args));
+        INFO(response);
+        const auto doc = choc::json::parse(response);
+        const auto result = doc["result"];
+        CHECK(result["isError"].getWithDefault<bool>(false) == (code != 0));
+        REQUIRE(result.hasObjectMember("structuredContent"));
+        const auto report = result["structuredContent"];
+        CHECK(report["exit_code"].get<int>() == code);
+        CHECK(report["available"].getBool() == (code != 2));
+        CHECK(report["reason"].getString().empty() == (code == 0));
+        const auto text = choc::json::parse(result["content"][0]["text"].getString());
+        CHECK(choc::json::toString(text) == choc::json::toString(report));
+        return choc::value::Value(report);
+    };
+
+    write_capture("capture.wav", 144'000);
+    const auto clean = call(R"({"operation":"loudness","file":"capture.wav"})", 0);
+    CHECK(clean["analyzer"].getString() == "loudness");
+    CHECK(clean["scenario"].getString() == "capture.wav");
+    for (const auto field : {"integrated_lufs", "lra_lu", "sample_peak_dbfs", "true_peak_dbtp"})
+        CHECK(clean["availability"][field]["available"].getBool());
+    const auto failed =
+        call(R"({"operation":"loudness","file":"capture.wav","integrated_lufs_max":-40})", 1);
+    CHECK_FALSE(failed["limits"]["integrated_lufs_max"]["passed"].getBool());
+
+    write_capture("levels.wav", 864'000);
+    const auto step = call(R"({"operation":"loudness","file":"levels.wav","lra_max":15})", 1);
+    CHECK(std::abs(step["lra_lu"].get<double>() - 21.0) < 0.02);
+    CHECK_FALSE(step["limits"]["lra_max"]["passed"].getBool());
+    const auto pass = call(R"({"operation":"loudness","file":"levels.wav","lra_max":22})", 0);
+    CHECK(pass["limits"]["lra_max"]["passed"].getBool());
+    CHECK(pass["lra_lu"].get<double>() == step["lra_lu"].get<double>());
+
+    write_capture("short.wav", 143'999);
+    const auto partial = call(R"({"operation":"loudness","file":"short.wav","lra_max":15})", 2);
+    CHECK_FALSE(partial.hasObjectMember("lra_lu"));
+    CHECK_FALSE(partial["availability"]["lra_lu"]["available"].getBool());
+    CHECK(partial["padded_frames"].getInt64() == 1);
+    CHECK(partial["availability"]["integrated_lufs"]["available"].getBool());
+
+    const auto unknown =
+        call(R"({"operation":"loudness","file":"capture.wav","frequencies_hz":[750]})", 2);
+    CHECK(unknown["reason"].getString().find("Unknown loudness option") != std::string::npos);
+    const auto empty_limit =
+        call(R"({"operation":"loudness","file":"capture.wav","true_peak_max":""})", 2);
+    CHECK(empty_limit["reason"].getString().find("finite numeric value") != std::string::npos);
+    call(R"({"operation":"loudness"})", 2);
 }
 
 TEST_CASE("MCP audio handlers use the matched installed sibling outside a source tree",
