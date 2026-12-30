@@ -116,10 +116,9 @@ inline std::unique_ptr<format::Processor> create_state_keeper_processor() {
 }
 
 /// @p make returns a unique_ptr to a new instance with `processor`, `save()`,
-/// which returns Pulp's bytes from the saved state, or none when the save
-/// failed, `load(bytes)`, `play()`,
-/// which renders one block, and `tell_host()`, which lets the adapter deliver
-/// what the processor reported.
+/// which returns Pulp's bytes from the saved state or none when it failed,
+/// `load(bytes)`, `play()`, which renders one block, and `tell_host()`, which
+/// lets the adapter deliver what the processor reported.
 template <typename Make> void check_state_keeper(Make make) {
     using Bytes = std::vector<uint8_t>;
     const auto saved_state = [&](const char* work, float amount) {
