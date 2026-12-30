@@ -1165,6 +1165,16 @@ therefore skips that step. Set the repository variable `PULP_PUSH_LINUX_TESTS`
 to `1` to run it on push again; pull requests, merge groups and manual
 dispatches are not affected by the variable.
 
+## Tests do not ask GitHub for a newer Pulp
+
+`build.yml` sets `PULP_UPDATE_CHECK_DISABLED` for its build job, and `gates.sh`
+and `local_diff_cover.sh` export it. Tests start many short `pulp` commands, and
+each one could otherwise ask GitHub for the latest release without a token.
+GitHub allows 60 such reads an hour for each internet address, and every runner
+on one network shares them. A test of the update check itself clears the
+variable and keeps a fresh check time in its cache, or puts a fake `curl` on
+`PATH`. If you start `ctest` by hand, export the variable first.
+
 ## A merge group runs the macOS leg only
 
 The advisory Linux leg of a merge group (`continue-on-error`, never a required
