@@ -44,4 +44,9 @@ else
     "$HERE/rack_patch_decode.cpp" "$BUILD/zstddeclib.o" -o "$STAGED"
 fi
 chmod 0755 "$STAGED"
+# Never let mv treat the requested file (including a symlink) as a folder.
+if [ -d "$OUT" ]; then
+  echo "Decoder output is a directory: $OUT" >&2
+  exit 1
+fi
 mv -f "$STAGED" "$OUT"

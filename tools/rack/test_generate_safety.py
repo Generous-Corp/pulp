@@ -382,6 +382,26 @@ class RackLaunchSafety(SdkIsolatedTestCase):
         self.assertEqual(0, completed.returncode, completed.stderr)
         return str(decoder)
 
+    def test_decoder_build_rejects_directory_output(self) -> None:
+        # mv treats a directory as a container and succeeds at the wrong path.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            directory = root / "target"
+            directory.mkdir()
+            sentinel = directory / "rack_patch_decode"
+            link = root / "redirect"
+            link.symlink_to(directory, target_is_directory=True)
+            for output in (directory, link):
+                with self.subTest(output=output.name):
+                    sentinel.write_bytes(b"keep")
+                    result = subprocess.run(
+                        [str(HERE / "build_rack_patch_decode.sh"), str(output)],
+                        capture_output=True, text=True, timeout=60)
+                    self.assertEqual(b"keep", sentinel.read_bytes()[:8])
+                    self.assertNotEqual(0, result.returncode)
+                    self.assertIn("directory", result.stderr)
+                    self.assertEqual([sentinel], list(directory.iterdir()))
+
     @unittest.skipUnless(sys.platform == "darwin",
                          "Forge compares the saved-patch decoder's Mach-O identity")
     def test_decoder_rebuild_retains_its_stamp_identity(self) -> None:
