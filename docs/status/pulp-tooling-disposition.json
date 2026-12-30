@@ -551,6 +551,38 @@
                 "kind": "option"
               },
               {
+                "name": "--latency",
+                "kind": "flag"
+              },
+              {
+                "name": "--reported-samples",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-policy",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-tolerance",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-expect",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-max-delay",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-marker",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-intrinsic",
+                "kind": "option"
+              },
+              {
                 "name": "--group-delay-expect",
                 "kind": "option"
               },
