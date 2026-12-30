@@ -605,13 +605,14 @@ OSStatus PulpAUInstrument::HandleSysEx(const UInt8* inData, UInt32 inLength) {
     // oversized message instead of silently truncating a program/performance
     // dump into a different SysEx message. Nodal program/performance dumps
     // have 139-byte program and about 715-byte performance shapes.
-    if (inLength > chunk.bytes.size())
-        return kAudio_ParamError;
-    chunk.length = static_cast<uint16_t>(inLength);
-    std::memcpy(chunk.bytes.data(), inData, chunk.length);
-    if (!sysex_in_queue_.try_push(chunk))
-        return kAudio_ParamError;
-    return noErr;
+    if (inLength <= chunk.bytes.size()) {
+        chunk.length = static_cast<uint16_t>(inLength);
+        std::memcpy(chunk.bytes.data(), inData, chunk.length);
+        if (sysex_in_queue_.try_push(chunk))
+            return noErr;
+    }
+    refused_sysex_.fetch_add(1, std::memory_order_relaxed);
+    return kAudio_ParamError;
 }
 
 OSStatus PulpAUInstrument::Render(AudioUnitRenderActionFlags& ioActionFlags,
