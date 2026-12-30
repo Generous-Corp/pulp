@@ -51,6 +51,12 @@ public:
         if (!prepared_)
             return {input, input};
 
+        // A non-finite host sample must not enter either delay line.  Once it
+        // is stored, the bad value reappears at the tap many milliseconds
+        // later and can contaminate every subsequent block of a live stream.
+        if (!std::isfinite(static_cast<double>(input)))
+            input = SampleType{0};
+
         SampleType lfo_l = std::sin(SampleType{2.0f} * pi * phase_);
         SampleType lfo_r = std::sin(SampleType{2.0f} * pi * phase_ +
                                     pi * SampleType{0.5f}); // 90° offset
