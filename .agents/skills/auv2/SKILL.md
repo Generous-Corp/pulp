@@ -649,10 +649,19 @@ to 0; AU `timeStamp` is in-block → clamp past-block to `frame-1`; VST3
 the REAL AU builder plus the shared VST3/CLAP helpers.
 
 **RT-safety + capacity.** The builder owns a fixed byte buffer sized to the
-per-block event budget (`kMaxOutputEvents == kMaxEventsPerBlock`, ~16 B/event)
-and uses `MIDIPacketListInit` / `MIDIPacketListAdd` (write into caller storage,
-no allocation). Overflow stops appending and increments a `dropped` diagnostic
-rather than growing. The callback invocation sits **outside** the `ScopedNoAlloc`
+per-block event budget (`kMaxOutputEvents == kMaxEventsPerBlock`, 32 B/event)
+and writes the packets itself, without allocating. It does not use
+`MIDIPacketListAdd`, which joins same-time messages without a length limit. A
+message that no longer fits is dropped whole and counted in `dropped`.
+
+**No packet over 256 bytes.** CoreMIDI allows longer packets, but the declared
+`MIDIPacket` holds 256 bytes, and a consumer that copies the struct reads past
+its copy. The builder continues a longer SysEx in the packets directly after its
+first and parts joined short messages only between messages. Inbound SysEx is
+taken whole up to `kMaxSysexInputBytes` or refused, never cut
+short; `refused_sysex_count()` on each adapter counts the refused ones.
+
+**Threading.** The callback invocation sits **outside** the `ScopedNoAlloc`
 scope (it is host code), matching the AU v3 `MIDIOutputEventBlock` pattern in
 `au_adapter.mm`. CoreMIDI is linked into `pulp-format` (PUBLIC) for the
 packet-list builders. The instrument adapter (`PulpAUInstrument`) does not yet

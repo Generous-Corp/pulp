@@ -1,9 +1,9 @@
 {
   "domain": "audio",
   "source": "core/audio/include/pulp/audio/sample_heritage_voice_dsp.hpp",
-  "fingerprint": "sha256:2ca48616c271f21676d214054dfe5c3b7258b53859c9fb057b1c0dfdd5e71906",
+  "fingerprint": "sha256:ce2acce9f6864255ae7d1c3734bd8f69d0e25b184e6eea42f94c39b4d0f3c623",
   "include": "pulp/audio/sample_heritage_voice_dsp.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Typed per-voice heritage block execution with prepared coefficients and fixed filter storage; shared sampler processing infrastructure."
 }

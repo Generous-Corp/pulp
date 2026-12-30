@@ -304,7 +304,10 @@ own layout.
   old bundle is the worst version of this, because it looks correct.
 - Pass `--ui-off` to both Cloudflare gallery assembly passes so the deployed
   SuperConvolver previews show the generated grid even if editor assets exist
-  on the runner.
+  on the runner. The editor-dependent GPU page is absent in that mode.
+  The CPU processes audio by default. When checking a local editor-enabled
+  assembly, use `page-gpu.mjs` to verify the engine across a restart. A
+  rendered preview alone cannot establish which engine processed audio.
 - **A page's UI module may be optional; a screenshot of the fallback is not a
   bug.** The gallery assembler skips the both-ABI SuperConvolver section entirely
   when the WAM build tree (`--wam-build`) is absent, and builds pages with **no

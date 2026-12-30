@@ -4431,6 +4431,13 @@ each reading's availability on failures. A gap can invalidate unwrapped
 phase while leaving usable group delay. Test both gates, the top-level help
 path and MCP from a directory outside the checkout.
 
+For `doctor --latency`, reuse `LatencyEvidence` and the render evaluators.
+Keep measured, reported and intended samples distinct. A caller-supplied
+report leaves host observation unobservable. Preserve explicit zeroes and
+refuse a silent scoring window even when only one delay nulls perfectly.
+Require one marker region in each saved file. Controlled renders can
+use the first output onset for a known multi-tap response.
+
 Keep `audio validate compare` and `pulp_audio_validate` operation `compare`
 on the same verdict. The CLI takes reference then candidate. MCP `file` is
 the candidate. Check the same gain error at two dBFS limits. A shifted

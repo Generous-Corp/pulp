@@ -12,6 +12,7 @@
 #include <pulp/audio/analysis/audio_doctor_artifacts.hpp>
 #include <pulp/audio/analysis/audio_metrics.hpp>
 #include <pulp/audio/analysis/audio_spectrum.hpp>
+#include <pulp/audio/analysis/latency_evidence.hpp>
 #include <pulp/audio/audio_file.hpp>
 #include <pulp/audio/audio_file_layout.hpp>
 #include <pulp/audio/buffer.hpp>
@@ -98,6 +99,32 @@ void print_validate_usage() {
            "loudness.\n"
            "      A measured limit failure exits 1. An unavailable or short reading exits 2 with a "
            "remedy.\n";
+    std::cout
+        << "  pulp audio validate doctor <wet.wav> --latency --reference <dry.wav>\n"
+           "      [--reported-samples N] [--latency-expect N] [--latency-tolerance N] [--json]\n"
+           "      [--latency-policy delayed-null|marker] [--latency-max-delay N]\n"
+           "      [--latency-marker N] [--latency-intrinsic N]\n"
+           "  Example: pulp audio validate doctor wet.wav --latency --reference dry.wav"
+           " --reported-samples 13 --json\n"
+           "  Match complete WAVs by rate, frames and channels (up to 64 MiB decoded per WAV).\n"
+           "  Pass the host report in samples, including 0.\n"
+           "  Omitting it preserves the measured delay but exits 2. Files cannot prove report\n"
+           "  stability. Use audio render --latency-report to query a built plug-in directly.\n"
+           "  Default delayed-null needs a unity-gain copy of broadband noise. Search 0..N\n"
+           "  samples (N=3..65536). Leave 64 frames after N. The default starts at the\n"
+           "  smaller of 8192 and half the frames and shrinks to fit both limits.\n"
+           "  (frames - N) x (N + 1) x channels must fit 2^31 comparisons. Explicit N\n"
+           "  never shrinks. Read max_delay_samples for the actual search limit.\n"
+           "  Start from rest. Report the worse residual across search and full capture.\n"
+           "  Each residual is relative to the dry samples aligned with that interval.\n"
+           "  A silent scoring window, residual above -60 dB or less than 12 dB separation\n"
+           "  from another integer delay gives no verdict. A pass allows small gain errors.\n"
+           "  Marker uses the first output onset minus the unique input marker frame (default 0)\n"
+           "  and declared intrinsic response (default 0). Threshold 0.001 across channels.\n"
+           "  Require one above-threshold region per file. Echoes or ringing can make a\n"
+           "  second onset and exit 2. Exclude unrelated transients.\n"
+           "  Delta = measured minus reported. Expect also tests the report against an intended\n"
+           "  value. Both use the same tolerance in samples (default 0). Ambiguity exits 2.\n";
     std::cout
         << "  pulp audio validate compare <reference.wav> <candidate.wav>\n"
            "      [--mode null|spectral] [--tolerance dBFS] [--json]\n"
@@ -494,6 +521,204 @@ int run_phase(const std::vector<std::string>& args) {
         return refuse("Use a broadband reference and check --json for gaps or weak bins");
     return finish_measurement(result, failed ? 1 : 0,
                               failed ? "Group delay outside the requested tolerance" : "", json);
+}
+
+int run_file_latency(const std::vector<std::string>& args) {
+    const bool json = std::find(args.begin(), args.end(), "--json") != args.end();
+    std::string file, reference, policy = "delayed-null";
+    std::optional<int> reported, expected, maximum, marker, intrinsic;
+    int tolerance = 0;
+
+    const auto emit = [&](audio::LatencyEvidence evidence) {
+        // A pair of files cannot say whether a host query was stable while rendering.
+        evidence.report_status = reported ? audio::LatencyReportStatus::available
+                                          : audio::LatencyReportStatus::unsupported;
+        evidence.reported_samples = reported;
+        evidence.tolerance_samples = tolerance;
+        if (expected) {
+            audio::apply_expected_samples(evidence, *expected, tolerance);
+            // File pairs carry a caller's report. They cannot establish a
+            // previous value or show what a host actually queried.
+            if (reported && evidence.measured_samples &&
+                evidence.measurement_status == audio::LatencyMeasurementStatus::match &&
+                evidence.contract_outcome == audio::LatencyContractOutcome::violated) {
+                evidence.reason =
+                    "Latency report outside the expected range in samples (measured " +
+                    std::to_string(*evidence.measured_samples) + ", supplied " +
+                    std::to_string(*reported) + ", expected " + std::to_string(*expected) +
+                    ", tolerance " + std::to_string(tolerance) + ")";
+            }
+        }
+        const int code = evidence.contract_outcome == audio::LatencyContractOutcome::satisfied ? 0
+                         : evidence.contract_outcome == audio::LatencyContractOutcome::violated
+                             ? 1
+                             : kExitCannotMeasure;
+        if (!json)
+            std::cout << audio::latency_evidence_summary(evidence) << "\n";
+        auto root = choc::json::parse(audio::latency_evidence_to_json(evidence));
+        root.setMember("report_source", reported ? "caller" : "none");
+        root.setMember("file", pulp::cli::fsutil::display_input_name(file, false));
+        root.setMember("reference", pulp::cli::fsutil::display_input_name(reference, false));
+        if (evidence.policy == audio::LatencyPolicy::marker_offset) {
+            constexpr auto assumption =
+                "The first output onset must be the only one and must be the marker response. "
+                "Exclude unrelated transients.";
+            root.setMember("marker_assumption", assumption);
+            if (!json)
+                std::cout << assumption << "\n";
+            root.setMember("input_marker_frame", marker.value_or(0));
+            root.setMember("intrinsic_response_offset", intrinsic.value_or(0));
+        } else if (maximum && evidence.policy == audio::LatencyPolicy::delayed_passthrough_null) {
+            root.setMember("max_delay_samples", *maximum);
+        }
+
+        auto status = choc::value::createObject("Availability");
+        const auto mark = [&](const char* key, const std::string& reason) {
+            status.setMember(key, reading_status(root.hasObjectMember(key), reason));
+        };
+        mark("measured_samples", evidence.reason);
+        mark("delta_samples", "Both a report and a measured delay are required");
+        mark("reported_samples", "Supply --reported-samples from a host or plug-in");
+        mark("final_reported_samples", "Offline files cannot establish the final host report");
+        mark("expected_samples", "No independent --latency-expect supplied");
+        mark("tolerance_samples", "");
+        mark("max_delay_samples", evidence.policy == audio::LatencyPolicy::delayed_passthrough_null
+                                      ? "The capture could not be sized for a search"
+                                      : "Only a delayed-null search has a delay limit");
+        mark("input_marker_frame", "Only marker mode uses an input marker");
+        mark("intrinsic_response_offset", "Only marker mode subtracts an intrinsic response");
+        const bool onset = evidence.policy == audio::LatencyPolicy::marker_offset;
+        mark("null_depth_db", onset ? "Marker mode checks onset only" : evidence.reason);
+        mark("ambiguity_margin_db",
+             onset ? "Marker mode does not sweep delays" : "No competing delay could be scored");
+        root.setMember("availability", status);
+        return finish_measurement(root, code, evidence.reason, json);
+    };
+    const auto refuse = [&](const std::string& reason) {
+        audio::LatencyEvidence evidence;
+        if (policy == "marker")
+            evidence.policy = audio::LatencyPolicy::marker_offset;
+        else if (policy == "delayed-null")
+            evidence.policy = audio::LatencyPolicy::delayed_passthrough_null;
+        evidence.contract_outcome = audio::LatencyContractOutcome::inconclusive;
+        evidence.measurement_status = audio::LatencyMeasurementStatus::not_measurable;
+        evidence.reason = reason;
+        return emit(evidence);
+    };
+
+    std::set<std::string> seen;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const auto& flag = args[i];
+        if (!flag.empty() && flag.front() != '-' && file.empty()) {
+            file = flag;
+            continue;
+        }
+        if (!seen.insert(flag).second)
+            return refuse("Duplicate option: " + flag);
+        if (flag == "--latency" || flag == "--json")
+            continue;
+        if (i + 1 == args.size() || args[i + 1].empty() || args[i + 1].starts_with("--"))
+            return refuse("Missing latency option value: " + flag);
+        const auto& value = args[++i];
+        if (flag == "--reference")
+            reference = value;
+        else if (flag == "--latency-policy")
+            policy = value;
+        else {
+            int count = 0;
+            if (!parse_nonnegative_int(value, count))
+                return refuse(flag + " needs a nonnegative integer sample count");
+            if (flag == "--reported-samples")
+                reported = count;
+            else if (flag == "--latency-expect")
+                expected = count;
+            else if (flag == "--latency-tolerance")
+                tolerance = count;
+            else if (flag == "--latency-max-delay")
+                maximum = count;
+            else if (flag == "--latency-marker")
+                marker = count;
+            else if (flag == "--latency-intrinsic")
+                intrinsic = count;
+            else
+                return refuse("Unsupported latency option: " + flag);
+        }
+    }
+    if (!seen.contains("--latency"))
+        return refuse("Use --latency with a reported delay or latency options");
+    if (reference.empty() || file.empty())
+        return refuse("Pass a captured output and --reference dry.wav");
+    if (policy != "marker" && policy != "delayed-null")
+        return refuse("Choose --latency-policy delayed-null or marker");
+    if (policy == "marker" && maximum)
+        return refuse("--latency-max-delay applies to delayed-null only");
+    if (policy == "delayed-null" && (marker || intrinsic))
+        return refuse("Use --latency-policy marker with --latency-marker or --latency-intrinsic");
+
+    // Hold two decoded files and two contiguous buffers. Bound each file
+    // before allocation, including in marker mode where no search is run.
+    std::string issue;
+    pulp::audio::WavDecodeLimits limits;
+    limits.max_output_bytes = 64u * 1024u * 1024u;
+    limits.refuse_truncated = true;
+    const auto admit = [&](const pulp::audio::AudioFileInfo& info) {
+        if (pulp::audio::wav_decode_admits(info, limits))
+            return true;
+        issue = info.truncated ? "is truncated. Supply the complete WAV"
+                               : "exceeds 64 MiB decoded or 64 channels. Use a smaller WAV";
+        return false;
+    };
+    const auto dry = decode(reference, &issue, admit);
+    if (!dry)
+        return refuse("Reference " + issue);
+    const auto wet = decode(file, &issue, admit);
+    if (!wet)
+        return refuse("Output " + issue);
+    const auto channels = dry->view().num_channels();
+    const auto frames = dry->view().num_samples();
+    if (dry->sample_rate <= 0 || dry->sample_rate != wet->sample_rate ||
+        channels != wet->view().num_channels() || !channels || frames != wet->view().num_samples())
+        return refuse("Match sample rates, channels and frame counts before checking latency");
+
+    if (policy == "delayed-null") {
+        // Search the widest affordable default interval. Never silently
+        // narrow a range that the caller specified.
+        const auto fits_budget = [&](std::size_t delay) {
+            constexpr std::uint64_t kMaxComparisons = std::uint64_t{1} << 31;
+            return frames - delay <= kMaxComparisons / channels / (delay + 1);
+        };
+        if (!maximum && frames >= 67) {
+            auto limit = std::min<std::size_t>({8192, frames / 2, frames - 64});
+            while (limit > 3 && !fits_budget(limit))
+                --limit;
+            maximum = static_cast<int>(limit);
+        }
+        // Keep at least four candidate delays with a common scoring interval.
+        if (!maximum || *maximum < 3 || frames < static_cast<std::size_t>(*maximum) + 64)
+            return refuse("Reserve at least 3 samples for the search and 64 for comparison");
+        if (*maximum > 65536 || !fits_budget(*maximum))
+            return refuse("Use a shorter capture or reduce --latency-max-delay (maximum 65536)");
+    }
+    pulp::audio::Buffer<float> input(channels, frames), output(channels, frames);
+    for (std::size_t ch = 0; ch < channels; ++ch) {
+        const auto& in = dry->data.channels[ch];
+        const auto& out = wet->data.channels[ch];
+        std::copy(in.begin(), in.end(), input.channel(ch).begin());
+        std::copy(out.begin(), out.end(), output.channel(ch).begin());
+    }
+    if (policy == "marker") {
+        audio::MarkerOffsetOptions options;
+        options.input_marker_frame = marker.value_or(0);
+        options.require_unique_output_onset = true;
+        options.intrinsic_response_offset = intrinsic.value_or(0);
+        options.tolerance_samples = tolerance;
+        return emit(audio::measure_marker_offset(input, output, reported, options));
+    }
+    audio::DelayedNullOptions options;
+    options.require_full_capture = true;
+    options.max_delay_samples = *maximum;
+    options.tolerance_samples = tolerance;
+    return emit(audio::measure_delayed_passthrough(input, output, reported, options));
 }
 
 int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
@@ -1023,6 +1248,8 @@ int run_loudness(const std::vector<std::string>& args) {
 }
 
 int run_doctor(const std::vector<std::string>& args) {
+    if (std::find(args.begin(), args.end(), "--latency") != args.end())
+        return run_file_latency(args);
     const auto loudness_option = [](const std::string& value) {
         return value == "--loudness" || value == "--integrated-lufs-min" ||
                value == "--integrated-lufs-max" || value == "--lra-max" ||
@@ -1035,6 +1262,11 @@ int run_doctor(const std::vector<std::string>& args) {
     if (std::find(args.begin(), args.end(), "--aliasing") != args.end() ||
         std::find(args.begin(), args.end(), "--sidebands") != args.end())
         return run_aliasing_or_sidebands(args);
+    // Keep latency options without their selector on the typed refusal path.
+    if (std::any_of(args.begin(), args.end(), [](const auto& arg) {
+            return arg == "--reported-samples" || arg.starts_with("--latency-");
+        }))
+        return run_file_latency(args);
     std::string file;
     bool do_thd = false;
     std::vector<double> response_hz;
