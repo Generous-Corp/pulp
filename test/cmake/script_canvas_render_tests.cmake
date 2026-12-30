@@ -25,6 +25,14 @@ pulp_add_test_suite(pulp-test-widget-animation GROUP pulp-test-group-script-view
 # Auto UI tests
 pulp_add_test_suite(pulp-test-auto-ui GROUP pulp-test-group-script-view
     LIBRARIES pulp::view)
+if(APPLE AND TARGET pulp-test-auto-ui)
+    # These suites decode PNG screenshots directly. Keep the helper attached to
+    # each standalone target in both legacy and installed Vellum lanes.
+    target_sources(pulp-test-auto-ui PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/png_rgba_decode_apple.cpp)
+    target_link_libraries(pulp-test-auto-ui PRIVATE
+        "-framework ImageIO" "-framework CoreGraphics" "-framework CoreFoundation")
+endif()
 pulp_test_retired_in_vellum_mode(pulp-test-group-script-view _pulp_retired)
 if(APPLE AND NOT _pulp_retired)
     # The CoreGraphics-vs-Skia face parity case decodes both PNGs with ImageIO.
@@ -355,6 +363,12 @@ endif()
 if(PULP_HAS_SKIA)
     pulp_add_test_suite(pulp-test-css-gradient-interpolation GROUP pulp-test-group-script-view
         LIBRARIES pulp::view pulp::canvas)
+    if(APPLE AND TARGET pulp-test-css-gradient-interpolation)
+        target_sources(pulp-test-css-gradient-interpolation PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/png_rgba_decode_apple.cpp)
+        target_link_libraries(pulp-test-css-gradient-interpolation PRIVATE
+            "-framework ImageIO" "-framework CoreGraphics" "-framework CoreFoundation")
+    endif()
 endif()
 
 # CG-degraded gradient + pattern cluster. Apple-only TU, registered only on
