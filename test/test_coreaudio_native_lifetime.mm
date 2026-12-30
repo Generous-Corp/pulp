@@ -197,7 +197,7 @@ TEST_CASE("CoreAudio output callbacks use prepared pointer storage",
         std::array<float, 257> left{}, right{};
         struct {
             UInt32 count;
-            AudioBuffer buffers[2];
+            AudioBuffer buffers[3];
         } output{2, {{1, sizeof(left), left.data()}, {1, sizeof(right), right.data()}}};
         AudioUnitRenderActionFlags flags = 0;
         AudioTimeStamp timestamp{};
@@ -227,6 +227,26 @@ TEST_CASE("CoreAudio output callbacks use prepared pointer storage",
             }
         }
         CHECK(calls == 4);
+        std::array<float, 257> oversized{};
+        left.fill(1.0f);
+        right.fill(2.0f);
+        oversized.fill(3.0f);
+        const auto last_observed_position = observed_position;
+        output.buffers[2] = {1, sizeof(oversized), oversized.data()};
+        output.count = 3;
+        CHECK(render_block(3) == noErr);
+        CHECK(calls == 4);
+        CHECK(observed_position == last_observed_position);
+        for (float sample : left)
+            CHECK(sample == 0.0f);
+        for (float sample : right)
+            CHECK(sample == 0.0f);
+        for (float sample : oversized)
+            CHECK(sample == 0.0f);
+        output.count = 2;
+        CHECK(render_block(1) == noErr);
+        CHECK(observed_position == position + 3);
+        position += 4;
         output.count = 1;
         render_block(1);
         CHECK(observed_channels == 1);

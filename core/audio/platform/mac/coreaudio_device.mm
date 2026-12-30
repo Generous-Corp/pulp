@@ -1011,6 +1011,7 @@ OSStatus CoreAudioDevice::render_callback(
                 if (ioData->mBuffers[i].mData)
                     std::memset(ioData->mBuffers[i].mData, 0, ioData->mBuffers[i].mDataByteSize);
             }
+            self->sample_position_ += inNumberFrames;
             return noErr;
         }
         for (UInt32 i = 0; i < ioData->mNumberBuffers; ++i) {
