@@ -1127,6 +1127,85 @@ def runs_this_tag(run: dict, tag: str, dispatch_tag: str | None = None) -> bool:
     return dispatch_tag is not None and dispatch_tag == tag
 
 
+def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], object],
+                            log_read: Callable[[int], str]) -> tuple[str, int]:
+    """Return the spacing outcome using the reconciler's retry decision."""
+    def rows(path: str, key: str | None = None) -> list[dict]:
+        value = read(path)
+        if not isinstance(value, list) or not value:
+            raise ValueError("missing pages")
+        result: list[dict] = []
+        totals: list[int] = []
+        for page in value:
+            if key is None:
+                if not isinstance(page, list): raise ValueError("invalid collection")
+                result.extend(page)
+            else:
+                if not isinstance(page, dict) or not isinstance(page.get(key), list):
+                    raise ValueError("invalid collection")
+                total = page.get("total_count")
+                if not isinstance(total, int): raise ValueError("missing total")
+                result.extend(page[key]); totals.append(total)
+        if not all(isinstance(row, dict) for row in result) or any(n != len(result) for n in totals):
+            raise ValueError("invalid or incomplete collection")
+        return result
+
+    releases = rows("releases?per_page=100")
+    for release in releases:
+        if not isinstance(release.get("draft"), bool) or not release.get("tag_name"):
+            raise ValueError("malformed release")
+        if release["tag_name"] == tag and not release["draft"]:
+            return "published", 0
+    created = datetime.fromtimestamp(landed, timezone.utc)
+    run_path = ("actions/workflows/release-cli.yml/runs?per_page=100"
+                f"&created=%3E%3D{created:%Y-%m-%d}")
+    runs = rows(run_path, "workflow_runs")
+    jobs: dict[int, list[dict]] = {}; selected: list[dict] = []; dispatch: dict[int, str] = {}
+    for run in runs:
+        if (not isinstance(run.get("id"), int) or run.get("event") not in ("push", "workflow_dispatch")
+                or not isinstance(run.get("head_branch"), str) or not run["head_branch"]
+                or run.get("status") not in LIVE_RUN_STATES | {"completed"}):
+            raise ValueError("malformed run")
+        if run["event"] == "workflow_dispatch" or run["head_branch"] == tag:
+            jobs[run["id"]] = rows(f"actions/runs/{run['id']}/jobs?filter=all&per_page=100", "jobs")
+        if run["event"] == "workflow_dispatch":
+            targets = {m.group(0) for job in jobs[run["id"]] for m in SEMVER_IN_TEXT.finditer(job.get("name", ""))}
+            if len(targets) != 1: raise ValueError("ambiguous dispatch")
+            dispatch[run["id"]] = targets.pop()
+            if run["head_branch"] == tag and dispatch[run["id"]] != tag: raise ValueError("conflicting target")
+        if runs_this_tag(run, tag, dispatch.get(run["id"])): selected.append(run)
+    if runs != rows(run_path, "workflow_runs"): raise ValueError("changing run snapshot")
+    if not selected: return "pending", 0
+    if any(run.get("status") != "completed" for run in selected): return "pending", 0
+    if any(run.get("conclusion") not in JOB_TERMINAL_FAILURE_CONCLUSIONS for run in selected): return "pending", 0
+    if len({run.get("created_at") for run in selected}) != len(selected): raise ValueError("duplicate timestamps")
+
+    logs: dict[int, str] = {}; timeouts: dict[int, str | None] = {}
+    for run in selected:
+        current = jobs.get(run["id"], [])
+        if not current or int(run.get("run_attempt")) not in {int(j.get("run_attempt")) for j in current}:
+            raise ValueError("missing attempt")
+        for job in current:
+            if job.get("status") != "completed" or job.get("conclusion") not in JOB_TERMINAL_FAILURE_CONCLUSIONS:
+                raise ValueError("unrecognized job conclusion")
+            check = _check_run_id(job)
+            if check is None: raise ValueError("missing check run")
+            annotations = rows(f"check-runs/{check}/annotations?per_page=100")
+            logs[job["id"]] = log_read(job["id"])
+            timeouts[job["id"]] = timeout_evidence([a.get("message", "") for a in annotations] + [logs[job["id"]]])
+    log_fetcher = lambda job_id: logs[job_id]
+    timed_out = lambda job: timeouts.get(job["id"])
+    failures = latest_validation_failures(selected, jobs, log_fetcher, timed_out) + repeated_failures(selected, jobs, log_fetcher)
+    rerun, legs = timeout_rerun_candidate(selected, jobs, timed_out)
+    state = TagState(tag, created, False, False, frozenset(), tuple(r["status"] for r in selected), failures,
+                     sum(r["event"] == "workflow_dispatch" for r in selected), rerun_run_id=rerun, timed_out_legs=legs)
+    decision = decide(state, created, grace_minutes=0, max_age_hours=72, max_attempts=DEFAULT_MAX_ATTEMPTS)
+    if decision.action not in (CIRCUIT_OPEN, ESCALATE): return "pending", 0
+    finished = [parse_ts(run["updated_at"]) for run in selected]
+    if any(stamp.tzinfo is None or stamp < created for stamp in finished): raise ValueError("invalid completion time")
+    return "failed", max(int(stamp.timestamp()) for stamp in finished)
+
+
 def rerun_timed_out(repo: str, tag: str, run_id: int, dry_run: bool) -> None:
     """Re-run the failed jobs of `run_id` once: the leg that hit its timeout.
 

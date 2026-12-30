@@ -53,7 +53,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
@@ -381,109 +380,22 @@ def release_spacing_epoch(repo: Path, config: Config, head: str,
 
 
 def _release_outcome(repo: Path, tag: str, landed: int) -> tuple[str, int]:
-    """Read complete release evidence; reuse the reconciler's retry policy.
-
-    Dispatches can name their target in jobs instead of head_branch. Read all
-    runs since landing, including those dispatches, and hold on ambiguity.
-    """
+    """Translate the reconciler's read-only decision for spacing."""
     import release_reconcile as rr
 
     full = os.environ.get("GITHUB_REPOSITORY", "")
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", full):
         return "unverified", 0
 
-    def api(path):
-        pages = json.loads(_gh(repo, "api", "--paginate", "--slurp",
-                               f"repos/{full}/{path}").stdout)
-        if not isinstance(pages, list) or not pages:
-            raise ValueError("missing pages")
-        return pages
-
-    def rows(path, key):
-        pages = api(path)
-        result = [row for page in pages for row in page[key]]
-        if not pages or any(page["total_count"] != len(result) for page in pages):
-            raise ValueError("incomplete collection")
-        return result
+    def read(path):
+        return json.loads(_gh(repo, "api", "--paginate", "--slurp",
+                              f"repos/{full}/{path}").stdout)
 
     try:
-        releases = [r for page in api("releases?per_page=100") for r in page]
-        for rel in releases:
-            if not isinstance(rel["draft"], bool):
-                raise ValueError("invalid release")
-            if rel["tag_name"] == tag and not rel["draft"]:
-                return "published", 0
-        created = datetime.fromtimestamp(landed, timezone.utc)
-        runs = rows("actions/workflows/release-cli.yml/runs?per_page=100"
-                    f"&created=%3E%3D{created:%Y-%m-%d}", "workflow_runs")
-        jobs = {}
-        selected = []
-        for run in runs:
-            if run["event"] not in ("push", "workflow_dispatch"):
-                raise ValueError("unknown release event")
-            target = run["head_branch"]
-            if run["event"] == "workflow_dispatch" or target == tag:
-                jobs[run["id"]] = rows(
-                    f"actions/runs/{run['id']}/jobs?filter=all&per_page=100", "jobs")
-            if run["event"] == "workflow_dispatch":
-                targets = {m.group(0) for j in jobs[run["id"]]
-                           for m in rr.SEMVER_IN_TEXT.finditer(j["name"])}
-                if len(targets) != 1:
-                    raise ValueError("ambiguous dispatch")
-                target = targets.pop()
-            if target == tag:
-                selected.append(run)
-        if not selected or any(r["status"] != "completed" for r in selected):
-            return "pending", 0
-        if any(r["conclusion"] not in rr.JOB_TERMINAL_FAILURE_CONCLUSIONS
-               for r in selected):
-            return "pending", 0
-        if len({r["created_at"] for r in selected}) != len(selected):
-            return "unverified", 0
-        logs, timeouts = {}, {}
-        for run in selected:
-            current = jobs[run["id"]]
-            if not current or not any(j["run_attempt"] == run["run_attempt"] for j in current):
-                raise ValueError("missing attempt")
-            for job in current:
-                if job["status"] != "completed":
-                    raise ValueError("unfinished job")
-                if job["conclusion"] not in rr.JOB_TERMINAL_FAILURE_CONCLUSIONS:
-                    continue
-                check = rr._check_run_id(job)
-                if check is None:
-                    raise ValueError("missing timeout evidence")
-                annotations = [a for page in api(
-                    f"check-runs/{check}/annotations?per_page=100") for a in page]
-                log = _gh(repo, "api", "--allow-escape-sequences",
-                          f"repos/{full}/actions/jobs/{job['id']}/logs").stdout
-                logs[job["id"]] = log
-                timeouts[job["id"]] = rr.timeout_evidence(
-                    [a["message"] for a in annotations] + [log])
-        log_reader = lambda job_id: logs[job_id]
-        timed_out = lambda job: timeouts.get(job["id"])
-        failures = rr.latest_validation_failures(selected, jobs, log_reader, timed_out)
-        failures += rr.repeated_failures(selected, jobs, log_reader)
-        rerun, legs = rr.timeout_rerun_candidate(selected, jobs, timed_out)
-        state = rr.TagState(tag, created, False, False, frozenset(),
-                            tuple(r["status"] for r in selected), failures,
-                            sum(r["event"] == "workflow_dispatch" for r in selected),
-                            rerun_run_id=rerun, timed_out_legs=legs)
-        # Ignore age, supersession and abandonment: none proves a failed release.
-        decision = rr.decide(state, created, grace_minutes=0, max_age_hours=72,
-                             max_attempts=rr.DEFAULT_MAX_ATTEMPTS)
-        if decision.action not in (rr.CIRCUIT_OPEN, rr.ESCALATE):
-            return "pending", 0
-        completed = [rr.parse_ts(r["updated_at"]) for r in selected]
-        if any(t.tzinfo is None or t < created for t in completed):
-            return "unverified", 0
-        finished = max(int(t.timestamp()) for t in completed)
-        if releases != [r for page in api("releases?per_page=100") for r in page]:
-            return "unverified", 0
-        if runs != rows("actions/workflows/release-cli.yml/runs?per_page=100"
-                        f"&created=%3E%3D{created:%Y-%m-%d}", "workflow_runs"):
-            return "unverified", 0
-        return "failed", finished
+        return rr.release_outcome_for_tag(tag, landed, read=read,
+                                          log_read=lambda job: _gh(
+                                              repo, "api", "--allow-escape-sequences",
+                                              f"repos/{full}/actions/jobs/{job}/logs").stdout)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError,
             AttributeError, OverflowError):
         return "unverified", 0

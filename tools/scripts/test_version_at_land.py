@@ -2261,6 +2261,15 @@ class VerifiedBumpLandingTest(unittest.TestCase):
                 outcome.assert_called_with(self.repo, version, landed)
                 self.clock += 3600
 
+    def test_failed_release_grace_starts_at_completion(self) -> None:
+        landed = self.commit(key=self.bot_key)
+        finished = landed + 2 * 3600
+        with unittest.mock.patch.object(val, "_release_outcome",
+                                        return_value=("failed", finished)):
+            self.assertEqual(val.release_spacing_epoch(
+                self.repo, self.cfg, "HEAD", landed, 360, landed + 3 * 3600),
+                (finished, "failed"))
+
 
 class FailedReleaseEvidenceTest(unittest.TestCase):
     # Field names and nesting match the runs/jobs REST responses. No network writes.
