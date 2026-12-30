@@ -334,6 +334,14 @@ TEST_CASE("Latency contract: a silent comparison window cannot prove zero delay"
     CHECK(missing.reason.find("window") != std::string::npos);
     CHECK(measure_delayed_passthrough(input, input, 0, options).gates_failure());
 
+    // A nonzero tail can match exactly while its RMS is still below -90 dBFS.
+    // This isolates the level guard from the zero-energy denominator check.
+    input.channel(0)[64] = 0.0001f;
+    const auto faint = measure_delayed_passthrough(input, input, 0, options);
+    CHECK(faint.contract_outcome == LatencyContractOutcome::inconclusive);
+    CHECK_FALSE(faint.measured_samples);
+    CHECK(faint.reason.find("window is silent") != std::string::npos);
+
     input.channel(0)[63] = 0.0f;
     input.channel(0)[64] = 0.5f;
     const auto observed = measure_delayed_passthrough(input, input, 0, options);
