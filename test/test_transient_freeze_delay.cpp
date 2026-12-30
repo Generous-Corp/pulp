@@ -594,3 +594,27 @@ TEMPLATE_TEST_CASE("Transient refractory time includes silent frames", "[transie
         REQUIRE(analyze(1) == 1);
     }
 }
+
+TEMPLATE_TEST_CASE("Transient refractory suppresses the third frame after reset",
+                   "[transient][refractory]", float, double) {
+    TransientPhasePolicyT<TestType> detector;
+    typename TransientPhasePolicyT<TestType>::Config config;
+    config.fft_size = 256;
+    config.refractory_frames = 3;
+    detector.prepare(config);
+    std::vector<std::complex<TestType>> frame(129);
+    const std::complex<TestType>* channels[] = {frame.data()};
+    const auto analyze = [&](TestType magnitude) {
+        std::fill(frame.begin(), frame.end(), std::complex<TestType>(magnitude, 0));
+        return detector.analyze(channels, 1, 129);
+    };
+
+    for (int i = 0; i < 32; ++i)
+        REQUIRE(analyze(0) == 0);
+    REQUIRE(analyze(1) == 1); // reset frame
+    REQUIRE(analyze(0) == 0); // refractory frame 1
+    REQUIRE(analyze(0) == 0); // refractory frame 2
+    REQUIRE(analyze(1) == 0); // refractory frame 3: boundary regression
+    REQUIRE(analyze(0) == 0);
+    REQUIRE(analyze(1) == 1); // next frame may fire
+}
