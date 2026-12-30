@@ -1,9 +1,9 @@
 {
   "domain": "audio",
   "source": "core/audio/include/pulp/audio/format_reader_source.hpp",
-  "fingerprint": "sha256:b8260c9dde67d55ca647c8bbbdcbb802bcc2d4383e048e4b8abbbb1e9a6245e4",
+  "fingerprint": "sha256:00cdd9b407088ee153884b90bab0eb4de9b10b984ca54bd42d2d5f5ad6817924",
   "include": "pulp/audio/format_reader_source.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Seekable file-source adapter with prepared channel pointers and silent unused output lanes. Decoder costs remain outside an RT guarantee."
+  "rationale": "Seekable file-source adapter that decodes a control-thread snapshot and copies samples during callback playback without reader access."
 }
