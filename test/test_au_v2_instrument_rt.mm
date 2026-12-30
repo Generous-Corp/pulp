@@ -314,11 +314,23 @@ TEST_CASE("AU v2 instrument delivers MusicDeviceSysEx to the audio processor",
     REQUIRE(std::equal(performance_dump.begin(), performance_dump.end(),
                        g_last_rt_processor->observed_sysex.begin()));
 
+    // The longest message taken in still arrives whole.
+    std::vector<UInt8> longest(1024, 0x05);
+    longest.front() = 0xF0;
+    longest.back() = 0xF7;
+    REQUIRE(instrument.SysEx(longest.data(), static_cast<UInt32>(longest.size())) == noErr);
+    REQUIRE(instrument.Render(flags, timestamp, kFrames) == noErr);
+    REQUIRE(g_last_rt_processor->observed_sysex_size == longest.size());
+    REQUIRE(
+        std::equal(longest.begin(), longest.end(), g_last_rt_processor->observed_sysex.begin()));
+
     std::vector<UInt8> oversized(1025, 0x03);
     oversized.front() = 0xF0;
     oversized.back() = 0xF7;
+    REQUIRE(instrument.refused_sysex_count() == 0);
     REQUIRE(instrument.SysEx(oversized.data(), static_cast<UInt32>(oversized.size())) ==
             kAudio_ParamError);
+    REQUIRE(instrument.refused_sysex_count() == 1);
 
     // A full lock-free mailbox must fail closed as well; success cannot mean
     // that a patch was silently dropped.
@@ -328,6 +340,7 @@ TEST_CASE("AU v2 instrument delivers MusicDeviceSysEx to the audio processor",
     }
     REQUIRE(instrument.SysEx(valid_dump.data(), static_cast<UInt32>(valid_dump.size())) ==
             kAudio_ParamError);
+    REQUIRE(instrument.refused_sysex_count() == 2);
     REQUIRE(instrument.Render(flags, timestamp, kFrames) == noErr);
 
     instrument.DoCleanup();

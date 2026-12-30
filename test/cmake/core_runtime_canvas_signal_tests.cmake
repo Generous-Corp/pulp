@@ -297,6 +297,13 @@ pulp_add_test_suite(pulp-test-runtime-utils GROUP pulp-test-group-core-runtime-h
 pulp_add_test_suite(pulp-test-http GROUP pulp-test-group-core-runtime-http
     LIBRARIES pulp::runtime pulp-cpp-httplib)
 
+# Dropped connections. Starts itself as a child process, so it needs POSIX.
+if(NOT WIN32)
+    pulp_add_test_suite(pulp-test-http-reset
+        LIBRARIES pulp::runtime pulp-cpp-httplib
+        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/runtime/src)
+endif()
+
 # MAC address parser/formatter.
 pulp_add_test_suite(pulp-test-mac-address GROUP pulp-test-group-core-runtime
     LIBRARIES pulp::runtime)

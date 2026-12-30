@@ -6724,6 +6724,9 @@ bisectable.
       A red `spacing-unverified` drain is the gate failing closed: the open-PR
       lookup failed or no verified bump landing was found. The liveness alarm
       reads the same spacing value and counts its grace from eligibility.
+      Failed SDK releases with no retry due can shorten spacing to a one-hour
+      floor. Evidence is read only before normal expiry; pending or unreadable
+      evidence keeps normal spacing. The alarm uses the same deadline.
   - **A plugin-only patch intent is held, not lost.** With no bump PR open
       and only `plugin=patch` pending, the PR-route drain reports `held` and
       opens nothing. The intent rides the next bump another surface needs (or

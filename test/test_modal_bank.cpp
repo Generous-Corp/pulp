@@ -320,6 +320,39 @@ TEST_CASE("retuning a ringing modal bank preserves its amplitude",
     }
 }
 
+TEST_CASE("reactivating a removed modal does not restore stale ringing state",
+          "[signal][modal][lifecycle]") {
+    using pulp::signal::ModalBank;
+    using pulp::signal::ModalMode;
+
+    ModalBank bank;
+    bank.prepare(48000.0, 2);
+    const std::vector<ModalMode> modes = {{220.0f, 10.0f, 1.0f}, {440.0f, 10.0f, 1.0f}};
+    bank.set_modes(modes);
+
+    std::vector<float> impulse(1024, 0.0f);
+    impulse[0] = 1.0f;
+    std::vector<float> first(1024, 0.0f);
+    bank.process_add(impulse.data(), first.data(), 1024);
+
+    // Remove the second mode while it is ringing, then add it back without a
+    // new strike.  Only the still-active first mode may contribute afterward.
+    bank.set_modes(std::span<const ModalMode>(modes.data(), 1));
+    bank.set_modes(modes);
+    std::vector<float> silent_input(1, 0.0f), after(1, 0.0f);
+    bank.process_add(silent_input.data(), after.data(), 1);
+
+    ModalBank reference;
+    reference.prepare(48000.0, 1);
+    reference.set_modes(std::span<const ModalMode>(modes.data(), 1));
+    std::vector<float> reference_history(1024, 0.0f);
+    reference.process_add(impulse.data(), reference_history.data(), 1024);
+    std::vector<float> reference_out(1, 0.0f);
+    reference.process_add(silent_input.data(), reference_out.data(), 1);
+
+    REQUIRE(after[0] == reference_out[0]);
+}
+
 TEST_CASE("modal bank pickups are independent views of one resonator state",
           "[signal][modal][pickup]") {
     using pulp::signal::ModalBank;

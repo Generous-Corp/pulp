@@ -31,6 +31,8 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read  # release runs and job logs
+  checks: read   # timeout annotations distinguish retryable failures
   contents: read
   issues: write
 
@@ -47,6 +49,7 @@ jobs:
       - name: Assess pending intent
         id: assess
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PULP_PENDING_INTENT_GRACE_MIN: ${{ github.event.inputs.grace_minutes || '210' }}
           # The same value and fallback version-at-land.yml reads: on the PR
           # route the grace counts from when this spacing makes an intent
