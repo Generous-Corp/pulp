@@ -405,14 +405,15 @@ class SpacingAlignedLivenessTests(unittest.TestCase):
         with unittest.mock.patch.object(val, "_verified_last_bump", return_value=("bump", bump)), \
              unittest.mock.patch.object(val, "_current_at_base", side_effect=lambda sha, sdk: "1.2.0" if sha == "bump" else "1.1.0"), \
              unittest.mock.patch.object(val, "_release_outcome") as evidence:
-            for state in ("pending", "unverified"):
-                evidence.return_value = (state, 0)
-                for minute in (59, 60, 359, 360, 569, 570):
+            for state in ("pending", "unverified", "failed"):
+                evidence.return_value = (state, bump + 3600)
+                for minute in (59, 60, 270, 359, 360, 569, 570):
                     evidence.reset_mock()
                     result = pil.assess(self.repo, self.cfg, "HEAD", grace_minutes=210,
                         now_epoch=bump + minute * 60, route="pr", spacing_minutes=360,
                         landing_reader=lambda *args: bump)
-                    self.assertEqual(bool(result["overdue"]), minute >= 570)
+                    self.assertEqual(bool(result["overdue"]),
+                                     minute >= 570 or (state == "failed" and 270 <= minute < 360))
                     self.assertEqual(evidence.call_count, int(60 <= minute < 360))
 
     def test_a_daily_spacing_moves_the_alarm_with_it(self) -> None:

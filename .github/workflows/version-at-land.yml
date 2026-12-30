@@ -170,6 +170,8 @@ jobs:
         # GH_TOKEN authenticates the `gh` CLI the PR-route uses to open the
         # bump PR. RELEASE_BOT_TOKEN (a real user PAT) so the PR + its checks are
         # not GITHUB_TOKEN-suppressed; GITHUB_TOKEN as the direct-route fallback.
+        # This PAT also needs Actions: read and Checks: read for release evidence
+        # (runs, job logs and annotations); workflow permissions do not grant it.
         env:
           GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN || secrets.GITHUB_TOKEN }}
           HAS_RELEASE_PAT: ${{ secrets.RELEASE_BOT_TOKEN != '' }}

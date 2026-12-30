@@ -391,11 +391,15 @@ def _release_outcome(repo: Path, tag: str, landed: int) -> tuple[str, int]:
         return json.loads(_gh(repo, "api", "--paginate", "--slurp",
                               f"repos/{full}/{path}").stdout)
 
+    def log_read(job):
+        text, error = rr.fetch_job_log(full, job, run=lambda cmd, **kw:
+            _gh(repo, *cmd[1:], check=False, timeout=kw["timeout"]))
+        if error:
+            raise ValueError(error)
+        return text
+
     try:
-        return rr.release_outcome_for_tag(tag, landed, read=read,
-                                          log_read=lambda job: _gh(
-                                              repo, "api", "--allow-escape-sequences",
-                                              f"repos/{full}/actions/jobs/{job}/logs").stdout)
+        return rr.release_outcome_for_tag(tag, landed, read=read, log_read=log_read)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError,
             AttributeError, OverflowError):
         return "unverified", 0
@@ -1102,10 +1106,10 @@ def apply_and_push(
 
 # ── PR-route transaction (merge-queue compatible) ───────────────────────────
 
-def _gh(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+def _gh(repo: Path, *args: str, check: bool = True, timeout=None) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["gh", *args],
-        cwd=str(repo), check=check, capture_output=True, text=True, encoding="utf-8",
+        cwd=str(repo), check=check, capture_output=True, text=True, encoding="utf-8", timeout=timeout,
     )
 
 

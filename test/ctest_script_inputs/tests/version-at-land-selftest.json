@@ -24,6 +24,8 @@
    "tools/scripts/agent_capability_manifest.py",
    "tools/scripts/build_migration_index.py",
    "tools/scripts/connected_git_history.py",
+   "tools/scripts/fixtures/release-spacing.json",
+   "tools/scripts/fixtures/release_spacing_fixture.py",
    "tools/scripts/fold_migration_notes.py",
    "tools/scripts/gate_common.py",
    "tools/scripts/gate_test_support.py",

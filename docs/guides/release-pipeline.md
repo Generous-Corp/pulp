@@ -160,11 +160,8 @@ PR merge to main
 └─────────────────────────────────────────────────────────┘
 ```
 
-Release evidence can only shorten version-at-land spacing. After one hour from
-landing and before normal spacing expires, an unpublished terminal failure with
-no retry due can open the next bump. A retry could still publish, so pending or
-unreadable evidence keeps normal spacing (green `spaced`). Outside that window,
-no evidence is read. The pending-intent alarm uses the same deadline. Both need
+Failed-release spacing and alarm deadlines are described in
+[version-at-land cutover](version-at-land-cutover.md). Evidence reads require
 `actions: read` and `checks: read` for runs, logs and timeout annotations.
 
 ## Where each release leg runs (and how to move it)

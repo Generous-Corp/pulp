@@ -497,7 +497,10 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     spacing makes an intent eligible: the later of the intent's landing on main
     and `release_spacing_epoch`'s deadline, including the failed-release rule.
     Pending or unreadable evidence keeps normal spacing; after its expiry the
-    alarm reads no evidence (one spacing after intent landing when no bump verifies). `test_pending_intent_liveness.py`
+    alarm reads no evidence (one spacing after intent landing when no bump verifies).
+    This stateless alarm can return from overdue to pending at expiry: a failed
+    release with a one-hour deadline alarms at minute 270, returns to pending
+    at minute 360, and alarms again at minute 570 if no intent was applied. `test_pending_intent_liveness.py`
     fails if the grace drops under that sum, the workflow default and the
     script default disagree, or the two workflows read different spacing
     values. Raising `PULP_BUMP_COALESCE_MINUTES` means raising the grace with
