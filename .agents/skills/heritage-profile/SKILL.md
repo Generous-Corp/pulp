@@ -242,6 +242,15 @@ ratios checks the cutoff, but does not replace a native timing run. Recalibrate
 with repeated interleaved trials before changing the budget or its tolerance;
 a single passing run does not establish headroom.
 
+## Reconstruction recovery needs a reference stream
+
+For active recursive reconstruction filters, compare nonfinite-input recovery
+against a second render with those input frames replaced by silence. Require
+the later finite samples to match across uneven blocks and after reset. A
+finite-output check alone can accept a filter that lost its useful history or
+stays silent. Keep this policy local to active filters: bypass and factor-one
+paths have bit-transparent contracts, including nonfinite sample payloads.
+
 ## Copy-paste prompt
 
 For a ready-to-send prompt that asks another agent to perform this workflow,
