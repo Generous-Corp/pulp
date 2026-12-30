@@ -758,10 +758,18 @@ export async function mountDemo(opts) {
     // orientation flip. rAF-debounced so a burst of resize ticks coalesces.
     if (typeof ResizeObserver !== "undefined") {
       let last = kb.clientWidth, pending = false;
+      // Reading clientWidth during delivery can force another layout in
+      // WebKit. Defer the width check until the next frame.
       new ResizeObserver(() => {
-        if (kb.clientWidth === last || pending) return;
+        if (pending) return;
         pending = true;
-        requestAnimationFrame(() => { pending = false; last = kb.clientWidth; renderKeyboard(); });
+        requestAnimationFrame(() => {
+          pending = false;
+          const width = kb.clientWidth;
+          if (!width || width === last) return;
+          last = width;
+          renderKeyboard();
+        });
       }).observe(kb);
     }
     kb.addEventListener("pointerdown", (e) => {
