@@ -14599,6 +14599,16 @@ jobs with `filter=all`: the jobs API defaults to the latest attempt, which hides
 cancelled attempt you are looking for.
 
 
+## A test must not spend the shared anonymous GitHub reads
+
+An HTTP 403 from `api.github.com` in one job can be caused by another: reads
+without a token count per internet address, 60 an hour, for all runners behind
+it. Pulp's tests once used them up through the update check of the `pulp`
+command. Keep `PULP_UPDATE_CHECK_DISABLED` in the build job, `gates.sh` and
+`local_diff_cover.sh` (`test_ci_throughput_workflows.py` checks all three), and
+give any read that a job depends on a token. To see what is left, query
+`https://api.github.com/rate_limit` without a token; that call is free.
+
 ## Probe a pid through `process_liveness.pid_alive`, never `os.kill(pid, 0)`
 
 On Windows `os.kill(pid, 0)` is `os.kill(pid, signal.CTRL_C_EVENT)`: Python
