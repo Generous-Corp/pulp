@@ -822,14 +822,21 @@ library is copied into every such plug-in. Before publishing the pin, run
 `pulp ship sign` and `pulp ship package` on a plug-in with a C++ editor and on one
 with `UI_SCRIPT`.
 
-The updater adds a lock entry for every platform the release publishes that
-`vellum_release.PLATFORMS` names, so a new platform needs only its name there and
-a matching key in `PulpVellumLock.cmake`. A platform the lock already lists must
+The updater adds a lock entry for every published SDK that
+`vellum_release.published_platforms` recognizes. A new native platform needs a
+name in `vellum_release.PLATFORMS` and a matching key in
+`PulpVellumLock.cmake`. A platform the lock already lists must
 be in the release. Rerunning with the pinned tag adds platforms an older pin left
 out. A new platform whose verified SDK cannot be staged is logged as `WARNING`
 and gets no entry; read the log before publishing the pin. A target with no entry
-stops configure, including under `PULP_UI=vellum` alone. WebAssembly ships as the
-SDK's web payload and must not get an `sdk.wasm32` entry.
+stops configure, including under `PULP_UI=vellum` alone.
+
+The standalone web SDK uses the release key `web-wasm32`. The renderer uses
+`wasm32`. Only the separate web archive can add a web SDK row. Its
+`manifest_digest` anchors the exact bytes of `web/manifest.json` in the archive,
+whose source commit must match the tag commit. The editor consumes only the
+verified `web/` tree. A native SDK with a web payload still follows the native
+staging and notice checks below.
 
 ### One version, one fetcher
 
