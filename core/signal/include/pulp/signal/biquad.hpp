@@ -49,6 +49,11 @@ inline bool biquad_is_stable(const BiquadCoefficientsT<SampleType>& c) noexcept 
 // RT contract: coefficient calculation and process/reset paths allocate no
 // memory. Retune coefficients at a block boundary if parameter continuity
 // matters.
+//
+// Float coefficients lose accuracy when the corner is very low relative to the
+// sample rate. At the corner of a 20 Hz Butterworth lowpass, measured gain
+// errors were -0.015, -0.075, -0.222, and +0.881 dB at 44.1, 48, 96, and
+// 192 kHz, respectively. Use Biquad64 when the corner must be accurate.
 template <typename SampleType = float>
 class BiquadT {
     static_assert(std::is_floating_point_v<SampleType>,
