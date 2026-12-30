@@ -135,6 +135,7 @@ bool gui_create(const clap_plugin_t* plugin, const char* api, bool is_floating) 
     hooks.host_action = [self](const HostActionRequest& request) {
         if (request.action != HostAction::mark_state_dirty)
             return false;
+        self->state_keeper.change_reported();
         const auto* host_state =
             static_cast<const clap_host_state_t*>(host_extension(*self, CLAP_EXT_STATE));
         if (host_state == nullptr || host_state->mark_dirty == nullptr)
@@ -144,11 +145,14 @@ bool gui_create(const clap_plugin_t* plugin, const char* api, bool is_floating) 
     };
     const auto idle = gui->host_timer != nullptr ? ContractEditorSession::IdleSource::host_driven
                                                  : ContractEditorSession::IdleSource::self_paced;
-    self->state_keeper.window_opening(self->store, *self->processor);
+    self->state_keeper.window_probing(self->store, *self->processor);
     gui->session = ContractEditorSession::create(*self->processor, self->store,
                                                  *self->editor_factory, std::move(hooks), idle);
-    if (!gui->session)
+    if (!gui->session) {
+        self->state_keeper.window_probe_cancel();
         return false;
+    }
+    self->state_keeper.window_opened();
     self->contract_gui = std::move(gui);
     return true;
 }

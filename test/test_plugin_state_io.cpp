@@ -1110,6 +1110,15 @@ TEST_CASE("StateKeeper drops a refusal when a dirty report follows it during the
     CHECK(rig.save() != rig.song);
 }
 
+TEST_CASE("StateKeeper drops a refusal for a pending dirty report before host delivery",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    REQUIRE_FALSE(rig.load(rig.song));
+    rig.processor.flag_state_dirty();
+    CHECK(rig.save() != rig.song);
+}
+
 TEST_CASE("StateKeeper preserves refused bytes for reports raised by restoration",
           "[format][plugin-state][state-keeper]") {
     KeeperRig rig;
@@ -1122,6 +1131,19 @@ TEST_CASE("StateKeeper preserves refused bytes for reports raised by restoration
     REQUIRE_FALSE(rig.load(rig.song));
     CHECK(rig.save() == rig.song);
     rig.keeper.change_reported();
+    CHECK(rig.save() != rig.song);
+}
+
+TEST_CASE("StateKeeper preserves a deferred dirty report raised during restoration",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    rig.processor.during_load = [&] { rig.processor.flag_state_dirty(); };
+    REQUIRE_FALSE(rig.load(rig.song));
+    CHECK(rig.save() == rig.song);
+    rig.keeper.change_reported();
+    CHECK(rig.save() == rig.song);
+    rig.processor.flag_state_dirty();
     CHECK(rig.save() != rig.song);
 }
 
@@ -1186,15 +1208,38 @@ TEST_CASE("StateKeeper keeps a refused state when the plug-in can save again but
 TEST_CASE("StateKeeper reuses the payload captured while checking a changed refusal",
           "[format][plugin-state][state-keeper]") {
     KeeperRig rig;
-    rig.processor.work = "old";
-    rig.keeper.rendering();
-    rig.save();
     rig.processor.refused = "song";
     REQUIRE_FALSE(rig.load(rig.song));
+    CHECK(rig.save() == rig.song);
     rig.processor.work = "mine";
     rig.processor.throw_after_serialize = rig.processor.serialize_calls + 1;
     const auto saved = rig.save();
     KeeperRig reopened;
     REQUIRE(reopened.load(saved));
     CHECK(reopened.processor.work == "mine");
+}
+
+TEST_CASE("StateKeeper preserves opaque payload bytes that resemble fallback metadata",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.work = "PLPFB1";
+    rig.processor.work.push_back('\0');
+    rig.processor.work.push_back('\0');
+    rig.processor.work += "ordinary";
+    const auto saved = rig.save();
+    KeeperRig reopened;
+    REQUIRE(reopened.load(saved));
+    CHECK(reopened.processor.work == rig.processor.work);
+}
+
+TEST_CASE("StateKeeper cancels an unsuccessful provisional window probe",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    rig.processor.fail_to_save = true;
+    rig.keeper.window_probing(rig.store, rig.processor);
+    rig.keeper.window_probe_cancel();
+    rig.processor.fail_to_save = false;
+    REQUIRE_FALSE(rig.load(rig.song));
+    CHECK(rig.save() == rig.song);
 }

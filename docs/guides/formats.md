@@ -69,8 +69,8 @@ less than it was (`plugin_state_io::StateKeeper`):
   not told, and no exception reaches it. The two may never have been in use
   together, so a payload must load with any parameter values. With nothing
   earlier, only the parameters are saved. For a processor that overrides
-  `plugin_state_carries_parameters()`, loading such a save takes the older
-  payload's parameter values.
+  `plugin_state_carries_parameters()`, loading such a save keeps the current
+  parameter values while restoring the older payload.
 - **A new instance refuses the state it is given**, for example a project saved
   by a newer version. The host is told the load failed, where the format allows
   it, and the next save writes the same bytes back. That holds only while every
@@ -80,8 +80,9 @@ less than it was (`plugin_state_io::StateKeeper`):
   their own knobs in the same way, so automation that has moved a parameter by
   the time of the save counts as a difference too. The log says when the bytes
   are kept and when they are given up. If a second state is refused meanwhile,
-  its bytes take the place of the first. A dirty report delivered after refusal
-  also gives up the bytes, even if the payload is unchanged or cannot be saved.
+  its bytes take the place of the first. A dirty report raised after refusal
+  gives up the bytes before the host callback delivers it, even if the payload
+  is unchanged or cannot be saved.
   Reports delivered during restoration, before refusal, do not count as edits.
 
 An instance counts as new until it has rendered a block, loaded a state, had a

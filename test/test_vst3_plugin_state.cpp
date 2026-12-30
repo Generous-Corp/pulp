@@ -8042,16 +8042,17 @@ TEST_CASE("VST3 hard stream errors do not retain a partial refused state",
     REQUIRE(unit.getState(&complete) == Steinberg::kResultOk);
     const auto state = complete.take();
     REQUIRE(state.size() > 8);
-    std::vector<uint8_t> prefix(state.begin(), state.begin() + 8);
     processor->plugin_state = "before-error";
-    VectorStream broken(prefix, Steinberg::kInternalError);
+    VectorStream expected_stream;
+    REQUIRE(unit.getState(&expected_stream) == Steinberg::kResultOk);
+    const auto expected = expected_stream.take();
+    VectorStream broken(state, Steinberg::kInternalError);
     REQUIRE(unit.setState(&broken) == Steinberg::kResultFalse);
     CHECK(processor->plugin_state == "before-error");
 
-    processor->plugin_state = "after-error";
     VectorStream resaved;
     REQUIRE(unit.getState(&resaved) == Steinberg::kResultOk);
-    CHECK(resaved.take() != prefix);
+    CHECK(resaved.take() == expected);
     REQUIRE(unit.terminate() == Steinberg::kResultOk);
 }
 
@@ -8083,7 +8084,7 @@ TEST_CASE("VST3 failed save with parameter-owning payload keeps current paramete
     REQUIRE(loader.initialize(&host_app) == Steinberg::kResultOk);
     auto* target = TestVst3Processor::g_last_processor;
     REQUIRE(target != nullptr);
-    target->owns_parameters = false;
+    target->owns_parameters = true;
     target->state().set_value(kGainParamId, 9.0f);
     VectorStream input(fallback_bytes);
     REQUIRE(loader.setState(&input) == Steinberg::kResultOk);

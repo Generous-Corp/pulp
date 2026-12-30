@@ -145,8 +145,8 @@ bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint
 ///   have been in use together: a payload that depends on parameter values must
 ///   load with any. A payload read while a load runs is never the last good one. Without one, the parameters are saved alone. When the
 ///   payload also carries the parameters
-///   (Processor::plugin_state_carries_parameters()), loading such a save takes
-///   the parameter values of the older payload.
+///   (Processor::plugin_state_carries_parameters()), loading such a save keeps
+///   the current parameter values while restoring the older payload.
 /// - A state refused by an instance nothing has happened to yet is written back
 ///   unchanged by the next save, for as long as the instance stays as the
 ///   refusal left it. A newer release may be able to read it. The first save or
@@ -205,6 +205,7 @@ class StateKeeper {
         bool holding_ = false; ///< the keeper already held a refused state
         bool keep_ = true;
         std::uint64_t begun_ = 0;
+        bool dirty_pending_ = false;
     };
 
     /// Forget everything; the processor was just built.
@@ -218,6 +219,11 @@ class StateKeeper {
 
     /// A window is about to open, through which the user can change anything.
     void window_opening(const state::StateStore& store, const Processor& processor);
+    /// Capture the pre-creation baseline. Call window_opened() only when the
+    /// editor was actually created; failed probes must not count as a window.
+    void window_probing(const state::StateStore& store, const Processor& processor);
+    void window_opened() noexcept;
+    void window_probe_cancel() noexcept;
 
     /// The adapter took a raised Processor::flag_state_dirty(). Main thread.
     void change_reported();
@@ -256,12 +262,14 @@ class StateKeeper {
     std::mutex mutex_;
     /// What an untouched instance looks like, once there is a reason to know.
     std::shared_ptr<const Snapshot> baseline_;
+    std::shared_ptr<const Snapshot> provisional_baseline_;
     std::shared_ptr<const Refused> refused_;
     std::shared_ptr<const Bytes> last_good_;
     bool window_opened_ = false; ///< ever, so the user may have cleared something
     int loads_running_ = 0;
     std::uint64_t loads_begun_ = 0;
     std::uint64_t refused_load_ = 0;
+    bool dirty_pending_from_restore_ = false;
 };
 
 } // namespace plugin_state_io

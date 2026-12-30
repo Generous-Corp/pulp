@@ -2721,13 +2721,14 @@ bool gui_create(const clap_plugin_t* plugin, const char*, bool) {
     if (!p->processor || !p->processor->has_editor())
         return false;
 
-    p->state_keeper.window_opening(p->store, *p->processor);
+    p->state_keeper.window_probing(p->store, *p->processor);
     std::string editor_error;
     legacy_gui(*p).bridge = std::make_unique<ViewBridge>(
         *p->processor, p->store, p->owner_alive.capture(), ViewBridge::Options::hosted_editor());
     if (!legacy_gui(*p).bridge->open(&editor_error)) {
         runtime::log_error("CLAP editor: bridge->open failed ({})", editor_error);
         legacy_gui(*p).bridge.reset();
+        p->state_keeper.window_probe_cancel();
         return false;
     }
 
@@ -2738,6 +2739,7 @@ bool gui_create(const clap_plugin_t* plugin, const char*, bool) {
 
     legacy_gui(*p).editor_host = view::PluginViewHost::create(*legacy_gui(*p).bridge->view(), opts);
     if (legacy_gui(*p).editor_host) {
+        p->state_keeper.window_opened();
         // Run editor automation, restore/reload, and scripted work per vsync.
         legacy_gui(*p).editor_host->set_idle_callback(
             make_editor_idle_pump(*legacy_gui(*p).bridge));
@@ -2774,6 +2776,7 @@ bool gui_create(const clap_plugin_t* plugin, const char*, bool) {
         runtime::log_error("CLAP editor: failed to create host");
         legacy_gui(*p).bridge->close();
         legacy_gui(*p).bridge.reset();
+        p->state_keeper.window_probe_cancel();
     }
     return legacy_gui(*p).editor_host != nullptr;
 }

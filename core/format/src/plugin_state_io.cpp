@@ -22,6 +22,7 @@ namespace {
 
 constexpr uint8_t kStateStoreMagic[4] = {'P', 'U', 'L', 'P'};
 constexpr uint8_t kEnvelopeMagic[4] = {'P', 'L', 'S', 'T'};
+constexpr uint32_t kEnvelopeFallbackFlag = 0x80000000u;
 constexpr uint32_t kEnvelopeVersion = 1;
 constexpr std::size_t kEnvelopeHeaderSize = 16;
 constexpr std::size_t kEnvelopeFooterSize = 4;
@@ -82,6 +83,7 @@ void clone_schema(const state::StateStore& source, state::StateStore& dest) {
 struct ParsedBlob {
     std::span<const uint8_t> store_blob;
     std::span<const uint8_t> plugin_blob;
+    bool fallback_payload = false;
 };
 
 /// Null when the author's code threw, which an empty payload does not mean.
@@ -114,6 +116,7 @@ bool safe_deserialize_plugin_state(Processor& processor,
 struct EnvelopeSizes {
     uint32_t store_size = 0;
     uint32_t plugin_size = 0;
+    bool fallback_payload = false;
     std::size_t payload_size = 0;
     std::size_t expected_size = 0;
     std::size_t crc_offset = 0;
@@ -126,7 +129,10 @@ bool read_envelope_sizes(std::span<const uint8_t> bytes,
     }
 
     sizes.store_size = choc::memory::readLittleEndian<uint32_t>(bytes.data() + 8);
-    sizes.plugin_size = choc::memory::readLittleEndian<uint32_t>(bytes.data() + 12);
+    const uint32_t encoded_plugin_size =
+        choc::memory::readLittleEndian<uint32_t>(bytes.data() + 12);
+    sizes.fallback_payload = (encoded_plugin_size & kEnvelopeFallbackFlag) != 0;
+    sizes.plugin_size = encoded_plugin_size & ~kEnvelopeFallbackFlag;
 
     const auto max_size = std::numeric_limits<std::size_t>::max();
     const auto store_size = static_cast<std::size_t>(sizes.store_size);
@@ -322,6 +328,7 @@ bool parse_blob(std::span<const uint8_t> bytes,
     parsed.store_blob = bytes.subspan(kEnvelopeHeaderSize, sizes.store_size);
     parsed.plugin_blob = bytes.subspan(kEnvelopeHeaderSize + sizes.store_size,
                                        sizes.plugin_size);
+    parsed.fallback_payload = sizes.fallback_payload;
     return true;
 }
 
@@ -509,7 +516,8 @@ std::vector<uint8_t> serialize(const state::StateStore& store,
 namespace {
 
 std::vector<uint8_t> wrap_state(const state::StateStore& store, const Processor& processor,
-                                StoreLayout layout, const std::vector<uint8_t>& plugin_blob) {
+                                StoreLayout layout, const std::vector<uint8_t>& plugin_blob,
+                                bool fallback_payload = false) {
     std::vector<uint8_t> store_blob;
     if (layout == StoreLayout::processor_owned_when_declared && !plugin_blob.empty() &&
         processor.plugin_state_carries_parameters()) {
@@ -526,7 +534,7 @@ std::vector<uint8_t> wrap_state(const state::StateStore& store, const Processor&
     }
 
     const auto max_u32 = static_cast<std::size_t>(std::numeric_limits<uint32_t>::max());
-    if (store_blob.size() > max_u32 || plugin_blob.size() > max_u32) {
+    if (store_blob.size() > max_u32 || plugin_blob.size() > (max_u32 & ~kEnvelopeFallbackFlag)) {
         return {};
     }
 
@@ -537,7 +545,9 @@ std::vector<uint8_t> wrap_state(const state::StateStore& store, const Processor&
     out.insert(out.end(), kEnvelopeMagic, kEnvelopeMagic + 4);
     append_u32(out, kEnvelopeVersion);
     append_u32(out, static_cast<uint32_t>(store_blob.size()));
-    append_u32(out, static_cast<uint32_t>(plugin_blob.size()));
+    const auto encoded_plugin_size =
+        static_cast<uint32_t>(plugin_blob.size()) | (fallback_payload ? kEnvelopeFallbackFlag : 0u);
+    append_u32(out, encoded_plugin_size);
     out.insert(out.end(), store_blob.begin(), store_blob.end());
     out.insert(out.end(), plugin_blob.begin(), plugin_blob.end());
     append_u32(out, crc32_simple(out.data(), out.size()));
@@ -581,12 +591,31 @@ bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint
     return false;
 }
 
+bool deserialize_fallback_parts(std::span<const uint8_t> store_blob,
+                                std::span<const uint8_t> plugin_blob, state::StateStore& store,
+                                Processor& processor) {
+    state::StateStore probe;
+    clone_schema(store, probe);
+    if (!probe.deserialize(store_blob))
+        return false;
+
+    const auto previous_store_blob = store.serialize();
+    const auto previous_plugin_blob = try_serialize_plugin_state(processor);
+    if (!safe_deserialize_plugin_state(processor, plugin_blob) || !store.deserialize(store_blob)) {
+        restore_previous_state(previous_store_blob, previous_plugin_blob.get(), store, processor);
+        return false;
+    }
+    return true;
+}
+
 bool deserialize(std::span<const uint8_t> bytes, state::StateStore& store, Processor& processor) {
     ParsedBlob parsed{};
     std::vector<uint8_t> migrated_storage;
     if (!parse_blob(bytes, parsed, migrated_storage)) {
         return false;
     }
+    if (parsed.fallback_payload && processor.plugin_state_carries_parameters())
+        return deserialize_fallback_parts(parsed.store_blob, parsed.plugin_blob, store, processor);
     return deserialize_parts(parsed.store_blob, parsed.plugin_blob, store, processor);
 }
 
@@ -607,23 +636,43 @@ void StateKeeper::start() {
     std::lock_guard<std::mutex> lock(mutex_);
     used_.store(false, std::memory_order_relaxed);
     baseline_.reset();
+    provisional_baseline_.reset();
     refused_.reset();
     last_good_.reset();
     window_opened_ = false;
     refused_load_ = 0;
+    dirty_pending_from_restore_ = false;
 }
 
 void StateKeeper::window_opening(const state::StateStore& store, const Processor& processor) {
+    window_probing(store, processor);
+    window_opened();
+}
+
+void StateKeeper::window_probing(const state::StateStore& store, const Processor& processor) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        window_opened_ = true;
-        if (baseline_ || used_.load(std::memory_order_relaxed))
+        if (baseline_ || provisional_baseline_ || used_.load(std::memory_order_relaxed))
             return;
     }
     auto now = capture(store, processor);
     std::lock_guard<std::mutex> lock(mutex_);
+    if (!baseline_ && !provisional_baseline_)
+        provisional_baseline_ = std::move(now);
+}
+
+void StateKeeper::window_opened() noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!baseline_)
-        baseline_ = std::move(now);
+        baseline_ = std::move(provisional_baseline_);
+    else
+        provisional_baseline_.reset();
+    window_opened_ = true;
+}
+
+void StateKeeper::window_probe_cancel() noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    provisional_baseline_.reset();
 }
 
 void StateKeeper::change_reported() {
@@ -635,7 +684,9 @@ void StateKeeper::change_reported() {
         // a later report is a real edit even before the Loading scope ends.
         if (loads_running_ != 0 && (!refused_ || refused_load_ != loads_begun_))
             return;
-        if (refused_)
+        if (refused_ && dirty_pending_from_restore_)
+            dirty_pending_from_restore_ = false;
+        else if (refused_)
             gave_up = forget_refused();
         else
             used_.store(true, std::memory_order_relaxed);
@@ -647,13 +698,16 @@ void StateKeeper::change_reported() {
 bool StateKeeper::forget_refused() {
     used_.store(true, std::memory_order_relaxed);
     baseline_.reset();
+    provisional_baseline_.reset();
     refused_load_ = 0;
+    dirty_pending_from_restore_ = false;
     return std::exchange(refused_, nullptr) != nullptr;
 }
 
 StateKeeper::Loading::Loading(StateKeeper& keeper, const state::StateStore& store,
                               const Processor& processor)
     : keeper_(keeper) {
+    dirty_pending_ = processor.state_dirty_pending();
     untouched_ = keeper.untouched(store, processor);
     std::lock_guard<std::mutex> lock(keeper.mutex_);
     holding_ = keeper.refused_ != nullptr;
@@ -670,10 +724,17 @@ bool StateKeeper::untouched(const state::StateStore& store, const Processor& pro
                             std::shared_ptr<const Snapshot>* observed) {
     std::shared_ptr<const Snapshot> before;
     bool holding = false;
+    bool gave_up = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         before = baseline_;
         holding = refused_ != nullptr;
+        if (holding && processor.state_dirty_pending() && !dirty_pending_from_restore_)
+            gave_up = forget_refused();
+    }
+    if (gave_up) {
+        log_given_up();
+        return false;
     }
     if (!holding) {
         if (used_.load(std::memory_order_relaxed) || processor.state_dirty_pending())
@@ -689,7 +750,6 @@ bool StateKeeper::untouched(const state::StateStore& store, const Processor& pro
     const auto now = capture(store, processor);
     if (observed)
         *observed = now;
-    bool gave_up = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         bool same_payload = !now->payload;
@@ -717,6 +777,17 @@ bool StateKeeper::untouched(const state::StateStore& store, const Processor& pro
 StateKeeper::Save StateKeeper::prepare_save(const state::StateStore& store,
                                             const Processor& processor) {
     Save out;
+    bool gave_up = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        // The adapter may not have delivered a pending dirty edge yet. Check
+        // it before copying refused_ so a post-refusal edit cannot be saved
+        // as the rejected bytes.
+        if (refused_ && processor.state_dirty_pending() && !dirty_pending_from_restore_)
+            gave_up = forget_refused();
+    }
+    if (gave_up)
+        log_given_up();
     std::uint64_t begun = 0;
     bool loading = false;
     {
@@ -765,6 +836,8 @@ std::vector<uint8_t> StateKeeper::save(const state::StateStore& store, const Pro
     if (state.refused)
         return state.refused->bytes;
     // An older payload does not carry the current parameters, so write them.
+    if (state.payload_is_older && !state.payload->empty())
+        return wrap_state(store, processor, StoreLayout::full, *state.payload, true);
     return wrap_state(store, processor, state.payload_is_older ? StoreLayout::full : layout,
                       *state.payload);
 }
@@ -773,10 +846,16 @@ bool StateKeeper::load(std::span<const uint8_t> bytes, state::StateStore& store,
                        Processor& processor, const Loading& loading, int container) {
     ParsedBlob parsed{};
     std::vector<uint8_t> migrated_storage;
-    if (parse_blob(bytes, parsed, migrated_storage) &&
-        deserialize_parts(parsed.store_blob, parsed.plugin_blob, store, processor)) {
-        accepted(parsed.plugin_blob);
-        return true;
+    if (parse_blob(bytes, parsed, migrated_storage)) {
+        const bool restored =
+            parsed.fallback_payload && processor.plugin_state_carries_parameters()
+                ? deserialize_fallback_parts(parsed.store_blob, parsed.plugin_blob, store,
+                                             processor)
+                : deserialize_parts(parsed.store_blob, parsed.plugin_blob, store, processor);
+        if (restored) {
+            accepted(parsed.plugin_blob);
+            return true;
+        }
     }
     refused(bytes, store, processor, loading, container);
     return false;
@@ -813,6 +892,7 @@ void StateKeeper::refused(std::span<const uint8_t> bytes, const state::StateStor
     if (!loading.holding_ && used_.load(std::memory_order_relaxed))
         return;
     auto now = capture(store, processor);
+    const bool pending_from_restore = !loading.dirty_pending_ && processor.state_dirty_pending();
     auto kept =
         std::make_shared<const Refused>(Refused{Bytes(bytes.begin(), bytes.end()), container});
     {
@@ -821,6 +901,7 @@ void StateKeeper::refused(std::span<const uint8_t> bytes, const state::StateStor
             now = std::make_shared<const Snapshot>(Snapshot{now->store, nullptr});
         refused_ = std::move(kept);
         refused_load_ = loading.begun_;
+        dirty_pending_from_restore_ = pending_from_restore;
         baseline_ = std::move(now);
     }
     runtime::log_warn("State: the plug-in could not read its saved state; "

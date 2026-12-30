@@ -35,6 +35,7 @@
 #include <stdexcept>
 #include <thread>
 #include <chrono>
+#include <tuple>
 #include <vector>
 
 // Minimal test processor
@@ -141,6 +142,8 @@ public:
     }
 
     std::vector<uint8_t> serialize_plugin_state() const override {
+        if (throw_on_serialize)
+            throw std::runtime_error("test save failure");
         std::vector<uint8_t> bytes(plugin_state.begin(), plugin_state.end());
         if (owns_parameters) {
             const float gain = state().get_value(1);
@@ -164,6 +167,7 @@ public:
     }
 
     std::string plugin_state;
+    bool throw_on_serialize = false;
 };
 
 inline std::unique_ptr<pulp::format::Processor> create_test() {
@@ -2705,6 +2709,48 @@ TEST_CASE("CLAP state keeps saved work through a failed save and a refused load"
     clap_entry.deinit();
 }
 
+TEST_CASE("CLAP failed save with parameter-owning payload keeps current parameters",
+          "[clap][entry][state][owned-state]") {
+    ScopedClapFactory record(test_clap::create_test);
+    REQUIRE(clap_entry.init("test"));
+    auto* factory =
+        static_cast<const clap_plugin_factory_t*>(clap_entry.get_factory(CLAP_PLUGIN_FACTORY_ID));
+    auto* desc = factory->get_plugin_descriptor(factory, 0);
+    auto open = [&] {
+        const auto* plugin = factory->create_plugin(factory, nullptr, desc->id);
+        REQUIRE(plugin != nullptr);
+        REQUIRE(plugin->init(plugin));
+        auto* processor = test_clap::g_last_processor;
+        auto* state =
+            static_cast<const clap_plugin_state_t*>(plugin->get_extension(plugin, CLAP_EXT_STATE));
+        REQUIRE(state != nullptr);
+        return std::tuple{plugin, processor, state};
+    };
+    auto [source, source_processor, source_state] = open();
+    source_processor->owns_parameters = true;
+    source_processor->state().set_value(1, -12.0f);
+    source_processor->plugin_state = "older";
+    MemoryStream first;
+    clap_ostream_t first_out{.ctx = &first, .write = stream_write};
+    REQUIRE(source_state->save(source, &first_out));
+    source_processor->state().set_value(1, 6.0f);
+    source_processor->throw_on_serialize = true;
+    MemoryStream fallback;
+    clap_ostream_t fallback_out{.ctx = &fallback, .write = stream_write};
+    REQUIRE(source_state->save(source, &fallback_out));
+    source->destroy(source);
+
+    auto [target, target_processor, target_state] = open();
+    target_processor->owns_parameters = true;
+    target_processor->state().set_value(1, 9.0f);
+    MemoryStream input{.bytes = fallback.bytes};
+    clap_istream_t in{.ctx = &input, .read = stream_read};
+    REQUIRE(target_state->load(target, &in));
+    CHECK(target_processor->state().get_value(1) == Catch::Approx(6.0f).margin(0.001f));
+    target->destroy(target);
+    clap_entry.deinit();
+}
+
 TEST_CASE("CLAP does not give back a state its host failed to read whole",
           "[clap][entry][state][state-keeper]") {
     ScopedClapFactory record(pulp::test::create_state_keeper_processor);
@@ -2713,19 +2759,23 @@ TEST_CASE("CLAP does not give back a state its host failed to read whole",
         StateKeeperClapHost host;
         const auto fresh = host.save();
         host.processor->work = "before-error";
+        const auto expected = host.save();
+        struct HardError {
+            const std::vector<uint8_t>& bytes;
+            int calls = 0;
+        } source{fresh};
         const auto failing_read = [](const clap_istream_t* stream, void* buffer,
                                      uint64_t) -> int64_t {
-            auto& calls = *static_cast<int*>(stream->ctx);
-            if (calls++ > 0)
+            auto& source = *static_cast<HardError*>(stream->ctx);
+            if (source.calls++ > 0)
                 return -1;
-            std::memcpy(buffer, "PLST", 4);
-            return 4;
+            std::memcpy(buffer, source.bytes.data(), source.bytes.size());
+            return static_cast<int64_t>(source.bytes.size());
         };
-        int calls = 0;
-        clap_istream_t in{.ctx = &calls, .read = failing_read};
+        clap_istream_t in{.ctx = &source, .read = failing_read};
         CHECK_FALSE(host.state->load(host.plugin, &in));
         CHECK(host.processor->work == "before-error");
-        CHECK(host.save() != fresh);
+        CHECK(host.save() == expected);
     }
     clap_entry.deinit();
 }

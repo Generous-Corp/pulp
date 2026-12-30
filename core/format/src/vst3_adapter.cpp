@@ -399,7 +399,10 @@ void PulpVst3Processor::terminate_contract_views() {
 }
 
 bool PulpVst3Processor::contract_host_action(const HostActionRequest& request) {
-    if (request.action != HostAction::mark_state_dirty || componentHandler == nullptr)
+    if (request.action != HostAction::mark_state_dirty)
+        return false;
+    state_keeper_.change_reported();
+    if (componentHandler == nullptr)
         return false;
     Steinberg::FUnknownPtr<Steinberg::Vst::IComponentHandler2> handler(componentHandler);
     return handler && handler->setDirty(true) == Steinberg::kResultOk;
@@ -1314,7 +1317,7 @@ IPlugView* PLUGIN_API PulpVst3Processor::createView(FIDString name) {
             return nullptr;
         }
         if (processor_)
-            state_keeper_.window_opening(store_, *processor_);
+            state_keeper_.window_probing(store_, *processor_);
         // A processor with an editor factory opens its editor through the
         // editor-host contract; create_view() stays the path without one.
         if (processor_) {
@@ -1324,16 +1327,26 @@ IPlugView* PLUGIN_API PulpVst3Processor::createView(FIDString name) {
                                                       [this](const HostActionRequest& request) {
                                                           return contract_host_action(request);
                                                       });
-                if (view != nullptr)
+                if (view != nullptr) {
+                    state_keeper_.window_opened();
                     contract_views_.push_back(view);
+                } else {
+                    state_keeper_.window_probe_cancel();
+                }
                 return view;
             }
         }
         if (processor_ && processor_->has_editor()) {
             trace.mark("before_make_plug_view");
-            return make_plug_view(*processor_, store_, owner_alive_.capture(),
-                                  remembered_editor_size_);
+            auto* view = make_plug_view(*processor_, store_, owner_alive_.capture(),
+                                        remembered_editor_size_);
+            if (view != nullptr)
+                state_keeper_.window_opened();
+            else
+                state_keeper_.window_probe_cancel();
+            return view;
         }
+        state_keeper_.window_probe_cancel();
 #endif
     }
     return nullptr;
