@@ -406,3 +406,18 @@ TEST_CASE("PullRateDetector: real time stays live, a fast pull is detected with 
     }
     REQUIRE_FALSE(fast);
 }
+
+TEST_CASE("AsyncBlockWorker: inline jobs complete even with a zero wait deadline",
+          "[audio][async-block-worker]") {
+    Worker worker;
+    auto config = mono_config(0);
+    config.wait_deadline = std::chrono::microseconds(0);
+    REQUIRE(worker.prepare(config, identity_job));
+    Driver driver{worker};
+    driver.block(1);
+    REQUIRE(driver.out[0] == 1.0f);
+    REQUIRE(worker.stats().produced_frames == 1);
+    REQUIRE(worker.stats().waits == 1);
+    REQUIRE(worker.stats().wait_timeouts == 0);
+    REQUIRE(worker.stats().miss_frames == 0);
+}

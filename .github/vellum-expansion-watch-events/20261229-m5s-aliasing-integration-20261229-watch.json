@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261229-m5s-aliasing-integration-20261229-watch",
+  "created_at": "2026-12-29T18:13:12Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging",
+    "design-source-ingest"
+  ],
+  "rationale": "Audio validation CLI, MCP routing, analysis artifacts, and tests changed under watched Pulp trees. This is a watch-only measurement integration with no design-import, Chromium, rendering, packaging, or Vellum authority move. Focused audio, MCP, docs, and registry checks pass.",
+  "tests": [
+    "ctest --test-dir build -R pulp-test-audio-doctor",
+    "ctest --test-dir build -R pulp-test-cli-audio-validate",
+    "ctest --test-dir build -R pulp-test-mcp-server",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

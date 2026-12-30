@@ -25,6 +25,12 @@
       ]
     },
     {
+      "path": "test/test_filter_banks.cpp",
+      "needles": [
+        "SvfBank voices are bit-identical to independent Svfs in every mode"
+      ]
+    },
+    {
       "path": "docs/guides/signal-processing.md",
       "needles": [
         "The saturator is a `LadderSaturation` choice."

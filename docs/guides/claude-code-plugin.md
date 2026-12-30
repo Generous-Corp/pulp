@@ -223,7 +223,10 @@ For programme loudness, call the same tool with `operation: "loudness"` and
 the captured `file`. The report includes integrated LUFS, LRA, sample peak and
 oversampled true peak, with an `availability` entry for each reading. Optional
 limits are `integrated_lufs_min`, `integrated_lufs_max`, `lra_max` and
-`true_peak_max`. A partial final hop may be zero-padded for measurement, while
+`true_peak_max`. For example, `{"operation":"loudness","file":"levels.wav","lra_max":15}`
+checks a 15 LU maximum. LRA uses separately gated three-second windows.
+A measured 21 LU range returns exit 1 and preserves the number in
+`structuredContent.lra_lu`. A partial final hop may be zero-padded for measurement, while
 eligibility always uses the real frame count. Incomplete windows, unsupported
 rates, malformed or truncated WAVs, non-finite samples and over-limit finite
 samples return exit 2 with a reason. The structured report carries the shared

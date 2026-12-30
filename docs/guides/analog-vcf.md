@@ -145,6 +145,9 @@ type-version bump when persisted graphs must distinguish the old timing.
 
 ## Reset and real-time behavior
 
+The cascade engine replaces nonfinite input samples with zero before oversampling
+and preserves the filter history accumulated from finite samples.
+
 - `reset()` clears pole and oversampling history, restores deterministic drift
   state, and snaps smoothed coefficients to their current targets.
 - `set_sample_rate()` resets both layers. `OtaCascadeFilterT` resets on an

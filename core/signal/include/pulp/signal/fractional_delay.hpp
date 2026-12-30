@@ -351,6 +351,20 @@ template <typename SampleType = float> class FractionalDelayLineT {
     static_assert(std::is_floating_point_v<SampleType>);
 
   public:
+    FractionalDelayLineT() = default;
+    FractionalDelayLineT(const FractionalDelayLineT&) = default;
+    FractionalDelayLineT& operator=(const FractionalDelayLineT&) = default;
+
+    FractionalDelayLineT(FractionalDelayLineT&& other) noexcept {
+        move_from(std::move(other));
+    }
+
+    FractionalDelayLineT& operator=(FractionalDelayLineT&& other) noexcept {
+        if (this != &other)
+            move_from(std::move(other));
+        return *this;
+    }
+
     [[nodiscard]] bool prepare(std::size_t maximum_delay_samples, FractionalDelayMethod method) {
         return prepare_impl(maximum_delay_samples, method, 1u);
     }
@@ -523,6 +537,19 @@ template <typename SampleType = float> class FractionalDelayLineT {
     }
 
   private:
+    void move_from(FractionalDelayLineT&& other) noexcept {
+        buffer_ = std::move(other.buffer_);
+        write_ = std::exchange(other.write_, 0u);
+        valid_ = std::exchange(other.valid_, 0u);
+        maximum_delay_samples_ = std::exchange(other.maximum_delay_samples_, 0u);
+        thiran_integer_interval_start_ = std::exchange(other.thiran_integer_interval_start_, 1u);
+        method_ = std::exchange(other.method_, FractionalDelayMethod::thiran1);
+        thiran_input_ = std::exchange(other.thiran_input_, 0.0L);
+        thiran_output_ = std::exchange(other.thiran_output_, 0.0L);
+        prepared_ = std::exchange(other.prepared_, false);
+        other.buffer_.clear();
+    }
+
     template <typename DelayAt>
     FractionalDelayBlockResult process_block(const SampleType* input, SampleType* output,
                                              std::size_t frames, DelayAt&& delay_at) noexcept {

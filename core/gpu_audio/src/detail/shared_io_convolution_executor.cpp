@@ -5,6 +5,22 @@
 
 namespace pulp::gpu_audio::detail {
 
+namespace {
+
+// Kept out of line for x86_64 builds that run under Rosetta. When the slot
+// index comes straight from a division, the compiler may leave it in rdx, use
+// it to address the compare-exchange and then clear rdx. That is valid x86, but
+// Rosetta (seen on macOS 27.3.1) then uses slot 0, so a ready block in another
+// slot is never claimed. Here the slot arrives as an address, so the
+// compare-exchange does not use the remainder.
+[[gnu::noinline]] bool exchange_state(std::atomic<std::uint64_t>& state, std::uint64_t expected,
+                                      std::uint64_t desired) noexcept {
+    return state.compare_exchange_strong(expected, desired, std::memory_order_acq_rel,
+                                         std::memory_order_acquire);
+}
+
+} // namespace
+
 bool SharedIoConvolutionExecutor::prepare(const Config& config, std::uint64_t epoch,
                                           std::uint64_t first_sequence) {
     if (prepared_ || !config.capacity || !config.channels || !config.block || !config.ir_length ||
@@ -145,10 +161,7 @@ void SharedIoConvolutionExecutor::advance_callback_watermark(std::uint64_t seque
 std::span<const float> SharedIoConvolutionExecutor::take_ready(std::uint64_t sequence) noexcept {
     if (fenced_.load(std::memory_order_acquire) || sequence < valid_from_ || sequence & kClaimed)
         return {};
-    auto& state = ready_state_[sequence % c_.capacity];
-    auto expected = sequence;
-    if (!state.compare_exchange_strong(expected, sequence | kClaimed, std::memory_order_acq_rel,
-                                       std::memory_order_acquire))
+    if (!exchange_state(ready_state_[sequence % c_.capacity], sequence, sequence | kClaimed))
         return {};
     return {ready_.data() + std::size_t(sequence % c_.capacity) * c_.channels * c_.block,
             std::size_t(c_.channels) * c_.block};
@@ -157,9 +170,7 @@ std::span<const float> SharedIoConvolutionExecutor::take_ready(std::uint64_t seq
 bool SharedIoConvolutionExecutor::release_ready(std::uint64_t sequence) noexcept {
     if (sequence & kClaimed)
         return false;
-    auto expected = sequence | kClaimed;
-    return ready_state_[sequence % c_.capacity].compare_exchange_strong(
-        expected, kEmpty, std::memory_order_release, std::memory_order_acquire);
+    return exchange_state(ready_state_[sequence % c_.capacity], sequence | kClaimed, kEmpty);
 }
 
 } // namespace pulp::gpu_audio::detail

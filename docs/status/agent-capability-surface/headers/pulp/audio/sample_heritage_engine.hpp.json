@@ -1,9 +1,9 @@
 {
   "domain": "audio",
   "source": "core/audio/include/pulp/audio/sample_heritage_engine.hpp",
-  "fingerprint": "sha256:a91726423011e52c45798dfa31e7cc9719e487009a59e4c8e66c852e9448b5db",
+  "fingerprint": "sha256:be05157c7cc2d5d1d48f418e78f80350a96db7376e7ebf3996c359d8365487d1",
   "include": "pulp/audio/sample_heritage_engine.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Prepared sampler heritage execution and fixed-capacity filter state; processing infrastructure behind the sampler rather than an independent authoring capability."
 }

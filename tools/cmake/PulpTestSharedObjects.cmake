@@ -61,6 +61,14 @@ function(_pulp_test_shared_objects_define)
         target_link_libraries(pulp-test-rt-intercept PRIVATE
             pulp::native-components pulp::runtime)
         set_target_properties(pulp-test-rt-intercept PROPERTIES FOLDER "test-support")
+        if(APPLE)
+            # Every consumer of the interceptor must also carry the dyld
+            # observer; otherwise libc++ lock calls bypass the measured probe.
+            add_library(pulp-test-callback-lock-interpose SHARED
+                "${CMAKE_SOURCE_DIR}/test/native_components/rt_lock_interpose.cpp")
+            set_target_properties(pulp-test-callback-lock-interpose PROPERTIES
+                FOLDER "test-support")
+        endif()
     endif()
 endfunction()
 
@@ -125,6 +133,9 @@ function(_pulp_test_shared_objects_finalize)
         pulp_test_shared_objects_rewrite(_rewritten "${_sources}")
         if(_rewritten_changed)
             set_property(TARGET ${_t} PROPERTY SOURCES "${_rewritten}")
+            if(APPLE AND _rewritten MATCHES "TARGET_OBJECTS:pulp-test-rt-intercept")
+                target_link_libraries(${_t} PRIVATE pulp-test-callback-lock-interpose)
+            endif()
         endif()
     endforeach()
 endfunction()

@@ -12,6 +12,15 @@ requires:
 
 # Android Skill
 
+## MIDI FIFO payload bounds
+
+The Android MIDI FIFO stores each event in a fixed-size byte array. Validate
+the incoming payload length before copying and reject a payload larger than
+that array. Truncating an oversized message changes its MIDI meaning, while
+copying it without the check overruns the event storage. The Android-targeted
+native MIDI regression covers oversized payload rejection; host builds cover
+the BLE MIDI registry lifecycle separately.
+
 Build, deploy, and debug Pulp on Android. This skill captures the architecture decisions and hard-won gotchas from the Android platform bringup.
 
 ## Pre-flight: plugin ↔ CLI skew check
@@ -39,6 +48,13 @@ compiles and links float/double buffers for arm64 and x86_64 at API 26 and 28.
 The API 28 cases are positive controls for the original compiler failure.
 This is compile/link evidence; the existing aligned-buffer tests cover runtime
 alignment, initialization, and resizing.
+
+## Demo synth oscillator phase
+
+The demo synth wraps saw phase from +1 to -1. One cycle spans two phase
+units, so advance by `2 * frequency / sample_rate` per sample. The square
+oscillator uses the same phase. `pulp-test-frame-fill` checks the requested
+pitch at four sample rates without opening an Oboe stream.
 
 ## Hand-listed signal include directories need `core/simd/include`
 

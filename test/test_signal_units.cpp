@@ -89,3 +89,25 @@ TEST_CASE("Musical division table is order-locked and correct", "[signal][units]
     REQUIRE(division_to_beats(Division::sixty_fourth) < division_to_beats(Division::thirty_second));
     REQUIRE_THAT(division_to_samples(Division::quarter, 120.0f, 48000.0), WithinAbs(24000.0, 1e-3));
 }
+
+TEST_CASE("One-pole coefficients retain long float time constants", "[signal][units]") {
+    using pulp::signal::units::ms_to_onepole_coef;
+    for (float rate : {44100.0f, 48000.0f, 96000.0f, 192000.0f}) {
+        for (float ms : {10.0f, 1000.0f, 60000.0f, 120000.0f}) {
+            const double coefficient = ms_to_onepole_coef(ms, rate);
+            const double measured_ms = -1000.0 / (rate * std::log1p(-coefficient));
+            CAPTURE(rate, ms, coefficient, measured_ms);
+            REQUIRE_THAT(measured_ms, WithinAbs(ms, ms * 2.0e-6));
+
+            // A double accumulator isolates coefficient error from state rounding.
+            const int frames = static_cast<int>(rate);
+            double value = 0.0;
+            for (int frame = 0; frame < frames; ++frame)
+                value += coefficient * (1.0 - value);
+            const double expected = -std::expm1(-1000.0 / ms);
+            REQUIRE_THAT(value, WithinAbs(expected, 2.0e-7));
+        }
+        REQUIRE(ms_to_onepole_coef(0.0f, rate) == 1.0f);
+        REQUIRE(ms_to_onepole_coef(-1.0f, rate) == 1.0f);
+    }
+}
