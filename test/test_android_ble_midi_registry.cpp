@@ -107,8 +107,8 @@ TEST_CASE("Android BLE MIDI registry routes a fake peripheral lifecycle",
 #if defined(__ANDROID__)
 TEST_CASE("Android MIDI FIFO rejects messages it cannot represent", "[midi][android]") {
     std::array<std::uint8_t, 17> oversized{};
-    REQUIRE_FALSE(pulp::midi::android::push_bytes(oversized.data(),
-                                                   static_cast<int>(oversized.size()), 0));
+    REQUIRE_FALSE(
+        pulp::midi::android::push_bytes(oversized.data(), static_cast<int>(oversized.size()), 0));
     REQUIRE_FALSE(pulp::midi::android::has_pending());
 }
 #endif

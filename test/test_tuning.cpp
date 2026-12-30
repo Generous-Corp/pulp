@@ -87,8 +87,8 @@ TEST_CASE("equal temperament tuning returns canonical MIDI frequencies") {
                 std::numeric_limits<double>::quiet_NaN()) == -1);
     // Finite inputs can still have an overflowing ratio.  The result remains
     // clamped to the MIDI range without an out-of-range floating-to-int cast.
-    REQUIRE(pulp::midi::equal_temperament_note_for_frequency(
-                std::numeric_limits<double>::max(), 1e-300) == 127);
+    REQUIRE(pulp::midi::equal_temperament_note_for_frequency(std::numeric_limits<double>::max(),
+                                                             1e-300) == 127);
     REQUIRE(pulp::midi::equal_temperament_note_for_frequency(
                 std::numeric_limits<double>::denorm_min(), 1e300) == 0);
 }
