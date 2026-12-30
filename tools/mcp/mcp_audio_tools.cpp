@@ -16,7 +16,9 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -499,6 +501,49 @@ bool audio_number(const choc::value::ValueView& v) {
     return (v.isFloat() || v.isInt()) && std::isfinite(v.get<double>());
 }
 
+std::string validate_latency(const choc::value::Value& params, const std::string& file) {
+    const auto ref = params["reference"];
+    if (!ref.isString() || ref.getString().empty() || ref.getString().front() == '-' ||
+        ref.getString().find('\0') != std::string_view::npos)
+        return validation_refusal("Use reference for the dry file path");
+    std::vector<std::string> args{
+        "audio",     "validate", "doctor",      file,
+        "--latency", "--json",   "--reference", std::string(ref.getString())};
+    std::string error;
+    params.getView().visitObjectMembers([&](std::string_view key,
+                                            const choc::value::ValueView& value) {
+        if (key == "operation" || key == "file" || key == "reference")
+            return;
+        if (key == "latency_policy") {
+            if (!value.isString() ||
+                (value.getString() != "delayed-null" && value.getString() != "marker")) {
+                error = "Choose latency_policy delayed-null or marker";
+                return;
+            }
+            args.emplace_back("--latency-policy");
+            args.emplace_back(value.getString());
+            return;
+        }
+        if (key != "reported_samples" && key != "latency_tolerance" && key != "latency_expect" &&
+            key != "latency_marker" && key != "latency_intrinsic" && key != "latency_max_delay") {
+            error = "Unexpected latency option: " + std::string(key);
+            return;
+        }
+        if (!value.isInt() || value.get<std::int64_t>() < 0 ||
+            value.get<std::int64_t>() > std::numeric_limits<int>::max()) {
+            error = "Pass a nonnegative integer sample count in " + std::string(key);
+            return;
+        }
+        auto flag = "--" + std::string(key);
+        std::replace(flag.begin(), flag.end(), '_', '-');
+        args.push_back(std::move(flag));
+        args.push_back(choc::json::toString(value, false));
+    });
+    if (!error.empty())
+        return validation_refusal(error);
+    return run_audio_validation(args);
+}
+
 std::string validate_phase(const choc::value::Value& params, const std::string& file) {
     const auto ref = params["reference"];
     if (!ref.isString() || ref.getString().empty() || ref.getString().front() == '-' ||
@@ -706,6 +751,8 @@ std::string handle_audio_validate(const std::string& params_json) {
     if (file.empty() || file.front() == '-' || file.find('\0') != std::string::npos)
         return validation_refusal("Pass the captured file path in file");
     const auto operation = params["operation"].getString();
+    if (operation == "latency")
+        return validate_latency(params, file);
     if (operation == "phase")
         return validate_phase(params, file);
     if (operation == "aliasing")

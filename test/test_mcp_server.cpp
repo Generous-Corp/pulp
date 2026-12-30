@@ -4051,11 +4051,85 @@ TEST_CASE("MCP phase keeps measured failures distinct from missing evidence",
          2);
 }
 
+TEST_CASE("MCP latency keeps clean, faulted and unmeasurable evidence distinct",
+          "[mcp][tools][audio][latency-doctor]") {
+    const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
+    require_contains(tools,
+                     R"("enum":["phase","latency","aliasing","sidebands","loudness","compare"])");
+    require_contains(tools, "reported_samples");
+
+    CliProjectRoot project(built_cli());
+    ScopedCurrentPath cwd(project.path());
+    using namespace pulp_test::wav;
+    constexpr int frames = 256;
+    constexpr int delay = 7;
+    Bytes dry_samples, wet_samples;
+    for (int i = 0; i < frames; ++i) {
+        append_sample(dry_samples, static_cast<std::int16_t>(i == 0 ? 8192 : 0));
+        append_sample(wet_samples, static_cast<std::int16_t>(i == delay ? 8192 : 0));
+    }
+    const auto write = [](const char* path, const Bytes& samples) {
+        const auto bytes = make_wav(make_format(1u, 1u, 48000u, 16u), samples);
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(out.good());
+    };
+    write("dry.wav", dry_samples);
+    write("wet.wav", wet_samples);
+
+    const auto call = [&](const std::string& args, int code) {
+        const auto response = handle_request(tool_call("76", "pulp_audio_validate", args));
+        INFO(response);
+        const auto doc = choc::json::parse(response);
+        const auto result = doc["result"];
+        CHECK(result["isError"].getWithDefault<bool>(false) == (code != 0));
+        REQUIRE(result.hasObjectMember("structuredContent"));
+        const auto report = result["structuredContent"];
+        CHECK(report["exit_code"].get<int>() == code);
+        CHECK(report["available"].getBool() == (code != 2));
+        CHECK(report["reason"].getString().empty() == (code == 0));
+        return choc::value::Value(report);
+    };
+
+    const auto clean = call(
+        R"({"operation":"latency","file":"wet.wav","reference":"dry.wav","latency_policy":"marker","reported_samples":7})",
+        0);
+    CHECK(clean["measured_samples"].get<int>() == delay);
+    CHECK(clean["contract_outcome"].getString() == "satisfied");
+
+    const auto fault = call(
+        R"({"operation":"latency","file":"wet.wav","reference":"dry.wav","latency_policy":"marker","reported_samples":6})",
+        1);
+    CHECK(fault["contract_outcome"].getString() == "violated");
+
+    const auto invalid = call(
+        R"({"operation":"latency","file":"wet.wav","reference":"missing.wav","latency_policy":"marker","reported_samples":7})",
+        2);
+    CHECK_FALSE(invalid["availability"]["measured_samples"]["available"].getBool());
+    const auto partial = call(
+        R"({"operation":"latency","file":"wet.wav","reference":"dry.wav","latency_policy":"marker"})",
+        2);
+    CHECK(partial["availability"]["measured_samples"]["available"].getBool());
+    CHECK_FALSE(partial["availability"]["reported_samples"]["available"].getBool());
+    CHECK(partial["measured_samples"].get<int>() == delay);
+    for (const auto* bad : {R"("reported_samples":-1)", R"("reported_samples":0.5)",
+                            R"("reported_samples":2147483648)", R"("latency_policy":"other")",
+                            R"("group_delay_expect":7)", R"("latency_expect":"7")"}) {
+        const auto refused =
+            call(std::string(R"({"operation":"latency","file":"wet.wav","reference":"dry.wav",)") +
+                     bad + "}",
+                 2);
+        CHECK_FALSE(refused.hasObjectMember("measured_samples"));
+    }
+}
+
 TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
           "[mcp][tools][audio][aliasing][sidebands]") {
     const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
     require_contains(tools, R"("required":["operation","file"])");
-    require_contains(tools, R"("enum":["phase","aliasing","sidebands","loudness","compare"])");
+    require_contains(tools,
+                     R"("enum":["phase","latency","aliasing","sidebands","loudness","compare"])");
     require_contains(tools, "fixed 20 Hz to 20 kHz band");
     require_contains(tools, "sample rate >=40 kHz");
 
@@ -4300,7 +4374,8 @@ TEST_CASE("MCP loudness uses one operation route and preserves CLI evidence",
           "[mcp][tools][audio][loudness-doctor]") {
     const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
     require_contains(tools, R"("name":"pulp_audio_validate")");
-    require_contains(tools, R"("enum":["phase","aliasing","sidebands","loudness","compare"])");
+    require_contains(tools,
+                     R"("enum":["phase","latency","aliasing","sidebands","loudness","compare"])");
     require_contains(tools, "integrated_lufs_max");
 
     CliProjectRoot project(built_cli());

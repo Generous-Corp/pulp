@@ -24,6 +24,9 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/signal/smoothed_value.hpp": "Pulp::signal",
     "pulp/signal/indexed_control.hpp": "Pulp::signal",
     "pulp/signal/control_math.hpp": "Pulp::signal",
+    "pulp/signal/chorus.hpp": "Pulp::signal",
+    "pulp/signal/phaser.hpp": "Pulp::signal",
+    "pulp/signal/reverb.hpp": "Pulp::signal",
     "pulp/host/signal_graph_authoring.hpp": "Pulp::host",
     "pulp/host/signal_graph.hpp": "Pulp::host",
     "pulp/host/signal_graph_runtime.hpp": "Pulp::host",
@@ -1724,6 +1727,16 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
+        "include": "pulp/signal/modal_bank.hpp",
+        "fingerprint": "sha256:9121b356e978159a66ccd3dcd05d7403071615d8b13b01f08fccedb428dd7eec",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Realtime modal resonator bank with fixed-capacity storage and mode state "
+            "management. The bank has no independent agent capability."
+        ),
+    },
+    {
         "include": "pulp/signal/two_pole_resonator.hpp",
         "fingerprint": "sha256:46c762aca702becc33f51ad1a0db963ee84a3b397e6202a859944c619d9bc2ec",
         "disposition": "infrastructure",
@@ -1742,6 +1755,36 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             "The classic comb-and-allpass reverb tier, driven by the same fdn::Param set as "
             "the FDN engine. A processor primitive driven from the owner's own process(); "
             "it makes no installed agent capability claim of its own."
+        ),
+    },
+    {
+        "include": "pulp/signal/chorus.hpp",
+        "fingerprint": "sha256:0227c94d012397ab78d35d97aa89ac3e10922cfa4d219de4bf7e74cb6a7ac62c",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "The scalar Chorus processor is realtime signal infrastructure reached through "
+            "owner processing paths; it makes no independently advertised agent capability claim."
+        ),
+    },
+    {
+        "include": "pulp/signal/phaser.hpp",
+        "fingerprint": "sha256:086c724abd00fa517763c0fd246488f969787a8626e2284c597b7c3861e09a79",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "The scalar Phaser processor is realtime signal infrastructure reached through owner "
+            "processing paths; it makes no independently advertised agent capability claim."
+        ),
+    },
+    {
+        "include": "pulp/signal/reverb.hpp",
+        "fingerprint": "sha256:4ab00dfa338e87cb64491f6f03c56edf5c44250df2e2dc1648abfde2186ede9c",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "The scalar four-line reverb processor is realtime signal infrastructure reached "
+            "through owner processing paths; it makes no independently advertised agent capability claim."
         ),
     },
     {

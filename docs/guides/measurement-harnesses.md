@@ -54,12 +54,11 @@ pulp audio validate compare /tmp/ref.wav /tmp/cand.wav --mode null --tolerance -
 ```
 
 `pulp audio render` loads a bundle through Pulp's plugin host and runs it
-block by block against a generated or supplied input. `--input-signal` takes exactly four
-things and no more: `silence`, `sine:<hz>[,<dbfs>]`, `noise[:<seed>]`, and
-`impulse[:<frame>]`. The noise seed is explicit precisely so a run reproduces.
-Note what is missing — there is no sweep, no chirp, no multitone, no burst. A
-swept-sine measurement means generating the WAV yourself and passing it with
-`--input`, which is a real limit on how much of the loop the CLI alone closes. `--param <id>=<value>[@frame]`
+block by block against a generated or supplied input. For a latency check, use
+`--input-signal noise:9` on a unity-gain path or `--input-signal impulse:0`
+for a marker. Other inputs include silence, sine, step, burst, stepped levels,
+log sweep, multitone, twin tone and seeded pink noise. See
+`pulp audio render --help` for their units and syntax. `--param <id>=<value>[@frame]`
 sets or automates a parameter, and the values are in the plugin's own units,
 not normalized 0–1. `--midi note:<note>,<vel>,<on>[,<off>]` drives an
 instrument. `--json` puts the metrics on stdout and `--manifest <file.json>`
@@ -69,10 +68,12 @@ measure step speak one schema. That object is per-channel `peak_dbfs`,
 `rms_dbfs` and `dc_offset`, plus a frequency estimate with its confidence —
 which is what a script branches on.
 
-One limit on the analysis verb worth stating here: `validate doctor --response`
-reports **magnitude only**, at the checkpoint frequencies you name. There is no
-phase in that output. Group delay is a separate analyzer in the C++ lane and is
-not exposed through this verb.
+Use `validate doctor --response` for magnitude. With matched input and output
+files, use `--phase 750,6000 --reference dry.wav` for transfer phase and group
+delay at two frequencies. To check a host's report of 13 samples against a
+delayed copy of seeded noise, run
+`pulp audio validate doctor wet.wav --latency --reference dry.wav --reported-samples 13 --json`.
+Read [the latency guide](latency-proof.md) for the marker policy and limits.
 
 **What `pulp audio render` cannot do: it is bundle-only.** `--plugin` takes a
 compiled VST3, AU, AUv3, CLAP, or LV2 on disk, and there is no flag that
