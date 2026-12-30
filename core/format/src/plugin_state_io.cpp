@@ -684,7 +684,7 @@ void StateKeeper::change_reported(bool from_restore) {
         // a later report is a real edit even before the Loading scope ends.
         if (loads_running_ != 0 && (!refused_ || refused_load_ != loads_begun_))
             return;
-        if (from_restore && refused_ && dirty_pending_from_restore_)
+        if (from_restore && refused_ && dirty_pending_from_restore_ && processor_ && processor_->state_dirty_generation() == dirty_restore_generation_)
             dirty_pending_from_restore_ = false;
         else if (refused_)
             gave_up = forget_refused();
@@ -712,7 +712,7 @@ StateKeeper::Loading::Loading(StateKeeper& keeper, const state::StateStore& stor
     std::lock_guard<std::mutex> lock(keeper.mutex_);
     holding_ = keeper.refused_ != nullptr;
     begun_ = ++keeper.loads_begun_;
-    ++keeper.loads_running_;
+    ++keeper.loads_running_; keeper.processor_ = &processor;
 }
 
 StateKeeper::Loading::~Loading() {
@@ -902,6 +902,7 @@ void StateKeeper::refused(std::span<const uint8_t> bytes, const state::StateStor
         refused_ = std::move(kept);
         refused_load_ = loading.begun_;
         dirty_pending_from_restore_ = pending_from_restore;
+        dirty_restore_generation_ = processor.state_dirty_generation();
         baseline_ = std::move(now);
     }
     runtime::log_warn("State: the plug-in could not read its saved state; "

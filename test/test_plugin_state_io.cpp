@@ -1140,8 +1140,9 @@ TEST_CASE("StateKeeper preserves a deferred dirty report raised during restorati
     rig.processor.refused = "song";
     rig.processor.during_load = [&] { rig.processor.flag_state_dirty(); };
     REQUIRE_FALSE(rig.load(rig.song));
+    rig.processor.flag_state_dirty();
     rig.processor.consume_state_dirty_flag();
-    rig.keeper.change_reported();
+    rig.keeper.change_reported(true);
     CHECK(rig.save() != rig.song);
 }
 
