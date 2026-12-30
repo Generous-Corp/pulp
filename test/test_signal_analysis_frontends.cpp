@@ -345,3 +345,76 @@ TEST_CASE("prepare is transactional and processing allocates nothing",
         CHECK(probe.allocation_count() == 0);
     }
 }
+
+TEST_CASE("SuperFlux retains every supported reference lag through wrap",
+          "[signal][analysis-frontends][superflux]") {
+    for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        auto settings = config(256, 256);
+        settings.sample_rate = rate;
+        for (std::uint32_t lag = 1; lag <= 8; ++lag) {
+            CAPTURE(rate, lag);
+            pulp::signal::SuperFluxConfig params;
+            params.lag_frames = lag;
+            for (const auto width : {1u, 3u, 15u}) {
+                params.max_filter_width = width;
+                pulp::signal::detail::SuperFluxNoveltyT<float, 256> novelty;
+                REQUIRE(novelty.prepare(settings, params));
+                std::array<std::complex<float>, 129> spectrum{};
+                for (int repetition = 0; repetition < 2; ++repetition) {
+                    novelty.reset();
+                    for (std::uint32_t frame = 0; frame < 32; ++frame) {
+                        const double amplitude = 0.01 * frame;
+                        spectrum.fill({static_cast<float>(amplitude), 0.0f});
+                        const double actual = novelty.process(spectrum.data());
+                        const auto compressed = [](float value) {
+                            return std::log1p(1000.0 * 2.0 * value / 127.5);
+                        };
+                        const double expected = frame < lag ? 0.0 : novelty.band_count() *
+                            (compressed(static_cast<float>(amplitude)) -
+                             compressed(static_cast<float>(0.01 * (frame - lag))));
+                        CHECK(actual == Catch::Approx(expected).margin(1e-9));
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("SuperFlux maximum lag detects a finite onset across block partitions",
+          "[signal][analysis-frontends][superflux]") {
+    constexpr std::size_t fft_size = 256;
+    constexpr std::size_t samples = 12 * fft_size;
+    for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        auto settings = config(fft_size, fft_size);
+        settings.sample_rate = rate;
+        std::array<float, samples> input{};
+        for (std::size_t i = 9 * fft_size; i < samples; ++i)
+            input[i] = static_cast<float>(0.5 * std::sin(6.283185307179586 * 7 * i / fft_size));
+        pulp::signal::SuperFluxConfig params;
+        params.lag_frames = 8;
+        OnsetNoveltyFrontEndT<float, fft_size, 1> front_end;
+        REQUIRE(front_end.prepare(settings, OnsetDetectionMethod::SuperFlux, params));
+        FrameCollector<decltype(front_end)::Frame, 16> expected;
+        const float* channel = input.data();
+        REQUIRE(front_end.process(&channel, 1, samples, std::ref(expected)));
+        REQUIRE(expected.size == 12);
+        CHECK(expected.frames[9].novelty > 1.0);
+        for (int repetition = 0; repetition < 2; ++repetition) {
+            front_end.reset();
+            FrameCollector<decltype(front_end)::Frame, 16> actual;
+            std::size_t offset = 0;
+            while (offset < samples) {
+                channel = input.data() + offset;
+                REQUIRE(front_end.process(&channel, 1, 0, std::ref(actual)));
+                const auto count = std::min(samples - offset, offset % 173 + 1);
+                REQUIRE(front_end.process(&channel, 1, count, std::ref(actual)));
+                offset += count;
+            }
+            REQUIRE(actual.size == expected.size);
+            for (std::size_t i = 0; i < expected.size; ++i) {
+                CHECK(actual.frames[i].novelty == expected.frames[i].novelty);
+                CHECK(actual.frames[i].ready_at_frame == expected.frames[i].ready_at_frame);
+            }
+        }
+    }
+}
