@@ -68,9 +68,11 @@ less than it was (`plugin_state_io::StateKeeper`):
   or last loaded, with the current parameters, and logs a warning. The host is
   not told, and no exception reaches it. The two may never have been in use
   together, so a payload must load with any parameter values. With nothing
-  earlier, only the parameters are saved. For a processor that overrides
-  `plugin_state_carries_parameters()`, loading such a save keeps the current
-  parameter values while restoring the older payload.
+  earlier, only the parameters are saved. Loading such a save restores the older
+  payload and keeps the current parameter values, even where the payload sets
+  parameters itself.
+- **The store or the payload is 4 GiB or larger.** The host is told the save
+  failed and nothing is written.
 - **A new instance refuses the state it is given**, for example a project saved
   by a newer version. The host is told the load failed, where the format allows
   it, and the next save writes the same bytes back. That holds only while every

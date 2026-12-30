@@ -4600,5 +4600,6 @@ The GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SH
 A plug-in instance that refused its saved state gives those bytes back until
 something changes (`plugin_state_io::StateKeeper`). A user can change anything
 through a window, so every VST3 or CLAP path that opens an editor calls
-`window_opening()` first: VST3 `createView()` and both CLAP `gui_create()`
-functions. A new path must do the same.
+`window_probing()` first, then `window_opened()` once the editor exists or
+`window_probe_cancel()` when it could not be made: VST3 `createView()` and both
+CLAP `gui_create()` functions. A new path must do the same.

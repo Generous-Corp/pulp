@@ -3422,8 +3422,18 @@ tresult PLUGIN_API PulpVst3Processor::getState(IBStream* stream) {
     if (!processor_) return kResultFalse;
     auto data = state_keeper_.save(store_, *processor_,
                                    plugin_state_io::StoreLayout::processor_owned_when_declared);
-    int32 written;
-    return stream->write(data.data(), static_cast<int32>(data.size()), &written);
+    if (data.empty())
+        return kResultFalse; // too large to write; the host keeps what it has
+    constexpr std::size_t kMostPerWrite = std::size_t{1} << 30; // write() counts in int32
+    for (std::size_t at = 0; at < data.size();) {
+        const auto n = std::min(data.size() - at, kMostPerWrite);
+        int32 written = 0;
+        if (const auto result = stream->write(data.data() + at, static_cast<int32>(n), &written);
+            result != kResultOk)
+            return result;
+        at += n;
+    }
+    return kResultOk;
 }
 
 tresult PLUGIN_API PulpVst3Processor::setState(IBStream* stream) {

@@ -1792,7 +1792,8 @@ Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
 never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
 the last good payload when `serialize_plugin_state()` throws, and gives a state a
 new instance refused back unchanged until something changes. `process()` calls
-`rendering()` and `createView()` calls `window_opening()`, so it knows when an
-instance is no longer new.
+`rendering()`; `createView()` calls `window_probing()`, then `window_opened()` or,
+when no view could be made, `window_probe_cancel()`. So it knows when an instance
+is no longer new.
 `test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
 "When a save or a load fails" in `docs/guides/formats.md`.

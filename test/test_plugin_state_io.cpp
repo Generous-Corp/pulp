@@ -135,7 +135,7 @@ TEST_CASE("plugin_state_io prefers immutable published snapshots over live seria
     rig.processor.publish_plugin_state_snapshot(std::move(large_snapshot));
 
     const auto blob = pulp::format::plugin_state_io::serialize(rig.store, rig.processor);
-    REQUIRE(rig.processor.serialize_calls == 0);
+    REQUIRE(rig.processor.saves == 0);
 
     TestRig restored;
     REQUIRE(pulp::format::plugin_state_io::deserialize(blob, restored.store,
@@ -1108,22 +1108,11 @@ TEST_CASE("StateKeeper drops a refusal when a dirty report follows it during the
     CHECK(rig.save() != rig.song);
 }
 
-TEST_CASE("StateKeeper drops a refusal for a pending dirty report before host delivery",
-          "[format][plugin-state][state-keeper]") {
-    KeeperRig rig;
-    rig.processor.refused = "song";
-    REQUIRE_FALSE(rig.load(rig.song));
-    rig.processor.flag_state_dirty();
-    CHECK(rig.save() != rig.song);
-}
-
 TEST_CASE("StateKeeper remembers dirty reports without refused bytes",
           "[format][plugin-state][state-keeper]") {
     KeeperRig rig;
-    SECTION("no load") {}
-    SECTION("empty load") {
+    if (GENERATE(false, true))
         REQUIRE_FALSE(rig.load({}));
-    }
     rig.keeper.change_reported();
     CHECK_FALSE(rig.untouched());
     rig.processor.refused = "song";
@@ -1182,24 +1171,43 @@ TEST_CASE("StateKeeper reuses the payload captured while checking a changed refu
     REQUIRE_FALSE(rig.load(rig.song));
     CHECK(rig.save() == rig.song);
     rig.processor.work = "mine";
-    rig.processor.throw_after_serialize = rig.processor.serialize_calls + 1;
+    rig.processor.throw_after_serialize = rig.processor.saves + 1;
     const auto saved = rig.save();
     KeeperRig reopened;
     REQUIRE(reopened.load(saved));
     CHECK(reopened.processor.work == "mine");
 }
 
-TEST_CASE("StateKeeper preserves opaque payload bytes that resemble fallback metadata",
-          "[format][plugin-state][state-keeper]") {
+TEST_CASE("plugin_state_io restores current parameters after an older payload that sets them",
+          "[format][plugin-state][state-keeper][owned-state]") {
+    const pulp::test::PayloadSetsAmount payload(GENERATE(false, true));
+    const bool failed = GENERATE(false, true);
     KeeperRig rig;
-    rig.processor.work = "PLPFB1";
-    rig.processor.work.push_back('\0');
-    rig.processor.work.push_back('\0');
-    rig.processor.work += "ordinary";
-    const auto saved = rig.save();
-    KeeperRig reopened;
-    REQUIRE(reopened.load(saved));
-    CHECK(reopened.processor.work == rig.processor.work);
+    rig.processor.set_amount(2.5f); // the payload rounds it to 2
+    REQUIRE_FALSE(rig.save().empty());
+    rig.processor.fail_to_save = failed;
+    KeeperRig later;
+    REQUIRE(pulp::format::plugin_state_io::deserialize(rig.save(), later.store, later.processor));
+    CHECK(later.processor.amount() == (failed ? 2.5f : 2.0f));
+}
+
+TEST_CASE("plugin_state_io keeps the whole 32-bit length range and reports what exceeds it",
+          "[format][plugin-state][state-keeper]") {
+    namespace io = pulp::format::plugin_state_io;
+    KeeperRig rig;
+    auto large = rig.song;
+    large[15] |= 0x80; // 2 GiB more than there is
+    CHECK(io::inspect_restore_blob(large).status ==
+          io::RestoreDiagnosticStatus::payload_size_mismatch);
+    CHECK_FALSE(rig.load(large));
+
+    rig.processor.work = std::string(100, 'w');
+    const auto restore =
+        pulp::runtime::make_scope_guard([] { io::detail::max_section_bytes.store(UINT32_MAX); });
+    io::detail::max_section_bytes.store(100);
+    CHECK_FALSE(rig.save().empty());
+    io::detail::max_section_bytes.store(99);
+    CHECK(rig.save().empty());
 }
 
 TEST_CASE("StateKeeper cancels an unsuccessful provisional window probe",

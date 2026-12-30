@@ -109,6 +109,7 @@ enum class StoreLayout : uint8_t {
 /// serialize() with an explicit store layout. serialize(store, processor) is
 /// StoreLayout::full. The result always loads through deserialize(), and a
 /// parameter-free store blob is also valid for releases that predate the layout.
+/// Empty when a section is too large for the envelope's 32-bit lengths.
 std::vector<uint8_t> serialize(const state::StateStore& store, const Processor& processor,
                                StoreLayout layout);
 
@@ -135,6 +136,11 @@ std::shared_ptr<const std::vector<uint8_t>> plugin_state_payload(const Processor
 /// in their own container call this instead of re-wrapping them in an envelope.
 bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint8_t> plugin_blob,
                        state::StateStore& store, Processor& processor);
+
+namespace detail {
+/// Most bytes the store or the payload may take in an envelope. Tests lower it.
+inline std::atomic<uint32_t> max_section_bytes{UINT32_MAX};
+} // namespace detail
 
 /// Keeps a plug-in instance's saved work from being replaced by less than it
 /// was. The VST3 and CLAP adapters each own one in this split.
@@ -223,7 +229,8 @@ class StateKeeper {
 
     [[nodiscard]] Save prepare_save(const state::StateStore& store, const Processor& processor);
 
-    /// serialize() and deserialize() with the rules above.
+    /// serialize() and deserialize() with the rules above. An empty save() has
+    /// failed: tell the host, so that it keeps what it has.
     std::vector<uint8_t> save(const state::StateStore& store, const Processor& processor,
                               StoreLayout layout = StoreLayout::full);
     bool load(std::span<const uint8_t> bytes, state::StateStore& store, Processor& processor,

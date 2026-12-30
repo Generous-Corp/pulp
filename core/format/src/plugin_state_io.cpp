@@ -7,6 +7,7 @@
 #include <pulp/state/store.hpp>
 #include <choc/memory/choc_Endianness.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -22,7 +23,6 @@ namespace {
 
 constexpr uint8_t kStateStoreMagic[4] = {'P', 'U', 'L', 'P'};
 constexpr uint8_t kEnvelopeMagic[4] = {'P', 'L', 'S', 'T'};
-constexpr uint32_t kEnvelopeFallbackFlag = 0x80000000u;
 constexpr uint32_t kEnvelopeVersion = 1;
 constexpr std::size_t kEnvelopeHeaderSize = 16;
 constexpr std::size_t kEnvelopeFooterSize = 4;
@@ -83,8 +83,34 @@ void clone_schema(const state::StateStore& source, state::StateStore& dest) {
 struct ParsedBlob {
     std::span<const uint8_t> store_blob;
     std::span<const uint8_t> plugin_blob;
-    bool fallback_payload = false;
+    bool store_is_newer = false;
 };
+
+constexpr std::size_t kStoreHeaderSize = 12;
+constexpr std::size_t kStoreEntrySize = 8;
+
+/// Says that the store is newer than the payload saved beside it by repeating
+/// the store's last entry. StateStore never writes one ID twice, and every
+/// release that reads the repeat sets the same value again.
+void mark_store_newer(std::vector<uint8_t>& store_blob) {
+    const auto count = choc::memory::readLittleEndian<uint32_t>(store_blob.data() + 8);
+    if (count == 0)
+        return;
+    store_blob.resize(store_blob.size() - 4); // the CRC
+    const std::vector<uint8_t> last(store_blob.end() - kStoreEntrySize, store_blob.end());
+    store_blob.insert(store_blob.end(), last.begin(), last.end());
+    choc::memory::writeLittleEndian(store_blob.data() + 8, count + 1);
+    append_u32(store_blob, crc32(store_blob));
+}
+
+bool store_marked_newer(std::span<const uint8_t> store_blob) {
+    if (store_blob.size() < kStoreHeaderSize + 2 * kStoreEntrySize + 4 ||
+        !has_magic(store_blob, kStateStoreMagic))
+        return false;
+    const auto last = store_blob.last(kStoreEntrySize + 4).first(kStoreEntrySize);
+    const auto before = store_blob.last(2 * kStoreEntrySize + 4).first(kStoreEntrySize);
+    return std::equal(last.begin(), last.end(), before.begin());
+}
 
 /// Null when the author's code threw, which an empty payload does not mean.
 std::shared_ptr<const std::vector<uint8_t>>
@@ -116,7 +142,6 @@ bool safe_deserialize_plugin_state(Processor& processor,
 struct EnvelopeSizes {
     uint32_t store_size = 0;
     uint32_t plugin_size = 0;
-    bool fallback_payload = false;
     std::size_t payload_size = 0;
     std::size_t expected_size = 0;
     std::size_t crc_offset = 0;
@@ -129,10 +154,7 @@ bool read_envelope_sizes(std::span<const uint8_t> bytes,
     }
 
     sizes.store_size = choc::memory::readLittleEndian<uint32_t>(bytes.data() + 8);
-    const uint32_t encoded_plugin_size =
-        choc::memory::readLittleEndian<uint32_t>(bytes.data() + 12);
-    sizes.fallback_payload = (encoded_plugin_size & kEnvelopeFallbackFlag) != 0;
-    sizes.plugin_size = encoded_plugin_size & ~kEnvelopeFallbackFlag;
+    sizes.plugin_size = choc::memory::readLittleEndian<uint32_t>(bytes.data() + 12);
 
     const auto max_size = std::numeric_limits<std::size_t>::max();
     const auto store_size = static_cast<std::size_t>(sizes.store_size);
@@ -328,7 +350,7 @@ bool parse_blob(std::span<const uint8_t> bytes,
     parsed.store_blob = bytes.subspan(kEnvelopeHeaderSize, sizes.store_size);
     parsed.plugin_blob = bytes.subspan(kEnvelopeHeaderSize + sizes.store_size,
                                        sizes.plugin_size);
-    parsed.fallback_payload = sizes.fallback_payload;
+    parsed.store_is_newer = store_marked_newer(parsed.store_blob);
     return true;
 }
 
@@ -517,7 +539,7 @@ namespace {
 
 std::vector<uint8_t> wrap_state(const state::StateStore& store, const Processor& processor,
                                 StoreLayout layout, const std::vector<uint8_t>& plugin_blob,
-                                bool fallback_payload = false) {
+                                bool store_is_newer = false) {
     std::vector<uint8_t> store_blob;
     if (layout == StoreLayout::processor_owned_when_declared && !plugin_blob.empty() &&
         processor.plugin_state_carries_parameters()) {
@@ -532,9 +554,11 @@ std::vector<uint8_t> wrap_state(const state::StateStore& store, const Processor&
     if (plugin_blob.empty()) {
         return store_blob;
     }
+    if (store_is_newer)
+        mark_store_newer(store_blob);
 
-    const auto max_u32 = static_cast<std::size_t>(std::numeric_limits<uint32_t>::max());
-    if (store_blob.size() > max_u32 || plugin_blob.size() > (max_u32 & ~kEnvelopeFallbackFlag)) {
+    const std::size_t limit = detail::max_section_bytes.load(std::memory_order_relaxed);
+    if (store_blob.size() > limit || plugin_blob.size() > limit) {
         return {};
     }
 
@@ -545,9 +569,7 @@ std::vector<uint8_t> wrap_state(const state::StateStore& store, const Processor&
     out.insert(out.end(), kEnvelopeMagic, kEnvelopeMagic + 4);
     append_u32(out, kEnvelopeVersion);
     append_u32(out, static_cast<uint32_t>(store_blob.size()));
-    const auto encoded_plugin_size =
-        static_cast<uint32_t>(plugin_blob.size()) | (fallback_payload ? kEnvelopeFallbackFlag : 0u);
-    append_u32(out, encoded_plugin_size);
+    append_u32(out, static_cast<uint32_t>(plugin_blob.size()));
     out.insert(out.end(), store_blob.begin(), store_blob.end());
     out.insert(out.end(), plugin_blob.begin(), plugin_blob.end());
     append_u32(out, crc32_simple(out.data(), out.size()));
@@ -567,8 +589,12 @@ std::shared_ptr<const std::vector<uint8_t>> plugin_state_payload(const Processor
     return std::make_shared<const std::vector<uint8_t>>();
 }
 
-bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint8_t> plugin_blob,
-                       state::StateStore& store, Processor& processor) {
+namespace {
+
+/// A payload may set parameters. When the store is newer than the payload, the
+/// store is applied again after it, whatever the processor declares.
+bool restore_parts(std::span<const uint8_t> store_blob, std::span<const uint8_t> plugin_blob,
+                   bool store_is_newer, state::StateStore& store, Processor& processor) {
     state::StateStore probe;
     clone_schema(store, probe);
     if (!probe.deserialize(store_blob)) {
@@ -583,7 +609,8 @@ bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint
         return false;
     }
 
-    if (safe_deserialize_plugin_state(processor, plugin_blob)) {
+    if (safe_deserialize_plugin_state(processor, plugin_blob) &&
+        (!store_is_newer || store.deserialize(store_blob))) {
         return true;
     }
 
@@ -591,21 +618,11 @@ bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint
     return false;
 }
 
-bool deserialize_fallback_parts(std::span<const uint8_t> store_blob,
-                                std::span<const uint8_t> plugin_blob, state::StateStore& store,
-                                Processor& processor) {
-    state::StateStore probe;
-    clone_schema(store, probe);
-    if (!probe.deserialize(store_blob))
-        return false;
+} // namespace
 
-    const auto previous_store_blob = store.serialize();
-    const auto previous_plugin_blob = try_serialize_plugin_state(processor);
-    if (!safe_deserialize_plugin_state(processor, plugin_blob) || !store.deserialize(store_blob)) {
-        restore_previous_state(previous_store_blob, previous_plugin_blob.get(), store, processor);
-        return false;
-    }
-    return true;
+bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint8_t> plugin_blob,
+                       state::StateStore& store, Processor& processor) {
+    return restore_parts(store_blob, plugin_blob, false, store, processor);
 }
 
 bool deserialize(std::span<const uint8_t> bytes, state::StateStore& store, Processor& processor) {
@@ -614,9 +631,8 @@ bool deserialize(std::span<const uint8_t> bytes, state::StateStore& store, Proce
     if (!parse_blob(bytes, parsed, migrated_storage)) {
         return false;
     }
-    if (parsed.fallback_payload && processor.plugin_state_carries_parameters())
-        return deserialize_fallback_parts(parsed.store_blob, parsed.plugin_blob, store, processor);
-    return deserialize_parts(parsed.store_blob, parsed.plugin_blob, store, processor);
+    return restore_parts(parsed.store_blob, parsed.plugin_blob, parsed.store_is_newer, store,
+                         processor);
 }
 
 namespace {
@@ -853,16 +869,11 @@ bool StateKeeper::load(std::span<const uint8_t> bytes, state::StateStore& store,
                        Processor& processor, const Loading& loading, int container) {
     ParsedBlob parsed{};
     std::vector<uint8_t> migrated_storage;
-    if (parse_blob(bytes, parsed, migrated_storage)) {
-        const bool restored =
-            parsed.fallback_payload && processor.plugin_state_carries_parameters()
-                ? deserialize_fallback_parts(parsed.store_blob, parsed.plugin_blob, store,
-                                             processor)
-                : deserialize_parts(parsed.store_blob, parsed.plugin_blob, store, processor);
-        if (restored) {
-            accepted(parsed.plugin_blob);
-            return true;
-        }
+    if (parse_blob(bytes, parsed, migrated_storage) &&
+        restore_parts(parsed.store_blob, parsed.plugin_blob, parsed.store_is_newer, store,
+                      processor)) {
+        accepted(parsed.plugin_blob);
+        return true;
     }
     refused(bytes, store, processor, loading, container);
     return false;
