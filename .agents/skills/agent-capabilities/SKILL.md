@@ -130,6 +130,9 @@ updated to the directories.
   infrastructure. Prepared channel-pointer storage covers the file channels.
   Extra output lanes are silent. The decoder still has its own allocation and
   locking costs.
+  When this adapter changes, keep decoding in preparation and make playback
+  copy only from prepared samples. Refresh the registry fingerprint and surface
+  record together with the implementation change.
   In `pulp/signal/units.hpp`, the beat-division mapping is capability support.
   The one-pole coefficient calculation is a scalar conversion, so precision
   changes there update the header fingerprint and keep the existing capability key.
