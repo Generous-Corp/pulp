@@ -2277,6 +2277,12 @@ class FailedReleaseEvidenceTest(ReleaseEvidenceFixture, unittest.TestCase):
         with unittest.mock.patch.object(val, "_gh", side_effect=self.gh):
             return val._release_outcome(Path("."), "v1.2.0", 1798583200)
 
+    def spacing(self):
+        landed = 1798583200
+        with unittest.mock.patch.object(val, "_verified_last_bump", return_value=("bump", landed)), \
+             unittest.mock.patch.object(val, "_current_at_base", side_effect=["1.2.0", "1.1.0"]):
+            return val.release_spacing_epoch(Path("."), CONFIG, "HEAD", landed, 360, landed + 3600)
+
     def test_real_jobs_fallback_and_decision_parity(self):
         import release_reconcile as rr
         fixture = json.loads((HERE / "fixtures" / "release-spacing.json").read_text(encoding="utf-8"))
@@ -2348,8 +2354,9 @@ class FailedReleaseEvidenceTest(ReleaseEvidenceFixture, unittest.TestCase):
         self.log = "connection reset"
         self.job["name"] = "Resolve macOS runner v1.2.0"
         self.runs = [dict(self.run, id=i, event="workflow_dispatch",
-                         created_at=f"2026-12-29T22:2{i}:50Z")
-                     for i in range(rr.DEFAULT_MAX_ATTEMPTS)]
+                         created_at=f"2026-12-29T22:2{i + 6}:50Z")
+                     for i in range(1, rr.DEFAULT_MAX_ATTEMPTS + 1)]
+        self.jobs = {str(run["id"]): [dict(self.job, id=10 + run["id"])] for run in self.runs}
         self.assertEqual(self.outcome()[0], "failed")
         self.annotations = [[dict(message="The action has timed out.")]]
         self.assertEqual(self.outcome()[0], "pending")
@@ -2358,8 +2365,9 @@ class FailedReleaseEvidenceTest(ReleaseEvidenceFixture, unittest.TestCase):
         self.job["name"] = "Resolve macOS runner v1.2.0"
         self.runs.append(dict(self.run, id=2, event="workflow_dispatch",
                               head_branch="main", status="in_progress", conclusion=None))
+        self.jobs = {"2": [dict(self.job, id=11)]}
         self.assertEqual(self.outcome()[0], "pending")
-        self.job["name"] = "Unresolved target"
+        self.jobs["2"][0]["name"] = "Unresolved target"
         self.assertEqual(self.outcome()[0], "unverified")
 
     def test_unreadable_evidence_fails_closed(self):
@@ -2395,38 +2403,127 @@ class FailedReleaseEvidenceTest(ReleaseEvidenceFixture, unittest.TestCase):
         cases = (
             ("null head branch", lambda: self.run.update(head_branch=None)),
             ("invalid created timestamp", lambda: self.run.update(created_at="later")),
-            ("completion before start", lambda: self.run.update(updated_at="2026-12-29T22:00:00Z")),
-            ("job from a future attempt", lambda: self.job.update(run_attempt=2)),
+            ("naive created timestamp", lambda: self.run.update(created_at="2026-12-29T22:27:50")),
+            ("completion before start", lambda: self.run.update(updated_at="2026-12-29T22:27:00Z")),
+            ("start before landing", lambda: self.run.update(created_at="2026-12-29T22:26:00Z")),
+            ("string run ID", lambda: self.run.update(id="1")),
+            ("boolean run ID", lambda: self.run.update(id=True)),
+            ("string run attempt", lambda: self.run.update(run_attempt="1")),
+            ("boolean job ID", lambda: self.job.update(id=True)),
+            ("string job attempt", lambda: self.job.update(run_attempt="1")),
+            ("zero job attempt", lambda: self.job.update(run_attempt=0)),
+            ("duplicate run ID", lambda: self.runs.append(
+                dict(self.run, created_at="2026-12-29T22:30:00Z"))),
+            ("duplicate job ID", lambda: self.jobs.update({"1": [self.job, dict(self.job)]})),
+            ("mixed future attempt", lambda: self.jobs.update(
+                {"1": [self.job, dict(self.job, id=11, run_attempt=2)]})),
+            ("missing current attempt", lambda: self.run.update(run_attempt=2)),
+            ("empty jobs", lambda: self.jobs.update({"1": []})),
+            ("numeric release tag", lambda: self.releases[0].append(dict(tag_name=123, draft=False))),
+            ("duplicate release tag", lambda: self.releases[0].extend(
+                [dict(tag_name="v1.2.0", draft=True)] * 2)),
         )
         original_run, original_job = dict(self.run), dict(self.job)
         for name, mutate in cases:
             with self.subTest(name):
-                self.run.clear(); self.run.update(original_run)
-                self.job.clear(); self.job.update(original_job)
+                self.run.update(original_run)
+                self.job.update(original_job)
+                self.runs = [self.run]
+                self.jobs = {}
+                self.releases = [[]]
                 mutate()
-                self.assertEqual(self.outcome()[0], "unverified")
+                self.assertEqual(self.outcome(), ("unverified", 0))
 
     def test_dispatch_target_conflict_cannot_count_as_the_tag(self):
-        self.run.update(event="workflow_dispatch", head_branch="v1.2.0")
-        self.job["name"] = "Resolve macOS runner v9.9.9"
-        self.assertEqual(self.outcome()[0], "unverified")
+        self.runs.append(dict(self.run, id=2, event="workflow_dispatch",
+                              status="in_progress", conclusion=None))
+        self.jobs = {"1": [self.job], "2": [dict(self.job, id=11)]}
+        for branch, target, expected in (
+            ("v1.2.0", "v9.9.9", "unverified"),
+            ("v9.9.9", "v1.2.0", "unverified"),
+            ("v1.2.0", "v1.2.0", "pending"),
+            ("v1.2.0", "", "unverified"),
+        ):
+            with self.subTest(branch=branch, target=target):
+                self.runs[1]["head_branch"] = branch
+                self.jobs["2"][0]["name"] = f"Resolve macOS runner {target}"
+                with unittest.mock.patch.object(val, "_gh", side_effect=self.gh):
+                    self.assertEqual(val._release_outcome(Path("."), "v1.2.0", 1798583200),
+                                     (expected, 0))
+                    self.assertEqual(self.spacing(), (1798583200 + 21600, expected))
 
-    def test_paginated_jobs_keep_the_retry_decision_in_sync(self):
+    def test_paginated_jobs_and_annotations_keep_the_retry_decision_in_sync(self):
+        import release_reconcile as rr
+        self.log = "connection reset"
+        self.job["steps"][0]["name"] = "Smoke CLI"
+        self.jobs = {"1": [dict(self.job, id=1000 + i, name=f"setup {i}", conclusion="success",
+                                  steps=[]) for i in range(100)] + [self.job]}
         original = self.gh
-        passing = dict(self.job, id=11, name="Smoke CLI", conclusion="success",
-                       steps=[dict(name="Smoke CLI", conclusion="success")])
 
         def paged(repo, *args, **kwargs):
             done = original(repo, *args, **kwargs)
             if any("/jobs?" in arg for arg in args):
-                return subprocess.CompletedProcess(
-                    args, 0,
-                    json.dumps([{"total_count": 2, "jobs": [self.job]},
-                                {"total_count": 2, "jobs": [passing]}]), "")
+                done.stdout = json.dumps([dict(total_count=101, jobs=jobs)
+                                          for jobs in (self.jobs["1"][:100], self.jobs["1"][100:])])
             return done
 
-        with unittest.mock.patch.object(val, "_gh", side_effect=paged):
-            self.assertEqual(self.outcome()[0], "failed")
+        def reconcile_read(args):
+            pages = json.loads(paged(None, *args).stdout)
+            return pages if "--slurp" in args else pages[0]
+
+        for annotations, action, outcome in (
+            ([[]], rr.CIRCUIT_OPEN, "failed"),
+            ([[dict(message="Starting job")] * 100,
+              [dict(message="The action has timed out.")]], rr.RERUN_TIMED_OUT, "pending"),
+        ):
+            with self.subTest(action=action):
+                self.annotations = annotations
+                with unittest.mock.patch.object(val, "_gh", side_effect=paged), \
+                     unittest.mock.patch.object(rr, "gh_json", side_effect=reconcile_read), \
+                     unittest.mock.patch.object(rr, "fetch_job_log", return_value=(self.log, "")):
+                    created = rr.parse_ts(self.run["created_at"])
+                    state, = rr.collect("example/project", [("v1.2.0", created)], created)
+                    decision = rr.decide(state, created, grace_minutes=0, max_age_hours=72,
+                                         max_attempts=rr.DEFAULT_MAX_ATTEMPTS)
+                    self.assertEqual(decision.action, action)
+                    self.assertEqual(val._release_outcome(Path("."), "v1.2.0", 1798583200)[0],
+                                     outcome)
+
+    def test_cancelled_job_uses_annotations_without_reading_a_log(self):
+        self.job["conclusion"] = "cancelled"
+        self.annotations = [[dict(message="The action has timed out.")]]
+        self.bad = "/logs"
+        self.assertEqual(self.outcome(), ("pending", 0))
+
+    def test_publication_is_rechecked_after_failure_evidence(self):
+        original = self.gh
+        for initial, final, expected in (
+            ("draft", "published", "unverified"),
+            ("draft", "absent", "unverified"),
+            ("absent", "draft", "unverified"),
+            ("draft", "unreadable", "unverified"),
+            ("draft", "draft", "failed"),
+            ("absent", "absent", "failed"),
+        ):
+            with self.subTest(initial=initial, final=final):
+                def release_page(state):
+                    return [[dict(tag_name="v1.2.0", draft=state == "draft")]] if state in (
+                        "draft", "published") else [[]]
+
+                def racing(repo, *args, **kwargs):
+                    if any(arg.endswith("/logs") for arg in args):
+                        self.releases = release_page(final)
+                        self.bad = "/releases?" if final == "unreadable" else None
+                    return original(repo, *args, **kwargs)
+
+                with unittest.mock.patch.object(val, "_gh", side_effect=racing):
+                    self.releases, self.bad = release_page(initial), None
+                    deadline, result = self.spacing()
+                    self.assertEqual(result, expected)
+                    if expected == "unverified":
+                        self.assertEqual(deadline, 1798583200 + 21600)
+                    else:
+                        self.assertLess(deadline, 1798583200 + 21600)
 
     def test_retry_starting_during_reads_holds(self):
         original = self.gh

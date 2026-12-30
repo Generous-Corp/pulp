@@ -198,6 +198,15 @@ def timeout_evidence(messages: Iterable[str]) -> str | None:
     return None
 
 
+def job_timeout_evidence(job: dict, messages: list[str],
+                         log_fetcher: Callable[[int], str]) -> str | None:
+    if job["conclusion"] == "failure":
+        messages.append(log_fetcher(job["id"]))
+    return timeout_evidence(messages) or (
+        "job concluded timed_out" if job["conclusion"] == "timed_out" else None
+    )
+
+
 def timeout_rerun_candidate(
     runs: Iterable[dict],
     job_cache: dict[int, list[dict]],
@@ -817,32 +826,27 @@ def collect(
             messages: list[str] = []
             if check_run_id is not None:
                 try:
-                    annotations = gh_json(
-                        ["api", f"repos/{repo}/check-runs/{check_run_id}/annotations?per_page=100"]
-                    )
-                    messages = [a.get("message", "") for a in annotations or []]
+                    pages = gh_json([
+                        "api", "--paginate", "--slurp",
+                        f"repos/{repo}/check-runs/{check_run_id}/annotations?per_page=100",
+                    ])
+                    messages = [a.get("message", "") for page in pages for a in page]
                 except (subprocess.CalledProcessError, ValueError):
                     pass
-            if job.get("conclusion") == "timed_out":
-                messages.append("job concluded timed_out")
-            if job.get("conclusion") == "failure":
-                messages.append(log_fetcher(job_id))
-            timeout_cache[job_id] = timeout_evidence(messages)
-            if timeout_cache[job_id] is None and job.get("conclusion") == "timed_out":
-                timeout_cache[job_id] = "job concluded timed_out"
+            timeout_cache[job_id] = job_timeout_evidence(job, messages, log_fetcher)
         return timeout_cache[job_id]
 
     for r in flat_runs:
         if not needs_job_details(r):
             continue
         try:
-            result = gh_json(
+            pages = gh_json(
                 [
-                    "api",
+                    "api", "--paginate", "--slurp",
                     f"repos/{repo}/actions/runs/{r['id']}/jobs?filter=all&per_page=100",
                 ]
             )
-            job_cache[r["id"]] = (result or {}).get("jobs", [])
+            job_cache[r["id"]] = [job for page in pages for job in page["jobs"]]
         except subprocess.CalledProcessError:
             job_cache[r["id"]] = []
 
@@ -1102,6 +1106,11 @@ def incident_stays_open(
     ) and (state.circuit_open or state.dispatch_attempts >= max_attempts)
 
 
+def conflicting_dispatch_target(run: dict, dispatch_tag: str) -> bool:
+    branch = run.get("head_branch") or ""
+    return bool(SEMVER_TAG.fullmatch(branch)) and branch != dispatch_tag
+
+
 def runs_this_tag(run: dict, tag: str, dispatch_tag: str | None = None) -> bool:
     """Does this workflow run belong to `tag`?
 
@@ -1123,9 +1132,8 @@ def runs_this_tag(run: dict, tag: str, dispatch_tag: str | None = None) -> bool:
     No runner, no release, ever. Job names are a separate API field and are safe.
     """
     if (run.get("event") == "workflow_dispatch"
-            and run.get("head_branch") == tag
             and dispatch_tag is not None
-            and dispatch_tag != tag):
+            and conflicting_dispatch_target(run, dispatch_tag)):
         return False
     if run.get("head_branch") == tag:
         return True
@@ -1150,7 +1158,7 @@ def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], obje
                 if not isinstance(page, dict) or not isinstance(page.get(key), list):
                     raise ValueError("invalid collection")
                 total = page.get("total_count")
-                if not isinstance(total, int):
+                if type(total) is not int:
                     raise ValueError("missing total")
                 result.extend(page[key])
                 totals.append(total)
@@ -1161,12 +1169,24 @@ def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], obje
                 raise ValueError("invalid or incomplete collection")
         return result
 
-    releases = rows("releases?per_page=100")
-    for release in releases:
-        if not isinstance(release.get("draft"), bool) or not release.get("tag_name"):
-            raise ValueError("malformed release")
-        if release["tag_name"] == tag and not release["draft"]:
-            return "published", 0
+    def publication() -> str:
+        releases: dict[str, bool] = {}
+        for release in rows("releases?per_page=100"):
+            name = release.get("tag_name")
+            draft = release.get("draft")
+            if not isinstance(name, str) or not name or type(draft) is not bool or name in releases:
+                raise ValueError("malformed or duplicate release")
+            releases[name] = draft
+        if tag not in releases:
+            return "absent"
+        return "draft" if releases[tag] else "published"
+
+    def positive_int(value: object) -> bool:
+        return type(value) is int and value > 0
+
+    initial_publication = publication()
+    if initial_publication == "published":
+        return "published", 0
     created = datetime.fromtimestamp(landed, timezone.utc)
     run_path = ("actions/workflows/release-cli.yml/runs?per_page=100"
                 f"&created=%3E%3D{created:%Y-%m-%d}")
@@ -1174,27 +1194,44 @@ def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], obje
     jobs: dict[int, list[dict]] = {}
     selected: list[dict] = []
     dispatch: dict[int, str] = {}
+    run_ids: set[int] = set()
+    job_ids: set[int] = set()
+    starts: dict[int, datetime] = {}
+    finishes: dict[int, datetime] = {}
     for run in runs:
-        if (not isinstance(run.get("id"), int) or run.get("event") not in ("push", "workflow_dispatch")
+        if (not positive_int(run.get("id")) or run["id"] in run_ids
+                or not positive_int(run.get("run_attempt")) or run.get("event") not in ("push", "workflow_dispatch")
                 or not isinstance(run.get("head_branch"), str) or not run["head_branch"]
                 or run.get("status") not in LIVE_RUN_STATES | {"completed"}):
             raise ValueError("malformed run")
+        run_id = run["id"]
+        run_ids.add(run_id)
         try:
             created_at = parse_ts(run["created_at"])
             updated_at = parse_ts(run["updated_at"])
-            run_attempt = int(run["run_attempt"])
         except (KeyError, TypeError, ValueError, OverflowError):
             raise ValueError("malformed run")
-        if run_attempt < 1 or updated_at < created_at:
+        if created_at.tzinfo is None or updated_at.tzinfo is None or updated_at < created_at:
             raise ValueError("malformed run timestamps")
+        starts[run_id] = created_at
+        finishes[run_id] = updated_at
         if run["event"] == "workflow_dispatch" or run["head_branch"] == tag:
-            jobs[run["id"]] = rows(f"actions/runs/{run['id']}/jobs?filter=all&per_page=100", "jobs")
+            current = rows(f"actions/runs/{run_id}/jobs?filter=all&per_page=100", "jobs")
+            for job in current:
+                if (not positive_int(job.get("id")) or job["id"] in job_ids
+                        or not positive_int(job.get("run_attempt"))
+                        or not isinstance(job.get("name"), str) or not job["name"]):
+                    raise ValueError("malformed or duplicate job")
+                job_ids.add(job["id"])
+            if current and max(job["run_attempt"] for job in current) != run["run_attempt"]:
+                raise ValueError("inconsistent job attempts")
+            jobs[run_id] = current
         if run["event"] == "workflow_dispatch":
             targets = {m.group(0) for job in jobs[run["id"]] for m in SEMVER_IN_TEXT.finditer(job.get("name", ""))}
             if len(targets) != 1:
                 raise ValueError("ambiguous dispatch")
             dispatch[run["id"]] = targets.pop()
-            if run["head_branch"] == tag and dispatch[run["id"]] != tag:
+            if conflicting_dispatch_target(run, dispatch[run_id]):
                 raise ValueError("conflicting target")
         if runs_this_tag(run, tag, dispatch.get(run["id"])):
             selected.append(run)
@@ -1204,24 +1241,18 @@ def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], obje
         return "pending", 0
     if any(run.get("conclusion") not in JOB_TERMINAL_FAILURE_CONCLUSIONS for run in selected):
         return "pending", 0
-    if len({run.get("created_at") for run in selected}) != len(selected):
-        raise ValueError("duplicate timestamps")
+    selected_starts = {starts[run["id"]] for run in selected}
+    if len(selected_starts) != len(selected) or min(selected_starts) < created:
+        raise ValueError("invalid run start times")
 
     logs: dict[int, str] = {}
     timeouts: dict[int, str | None] = {}
     for run in selected:
         current = jobs.get(run["id"], [])
-        try:
-            run_attempt = int(run["run_attempt"])
-            attempts = {int(j["run_attempt"]) for j in current}
-        except (KeyError, TypeError, ValueError):
-            raise ValueError("missing attempt")
-        if (not current or run_attempt not in attempts
-                or any(attempt < 1 or attempt > run_attempt for attempt in attempts)):
-            raise ValueError("missing attempt")
+        if not current:
+            raise ValueError("missing jobs")
         for job in current:
-            if (not isinstance(job.get("name"), str)
-                    or job.get("status") != "completed" or job.get("conclusion") not in (
+            if (job.get("status") != "completed" or job.get("conclusion") not in (
                     JOB_TERMINAL_FAILURE_CONCLUSIONS | {"success", "skipped", "neutral"})):
                 raise ValueError("unrecognized job conclusion")
             if job["conclusion"] not in JOB_TERMINAL_FAILURE_CONCLUSIONS:
@@ -1230,8 +1261,11 @@ def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], obje
             if check is None:
                 raise ValueError("missing check run")
             annotations = rows(f"check-runs/{check}/annotations?per_page=100")
-            logs[job["id"]] = log_read(job["id"])
-            timeouts[job["id"]] = timeout_evidence([a.get("message", "") for a in annotations] + [logs[job["id"]]])
+            if job["conclusion"] == "failure":
+                logs[job["id"]] = log_read(job["id"])
+            timeouts[job["id"]] = job_timeout_evidence(
+                job, [a["message"] for a in annotations], logs.__getitem__
+            )
     log_fetcher = lambda job_id: logs[job_id]
     timed_out = lambda job: timeouts.get(job["id"])
     failures = latest_validation_failures(selected, jobs, log_fetcher, timed_out) + repeated_failures(selected, jobs, log_fetcher)
@@ -1247,12 +1281,11 @@ def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], obje
     decision = decide(state, created, grace_minutes=0, max_age_hours=72, max_attempts=DEFAULT_MAX_ATTEMPTS)
     if decision.action not in (CIRCUIT_OPEN, ESCALATE):
         return "pending", 0
-    finished = [parse_ts(run["updated_at"]) for run in selected]
-    if any(stamp.tzinfo is None or stamp < created for stamp in finished):
-        raise ValueError("invalid completion time")
     if runs != rows(run_path, "workflow_runs"):
         raise ValueError("changing run snapshot")
-    return "failed", max(int(stamp.timestamp()) for stamp in finished)
+    if publication() != initial_publication:
+        raise ValueError("changing publication state")
+    return "failed", max(int(finishes[run["id"]].timestamp()) for run in selected)
 
 
 def rerun_timed_out(repo: str, tag: str, run_id: int, dry_run: bool) -> None:
