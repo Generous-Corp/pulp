@@ -9,6 +9,25 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13280"></a>
+## [1.328.0] - 2026-12-30
+
+- release/version bump ([#14537](https://github.com/Generous-Corp/pulp/pull/14537))
+- lane/pulp cache refresh lane ([#14539](https://github.com/Generous-Corp/pulp/pull/14539))
+- lane/dsp audit core 4 ([#14536](https://github.com/Generous-Corp/pulp/pull/14536))
+- lane/dsp audit core 3 ([#14534](https://github.com/Generous-Corp/pulp/pull/14534))
+- lane/pulp release retry final ([#14530](https://github.com/Generous-Corp/pulp/pull/14530))
+- lane/pulp ios runtime find ([#14528](https://github.com/Generous-Corp/pulp/pull/14528))
+- lane/dsp audit fixes 13 1 ([#14523](https://github.com/Generous-Corp/pulp/pull/14523))
+- lane/pulp release intel consumer ([#14527](https://github.com/Generous-Corp/pulp/pull/14527))
+- feature/audio loudness lra fix 20261229 ([#14525](https://github.com/Generous-Corp/pulp/pull/14525))
+- lane/dsp audit fixes 11 1 ([#14513](https://github.com/Generous-Corp/pulp/pull/14513))
+- lane/dsp audit core 2 ([#14511](https://github.com/Generous-Corp/pulp/pull/14511))
+- lane/pulp convolution claim rosetta ([#14521](https://github.com/Generous-Corp/pulp/pull/14521))
+- feature/au reaper downbeat 20261225 ([#14454](https://github.com/Generous-Corp/pulp/pull/14454))
+- lane/dsp audit params 2 ([#14518](https://github.com/Generous-Corp/pulp/pull/14518))
+- codex/m5s aliasing integration 20261229 ([#14517](https://github.com/Generous-Corp/pulp/pull/14517))
+
 <a id="v13270"></a>
 ## [1.327.0] - 2026-12-29
 
@@ -15444,6 +15463,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.328.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.328.0
 [1.327.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.327.0
 [1.325.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.325.0
 [1.324.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.324.0
