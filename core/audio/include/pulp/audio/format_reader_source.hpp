@@ -12,7 +12,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 namespace pulp::audio {
 
@@ -30,6 +32,10 @@ class AudioFormatReaderSource : public PositionableAudioSource {
 
     ~AudioFormatReaderSource() override {
         publish_snapshot(nullptr);
+        while (active_callbacks_.load(std::memory_order_seq_cst) != 0)
+            std::this_thread::yield();
+        std::lock_guard<std::mutex> lock(publish_mutex_);
+        reclaim_retired_snapshots();
     }
 
     explicit AudioFormatReaderSource(std::shared_ptr<MemoryMappedAudioReader> reader)
@@ -140,9 +146,7 @@ class AudioFormatReaderSource : public PositionableAudioSource {
         CallbackSnapshot callback_snapshot(*this);
         if (callback_snapshot.snapshot)
             return callback_snapshot.snapshot->length;
-        if (!reader_)
-            return 0;
-        return reader_->info().num_frames;
+        return 0;
     }
 
     bool is_looping() const override {
@@ -180,10 +184,19 @@ class AudioFormatReaderSource : public PositionableAudioSource {
     }
 
     void publish_snapshot(PreparedSnapshot* replacement) {
+        std::lock_guard<std::mutex> lock(publish_mutex_);
         auto* previous = published_snapshot_.exchange(replacement, std::memory_order_seq_cst);
-        while (active_callbacks_.load(std::memory_order_seq_cst) != 0)
-            std::this_thread::yield();
-        delete_snapshot(previous);
+        if (previous != nullptr)
+            retired_snapshots_.push_back(previous);
+        reclaim_retired_snapshots();
+    }
+
+    void reclaim_retired_snapshots() {
+        if (active_callbacks_.load(std::memory_order_seq_cst) != 0)
+            return;
+        for (auto* snapshot : retired_snapshots_)
+            delete_snapshot(snapshot);
+        retired_snapshots_.clear();
     }
 
     static void zero_fill(BufferView<float>& out, uint32_t num_channels, int start, int count) {
@@ -197,6 +210,8 @@ class AudioFormatReaderSource : public PositionableAudioSource {
     std::shared_ptr<MemoryMappedAudioReader> reader_;
     mutable std::atomic<PreparedSnapshot*> published_snapshot_{nullptr};
     mutable std::atomic<uint32_t> active_callbacks_{0};
+    std::mutex publish_mutex_;
+    std::vector<PreparedSnapshot*> retired_snapshots_;
     std::atomic<uint64_t> read_pos_{0};
     bool looping_ = false;
 };

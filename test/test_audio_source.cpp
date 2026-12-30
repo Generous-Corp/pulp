@@ -233,18 +233,23 @@ TEST_CASE("AudioFormatReaderSource publishes snapshots across concurrent callbac
     std::thread callback([&] {
         Buffer<float> output(1, 4);
         while (running.load(std::memory_order_relaxed)) {
+            const auto length = source.get_total_length();
+            if (length != 0 && length != 4)
+                invalid_sample.store(true, std::memory_order_relaxed);
             source.get_next_audio_block(output.view(), 0, 4);
             for (float sample : output.channel(0)) {
-                if (!fr_near(sample, 0.25f) && !fr_near(sample, 0.5f) &&
-                    !fr_near(sample, 0.75f) && !fr_near(sample, 1.0f) && sample != 0.0f)
+                if (!fr_near(sample, 0.25f) && !fr_near(sample, 0.5f) && !fr_near(sample, 0.75f) &&
+                    !fr_near(sample, 1.0f) && sample != 0.0f)
                     invalid_sample.store(true, std::memory_order_relaxed);
             }
             source.set_next_read_position(0);
         }
     });
 
-    for (int i = 0; i < 200; ++i)
+    for (int i = 0; i < 200; ++i) {
+        source.set_reader(reader);
         REQUIRE(source.prepare_file());
+    }
     running.store(false, std::memory_order_relaxed);
     callback.join();
     REQUIRE_FALSE(invalid_sample.load(std::memory_order_relaxed));
