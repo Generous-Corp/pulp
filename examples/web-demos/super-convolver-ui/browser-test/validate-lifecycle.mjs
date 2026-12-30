@@ -1,13 +1,13 @@
 // Exercise the assembled pages, their real worklets and the editor in one browser.
 // node validate-lifecycle.mjs <gallery> <wam-build> <wclap-build> [chrome firefox webkit]
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname, resolve } from "node:path";
+import { extname } from "node:path";
 import { chromium, firefox, webkit } from "playwright-core";
-import { LOOPBACK_HOST, decodeLocalRequestPath, resolveCanonicalAsset, sendFixedText }
+import { LOOPBACK_HOST, decodeLocalRequestPath, sendFixedText }
   from "../../tools/local-http-security.mjs";
+import { resolveLifecycleInstrument } from "./fixture-assets.mjs";
 
 const [gallery, wamBuild, wclapBuild, ...engines] = process.argv.slice(2);
 assert(wclapBuild, "expected gallery, WAM build and WebCLAP build directories");
@@ -16,12 +16,12 @@ if (!engines.length) engines.push("chrome", "firefox", "webkit");
 // SuperConvolver is an effect. Use the test instruments for note input, in the
 // same context and through the same adapter factory as each running effect.
 const instruments = new Map([
-  ["/notes/wam-dsp.js", resolve(wamBuild, "CvFaceToneWorklet.js")],
-  ["/notes/TestTone.wasm", resolve(wclapBuild, "TestTone.wasm")],
-  ...["wam-processor.js", "wam-runtime.mjs"].map(file =>
-    ["/notes/" + file, resolve(gallery, "super-convolver/wam", file)]),
+  ["/notes/wam-dsp.js", resolveLifecycleInstrument("/notes/wam-dsp.js", { gallery, wamBuild, wclapBuild })],
+  ["/notes/TestTone.wasm", resolveLifecycleInstrument("/notes/TestTone.wasm", { gallery, wamBuild, wclapBuild })],
+  ["/notes/wam-processor.js", resolveLifecycleInstrument("/notes/wam-processor.js", { gallery, wamBuild, wclapBuild })],
+  ["/notes/wam-runtime.mjs", resolveLifecycleInstrument("/notes/wam-runtime.mjs", { gallery, wamBuild, wclapBuild })],
 ]);
-for (const file of instruments.values()) assert(existsSync(file), "missing " + file);
+for (const [route, file] of instruments) assert(file, "missing " + route);
 const mime = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
   ".wasm": "application/wasm", ".css": "text/css", ".woff2": "font/woff2" };
 // Worklet module imports can be invisible to Playwright page response events.
@@ -256,7 +256,8 @@ try {
         }
       }
       for (const [i, level] of levels.wam.entries())
-        assert(Math.abs(level / levels.wclap[i] - 1) < 0.06, "stereo output differs across formats");
+        assert(Math.abs(level / levels.wclap[i] - 1) < 0.06,
+          "downmixed output level differs across formats");
       console.log(engine, "both formats passed");
     } finally {
       await browser.close();

@@ -11,3 +11,15 @@ export function resolveFixtureAsset(requestUrl, { sourceDir, buildDir }) {
   }
   return resolveCanonicalAsset(canonicalRoot(buildDir), [name]);
 }
+
+export function resolveLifecycleInstrument(pathname, { gallery, wamBuild, wclapBuild }) {
+  const routes = new Map([
+    ["/notes/wam-dsp.js", [wamBuild, ["CvFaceToneWorklet.js"]]],
+    ["/notes/TestTone.wasm", [wclapBuild, ["TestTone.wasm"]]],
+    ["/notes/wam-processor.js", [gallery, ["super-convolver", "wam", "wam-processor.js"]]],
+    ["/notes/wam-runtime.mjs", [gallery, ["super-convolver", "wam", "wam-runtime.mjs"]]],
+  ]);
+  const route = routes.get(pathname);
+  if (!route) return null;
+  return resolveCanonicalAsset(canonicalRoot(route[0]), route[1]);
+}

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mkdir, symlink } from "node:fs/promises";
 import { realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after } from "node:test";
 
-import { resolveFixtureAsset } from "./fixture-assets.mjs";
+import { resolveFixtureAsset, resolveLifecycleInstrument } from "./fixture-assets.mjs";
 import { selectPulpUiModule } from "../pulp-ui.js";
 
 // This is the existing Node-test entrypoint in web-plugins.yml. Import the
@@ -49,6 +50,43 @@ test("fixture asset resolution rejects traversal and malformed paths", () => {
     "/%E0%A4%A",
   ]) {
     assert.equal(resolveFixtureAsset(path, fixtureRoots), null, path);
+  }
+});
+
+test("lifecycle instrument routes stay inside their designated roots", async () => {
+  const roots = {
+    gallery: await mkdtemp(join(tmpdir(), "pulp-lifecycle-gallery-")),
+    wamBuild: await mkdtemp(join(tmpdir(), "pulp-lifecycle-wam-")),
+    wclapBuild: await mkdtemp(join(tmpdir(), "pulp-lifecycle-wclap-")),
+  };
+  const outside = await mkdtemp(join(tmpdir(), "pulp-lifecycle-outside-"));
+  const routes = [
+    ["/notes/wam-dsp.js", roots.wamBuild, "CvFaceToneWorklet.js"],
+    ["/notes/TestTone.wasm", roots.wclapBuild, "TestTone.wasm"],
+    ["/notes/wam-processor.js", roots.gallery, "super-convolver/wam/wam-processor.js"],
+    ["/notes/wam-runtime.mjs", roots.gallery, "super-convolver/wam/wam-runtime.mjs"],
+  ];
+  try {
+    for (const [, root, relativePath] of routes) {
+      const file = resolve(root, relativePath);
+      await mkdir(resolve(file, ".."), { recursive: true });
+      writeFileSync(file, "fixture");
+    }
+    for (const [route, , relativePath] of routes) {
+      assert.equal(resolveLifecycleInstrument(route, roots), realpathSync(resolve(
+        route === "/notes/wam-dsp.js" ? roots.wamBuild
+          : route === "/notes/TestTone.wasm" ? roots.wclapBuild : roots.gallery,
+        relativePath,
+      )));
+    }
+    writeFileSync(resolve(outside, "secret.js"), "secret");
+    const escaped = resolve(roots.wamBuild, "CvFaceToneWorklet.js");
+    await rm(escaped);
+    await symlink(resolve(outside, "secret.js"), escaped);
+    assert.equal(resolveLifecycleInstrument("/notes/wam-dsp.js", roots), null);
+    assert.equal(resolveLifecycleInstrument("/notes/unknown.js", roots), null);
+  } finally {
+    await Promise.all(Object.values(roots).concat(outside).map(path => rm(path, { recursive: true, force: true })));
   }
 });
 
