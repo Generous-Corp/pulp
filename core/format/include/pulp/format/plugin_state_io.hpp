@@ -231,6 +231,10 @@ class StateKeeper {
 
     /// For adapters that read their own container and call deserialize_parts().
     void accepted(std::span<const uint8_t> payload);
+    /// Accept a container state that carries no processor payload. This clears
+    /// a previously refused state and marks the instance used while preserving
+    /// the last good payload for a later save fallback.
+    void accepted_without_payload();
     void refused(std::span<const uint8_t> bytes, const state::StateStore& store,
                  const Processor& processor, const Loading& loading, int container = 0);
 

@@ -574,6 +574,8 @@ private:
 // payload, for state-size and state-time measurements.
 std::size_t g_many_param_count = 24;
 bool g_many_owns_class_info_payload = false;
+uint32_t g_many_state_version = 1;
+bool g_many_fail_state_migration = false;
 
 class TestAUManyParamProcessor : public TestAUEffectProcessor {
   public:
@@ -582,6 +584,11 @@ class TestAUManyParamProcessor : public TestAUEffectProcessor {
     }
 
     void define_parameters(pulp::state::StateStore& store) override {
+        store.set_state_version(g_many_state_version);
+        if (g_many_fail_state_migration) {
+            REQUIRE(store.register_state_migration(
+                1, 2, [](std::span<const uint8_t>, std::vector<uint8_t>&) { return false; }));
+        }
         for (std::size_t i = 0; i < g_many_param_count; ++i) {
             store.add_parameter({
                 .id = static_cast<pulp::state::ParamID>(100 + i),
@@ -591,6 +598,14 @@ class TestAUManyParamProcessor : public TestAUEffectProcessor {
             });
         }
     }
+
+    bool deserialize_plugin_state(std::span<const uint8_t> data) override {
+        if (refuse_plugin_state)
+            return false;
+        return TestAUEffectProcessor::deserialize_plugin_state(data);
+    }
+
+    bool refuse_plugin_state = false;
 };
 
 std::unique_ptr<pulp::format::Processor> create_many_param_processor() {
@@ -5740,6 +5755,58 @@ TEST_CASE("AU compact state omits the payload for a processor that owns its clas
 
     CFRelease(saved);
     g_many_owns_class_info_payload = false;
+}
+
+TEST_CASE("AU compact omitted payload clears a refused state without replacing live payload",
+          "[au][auv2][state][state-keeper]") {
+    g_many_param_count = 24;
+    ScopedFactoryRegistration registration(create_many_param_processor);
+
+    g_many_state_version = 1;
+    g_many_fail_state_migration = false;
+    g_many_owns_class_info_payload = true;
+    pulp::format::au::PulpAUEffect omitted_source(nullptr);
+    CFPropertyListRef omitted_saved = nullptr;
+    REQUIRE(omitted_source.SaveState(&omitted_saved) == noErr);
+
+    g_many_state_version = 2;
+    g_many_fail_state_migration = true;
+    g_many_owns_class_info_payload = false;
+    pulp::format::au::PulpAUEffect refused_source(nullptr);
+    auto* refused_source_proc = g_last_effect_processor;
+    refused_source_proc->plugin_state = "refused-payload";
+    CFPropertyListRef refused_saved = nullptr;
+    REQUIRE(refused_source.SaveState(&refused_saved) == noErr);
+
+    pulp::format::au::PulpAUEffect loader(nullptr);
+    auto* loader_proc = g_last_effect_processor;
+    loader_proc->plugin_state = "live-payload";
+    loader_proc->refuse_plugin_state = true;
+    REQUIRE(loader.RestoreState(refused_saved) == kAudioUnitErr_InvalidPropertyValue);
+    loader_proc->refuse_plugin_state = false;
+    REQUIRE(loader.RestoreState(omitted_saved) == kAudioUnitErr_InvalidPropertyValue);
+    // The migration failure in the omitted-payload path must still retain the
+    // exact bytes for a later save.
+    CFPropertyListRef failed_resave = nullptr;
+    REQUIRE(loader.SaveState(&failed_resave) == noErr);
+    CHECK(class_info_blob(failed_resave, "pulp-state-v2") ==
+          class_info_blob(omitted_saved, "pulp-state-v2"));
+    CFRelease(failed_resave);
+
+    g_many_fail_state_migration = false;
+    REQUIRE(loader.RestoreState(omitted_saved) == noErr);
+    REQUIRE(loader_proc->plugin_state == "live-payload");
+
+    CFPropertyListRef resaved = nullptr;
+    REQUIRE(loader.SaveState(&resaved) == noErr);
+    CHECK(class_info_blob(resaved, "pulp-state-v2") != class_info_blob(refused_saved,
+                                                                       "pulp-state-v2"));
+
+    CFRelease(resaved);
+    CFRelease(omitted_saved);
+    CFRelease(refused_saved);
+    g_many_owns_class_info_payload = false;
+    g_many_state_version = 1;
 }
 
 TEST_CASE("AU v2 reports what a class-info owner flags while restoring its own key",

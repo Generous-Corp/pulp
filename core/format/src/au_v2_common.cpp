@@ -995,9 +995,13 @@ OSStatus restore_state(state::StateStore& store, Processor& processor, StateRest
             return refuse();
 
         auto restore_lock = gate.lock_for_restore();
-        if (decoded.payload_omitted)
-            return store.deserialize(decoded.store_blob) ? noErr
-                                                         : kAudioUnitErr_InvalidPropertyValue;
+        if (decoded.payload_omitted) {
+            if (!store.deserialize(decoded.store_blob))
+                return refuse();
+            if (keeper)
+                keeper->accepted_without_payload();
+            return noErr;
+        }
         if (!plugin_state_io::deserialize_parts(decoded.store_blob, decoded.plugin_payload, store,
                                                 processor))
             return refuse();

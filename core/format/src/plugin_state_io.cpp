@@ -775,6 +775,16 @@ void StateKeeper::accepted(std::span<const uint8_t> payload) {
         log_given_up();
 }
 
+void StateKeeper::accepted_without_payload() {
+    bool gave_up = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        gave_up = forget_refused();
+    }
+    if (gave_up)
+        log_given_up();
+}
+
 void StateKeeper::refused(std::span<const uint8_t> bytes, const state::StateStore& store,
                           const Processor& processor, const Loading& loading, int container) {
     if (!loading.untouched_ || !loading.keep_ || bytes.empty())

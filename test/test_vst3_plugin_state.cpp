@@ -49,6 +49,7 @@
 #include <cstring>
 #include <iterator>
 #include <optional>
+#include <stdexcept>
 #include <semaphore>
 #include <string>
 #include <thread>
@@ -351,6 +352,8 @@ class TestVst3Processor : public pulp::format::Processor {
     }
 
     std::vector<uint8_t> serialize_plugin_state() const override {
+        if (throw_on_serialize)
+            throw std::runtime_error("test save failure");
         std::vector<uint8_t> bytes(plugin_state.begin(), plugin_state.end());
         if (owns_parameters) {
             const float gain = state().get_value(kGainParamId);
@@ -376,6 +379,7 @@ class TestVst3Processor : public pulp::format::Processor {
     }
 
     bool flag_dirty_on_restore = false;
+    bool throw_on_serialize = false;
     bool refuse_restore = false;
     // An edit made on another thread while the host is loading.
     bool edit_during_restore = false;
@@ -723,13 +727,20 @@ public:
 class VectorStream final : public Steinberg::IBStream {
 public:
     VectorStream() = default;
-    explicit VectorStream(const std::vector<uint8_t>& src) : buf_(src) {}
+    explicit VectorStream(const std::vector<uint8_t>& src,
+                          Steinberg::tresult terminal_result = Steinberg::kResultOk)
+        : buf_(src), terminal_result_(terminal_result) {}
 
     std::vector<uint8_t> take() { return std::move(buf_); }
 
     Steinberg::tresult PLUGIN_API read(void* buffer, Steinberg::int32 num_bytes,
                                        Steinberg::int32* num_bytes_read) override {
         if (num_bytes < 0) return Steinberg::kInvalidArgument;
+        if (pos_ >= static_cast<Steinberg::int64>(buf_.size()) &&
+            terminal_result_ != Steinberg::kResultOk) {
+            if (num_bytes_read) *num_bytes_read = 0;
+            return terminal_result_;
+        }
         const Steinberg::int64 remaining =
             static_cast<Steinberg::int64>(buf_.size()) - pos_;
         const Steinberg::int64 count = num_bytes < remaining ? num_bytes : remaining;
@@ -798,6 +809,7 @@ public:
 private:
     std::vector<uint8_t> buf_;
     Steinberg::int64 pos_ = 0;
+    Steinberg::tresult terminal_result_ = Steinberg::kResultOk;
 };
 
 } // namespace
@@ -8013,4 +8025,65 @@ TEST_CASE("VST3 state keeps saved work through a failed save and a refused load"
         }
     };
     pulp::test::check_state_keeper([] { return std::make_unique<Host>(); });
+}
+
+TEST_CASE("VST3 hard stream errors do not retain a partial refused state",
+          "[vst3][state][state-keeper]") {
+    reset_test_processor();
+    HostApp host_app;
+    pulp::format::vst3::PulpVst3Processor unit(create_test_processor);
+    REQUIRE(unit.initialize(&host_app) == Steinberg::kResultOk);
+    auto* processor = TestVst3Processor::g_last_processor;
+    REQUIRE(processor != nullptr);
+    processor->plugin_state = "current";
+
+    VectorStream complete;
+    REQUIRE(unit.getState(&complete) == Steinberg::kResultOk);
+    const auto state = complete.take();
+    REQUIRE(state.size() > 8);
+    std::vector<uint8_t> prefix(state.begin(), state.begin() + 8);
+    VectorStream broken(prefix, Steinberg::kInternalError);
+    REQUIRE(unit.setState(&broken) == Steinberg::kResultFalse);
+
+    processor->plugin_state = "after-error";
+    VectorStream resaved;
+    REQUIRE(unit.getState(&resaved) == Steinberg::kResultOk);
+    CHECK(resaved.take() != prefix);
+    REQUIRE(unit.terminate() == Steinberg::kResultOk);
+}
+
+TEST_CASE("VST3 failed save with parameter-owning payload keeps current parameters",
+          "[vst3][state][state-keeper]") {
+    reset_test_processor();
+    HostApp host_app;
+    pulp::format::vst3::PulpVst3Processor saver(create_test_processor);
+    REQUIRE(saver.initialize(&host_app) == Steinberg::kResultOk);
+    auto* source = TestVst3Processor::g_last_processor;
+    REQUIRE(source != nullptr);
+    source->owns_parameters = true;
+    source->state().set_value(kGainParamId, -12.0f);
+    source->plugin_state = "older";
+    VectorStream first;
+    REQUIRE(saver.getState(&first) == Steinberg::kResultOk);
+    source->state().set_value(kGainParamId, 6.0f);
+    source->throw_on_serialize = true;
+    VectorStream fallback;
+    REQUIRE(saver.getState(&fallback) == Steinberg::kResultOk);
+    const auto fallback_bytes = fallback.take();
+    const auto diagnostics = pulp::format::plugin_state_io::inspect_restore_blob(fallback_bytes);
+    REQUIRE(diagnostics.ok());
+    CHECK(diagnostics.store_bytes == source->state().serialize().size());
+    REQUIRE(saver.terminate() == Steinberg::kResultOk);
+
+    reset_test_processor();
+    pulp::format::vst3::PulpVst3Processor loader(create_test_processor);
+    REQUIRE(loader.initialize(&host_app) == Steinberg::kResultOk);
+    auto* target = TestVst3Processor::g_last_processor;
+    REQUIRE(target != nullptr);
+    target->owns_parameters = false;
+    target->state().set_value(kGainParamId, 9.0f);
+    VectorStream input(fallback_bytes);
+    REQUIRE(loader.setState(&input) == Steinberg::kResultOk);
+    CHECK(target->state().get_value(kGainParamId) == Catch::Approx(6.0f).margin(0.001f));
+    REQUIRE(loader.terminate() == Steinberg::kResultOk);
 }
