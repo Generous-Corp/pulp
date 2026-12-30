@@ -40,6 +40,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+from fixtures.release_spacing_fixture import ReleaseEvidenceFixture
 import parallel_unittest  # noqa: E402
 import version_at_land as val  # noqa: E402
 from version_bump_surfaces import load_config  # noqa: E402
@@ -2252,6 +2253,324 @@ class VerifiedBumpLandingTest(unittest.TestCase):
         _git(self.repo, "commit", "-q", "-m", "drop the pin")
         self.assertIsNone(self.landing())
 
+    def test_two_failed_bumps_each_keep_an_hour_floor(self) -> None:
+        with unittest.mock.patch.object(val, "_release_outcome", return_value=("failed", 0)) as outcome:
+            for version in ("v0.2.0", "v0.3.0"):
+                landed = self.commit(key=self.bot_key)
+                self.assertEqual(val.release_spacing_epoch(
+                    self.repo, self.cfg, "HEAD", landed, 360, landed + 3600), (landed + 3600, "failed"))
+                outcome.assert_called_with(self.repo, version, landed)
+                self.clock += 3600
+
+    def test_failed_release_grace_starts_at_completion(self) -> None:
+        landed = self.commit(key=self.bot_key)
+        finished = landed + 2 * 3600
+        with unittest.mock.patch.object(val, "_release_outcome",
+                                        return_value=("failed", finished)):
+            self.assertEqual(val.release_spacing_epoch(
+                self.repo, self.cfg, "HEAD", landed, 360, landed + 3 * 3600),
+                (finished, "failed"))
+
+
+class FailedReleaseEvidenceTest(ReleaseEvidenceFixture, unittest.TestCase):
+    def outcome(self):
+        with unittest.mock.patch.object(val, "_gh", side_effect=self.gh):
+            return val._release_outcome(Path("."), "v1.2.0", 1798583200)
+
+    def spacing(self):
+        landed = 1798583200
+        with unittest.mock.patch.object(val, "_verified_last_bump", return_value=("bump", landed)), \
+             unittest.mock.patch.object(val, "_current_at_base", side_effect=["1.2.0", "1.1.0"]):
+            return val.release_spacing_epoch(Path("."), CONFIG, "HEAD", landed, 360, landed + 3600)
+
+    def test_real_jobs_fallback_and_decision_parity(self):
+        import release_reconcile as rr
+        fixture = json.loads((HERE / "fixtures" / "release-spacing.json").read_text(encoding="utf-8"))
+        self.runs, self.jobs = fixture["runs"], fixture["jobs"]
+        landed = int(rr.parse_ts(self.runs[-1]["created_at"]).timestamp())
+        finished = max(int(rr.parse_ts(r["updated_at"]).timestamp()) for r in self.runs)
+        self.calls = []
+        with unittest.mock.patch.object(val, "_gh", side_effect=self.old_gh), \
+             unittest.mock.patch.object(rr, "gh_json", side_effect=self.reconcile_read), \
+             unittest.mock.patch.object(rr, "fetch_job_log", wraps=rr.fetch_job_log) as fetch:
+            for log, expected in ((self.log, "failed"), ("connection reset", "pending")):
+                self.log = log
+                with unittest.mock.patch.object(rr, "read_pin_file", return_value=""), \
+                     unittest.mock.patch.object(rr, "sign_and_release_failures", return_value=()), \
+                     unittest.mock.patch.object(rr, "fetch_job_log", return_value=(log, "")):
+                    state = rr.collect("example/project", [("v1.327.0", rr.parse_ts(self.runs[-1]["created_at"]))],
+                                       rr.parse_ts(self.runs[-1]["created_at"]))[0]
+                    action = rr.decide(state, state.created_at, grace_minutes=0,
+                                       max_age_hours=72, max_attempts=rr.DEFAULT_MAX_ATTEMPTS).action
+                outcome = val._release_outcome(Path("."), "v1.327.0", landed)
+                self.assertEqual(outcome[0], expected)
+                self.assertEqual(outcome[0] == "failed", action in (rr.CIRCUIT_OPEN, rr.ESCALATE))
+                if expected == "failed":
+                    self.assertEqual(outcome[1], finished)
+                    with unittest.mock.patch.object(val, "_verified_last_bump", return_value=("bump", landed)), \
+                         unittest.mock.patch.object(val, "_current_at_base", side_effect=["1.327.0", "1.326.0"]):
+                        self.assertEqual(val.release_spacing_epoch(Path("."), CONFIG, "HEAD", landed, 360,
+                                         landed + 3600), (min(landed + 21600, max(landed + 3600, finished)), "failed"))
+            self.assertTrue(fetch.called)
+            self.assertTrue(any("--allow-escape-sequences" in c for c in self.calls))
+            for conclusion in ("neutral", "unknown", None):
+                self.jobs[str(self.runs[0]["id"])][0]["conclusion"] = conclusion
+                self.assertEqual(val._release_outcome(Path("."), "v1.327.0", landed)[0],
+                                 "pending" if conclusion == "neutral" else "unverified")
+            self.jobs[str(self.runs[0]["id"])][0]["conclusion"] = "success"
+            self.bad = "/logs"
+            self.assertEqual(val._release_outcome(Path("."), "v1.327.0", landed)[0], "unverified")
+
+    def test_failed_immutable_release_is_final(self):
+        self.assertEqual(self.outcome()[0], "failed")
+
+    def test_published_release_keeps_normal_spacing(self):
+        self.releases = [[dict(tag_name="v1.2.0", draft=False)]]
+        self.assertEqual(self.outcome()[0], "published")
+        self.releases[0][0]["draft"] = True
+        self.assertEqual(self.outcome()[0], "failed")
+
+    def test_live_unknown_and_successful_runs_never_count_as_failed(self):
+        for status, conclusion in (("queued", None), ("waiting", None),
+                ("in_progress", None), ("new_state", None), ("completed", "success")):
+            with self.subTest(status=status, conclusion=conclusion):
+                self.runs = [self.run, dict(self.run, id=2, status=status, conclusion=conclusion)]
+                self.assertNotEqual(self.outcome()[0], "failed")
+        self.runs = []
+        self.assertEqual(self.outcome()[0], "pending")
+
+    def test_transient_failure_and_timeout_keep_retry_path(self):
+        self.log = "connection reset"
+        self.assertEqual(self.outcome()[0], "pending")
+        self.job["steps"][0]["name"] = "Smoke CLI"
+        self.annotations = [[dict(message="The action has timed out.")]]
+        self.assertEqual(self.outcome()[0], "pending")
+        self.job["conclusion"] = "timed_out"
+        self.annotations = [[]]
+        self.assertEqual(self.outcome()[0], "pending")
+
+    def test_exhausted_dispatches_have_no_retry_due(self):
+        import release_reconcile as rr
+        self.log = "connection reset"
+        self.job["name"] = "Resolve macOS runner v1.2.0"
+        self.runs = [dict(self.run, id=i, event="workflow_dispatch",
+                         created_at=f"2026-12-29T22:2{i + 6}:50Z")
+                     for i in range(1, rr.DEFAULT_MAX_ATTEMPTS + 1)]
+        self.jobs = {str(run["id"]): [dict(self.job, id=10 + run["id"])] for run in self.runs}
+        self.assertEqual(self.outcome()[0], "failed")
+        self.annotations = [[dict(message="The action has timed out.")]]
+        self.assertEqual(self.outcome()[0], "pending")
+
+    def test_dispatch_from_main_cannot_hide_a_live_retry(self):
+        self.job["name"] = "Resolve macOS runner v1.2.0"
+        self.runs.append(dict(self.run, id=2, event="workflow_dispatch",
+                              head_branch="main", status="in_progress", conclusion=None))
+        self.jobs = {"2": [dict(self.job, id=11)]}
+        self.assertEqual(self.outcome()[0], "pending")
+        self.jobs["2"][0]["name"] = "Unresolved target"
+        self.assertEqual(self.outcome()[0], "unverified")
+
+    def test_unreadable_evidence_fails_closed(self):
+        for path in ("releases?", "runs?", "jobs?", "annotations?", "/logs"):
+            with self.subTest(path=path):
+                self.bad = path
+                self.assertEqual(self.outcome()[0], "unverified")
+        self.bad = None
+        del self.run["status"]
+        self.assertEqual(self.outcome()[0], "unverified")
+
+    def test_incomplete_pages_and_malformed_release_are_unknown(self):
+        self.releases = []
+        self.assertEqual(self.outcome()[0], "unverified")
+        self.releases = [[dict(tag_name="v1.2.0", draft="false")]]
+        self.assertEqual(self.outcome()[0], "unverified")
+        self.releases = [[]]
+        self.run["updated_at"] = None
+        self.assertEqual(self.outcome()[0], "unverified")
+        self.run["updated_at"] = "2026-12-29T23:29:05Z"
+        original = self.gh
+        def missing_page(repo, *args, **kwargs):
+            done = original(repo, *args, **kwargs)
+            if any("/runs?" in arg for arg in args):
+                pages = json.loads(done.stdout)
+                pages[0]["total_count"] += 1
+                return subprocess.CompletedProcess(args, 0, json.dumps(pages), "")
+            return done
+        with unittest.mock.patch.object(val, "_gh", side_effect=missing_page):
+            self.assertEqual(val._release_outcome(Path("."), "v1.2.0", 1798583200)[0], "unverified")
+
+    def test_malformed_identifiers_and_attempts_are_unknown(self):
+        cases = (
+            ("null head branch", lambda: self.run.update(head_branch=None)),
+            ("invalid created timestamp", lambda: self.run.update(created_at="later")),
+            ("naive created timestamp", lambda: self.run.update(created_at="2026-12-29T22:27:50")),
+            ("completion before start", lambda: self.run.update(updated_at="2026-12-29T22:27:00Z")),
+            ("start before landing", lambda: self.run.update(created_at="2026-12-29T22:26:00Z")),
+            ("string run ID", lambda: self.run.update(id="1")),
+            ("boolean run ID", lambda: self.run.update(id=True)),
+            ("string run attempt", lambda: self.run.update(run_attempt="1")),
+            ("boolean job ID", lambda: self.job.update(id=True)),
+            ("string job attempt", lambda: self.job.update(run_attempt="1")),
+            ("zero job attempt", lambda: self.job.update(run_attempt=0)),
+            ("duplicate run ID", lambda: self.runs.append(
+                dict(self.run, created_at="2026-12-29T22:30:00Z"))),
+            ("duplicate job ID", lambda: self.jobs.update({"1": [self.job, dict(self.job)]})),
+            ("mixed future attempt", lambda: self.jobs.update(
+                {"1": [self.job, dict(self.job, id=11, run_attempt=2)]})),
+            ("missing current attempt", lambda: self.run.update(run_attempt=2)),
+            ("empty jobs", lambda: self.jobs.update({"1": []})),
+            ("numeric release tag", lambda: self.releases[0].append(dict(tag_name=123, draft=False))),
+            ("duplicate release tag", lambda: self.releases[0].extend(
+                [dict(tag_name="v1.2.0", draft=True)] * 2)),
+        )
+        original_run, original_job = dict(self.run), dict(self.job)
+        for name, mutate in cases:
+            with self.subTest(name):
+                self.run.update(original_run)
+                self.job.update(original_job)
+                self.runs = [self.run]
+                self.jobs = {}
+                self.releases = [[]]
+                mutate()
+                self.assertEqual(self.outcome(), ("unverified", 0))
+
+    def test_dispatch_target_conflict_cannot_count_as_the_tag(self):
+        self.runs.append(dict(self.run, id=2, event="workflow_dispatch",
+                              status="in_progress", conclusion=None))
+        self.jobs = {"1": [self.job], "2": [dict(self.job, id=11)]}
+        for branch, target, expected in (
+            ("v1.2.0", "v9.9.9", "unverified"),
+            ("v9.9.9", "v1.2.0", "unverified"),
+            ("v1.2.0", "v1.2.0", "pending"),
+            ("v1.2.0", "", "unverified"),
+        ):
+            with self.subTest(branch=branch, target=target):
+                self.runs[1]["head_branch"] = branch
+                self.jobs["2"][0]["name"] = f"Resolve macOS runner {target}"
+                with unittest.mock.patch.object(val, "_gh", side_effect=self.gh):
+                    self.assertEqual(val._release_outcome(Path("."), "v1.2.0", 1798583200),
+                                     (expected, 0))
+                    self.assertEqual(self.spacing(), (1798583200 + 21600, expected))
+
+    def test_paginated_jobs_and_annotations_keep_the_retry_decision_in_sync(self):
+        import release_reconcile as rr
+        self.log = "connection reset"
+        self.job["steps"][0]["name"] = "Smoke CLI"
+        self.jobs = {"1": [dict(self.job, id=1000 + i, name=f"setup {i}", conclusion="success",
+                                  steps=[]) for i in range(100)] + [self.job]}
+        original = self.gh
+
+        def paged(repo, *args, **kwargs):
+            done = original(repo, *args, **kwargs)
+            if any("/jobs?" in arg for arg in args):
+                done.stdout = json.dumps([dict(total_count=101, jobs=jobs)
+                                          for jobs in (self.jobs["1"][:100], self.jobs["1"][100:])])
+            return done
+
+        def reconcile_read(args):
+            pages = json.loads(paged(None, *args).stdout)
+            return pages if "--slurp" in args else pages[0]
+
+        for annotations, action, outcome in (
+            ([[]], rr.CIRCUIT_OPEN, "failed"),
+            ([[dict(message="Starting job")] * 100,
+              [dict(message="The action has timed out.")]], rr.RERUN_TIMED_OUT, "pending"),
+        ):
+            with self.subTest(action=action):
+                self.annotations = annotations
+                with unittest.mock.patch.object(val, "_gh", side_effect=paged), \
+                     unittest.mock.patch.object(rr, "gh_json", side_effect=reconcile_read), \
+                     unittest.mock.patch.object(rr, "fetch_job_log", return_value=(self.log, "")):
+                    created = rr.parse_ts(self.run["created_at"])
+                    state, = rr.collect("example/project", [("v1.2.0", created)], created)
+                    decision = rr.decide(state, created, grace_minutes=0, max_age_hours=72,
+                                         max_attempts=rr.DEFAULT_MAX_ATTEMPTS)
+                    self.assertEqual(decision.action, action)
+                    self.assertEqual(val._release_outcome(Path("."), "v1.2.0", 1798583200)[0],
+                                     outcome)
+
+    def test_cancelled_job_uses_annotations_without_reading_a_log(self):
+        self.job["conclusion"] = "cancelled"
+        self.annotations = [[dict(message="The action has timed out.")]]
+        self.bad = "/logs"
+        self.assertEqual(self.outcome(), ("pending", 0))
+
+    def test_publication_is_rechecked_after_failure_evidence(self):
+        original = self.gh
+        for initial, final, expected in (
+            ("draft", "published", "unverified"),
+            ("draft", "absent", "unverified"),
+            ("absent", "draft", "unverified"),
+            ("draft", "unreadable", "unverified"),
+            ("draft", "draft", "failed"),
+            ("absent", "absent", "failed"),
+        ):
+            with self.subTest(initial=initial, final=final):
+                def release_page(state):
+                    return [[dict(tag_name="v1.2.0", draft=state == "draft")]] if state in (
+                        "draft", "published") else [[]]
+
+                def racing(repo, *args, **kwargs):
+                    if any(arg.endswith("/logs") for arg in args):
+                        self.releases = release_page(final)
+                        self.bad = "/releases?" if final == "unreadable" else None
+                    return original(repo, *args, **kwargs)
+
+                with unittest.mock.patch.object(val, "_gh", side_effect=racing):
+                    self.releases, self.bad = release_page(initial), None
+                    deadline, result = self.spacing()
+                    self.assertEqual(result, expected)
+                    if expected == "unverified":
+                        self.assertEqual(deadline, 1798583200 + 21600)
+                    else:
+                        self.assertLess(deadline, 1798583200 + 21600)
+
+    def test_retry_starting_during_reads_holds(self):
+        original = self.gh
+        reads = 0
+        def racing(repo, *args, **kwargs):
+            nonlocal reads
+            if any("/runs?" in arg for arg in args):
+                reads += 1
+                if reads == 2:
+                    self.run["status"] = "queued"
+                    self.run["conclusion"] = None
+            return original(repo, *args, **kwargs)
+        with unittest.mock.patch.object(val, "_gh", side_effect=racing):
+            self.assertEqual(val._release_outcome(Path("."), "v1.2.0", 1798583200)[0], "unverified")
+
+    def test_conflicting_run_order_is_unknown(self):
+        self.runs.append(dict(self.run, id=2))
+        self.assertEqual(self.outcome()[0], "unverified")
+
+    def test_retry_starting_during_failure_evidence_holds(self):
+        original = self.gh
+        for path in ("/annotations?", "/logs"):
+            for new_run in (False, True):
+                with self.subTest(path=path, new_run=new_run):
+                    self.runs = [dict(self.run)]
+                    started = False
+
+                    def racing(repo, *args, **kwargs):
+                        nonlocal started
+                        if not started and any(path in arg for arg in args):
+                            started = True
+                            if new_run:
+                                self.runs.append(dict(self.run, id=2, status="queued", conclusion=None))
+                            else:
+                                self.runs[0].update(status="queued", conclusion=None, run_attempt=2)
+                        return original(repo, *args, **kwargs)
+
+                    with unittest.mock.patch.object(val, "_gh", side_effect=racing):
+                        self.assertEqual(val._release_outcome(Path("."), "v1.2.0", 1798583200),
+                                         ("unverified", 0))
+                    self.assertTrue(started)
+
+    def test_retry_budget_matches_workflow(self):
+        import release_reconcile as rr
+        workflow = (HERE.parents[1] / ".github/workflows/release-reconcile.yml").read_text(encoding="utf-8")
+        self.assertIn(f"MAX_ATTEMPTS: '{rr.DEFAULT_MAX_ATTEMPTS}'", workflow)
+
 
 class PrRouteSpacingTest(unittest.TestCase):
     """`apply_via_pr` with release spacing on. On 2026-12-15/16 the merge queue
@@ -2366,6 +2685,59 @@ class PrRouteSpacingTest(unittest.TestCase):
                                          release_now=True)
         self.assertEqual(status, "pr-opened")
         self.assertTrue(fake.did("pr", "create"))
+
+    def test_release_evidence_only_shortens_spacing(self) -> None:
+        landed = self._land_bump_then_fix()
+        with unittest.mock.patch.object(val, "_verified_last_bump", return_value=("bump", landed)), \
+             unittest.mock.patch.object(val, "_current_at_base", side_effect=lambda sha, sdk: "1.2.0" if sha == "bump" else "1.1.0"), \
+             unittest.mock.patch.object(val, "_release_outcome") as evidence:
+            for state in ("published", "pending", "unverified", "failed"):
+                evidence.return_value = (state, landed + 3600)
+                for minute in (59, 60, 359, 360, 400):
+                    with self.subTest(state=state, minute=minute):
+                        evidence.reset_mock()
+                        result = self._drain(landed, queue=0, minutes_after=minute,
+                                             spacing_reader=val.release_spacing_epoch)
+                        opens = minute >= 360 or (state == "failed" and minute >= 60)
+                        self.assertEqual(result[0], "pr-opened" if opens else "spaced")
+                        self.assertEqual(result[2].did("pr", "create"), opens)
+                        self.assertEqual(evidence.call_count, int(60 <= minute < 360))
+                        if 60 <= minute < 360:
+                            self.assertIn(state, result[3]["spacing"])
+
+    def test_plugin_only_and_unreadable_sdk_keep_normal_spacing(self) -> None:
+        landed = self._land_bump_then_fix()
+        deadline = landed + 360 * 60
+        now = landed + 150 * 60
+        config = self._cfg()
+        no_sdk = replace(config, surfaces=[s for s in config.surfaces if s.name != "sdk"])
+        with unittest.mock.patch.object(val, "_verified_last_bump", return_value=("bump", landed)), \
+             unittest.mock.patch.object(val, "_current_at_base") as current, \
+             unittest.mock.patch.object(val, "_release_outcome",
+                                        return_value=("failed", landed + 3600)) as evidence:
+            for cfg, versions, reason in (
+                (config, ("1.2.0", "1.2.0"), "plugin-only"),
+                (no_sdk, (), "unverified"),
+                (config, (None, "1.2.0"), "unverified"),
+                (config, ("1.2.0", None), "unverified"),
+            ):
+                with self.subTest(versions=versions, reason=reason):
+                    current.reset_mock(side_effect=True)
+                    current.side_effect = versions
+                    evidence.reset_mock()
+                    self.assertEqual(val.release_spacing_epoch(
+                        self.clone, cfg, "HEAD", landed, 360, now), (deadline, reason))
+                    evidence.assert_not_called()
+                    self.assertEqual(current.call_count, len(versions))
+
+            current.side_effect = lambda sha, sdk: "1.2.0"
+            status, _, fake, report = self._drain(
+                landed, queue=0, minutes_after=150,
+                spacing_reader=val.release_spacing_epoch)
+            self.assertEqual(status, "spaced")
+            self.assertIn("plugin-only", report["spacing"])
+            self.assertFalse(fake.did("pr", "create"))
+            evidence.assert_not_called()
 
     def test_a_due_plugin_patch_waits_out_the_spacing(self) -> None:
         val._gh = _FakeGh(open_prs=0)
@@ -2850,7 +3222,7 @@ class RefreshDerivedTest(unittest.TestCase):
         receipt.write_text(json.dumps({
             "handoff_sha256": hashlib.sha256(ledger_text.encode()).hexdigest(),
             "source_commit": "0" * 40,
-        }, indent=2) + "\n")
+        }, indent=2) + "\n", encoding="utf-8")
         self.r.commit("seed a bound ledger pair")
         return ledger, receipt
 
@@ -2910,7 +3282,7 @@ class RefreshDerivedTest(unittest.TestCase):
         ledger, receipt = self._seed_bound_pair()
         receipt.write_text(json.dumps({
             "handoff_sha256": "deadbeef", "source_commit": "0" * 40,
-        }, indent=2) + "\n")
+        }, indent=2) + "\n", encoding="utf-8")
         self.r.commit("break the binding")
         self._install_restamping_regenerator()
         edited = self._bump()
@@ -2947,7 +3319,7 @@ class RefreshDerivedTest(unittest.TestCase):
         shim.write_text(
             "#!/bin/sh\n"
             '[ "$1 $2" = "changelog regenerate" ] || exit 64\n'
-            "printf '# Changelog\\n\\n## [0.5.1]\\n' > CHANGELOG.md\n"
+            "printf '# Changelog\\n\\n## [0.5.1]\\n' > CHANGELOG.md\n", encoding="utf-8"
         )
         shim.chmod(0o755)
         old_path = os.environ.get("PATH", "")

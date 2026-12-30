@@ -116,6 +116,8 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read  # release runs and job logs
+  checks: read   # timeout annotations distinguish retryable failures
   contents: write  # the single-writer bot pushes the `chore: bump versions` commit
   pull-requests: write  # the PR-route (PULP_BUMP_ROUTE=pr) opens a bump PR (the merge steward admits it)
 
@@ -168,6 +170,8 @@ jobs:
         # GH_TOKEN authenticates the `gh` CLI the PR-route uses to open the
         # bump PR. RELEASE_BOT_TOKEN (a real user PAT) so the PR + its checks are
         # not GITHUB_TOKEN-suppressed; GITHUB_TOKEN as the direct-route fallback.
+        # This PAT also needs Actions: read and Checks: read for release evidence
+        # (runs, job logs and annotations); workflow permissions do not grant it.
         env:
           GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN || secrets.GITHUB_TOKEN }}
           HAS_RELEASE_PAT: ${{ secrets.RELEASE_BOT_TOKEN != '' }}
@@ -195,6 +199,7 @@ jobs:
           # allows about four bumps a day and 1440 one. 0 disables; anything
           # else that is not a whole number of minutes fails the run. A lookup
           # or landing the drain cannot verify holds the bump (red run).
+          # Evidence only shortens spacing, with a one-hour floor for failures.
           # `release_now` bypasses it. pending-intent-liveness.yml reads the
           # same value, so its alarm follows the spacing.
           PULP_RELEASE_MIN_SPACING_MINUTES: ${{ vars.PULP_RELEASE_MIN_SPACING_MINUTES || '360' }}
