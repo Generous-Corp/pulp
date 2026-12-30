@@ -41,6 +41,10 @@ thread_local RtLockAttemptProbe* g_lock_probe = nullptr;
 thread_local int g_lock_forward_depth = 0;
 }
 
+#if defined(__APPLE__)
+extern "C" void pulp_test_set_lock_observer(void (*observer)() noexcept) noexcept;
+#endif
+
 RtNoAllocScope::RtNoAllocScope() noexcept { ++g_rt_test_depth; }
 RtNoAllocScope::~RtNoAllocScope() noexcept { --g_rt_test_depth; }
 
@@ -58,6 +62,17 @@ void rt_test_record_lock_attempt() noexcept {
     if (g_lock_probe != nullptr && g_lock_forward_depth == 0)
         ++g_lock_probe->attempts_;
 }
+
+#if defined(__APPLE__)
+namespace {
+struct LockObserverInstaller {
+    LockObserverInstaller() noexcept {
+        pulp_test_set_lock_observer(rt_test_record_lock_attempt);
+    }
+};
+const LockObserverInstaller g_lock_observer_installer;
+} // namespace
+#endif
 
 // The executable override can forward through dyld's interposer. Count that
 // single acquisition once even when both interception layers observe it.
