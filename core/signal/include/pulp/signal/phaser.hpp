@@ -24,6 +24,12 @@ public:
     void set_stages(int n) { stages_ = std::clamp(n, 2, max_stages); }
 
     SampleType process(SampleType input) {
+        // Do not let a bad host sample become feedback or allpass state.  The
+        // state is recursive, so sanitizing only the returned sample is too
+        // late to preserve recovery on the next valid sample.
+        if (!std::isfinite(static_cast<double>(input)))
+            input = SampleType{0};
+
         // LFO
         SampleType lfo = std::sin(SampleType{2.0f} * pi * phase_) *
                          SampleType{0.5f} + SampleType{0.5f};
