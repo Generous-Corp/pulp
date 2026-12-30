@@ -2443,3 +2443,12 @@ infinite rate into the neutral value instead of the ceiling. Values that divide 
 ## Fast-math header fingerprint refresh
 
 Changes to `pulp/signal/fast_math.hpp`, including denormal handling or other inline implementation fixes, change its reviewed infrastructure fingerprint. Update the matching `REVIEWED_HEADERS` digest in `tools/scripts/agent_capability_registry.py` and regenerate `docs/status/agent-capability-surface/headers/pulp/signal/fast_math.hpp.json`. Keep capability keys empty because this header is reviewed infrastructure.
+
+## Phase coordinator infrastructure updates
+
+Changes to `pulp/signal/multichannel_phase_coordinator.hpp`, including inline
+state-recovery fixes, require updating its reviewed infrastructure fingerprint
+and rationale in `tools/scripts/agent_capability_registry.py`, then regenerating
+its surface fragment under `docs/status/agent-capability-surface/headers/`.
+Keep the entry's capability keys empty because the coordinator is realtime
+infrastructure rather than an independent generator capability.

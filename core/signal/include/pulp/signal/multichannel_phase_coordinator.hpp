@@ -90,8 +90,16 @@ public:
         for (int k = 0; k < num_bins_; ++k) {
             std::complex<SampleType> sum(SampleType{0}, SampleType{0});
             for (int ch = 0; ch < channels_; ++ch) sum += frames[ch][k];
-            ref_mag_[static_cast<size_t>(k)] = std::abs(sum);
-            ref_phase_[static_cast<size_t>(k)] = static_cast<double>(std::arg(sum));
+            if (std::isfinite(sum.real()) && std::isfinite(sum.imag())) {
+                ref_mag_[static_cast<size_t>(k)] = std::abs(sum);
+                ref_phase_[static_cast<size_t>(k)] = static_cast<double>(std::arg(sum));
+            } else {
+                // Do not retain a non-finite phase in the recursive state. The
+                // affected input bin remains non-finite for this frame, while
+                // a later finite frame starts from the last valid phase.
+                ref_mag_[static_cast<size_t>(k)] = SampleType{0};
+                ref_phase_[static_cast<size_t>(k)] = prev_phase_[static_cast<size_t>(k)];
+            }
         }
 
         if (first_frame_ || reset_amount >= SampleType{1}) {
