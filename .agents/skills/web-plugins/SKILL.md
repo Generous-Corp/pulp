@@ -201,6 +201,13 @@ fallback is errorless by design), and not a cumulative `produced > 0` (that latc
 on the first block ever made and then reads "GPU" forever, including while a lost
 device misses every deadline).
 
+The GPU audio worker and its ring belong to one audio session. The first
+start uses the page's preflight result. Reopening needs a new handshake,
+including the choice of WebCLAP module. The player's `onReady` handle releases
+the worker on stop. Check that the new counters start at zero and advance
+after the engine switch, and that a refused worker leaves CPU audio available
+with a reason.
+
 ### Getting the plugin's data OUT to the page (and the trap in it)
 
 A plugin whose DSP can also run OUTSIDE the worklet — a GPU worker, which an
