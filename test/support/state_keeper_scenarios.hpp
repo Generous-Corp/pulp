@@ -218,7 +218,9 @@ template <typename Make> void check_state_keeper(Make make) {
         auto host = make();
         host->processor->refused = "song";
         SECTION("first load") {}
-        SECTION("another refused load") { host->load(song); }
+        SECTION("another refused load") {
+            host->load(song);
+        }
         host->processor->during_load = [&] {
             host->processor->flag_state_dirty();
             host->tell_host();
@@ -231,7 +233,9 @@ template <typename Make> void check_state_keeper(Make make) {
         host->processor->refused = "song";
         host->load(song);
         SECTION("unchanged empty payload") {}
-        SECTION("payload unavailable") { host->processor->fail_to_save = true; }
+        SECTION("payload unavailable") {
+            host->processor->fail_to_save = true;
+        }
         host->processor->flag_state_dirty();
         host->tell_host();
         REQUIRE_FALSE(host->processor->state_dirty_pending());
