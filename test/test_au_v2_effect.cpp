@@ -39,6 +39,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <string>
 #include "../examples/pulp-gain/pulp_gain.hpp"
 #include "support/step_gain_fixture.hpp"
@@ -734,6 +735,245 @@ TEST_CASE("AU v2 MIDI out: offsets are clamped into the current block",
     REQUIRE(p0->timeStamp == 0);
     const MIDIPacket* p1 = MIDIPacketNext(p0);
     REQUIRE(p1->timeStamp == 127);
+}
+
+namespace {
+std::vector<uint8_t> long_sysex(std::size_t size) {
+    std::vector<uint8_t> bytes(size);
+    for (std::size_t i = 0; i < size; ++i)
+        bytes[i] = static_cast<uint8_t>((i * 7 + 1) & 0x7F);
+    bytes.front() = 0xF0;
+    bytes.back() = 0xF7;
+    return bytes;
+}
+
+// Every packet's bytes, read the way a host does.
+std::vector<std::vector<uint8_t>> packets_of(const MIDIPacketList* list) {
+    std::vector<std::vector<uint8_t>> packets;
+    if (list == nullptr)
+        return packets;
+    const MIDIPacket* p = &list->packet[0];
+    for (UInt32 i = 0; i < list->numPackets; ++i, p = MIDIPacketNext(p))
+        packets.emplace_back(p->data, p->data + p->length);
+    return packets;
+}
+
+std::vector<uint8_t> joined(const std::vector<std::vector<uint8_t>>& packets) {
+    std::vector<uint8_t> all;
+    for (const auto& p : packets)
+        all.insert(all.end(), p.begin(), p.end());
+    return all;
+}
+} // namespace
+
+// A host that copies the declared MIDIPacket has 256 bytes of data and reads
+// past its copy for a longer packet. Logic's own 408-byte tuning dump, handed
+// back in one packet, is such a case.
+TEST_CASE("AU v2 MIDI out: a long SysEx arrives whole in packets of at most 256 bytes",
+          "[au][au-v2][midi-out][sysex]") {
+    struct Case {
+        std::size_t size, packets;
+    };
+    for (const auto& [size, packets] : {Case{255, 1}, Case{256, 1}, Case{257, 2}, Case{408, 2},
+                                        Case{512, 2}, Case{600, 3}, Case{1024, 4}}) {
+        CAPTURE(size);
+        pulp::midi::MidiBuffer midi_out;
+        const auto message = long_sysex(size);
+        midi_out.add_sysex(message, /*sample_offset=*/5);
+
+        pulp::format::au::MidiOutputPacketBuilder builder;
+        const auto* list = builder.build(midi_out, /*frame_count=*/128);
+        const auto got = packets_of(list);
+        REQUIRE(got.size() == packets);
+        for (const auto& p : got)
+            REQUIRE(p.size() <= 256);
+        REQUIRE(joined(got) == message);
+        REQUIRE(list->packet[0].timeStamp == 5);
+        REQUIRE(builder.dropped == 0);
+    }
+}
+
+TEST_CASE("AU v2 MIDI out: nothing comes between the parts of a long SysEx",
+          "[au][au-v2][midi-out][sysex]") {
+    pulp::midi::MidiBuffer midi_out;
+    const auto at = [&](pulp::midi::MidiEvent event, int offset) {
+        event.sample_offset = offset;
+        midi_out.add(event);
+    };
+    at(pulp::midi::MidiEvent::note_on(0, 60, 100), 10); // same frame as the SysEx
+    at(pulp::midi::MidiEvent::note_on(0, 61, 100), 10);
+    at(pulp::midi::MidiEvent::note_off(0, 60), 11);
+    const auto message = long_sysex(600);
+    midi_out.add_sysex(message, /*sample_offset=*/10);
+
+    pulp::format::au::MidiOutputPacketBuilder builder;
+    const auto got = packets_of(builder.build(midi_out, /*frame_count=*/128));
+    REQUIRE(got.size() == 5);
+    REQUIRE(got[0] == std::vector<uint8_t>{0x90, 60, 100, 0x90, 61, 100});
+    REQUIRE(joined({got[1], got[2], got[3]}) == message);
+    REQUIRE(got[4] == std::vector<uint8_t>{0x80, 60, 0});
+}
+
+TEST_CASE("AU v2 MIDI out: many messages on one frame are never cut in half",
+          "[au][au-v2][midi-out]") {
+    pulp::midi::MidiBuffer midi_out;
+    std::vector<uint8_t> sent;
+    for (int i = 0; i < 200; ++i) {
+        const auto cc =
+            pulp::midi::MidiEvent::cc(static_cast<uint8_t>(i % 16), static_cast<uint8_t>(i % 100),
+                                      static_cast<uint8_t>(i % 128));
+        midi_out.add(cc);
+        sent.insert(sent.end(), cc.data(), cc.data() + 3);
+    }
+    pulp::format::au::MidiOutputPacketBuilder builder;
+    const auto got = packets_of(builder.build(midi_out, /*frame_count=*/128));
+    REQUIRE(got.size() == 3);
+    for (const auto& p : got) {
+        REQUIRE(p.size() <= 256);
+        REQUIRE(p.size() % 3 == 0);
+        REQUIRE((p.front() & 0xF0) == 0xB0);
+    }
+    REQUIRE(joined(got) == sent);
+    REQUIRE(builder.dropped == 0);
+}
+
+TEST_CASE("AU v2 MIDI out: a SysEx too big for the list is dropped whole",
+          "[au][au-v2][midi-out][sysex]") {
+    pulp::format::au::MidiOutputPacketBuilder builder;
+    pulp::midi::MidiBuffer midi_out;
+    midi_out.add_sysex(long_sysex(builder.storage.size()), /*sample_offset=*/0);
+    auto note = pulp::midi::MidiEvent::note_off(0, 60);
+    note.sample_offset = 3;
+    midi_out.add(note);
+
+    const auto got = packets_of(builder.build(midi_out, /*frame_count=*/128));
+    REQUIRE(got.size() == 1); // no part of it, and the release still arrives
+    REQUIRE(got[0] == std::vector<uint8_t>{0x80, 60, 0});
+    REQUIRE(builder.dropped == 1);
+}
+
+TEST_CASE("AU v2 MIDI out: a full block of single messages fits", "[au][au-v2][midi-out]") {
+    pulp::format::au::MidiOutputPacketBuilder builder;
+    constexpr int kEvents = static_cast<int>(pulp::format::au::kMaxMidiEventsPerBlock);
+    pulp::midi::MidiBuffer midi_out;
+    for (int i = 0; i < kEvents; ++i) {
+        auto cc = pulp::midi::MidiEvent::cc(0, 1, static_cast<uint8_t>(i % 128));
+        cc.sample_offset = i;
+        midi_out.add(cc);
+    }
+    REQUIRE(packets_of(builder.build(midi_out, /*frame_count=*/kEvents)).size() ==
+            pulp::format::au::kMaxMidiEventsPerBlock);
+    REQUIRE(builder.dropped == 0);
+}
+
+namespace {
+// Checks a list that may have overflowed: every packet lies inside the buffer,
+// every message is whole, in order, and either sent or counted as dropped.
+void require_whole_or_dropped(const pulp::format::au::MidiOutputPacketBuilder& builder,
+                              const MIDIPacketList* list,
+                              const std::vector<std::vector<uint8_t>>& expected) {
+    REQUIRE(list != nullptr);
+    const auto* end = builder.storage.data() + builder.storage.size();
+    const MIDIPacket* p = &list->packet[0];
+    std::vector<std::vector<uint8_t>> got;
+    bool in_sysex = false;
+    for (UInt32 i = 0; i < list->numPackets; ++i, p = MIDIPacketNext(p)) {
+        const auto* data = reinterpret_cast<const uint8_t*>(p->data);
+        REQUIRE(data <= end);
+        REQUIRE(p->length >= 1);
+        REQUIRE(p->length <= 256);
+        REQUIRE(static_cast<std::size_t>(end - data) >= p->length);
+        if (in_sysex || data[0] == 0xF0) {
+            if (!in_sysex)
+                got.emplace_back();
+            got.back().insert(got.back().end(), data, data + p->length);
+            in_sysex = got.back().back() != 0xF7;
+            continue;
+        }
+        for (std::size_t at = 0; at < p->length;) {
+            const std::size_t size = (data[at] & 0xF0) == 0xC0 ? 2 : 3;
+            REQUIRE((data[at] & 0x80) != 0);
+            REQUIRE(at + size <= p->length);
+            got.emplace_back(data + at, data + at + size);
+            at += size;
+        }
+    }
+    REQUIRE_FALSE(in_sysex);
+    REQUIRE(got.size() + builder.dropped == expected.size());
+    auto from = expected.begin();
+    for (const auto& message : got) {
+        from = std::find(from, expected.end(), message);
+        REQUIRE(from != expected.end());
+        ++from;
+    }
+}
+} // namespace
+
+TEST_CASE("AU v2 MIDI out: a list filled to its last bytes stays inside its buffer",
+          "[au][au-v2][midi-out][sysex]") {
+    // One SysEx leaves a little room, a different amount each time, and many
+    // notes on one frame then join a single packet until nothing more fits.
+    auto builder = std::make_unique<pulp::format::au::MidiOutputPacketBuilder>();
+    const std::size_t full = (builder->storage.size() - 4) / 268; // 256 bytes, header, padding
+    bool dropped_some = false, sent_all = false;
+    for (std::size_t rest = 1; rest <= 256; ++rest) {
+        CAPTURE(rest);
+        pulp::midi::MidiBuffer midi_out;
+        std::vector<std::vector<uint8_t>> expected{long_sysex((full - 1) * 256 + rest)};
+        midi_out.add_sysex(expected.front(), /*sample_offset=*/0);
+        for (int i = 0; i < 60; ++i) {
+            auto cc = pulp::midi::MidiEvent::cc(0, 1, static_cast<uint8_t>(i));
+            cc.sample_offset = 1;
+            midi_out.add(cc);
+            expected.emplace_back(cc.data(), cc.data() + 3);
+        }
+        require_whole_or_dropped(*builder, builder->build(midi_out, 128), expected);
+        (builder->dropped != 0 ? dropped_some : sent_all) = true;
+    }
+    REQUIRE(dropped_some);
+    REQUIRE(sent_all);
+}
+
+TEST_CASE("AU v2 MIDI out: mixed messages are sent whole or counted as dropped",
+          "[au][au-v2][midi-out][sysex]") {
+    auto builder = std::make_unique<pulp::format::au::MidiOutputPacketBuilder>();
+    std::mt19937 random(20261229);
+    const auto below = [&](std::size_t n) { return static_cast<std::size_t>(random()) % n; };
+    int overflowed = 0;
+    for (int round = 0; round < 200; ++round) {
+        CAPTURE(round);
+        pulp::midi::MidiBuffer midi_out;
+        constexpr int kFrames = 64;
+        // In the order the builder promises: by frame, notes before SysEx.
+        std::vector<std::vector<std::vector<uint8_t>>> shorts(kFrames), longs(kFrames);
+        const auto notes = below(1500), dumps = below(200);
+        for (std::size_t i = 0; i < notes; ++i) {
+            const auto a = static_cast<uint8_t>(below(128)), b = static_cast<uint8_t>(below(128));
+            auto event = below(4) == 0 ? pulp::midi::MidiEvent::program_change(0, a)
+                                       : pulp::midi::MidiEvent::note_on(1, a, b);
+            event.sample_offset = static_cast<int>(below(kFrames));
+            midi_out.add(event);
+            shorts[static_cast<std::size_t>(event.sample_offset)].emplace_back(
+                event.data(), event.data() + event.message.length());
+        }
+        for (std::size_t i = 0; i < dumps; ++i) {
+            const auto offset = below(kFrames);
+            longs[offset].push_back(long_sysex(2 + below(1100)));
+            midi_out.add_sysex(longs[offset].back(), static_cast<int>(offset));
+        }
+        std::vector<std::vector<uint8_t>> expected;
+        for (std::size_t f = 0; f < shorts.size(); ++f) {
+            expected.insert(expected.end(), shorts[f].begin(), shorts[f].end());
+            expected.insert(expected.end(), longs[f].begin(), longs[f].end());
+        }
+        const auto* list = builder->build(midi_out, kFrames);
+        if (expected.empty())
+            continue;
+        require_whole_or_dropped(*builder, list, expected);
+        overflowed += builder->dropped != 0;
+    }
+    REQUIRE(overflowed > 20);
+    REQUIRE(overflowed < 180);
 }
 
 // Atomic snapshot of the (callback, userData) pair. The pair is written on the
@@ -2382,6 +2622,8 @@ class CountingTriggerEffect : public pulp::format::Processor {
     static constexpr pulp::state::ParamID kTriggerId = 1;
     static inline int process_calls = 0;
     static inline std::size_t midi_seen = 0;
+    static inline std::array<std::uint8_t, 32 * 1024> sysex_seen{};
+    static inline std::size_t sysex_seen_bytes = 0;
 
     pulp::format::PluginDescriptor descriptor() const override {
         return {
@@ -2408,6 +2650,11 @@ class CountingTriggerEffect : public pulp::format::Processor {
                  const pulp::format::ProcessContext&) override {
         ++process_calls;
         midi_seen += midi_in_events.size();
+        for (const auto& sysex : midi_in_events.sysex()) {
+            const auto n = std::min(sysex.data.size(), sysex_seen.size() - sysex_seen_bytes);
+            std::copy_n(sysex.data.begin(), n, sysex_seen.begin() + sysex_seen_bytes);
+            sysex_seen_bytes += n;
+        }
     }
 };
 
@@ -2472,6 +2719,77 @@ TEST_CASE("AU v2 effect: Initialize warm-up never runs the Processor or settles 
     REQUIRE(effect.GetParameter(CountingTriggerEffect::kTriggerId, kAudioUnitScope_Global, 0,
                                 trigger) == noErr);
     REQUIRE(trigger == 0.0f);
+
+    effect.DoCleanup();
+}
+
+TEST_CASE("AU v2 effect: a host SysEx arrives whole or is refused and counted",
+          "[au][au-v2][effect][sysex]") {
+    struct Factory {
+        Factory() : previous(pulp::format::registered_factory()) {
+            pulp::format::register_plugin(create_counting_trigger_effect);
+        }
+        ~Factory() {
+            pulp::format::register_plugin(previous);
+        }
+        pulp::format::ProcessorFactory previous;
+    } factory;
+
+    constexpr UInt32 kFrames = 32;
+    pulp::format::au::PulpAUEffect effect(nullptr);
+    effect.CreateElements();
+    REQUIRE(effect.GetInput(0)->SetStreamFormat(silence_test_format(48000.0, 2)) == noErr);
+    REQUIRE(effect.GetOutput(0)->SetStreamFormat(silence_test_format(48000.0, 2)) == noErr);
+    UInt32 max_frames = kFrames;
+    REQUIRE(effect.DispatchSetProperty(kAudioUnitProperty_MaximumFramesPerSlice,
+                                       kAudioUnitScope_Global, 0, &max_frames,
+                                       sizeof(max_frames)) == noErr);
+    REQUIRE(effect.DoInitialize() == noErr);
+
+    std::array<float, kFrames> in_l{}, in_r{}, out_l{}, out_r{};
+    struct TwoBufferList {
+        AudioBufferList bl;
+        AudioBuffer second;
+    } input{}, output{};
+    input.bl.mNumberBuffers = 2;
+    input.bl.mBuffers[0] = {1, kFrames * sizeof(float), in_l.data()};
+    input.bl.mBuffers[1] = {1, kFrames * sizeof(float), in_r.data()};
+    output.bl.mNumberBuffers = 2;
+    output.bl.mBuffers[0] = {1, kFrames * sizeof(float), out_l.data()};
+    output.bl.mBuffers[1] = {1, kFrames * sizeof(float), out_r.data()};
+    AudioUnitRenderActionFlags flags = 0;
+
+    const auto send = [&](const std::vector<uint8_t>& bytes) {
+        return effect.SysEx(bytes.data(), static_cast<UInt32>(bytes.size()));
+    };
+    const auto received = [&] {
+        CountingTriggerEffect::sysex_seen_bytes = 0;
+        REQUIRE(effect.ProcessBufferLists(flags, input.bl, output.bl, kFrames) == noErr);
+        const auto& seen = CountingTriggerEffect::sysex_seen;
+        return std::vector<uint8_t>(seen.begin(),
+                                    seen.begin() + CountingTriggerEffect::sysex_seen_bytes);
+    };
+
+    for (const std::size_t size : {408, 512, 600, 1024}) {
+        CAPTURE(size);
+        const auto message = long_sysex(size);
+        REQUIRE(send(message) == noErr);
+        REQUIRE(received() == message);
+    }
+    REQUIRE(effect.refused_sysex_count() == 0);
+    REQUIRE(send(long_sysex(1025)) != noErr);
+    REQUIRE(effect.refused_sysex_count() == 1);
+    REQUIRE(received().empty());
+
+    std::vector<uint8_t> all;
+    for (int i = 0; i < 32; ++i) {
+        const auto message = long_sysex(1024);
+        REQUIRE(send(message) == noErr);
+        all.insert(all.end(), message.begin(), message.end());
+    }
+    REQUIRE(send(long_sysex(8)) != noErr);
+    REQUIRE(effect.refused_sysex_count() == 2);
+    REQUIRE(received() == all);
 
     effect.DoCleanup();
 }
