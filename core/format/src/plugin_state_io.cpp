@@ -86,7 +86,6 @@ struct ParsedBlob {
     bool store_is_newer = false;
 };
 
-constexpr std::size_t kStoreHeaderSize = 12;
 constexpr std::size_t kStoreEntrySize = 8;
 
 /// Says that the store is newer than the payload saved beside it by repeating
@@ -104,7 +103,7 @@ void mark_store_newer(std::vector<uint8_t>& store_blob) {
 }
 
 bool store_marked_newer(std::span<const uint8_t> store_blob) {
-    if (store_blob.size() < kStoreHeaderSize + 2 * kStoreEntrySize + 4 ||
+    if (store_blob.size() < 12 + 2 * kStoreEntrySize + 4 || // header, entries, CRC
         !has_magic(store_blob, kStateStoreMagic))
         return false;
     const auto last = store_blob.last(kStoreEntrySize + 4).first(kStoreEntrySize);

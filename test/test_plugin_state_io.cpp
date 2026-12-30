@@ -135,7 +135,7 @@ TEST_CASE("plugin_state_io prefers immutable published snapshots over live seria
     rig.processor.publish_plugin_state_snapshot(std::move(large_snapshot));
 
     const auto blob = pulp::format::plugin_state_io::serialize(rig.store, rig.processor);
-    REQUIRE(rig.processor.saves == 0);
+    REQUIRE(rig.processor.serialize_calls == 0);
 
     TestRig restored;
     REQUIRE(pulp::format::plugin_state_io::deserialize(blob, restored.store,

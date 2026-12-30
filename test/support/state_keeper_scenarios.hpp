@@ -106,8 +106,8 @@ struct PayloadSetsAmount {
         StateKeeperProcessor::declares_parameters = declared;
     }
     ~PayloadSetsAmount() {
-        StateKeeperProcessor::payload_sets_amount = false;
-        StateKeeperProcessor::declares_parameters = false;
+        StateKeeperProcessor::payload_sets_amount = StateKeeperProcessor::declares_parameters =
+            false;
     }
 };
 
