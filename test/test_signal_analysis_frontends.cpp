@@ -369,9 +369,12 @@ TEST_CASE("SuperFlux retains every supported reference lag through wrap",
                         const auto compressed = [](float value) {
                             return std::log1p(1000.0 * 2.0 * value / 127.5);
                         };
-                        const double expected = frame < lag ? 0.0 : novelty.band_count() *
-                            (compressed(static_cast<float>(amplitude)) -
-                             compressed(static_cast<float>(0.01 * (frame - lag))));
+                        const double expected =
+                            frame < lag
+                                ? 0.0
+                                : novelty.band_count() *
+                                      (compressed(static_cast<float>(amplitude)) -
+                                       compressed(static_cast<float>(0.01 * (frame - lag))));
                         CHECK(actual == Catch::Approx(expected).margin(1e-9));
                     }
                 }
