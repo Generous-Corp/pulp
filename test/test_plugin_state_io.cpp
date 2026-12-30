@@ -1097,6 +1097,19 @@ TEST_CASE("StateKeeper notices a block that ran after a load began",
     CHECK(rig.save() != rig.song);
 }
 
+TEST_CASE("StateKeeper drops a refusal when a dirty report follows it during the load",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    {
+        Loading loading(rig.keeper, rig.store, rig.processor);
+        REQUIRE(loading.was_untouched());
+        REQUIRE_FALSE(rig.keeper.load(rig.song, rig.store, rig.processor, loading));
+        rig.keeper.change_reported();
+    }
+    CHECK(rig.save() != rig.song);
+}
+
 TEST_CASE("StateKeeper keeps the last of two refused states",
           "[format][plugin-state][state-keeper]") {
     KeeperRig rig;

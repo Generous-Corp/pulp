@@ -53,7 +53,10 @@ class StateKeeperProcessor : public format::Processor {
 
     std::vector<uint8_t> serialize_plugin_state() const override {
         ++saves;
+        ++serialize_calls;
         if (fail_to_save)
+            throw std::runtime_error("cannot save");
+        if (throw_after_serialize > 0 && serialize_calls > throw_after_serialize)
             throw std::runtime_error("cannot save");
         return {work.begin(), work.end()};
     }
@@ -78,6 +81,8 @@ class StateKeeperProcessor : public format::Processor {
     std::string refused; ///< a payload it cannot read
     bool fail_to_save = false;
     mutable int saves = 0;
+    mutable int serialize_calls = 0;
+    int throw_after_serialize = 0;
     std::function<void()> during_load;
 };
 
@@ -208,6 +213,14 @@ template <typename Make> void check_state_keeper(Make make) {
         host->processor->refused = "song";
         host->load(song);
         CHECK((reopen(host->save()).work == "mine"));
+    }
+    SECTION("a dirty report after a refusal drops the refused state") {
+        auto host = make();
+        host->processor->refused = "song";
+        host->load(song);
+        host->processor->flag_state_dirty();
+        host->tell_host();
+        CHECK((reopen(host->save()).work.empty()));
     }
     SECTION("a new instance gives a damaged state back unchanged") {
         Bytes damaged = song;

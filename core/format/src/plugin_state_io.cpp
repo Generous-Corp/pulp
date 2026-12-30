@@ -610,6 +610,7 @@ void StateKeeper::start() {
     refused_.reset();
     last_good_.reset();
     window_opened_ = false;
+    refused_load_ = 0;
 }
 
 void StateKeeper::window_opening(const state::StateStore& store, const Processor& processor) {
@@ -626,16 +627,27 @@ void StateKeeper::window_opening(const state::StateStore& store, const Processor
 }
 
 void StateKeeper::change_reported() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    // A refused state already has a baseline to compare with, and the report
-    // may be about the very load that was refused.
-    if (!refused_)
-        used_.store(true, std::memory_order_relaxed);
+    bool gave_up = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        // A report raised before the active restore has refused its bytes
+        // belongs to that restore. Once this restore has recorded a refusal,
+        // a later report is a real edit even before the Loading scope ends.
+        if (loads_running_ != 0 && (!refused_ || refused_load_ != loads_begun_))
+            return;
+        if (refused_)
+            gave_up = forget_refused();
+        else
+            used_.store(true, std::memory_order_relaxed);
+    }
+    if (gave_up)
+        log_given_up();
 }
 
 bool StateKeeper::forget_refused() {
     used_.store(true, std::memory_order_relaxed);
     baseline_.reset();
+    refused_load_ = 0;
     return std::exchange(refused_, nullptr) != nullptr;
 }
 
@@ -645,7 +657,7 @@ StateKeeper::Loading::Loading(StateKeeper& keeper, const state::StateStore& stor
     untouched_ = keeper.untouched(store, processor);
     std::lock_guard<std::mutex> lock(keeper.mutex_);
     holding_ = keeper.refused_ != nullptr;
-    ++keeper.loads_begun_;
+    begun_ = ++keeper.loads_begun_;
     ++keeper.loads_running_;
 }
 
@@ -808,6 +820,7 @@ void StateKeeper::refused(std::span<const uint8_t> bytes, const state::StateStor
         if (baseline_ && !baseline_->payload)
             now = std::make_shared<const Snapshot>(Snapshot{now->store, nullptr});
         refused_ = std::move(kept);
+        refused_load_ = loading.begun_;
         baseline_ = std::move(now);
     }
     runtime::log_warn("State: the plug-in could not read its saved state; "

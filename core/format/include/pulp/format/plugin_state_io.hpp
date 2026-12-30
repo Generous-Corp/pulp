@@ -204,6 +204,7 @@ class StateKeeper {
         bool untouched_ = false;
         bool holding_ = false; ///< the keeper already held a refused state
         bool keep_ = true;
+        std::uint64_t begun_ = 0;
     };
 
     /// Forget everything; the processor was just built.
@@ -260,6 +261,7 @@ class StateKeeper {
     bool window_opened_ = false; ///< ever, so the user may have cleared something
     int loads_running_ = 0;
     std::uint64_t loads_begun_ = 0;
+    std::uint64_t refused_load_ = 0;
 };
 
 } // namespace plugin_state_io
