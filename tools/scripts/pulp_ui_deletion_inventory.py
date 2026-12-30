@@ -573,18 +573,26 @@ def classify_dependencies(texts, links, inputs, source_targets) -> dict:
 
 
 def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens, rows,
-                    view_packet: ViewPacket | None = None) -> dict:
+                    retained, ownership_problems, view_packet: ViewPacket | None = None) -> dict:
     roots = {prefix: unit for unit, prefixes in UNIT_ROOTS.items() for prefix in prefixes}
     exact = dict(UNIT_FILES)
     exact.update({PurePosixPath(path).name: unit for path, unit in UNIT_FILES.items()})
     example_roots = scope["examples"]["editor_evidence"]
     inspect_paths = set(scope["inspect"]["paths_by_class"].get("moves_to_vellum", []))
     exact.update(dict.fromkeys(inspect_paths, "16"))
+    tool_names = dict.fromkeys(inspect_paths, "inspect")
+    # Keep the public command spellings recognizable even after their local
+    # target declarations have been removed.
+    executables = {
+        "pulp-design-ab": "tools/design-ab", "pulp-design-debug": "tools/design",
+        "pulp-import-design": "tools/import-design",
+    }
     for path in paths:
         header = PUBLIC_HEADER.search(path)
         if header:
             if path in inspect_paths:
                 exact[header[1]] = "16"
+                tool_names[header[1]] = "inspect"
             elif not path.startswith("core/view/") and not path.startswith(HOST_ROOT):
                 if header[1].startswith("pulp/view/"):
                     exact[header[1]] = None
@@ -607,22 +615,35 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
             path = posixpath.dirname(path)
         return None
 
+    def tool_owner(reference):
+        if reference in tool_names:
+            return tool_names[reference]
+        for prefix in UNIT_ROOTS["16"]:
+            if reference == prefix or reference.startswith(prefix + "/"):
+                return "core/timeline_view" if prefix == "pulp/timeline_view" else prefix
+        if CENSUS_TARGETS["16"].fullmatch(reference):
+            return "core/timeline_view" if reference.endswith("timeline-view") else "inspect"
+        return target_tokens.get(reference)
+
     basenames = Counter(posixpath.basename(path) for path in paths)
     for path in paths:
         name = posixpath.basename(path)
         unit = path_unit(path)
         if unit and basenames[name] == 1 and PurePosixPath(path).suffix in SOURCE_SUFFIXES:
             exact[name] = unit
+            if unit == "16":
+                tool_names[name] = tool_owner(path)
 
     packet_targets = set()
     if view_packet:
-        exact.update(dict.fromkeys(view_packet.spellings, "15"))
         for path in view_packet.files:
-            for command, args in parsed.get(path, []):
-                if args and command in TARGET_DEFINITIONS and "$" not in args[0]:
-                    packet_targets.add(target_name(command, args))
+            calls = parsed.get(path, [])
+            values = cmake_variables(calls)
+            for command, args in calls:
+                if args and command in TARGET_DEFINITIONS:
+                    packet_targets.update(name for name in expand(target_name(command, args), values)
+                                          if name and "$" not in name)
         view_packet.spellings.update(packet_targets)
-    packet_target_match = token_pattern(dict.fromkeys(packet_targets, "15"))
 
     def target_unit(token):
         for unit, pattern in CENSUS_TARGETS.items():
@@ -637,23 +658,31 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
             return "16"
         return None
 
-    def internal(path, unit, reference):
-        if path_unit(path) != unit or path.startswith("examples/"):
+    def internal(path, unit, reference, owner):
+        if path in retained or path_unit(path) != unit or path.startswith("examples/"):
             return False
         if unit == "16":
             # Each tool moves independently. A validator can outlive the importer.
-            for prefix in UNIT_ROOTS["16"]:
-                if reference == prefix or reference.startswith(prefix + "/"):
-                    owner = "core/timeline_view" if prefix == "pulp/timeline_view" else prefix
-                    return path.startswith(owner + "/")
-            if reference in inspect_paths:
-                return path in inspect_paths
+            provider = owner or tool_owner(reference)
+            return provider is not None and provider == tool_owner(path)
         return True
 
-    def normalized_paths(value, anchors):
+    def normalized_paths(value, anchors, local=None):
         for match in PATH_TOKEN.finditer(value):
             token = match[0].rstrip(".")
-            if "/" not in token and token not in exact:
+            suffix = view_packet and token in view_packet.spellings and token not in packet_targets
+            if "/" not in token and token not in exact and not suffix:
+                continue
+            # A quoted include or CMake source resolves locally before a private
+            # include suffix. A local non-UI file shadows a packet file too.
+            if local is not None:
+                concrete = posixpath.normpath(posixpath.join(local, token))
+                if concrete in paths:
+                    if path_unit(concrete):
+                        yield concrete
+                    continue
+            if suffix:
+                yield token
                 continue
             candidate = next((candidate for anchor in anchors
                               if path_unit(candidate := posixpath.normpath(posixpath.join(anchor, token)))),
@@ -669,15 +698,45 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
 
     references = {unit: defaultdict(set) for unit in UNIT_NAMES}
     packet_refs = defaultdict(set)
+    ambiguous_refs = defaultdict(set)
+    platform_refs = defaultdict(set)
 
-    def record(unit, path, kind, reference, command="", target=""):
+    def record(unit, path, kind, reference, command="", target="", owner=None):
+        if not unit:
+            return
+        key = (path, kind, command, target)
+        platform = unit in {"14", "15"} and (
+                path.startswith(HOST_ROOT) or "platform" in path.split("/")
+                or path in {"tools/cmake/PulpAndroid.cmake", "tools/cmake/PulpWebUi.cmake"}
+                or target == "pulp-jni")
+        if platform:
+            platform_refs[key].add(reference)
         if view_packet and unit == "15" and view_packet.references(path, reference):
-            packet_refs[path, kind, command, target].add(reference)
-        if unit and not internal(path, unit, reference):
-            references[unit][path, kind, command, target].add(reference)
+            if reference in view_packet.ambiguous and kind != "cmake_target":
+                ambiguous_refs[key].add(reference)
+            else:
+                packet_refs[key].add(reference)
+        if platform or not internal(path, unit, reference, owner):
+            references[unit][key].add(reference)
 
     words = re.compile(r"(?<![\w.+-])(?:[Pp]ulp(?:[-_]|::)|_pulp_|PULP_|skia::|v8::|SKIA_DIR|V8_|"
                        r"render_toolchain|v8[.-])[\w.+-]*")
+    tool_targets = {name: owner for name, owner in target_tokens.items()
+                    if owner in UNIT_ROOTS["16"] or name in scope["inspect"]["ui_targets"]}
+    targets = {**executables, **tool_targets, **dict.fromkeys(packet_targets, VIEW)}
+    target_match = token_pattern(targets)
+
+    def record_path(path, kind, ref, command="", target=""):
+        unit = "15" if view_packet and ref in view_packet.spellings else path_unit(ref)
+        record(unit, path, kind, ref, command, target)
+
+    def record_targets(path, value, command="", target=""):
+        for token in target_match.findall(value):
+            record("15" if token in packet_targets else "16", path, "cmake_target",
+                   token, command, target, owner=targets[token])
+        for token in words.findall(value):
+            record(target_unit(token), path, "cmake_target", token, command, target)
+
     for path, source in texts.items():
         parent = posixpath.dirname(path)
         if path in parsed:
@@ -693,14 +752,21 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
             for command, args in calls:
                 target = (target_name(command, args) if args and
                           (command in TARGET_DEFINITIONS or command.startswith("target_")) else "")
+                if "$" in target and "pulp-jni" in expand(target, values):
+                    target = "pulp-jni"
+                if command == "add_subdirectory" and args:
+                    for directory in expand(args[0], values):
+                        child = posixpath.normpath(posixpath.join(source_dir, directory))
+                        if child + "/CMakeLists.txt" not in paths and directory + "/CMakeLists.txt" in paths:
+                            child = directory
+                        record(path_unit(child), path, "path", child, command)
+                        if view_packet and child + "/CMakeLists.txt" == view_packet.prefix:
+                            record("15", path, "path", view_packet.prefix, command)
                 for value in {item for arg in args for item in {arg, *expand(arg, values)}}:
-                    for ref in normalized_paths(value, ("", parent, source_dir)):
-                        record(path_unit(ref), path, "path", ref, command, target)
-                    if packet_targets:
-                        for token in packet_target_match.findall(value):
-                            record("15", path, "cmake_target", token, command, target)
+                    for ref in normalized_paths(value, ("", parent, source_dir), source_dir):
+                        record_path(path, "path", ref, command, target)
+                    record_targets(path, value, command, target)
                     for token in words.findall(value):
-                        record(target_unit(token), path, "cmake_target", token, command, target)
                         for unit, pattern in UNIT_SYMBOLS.items():
                             if pattern.fullmatch(token):
                                 record(unit, path, "configuration", token, command, target)
@@ -713,21 +779,22 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
 
         if PurePosixPath(path).suffix in SOURCE_SUFFIXES:
             source = C_COMMENT.sub(lambda m: m["literal"] or ("\n" * m[0].count("\n")), source)
-            for header in INCLUDE.findall(source):
+            for directive in INCLUDE.finditer(source):
+                header = directive[1]
+                local = parent if directive[0].endswith('"') else None
                 matched = False
-                for ref in normalized_paths(header, ("", parent)):
-                    record(path_unit(ref), path, "include", ref)
+                for ref in normalized_paths(header, ("", parent), local):
+                    record_path(path, "include", ref)
                     matched = True
                 if not matched and UNIT_SYMBOLS["18"].fullmatch(header):
                     record("18", path, "include", header)
             source = INCLUDE.sub("", source)
         for ref in normalized_paths(source, ("", parent)):
-            record(path_unit(ref), path, "path", ref)
+            record_path(path, "path", ref)
         target_source = source
         if PurePosixPath(path).suffix in SOURCE_SUFFIXES:
             target_source = " ".join(match["literal"] or "" for match in C_COMMENT.finditer(source))
-        for token in words.findall(target_source):
-            record(target_unit(token), path, "cmake_target", token)
+        record_targets(path, target_source)
         for token in words.findall(source):
             for unit, pattern in UNIT_SYMBOLS.items():
                 if pattern.fullmatch(token):
@@ -744,7 +811,7 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
         for row in rows[owner]:
             if row["kind"] == "tool_invocation":
                 for ref in row["references"]:
-                    record("16", row["path"], "configuration", ref)
+                    record("16", row["path"], "configuration", ref, owner=owner)
 
     def entries_for(group):
         return [
@@ -762,7 +829,7 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
             "name": name,
             "path_prefixes": sorted(UNIT_ROOTS[unit]),
             "named_paths": sorted(path for path, owner in UNIT_FILES.items() if unit == owner),
-            "zero_references": not entries and not unparsed,
+            "zero_references": not entries and not unparsed and not ownership_problems,
             "counts": counts,
             "remaining_references": entries,
         }
@@ -773,13 +840,17 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
             "Distinct static references per tracked consumer file and CMake command or target.",
             "Includes operational metadata and documentation. Export receipts and symlinks are outside the scan.",
             "CMake covers literal branches and local variables.",
-            "References within one unit are omitted except across tool roots. Inspector headless sources, example "
+            "References within one unit are omitted except for retained files, platform consumers and "
+            "cross-tool edges. Inspector headless sources, example "
             "consumers and the retained GPU, 3D and shader paths can still contribute references.",
             "Unit 18 tracks shared provider consumers that must be accounted for before a pin can leave.",
             "Generated files, configured transitive closures and other repositories need separate verification.",
         ],
         "unparsed_cmake": unparsed,
-        **({"view_packet_references": entries_for(packet_refs)} if view_packet else {}),
+        "platform_ui_edges": entries_for(platform_refs),
+        "ownership_problems": ownership_problems,
+        **({"view_packet_references": entries_for(packet_refs),
+            "ambiguous_references": entries_for(ambiguous_refs)} if view_packet else {}),
         "editor_examples": sorted(example_roots),
         "inspector_ui_paths": sorted(inspect_paths),
         "retained_render_paths": sorted(path for path in paths if path.startswith("core/render/")
@@ -792,7 +863,7 @@ def canvas_removal_readiness(root: Path) -> dict:
     """Refuse Canvas/2D deletion while platform UI or export pins remain."""
     census = inventory(root, census=True)
     tracked = tracked_files(root)
-    blockers = platform_blockers(root, tracked, census, HOST_ROOT)
+    blockers = platform_blockers(root, tracked, census)
     problems = blockers["problems"]
     if census["units"]["14"]["remaining_references"]:
         problems.append("Canvas/2D references remain")
@@ -823,16 +894,6 @@ def canvas_removal_readiness(root: Path) -> dict:
     if missing:
         problems.append("exported Canvas/2D sources are missing")
 
-    # A receipt can omit a tracked source. Check ownership independently so a
-    # missing manifest cannot hide the receipt's own missing or unpinned paths.
-    roots = tuple(directory + "/" for directory in ROOTS)
-    if any(path.startswith(roots) for path in tracked):
-        try:
-            _, ownership_problems = ownership(root)
-            problems.extend(ownership_problems)
-        except OwnershipError as error:
-            problems.append(f"cannot determine UI ownership: {error}")
-
     return {
         "schema_version": 1,
         "regenerate": f"{COMMAND} --check-canvas-removal",
@@ -849,11 +910,13 @@ def view_removal_readiness(root: Path, prefix: str = VIEW) -> dict:
     tracked = tracked_files(root)
     packet = ViewPacket.select(root, tracked, prefix)
     census = inventory(root, census=True, view_packet=packet)
-    blockers = platform_blockers(root, tracked, census, HOST_ROOT)
+    blockers = platform_blockers(root, tracked, census)
     problems = blockers["problems"]
-    problems.extend(packet.problems)
+    problems.extend(problem for problem in packet.problems if problem not in problems)
     if census["view_packet_references"]:
         problems.append("view references remain")
+    if census["ambiguous_references"]:
+        problems.append("ambiguous view references require resolution")
     return {
         "schema_version": 1,
         "regenerate": f"{COMMAND} --check-view-removal {prefix}",
@@ -861,6 +924,7 @@ def view_removal_readiness(root: Path, prefix: str = VIEW) -> dict:
         "candidates": sorted(packet.files.difference(packet.protected)),
         "protected": packet.protected,
         "remaining_references": census["view_packet_references"],
+        "ambiguous_references": census["ambiguous_references"],
         "unparsed_cmake": census["unparsed_cmake"],
         **blockers,
         "ready": not problems,
@@ -869,6 +933,17 @@ def view_removal_readiness(root: Path, prefix: str = VIEW) -> dict:
 
 def inventory(root: Path, *, census=False, view_packet=None) -> dict:
     paths = tracked_files(root)
+    retained = {path for path in paths if retained_view_path(path)}
+    ownership_problems = []
+    roots = tuple(directory + "/" for directory in ROOTS)
+    if (census or DATA_PATH in paths or PIN_PATH in paths) and any(path.startswith(roots) for path in paths):
+        try:
+            owners, ownership_problems = ownership(root)
+            retained.update(path for path, row in owners.items() if row["owner"] == STAYS)
+        except OwnershipError as error:
+            ownership_problems.append(f"cannot determine UI ownership: {error}")
+        if ownership_problems and not census:
+            raise SystemExit("inventory error: " + "; ".join(ownership_problems))
     texts = {
         path: (root / path).read_text(encoding="utf-8", errors="replace")
         for path in sorted(paths)
@@ -993,7 +1068,7 @@ def inventory(root: Path, *, census=False, view_packet=None) -> dict:
     def add(owner: str, path: str, kind: str, target: str, reference: str) -> None:
         # A consumer that is itself deleted with the same subsystem is not a
         # blocker; a retained file in that subsystem still depends on it.
-        if not deletion_candidate(path, owner, render) or path in {
+        if path in retained or not deletion_candidate(path, owner, render) or path in {
                 "inspect/CMakeLists.txt", "core/view/platform/mac/plugin_view_host_mac.mm"}:
             entries[owner, path, kind, target].add(reference)
             if kind != "reference":
@@ -1160,15 +1235,7 @@ def inventory(root: Path, *, census=False, view_packet=None) -> dict:
     scope = classify_paths(paths, texts, links, aliases, source_targets, entries, ui_examples)
     if census:
         return deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens,
-                               result, view_packet)
-
-    retained = {path for path in paths if retained_view_path(path)}
-    if DATA_PATH in paths:
-        owners, problems = ownership(root)
-        if problems:
-            raise SystemExit("inventory error: " + "; ".join(problems))
-        retained.update(path for path, row in owners.items()
-                        if path.startswith(VIEW + "/") and row["owner"] == STAYS)
+                               result, retained, ownership_problems, view_packet)
 
     return {
         "schema_version": 1,
@@ -1199,7 +1266,7 @@ def inventory(root: Path, *, census=False, view_packet=None) -> dict:
             "policy": "Resolve 3D, GPU pass, readback and shared shader code before deleting the "
                       "2D renderer. Preserve the GPU-audio provider on every platform.",
         },
-        "retained_view_paths_to_relocate": sorted(retained),
+        "retained_view_paths_to_relocate": sorted(path for path in retained if path.startswith(VIEW + "/")),
         "unparsed_cmake": unparsed,
         "path_classification": scope,
         "dependencies": classify_dependencies(texts, links, inputs, source_targets),
@@ -1297,7 +1364,7 @@ def main() -> int:
         document = inventory(ROOT, census=True)
         sys.stdout.write(json.dumps(document, indent=2) + "\n")
         if args.check_zero:
-            if document["unparsed_cmake"]:
+            if document["unparsed_cmake"] or document["ownership_problems"]:
                 return 2
             return int(any(not unit["zero_references"] for unit in document["units"].values()))
         return 0

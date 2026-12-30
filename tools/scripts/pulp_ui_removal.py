@@ -17,8 +17,19 @@ MATRIX = "tools/scripts/release_product_matrix.json"
 LOCK = "pulp.lock"
 VIEW = "core/view"
 UI_MODE = re.compile(
-    r"""-D\s*["']?PULP_UI_FROM_VELLUM_IN_TREE(?::\w+)?\s*=\s*([^\s;)]*)""", re.I
+    r"-D\s*PULP_UI_FROM_VELLUM_IN_TREE\b(?::\w+)?(?:\s*=\s*([^\s;)]*))?", re.I
 )
+WORKFLOW_COMMENT = re.compile(r"""("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|\\.)|(?<!\S)#.*""")
+
+
+def workflow_modes(source: str) -> set[str]:
+    """Retain quoted hashes. A flag without a literal assignment is unresolved."""
+    modes = set()
+    for line in re.sub(r"[\\\x60]\r?\n", "", source).splitlines():
+        command = WORKFLOW_COMMENT.sub(lambda m: m[1] or "", line)
+        command = command.replace('"', "").replace("'", "")
+        modes.update(value.upper() for value in UI_MODE.findall(command))
+    return modes
 
 
 def verified_exports(root: Path, paths: set[str]) -> tuple[list[str], list[str]]:
@@ -29,14 +40,10 @@ def verified_exports(root: Path, paths: set[str]) -> tuple[list[str], list[str]]
     return pin["frozen_paths"], exported
 
 
-def platform_blockers(root: Path, paths: set[str], census: dict, host_root: str) -> dict:
+def platform_blockers(root: Path, paths: set[str], census: dict) -> dict:
     """Include indirect view users, paused release legs and explicit CI fallbacks."""
-    edges = [row for key in ("14", "15")
-             for row in census["units"][key]["remaining_references"]
-             if (row["path"].startswith(host_root)
-                 or row.get("command") in {"target_link_libraries", "target_sources"}
-                 or "platform" in PurePosixPath(row["path"]).parts)]
-    problems = []
+    edges = census["platform_ui_edges"]
+    problems = list(census["ownership_problems"])
     if edges:
         problems.append("platform UI edges remain")
     if census["unparsed_cmake"]:
@@ -64,10 +71,7 @@ def platform_blockers(root: Path, paths: set[str], census: dict, host_root: str)
                 problems.append(f"cannot read workflow {path}: {error}")
                 continue
             # A shell or matrix value cannot prove the UI mode of every job.
-            source = re.sub(r"[\\\x60]\r?\n", "", source)
-            commands = "\n".join(re.split(r"(?:^|\s)#", line, maxsplit=1)[0]
-                                 for line in source.splitlines())
-            values = {value.strip("\"'").upper() for value in UI_MODE.findall(commands)}
+            values = workflow_modes(source)
             off = {"OFF", "FALSE", "NO", "0"}
             if values & off:
                 workflows.append(path)
@@ -89,6 +93,7 @@ class ViewPacket:
     files: set[str] = field(default_factory=set)
     protected: list[str] = field(default_factory=list)
     spellings: set[str] = field(default_factory=set)
+    ambiguous: set[str] = field(default_factory=set)
     problems: list[str] = field(default_factory=list)
 
     @classmethod
@@ -114,6 +119,14 @@ class ViewPacket:
                     spelling = "/".join(parts[index:])
                     if spelling != "CMakeLists.txt":
                         packet.spellings.add(spelling)
+            # Private include roots are not known without a configured build.
+            # A suffix alone cannot identify a packet file if another tree shares it.
+            for path in paths - packet.files:
+                parts = path.split("/")
+                for index in range(len(parts)):
+                    spelling = "/".join(parts[index:])
+                    if spelling in packet.spellings:
+                        packet.ambiguous.add(spelling)
         except (OwnershipError, OSError, ValueError, TypeError, KeyError) as error:
             packet.protected = sorted(packet.files)
             packet.problems.append(str(error))

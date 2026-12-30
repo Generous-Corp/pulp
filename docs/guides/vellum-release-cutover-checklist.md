@@ -137,6 +137,10 @@ python3 tools/scripts/pulp_ui_deletion_inventory.py --check-view-removal
 Pass a repository-relative view file or directory after `--check-view-removal`
 to include callers in the rest of the view tree. The report separates
 Pulp-owned files, including editor attachments, from removal candidates.
+Retained files still count as callers. A local CMake source or quoted
+include takes precedence over a matching filename elsewhere. If a private
+include could name more than one file, resolve the entry in
+`ambiguous_references` before removal.
 Both checks reject platform dependencies, legacy release modes, and CMake
 files the scanner could not read. They also reject workflow flags that
 request the old UI or leave the choice to an unresolved variable. Both
