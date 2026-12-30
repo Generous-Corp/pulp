@@ -7293,6 +7293,11 @@ bisectable.
   is not re-dispatched, because the frozen sources fail identically every time.
   Fix it on main and let the next tag publish; re-dispatching that tag by hand
   only burns another release matrix.
+- **The reconciler retries an unknown release failure once.** If the retry fails
+  in the same job and step with the same first error line, the circuit opens. An
+  error that no re-run of the tag can change belongs in
+  `TAG_IMMUTABLE_FAILURE_SIGNATURES`, with a test that quotes the log, so it
+  stops at the first failure.
 - **Each incident entry carries a diagnosis: run, job › step, first error line,
   cause class, fix, verify** (`tools/scripts/release_failure_diagnosis.py`). For
   `ERROR: sha256 mismatch` it names the `tools/deps/manifest.json` line and both
