@@ -55,6 +55,10 @@ public:
     }
 
     SampleType process(SampleType input) {
+        if (!std::isfinite(static_cast<double>(input))) {
+            reset();
+            return SampleType{0};
+        }
         SampleType abs_in = std::abs(input);
         if (abs_in < SampleType{1e-10f}) abs_in = SampleType{1e-10f};
         SampleType input_db = SampleType{20.0f} * std::log10(abs_in);

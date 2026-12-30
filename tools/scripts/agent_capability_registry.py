@@ -636,8 +636,18 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
+        "include": "pulp/audio/audio_boundary_report.hpp",
+        "fingerprint": "sha256:c67aa3c67cccb76511675269f39d10ed56012c3dd803a37ef948704ea2202725",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Report of where standalone audio was lost, built from probe and device "
+            "readings; a developer diagnosis, not a generator-facing DSP capability."
+        ),
+    },
+    {
         "include": "pulp/audio/async_block_worker.hpp",
-        "fingerprint": "sha256:1b91118a46365bbfc75a00a7676897e8552f6880593911839cd4ec94af340cc2",
+        "fingerprint": "sha256:2ba9d6c9c42ee5f623ec69e5ab1c2bef277facec58f56e1ad2354a1e3d598fae",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -777,7 +787,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             ("pulp/signal/diode_bridge_compressor.hpp", "sha256:2384a18231c9cfcff6b8823613050334776113aac5e6c7de76f6f3cd44e942a3"),
             ("pulp/signal/feedforward_compressor.hpp", "sha256:afcd1e63df356725f2256c0b449900c894e1120f016ac511512cc94b11263524"),
             ("pulp/signal/fet_compressor.hpp", "sha256:45e9524c1ca8d7a5e5a3c7e18c997710e0d5a13b05a5c3c2717f7640c5dd03ee"),
-            ("pulp/signal/noise_gate.hpp", "sha256:da905cabc0fd988ab957fbd5d7f55c95119d1883a1384ef6be854d12f6d4f6ce"),
+            ("pulp/signal/noise_gate.hpp", "sha256:89b5a8fd0479d9a602f843dc06027ce71ccf11bba10fc513b03162f7a6ec7f0c"),
             ("pulp/signal/vca_compressor.hpp", "sha256:2f484f202dc2d75d2e87fc5683d8a6efa34f4143b120c761f5c16c330877077c"),
         ]
     ],
@@ -866,13 +876,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/lfo_sampling.hpp",
-        "fingerprint": "sha256:214e987fd3a805efa820889090dfd2bbb662fc58052f49ca959d7606306c3837",
+        "fingerprint": "sha256:bdce414092ddde7cc626b62653722792ee6c139286bd5f26ef8541211dee5b60",
         "disposition": "capability_support",
         "capability_keys": ["signal.unison-voice-primitives"],
         "rationale": (
             "Pure sampling of an LFO waveform without aliasing: the interval mean a "
             "block-rate consumer takes and the polyBLEP / polyBLAMP waveform an audio-rate "
-            "consumer takes. DSP support used by LfoT and by plugins; not a generator-facing "
+            "consumer takes. Non-finite phase is mapped to a finite stopped value before math. DSP support used by LfoT and by plugins; not a generator-facing "
             "capability contract in this slice."
         ),
     },
@@ -1149,7 +1159,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/ladder_filter.hpp",
-        "fingerprint": "sha256:399f80b1a8d01250ac1cbad10b0c511dc5cf465e1d48a85b9489828f8908a16a",
+        "fingerprint": "sha256:d9f868678f7f6c7d37c1995e94f1563548008669065159efe691e328f9d75def",
         "disposition": "capability_support",
         "capability_keys": ["signal.drum-tom-voice"],
         "rationale": (
@@ -1834,7 +1844,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/convolver.hpp",
-        "fingerprint": "sha256:dcf17ae7acdf07ad6bfc3082876bf5c2f695a9dda49c933f56a074b3a7b5621d",
+        "fingerprint": "sha256:9dbf005fecd8c7cc7e23934b7922aafd2f32af1edfaf529d0171428e8d11ab68",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1994,7 +2004,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/halfband_iir.hpp",
-        "fingerprint": "sha256:c47732fc56150293213d048f7ac113f3f3ac0341a83167eb40bae9c4f89ccdfc",
+        "fingerprint": "sha256:e7a145259edac615236aba3fc08c1705a7a44633968e5bdb0d14598191a17fa7",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -2006,7 +2016,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/oversampling.hpp",
-        "fingerprint": "sha256:08bc7cb21e50cddb3cea2f9aa2405cbbf4e02ca6a2d790e03668e2e23f448760",
+        "fingerprint": "sha256:4bd334b7646a6d8c584e87bc877196d23557765387c131fd9259e1228fc7f94e",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -2101,7 +2111,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/svf_bank.hpp",
-        "fingerprint": "sha256:feedf8dd0862d2fe70a0640b2f3c4cccb684ff045052f713d11fc31f527ea5d2",
+        "fingerprint": "sha256:dd5bb565f4f7d127e47f135ebafffcb4ef9b7dc42393cfc88aabc07f2d62cdbc",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (

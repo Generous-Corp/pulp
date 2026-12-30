@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261229-gh-release-3-1-1-pin-watch",
+  "created_at": "2026-12-29T13:40:00Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging"
+  ],
+  "rationale": "Dependabot moves the softprops/action-gh-release pin in the CLI release workflow from v3.1.0 to v3.1.1; that one uses line crosses the design-output-and-packaging selector. Release inputs, artifact selection and packaging authority stay the same. The step always creates a draft, so the action's changed publish path does not run.",
+  "tests": [
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
