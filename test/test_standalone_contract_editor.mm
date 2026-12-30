@@ -750,6 +750,61 @@ TEST_CASE("closing native Audio/MIDI settings restores focus when the app has no
     }
 }
 
+TEST_CASE("Command-W closes the native Audio/MIDI settings and nothing else does",
+          "[standalone][settings]") {
+    [NSApplication sharedApplication];
+    @autoreleasepool {
+        pulp::format::StandaloneApp app(create_contract_processor);
+        REQUIRE(app.open_settings_window());
+
+        NSWindow* settings = nil;
+        for (NSWindow* window in NSApp.windows) {
+            if ([window.title isEqualToString:@"Audio/MIDI Settings"] && window.delegate != nil) {
+                settings = window;
+                break;
+            }
+        }
+        REQUIRE(settings != nil);
+
+        __block int closes = 0;
+        id observer = [NSNotificationCenter.defaultCenter
+            addObserverForName:NSWindowWillCloseNotification
+                        object:settings
+                         queue:nil
+                    usingBlock:^(NSNotification*) {
+                      ++closes;
+                    }];
+        const auto press = [&](NSString* key, NSEventModifierFlags flags, BOOL repeat) {
+            NSEvent* event = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                              location:NSZeroPoint
+                                         modifierFlags:flags
+                                             timestamp:0
+                                          windowNumber:settings.windowNumber
+                                               context:nil
+                                            characters:key
+                           charactersIgnoringModifiers:key
+                                             isARepeat:repeat
+                                               keyCode:13];
+            return [settings performKeyEquivalent:event];
+        };
+
+        CHECK_FALSE(press(@"w", 0, NO));
+        CHECK_FALSE(press(@"W", NSEventModifierFlagCommand | NSEventModifierFlagShift, NO));
+        CHECK_FALSE(press(@"w", NSEventModifierFlagCommand | NSEventModifierFlagOption, NO));
+        CHECK(closes == 0);
+
+        // Caps Lock changes the letter's case, not the shortcut.
+        SECTION("plain") {
+            CHECK(press(@"w", NSEventModifierFlagCommand, NO));
+        }
+        SECTION("with Caps Lock on") {
+            CHECK(press(@"W", NSEventModifierFlagCommand | NSEventModifierFlagCapsLock, NO));
+        }
+        CHECK(closes == 1);
+        [NSNotificationCenter.defaultCenter removeObserver:observer];
+    }
+}
+
 TEST_CASE("native Audio/MIDI settings align values and inset the footer",
           "[standalone][settings]") {
     [NSApplication sharedApplication];
