@@ -1016,8 +1016,8 @@ OSStatus CoreAudioDevice::render_callback(
         for (UInt32 i = 0; i < ioData->mNumberBuffers; ++i) {
             self->output_ptrs_[i] = static_cast<float*>(ioData->mBuffers[i].mData);
         }
-        output_view = BufferView<float>(self->output_ptrs_.data(),
-            ioData->mNumberBuffers, inNumberFrames);
+        output_view =
+            BufferView<float>(self->output_ptrs_.data(), ioData->mNumberBuffers, inNumberFrames);
     }
 
     // Capture input from bus 1 if enabled

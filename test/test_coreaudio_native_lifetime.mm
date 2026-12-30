@@ -95,7 +95,7 @@ void await(const std::atomic<bool>& flag,
 namespace pulp::audio::mac {
 struct CoreAudioLifecycleTestAccess {
     static std::unique_ptr<CoreAudioDevice> create(Native& native, AudioCallback callback = {},
-                                                    int channels = 1, double rate = 48000) {
+                                                   int channels = 1, double rate = 48000) {
         auto device = std::make_unique<CoreAudioDevice>(41);
         device->native_ops_ = native.operations();
         device->audio_unit_ = reinterpret_cast<AudioUnit>(std::uintptr_t{1});
@@ -202,8 +202,8 @@ TEST_CASE("CoreAudio output callbacks use prepared pointer storage",
         AudioUnitRenderActionFlags flags = 0;
         AudioTimeStamp timestamp{};
         auto render_block = [&](UInt32 frames) {
-            return native.render.inputProc(native.render.inputProcRefCon, &flags, &timestamp,
-                                           0, frames, reinterpret_cast<AudioBufferList*>(&output));
+            return native.render.inputProc(native.render.inputProcRefCon, &flags, &timestamp, 0,
+                                           frames, reinterpret_cast<AudioBufferList*>(&output));
         };
         std::uint64_t position = 0;
         for (UInt32 frames : {0u, 1u, 257u, 16u}) {
@@ -230,8 +230,8 @@ TEST_CASE("CoreAudio output callbacks use prepared pointer storage",
         output.count = 1;
         render_block(1);
         CHECK(observed_channels == 1);
-        for (float nonfinite : {std::numeric_limits<float>::quiet_NaN(),
-                                std::numeric_limits<float>::infinity()}) {
+        for (float nonfinite :
+             {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
             value = nonfinite;
             render_block(1);
             CHECK_FALSE(std::isfinite(left[0]));
