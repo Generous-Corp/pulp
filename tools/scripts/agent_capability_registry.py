@@ -1294,7 +1294,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/audio_renderer.hpp",
-        "fingerprint": "sha256:72e4f11eb91a87189330470e380b42689485dabef86fca7f052a3c305b354592",
+        "fingerprint": "sha256:62ce54b97164da7c8bcd5d358651f3d99f1a4f5b3a3dd9d2e5c644b93c496f55",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
