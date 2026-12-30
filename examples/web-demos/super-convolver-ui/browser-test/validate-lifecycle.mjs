@@ -1,51 +1,15 @@
 // Exercise the assembled pages, their real worklets and the editor in one browser.
 // node validate-lifecycle.mjs <gallery> <wam-build> <wclap-build> [chrome firefox webkit]
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { extname } from "node:path";
 import { chromium, firefox, webkit } from "playwright-core";
-import { LOOPBACK_HOST, decodeLocalRequestPath, sendFixedText }
-  from "../../tools/local-http-security.mjs";
-import { resolveLifecycleInstrument } from "./fixture-assets.mjs";
+import { LOOPBACK_HOST } from "../../tools/local-http-security.mjs";
+import { createLifecycleServer } from "./fixture-assets.mjs";
 
 const [gallery, wamBuild, wclapBuild, ...engines] = process.argv.slice(2);
 assert(wclapBuild, "expected gallery, WAM build and WebCLAP build directories");
 if (!engines.length) engines.push("chrome", "firefox", "webkit");
 
-// SuperConvolver is an effect. Use the test instruments for note input, in the
-// same context and through the same adapter factory as each running effect.
-const instruments = new Map([
-  ["/notes/wam-dsp.js", resolveLifecycleInstrument("/notes/wam-dsp.js", { gallery, wamBuild, wclapBuild })],
-  ["/notes/TestTone.wasm", resolveLifecycleInstrument("/notes/TestTone.wasm", { gallery, wamBuild, wclapBuild })],
-  ["/notes/wam-processor.js", resolveLifecycleInstrument("/notes/wam-processor.js", { gallery, wamBuild, wclapBuild })],
-  ["/notes/wam-runtime.mjs", resolveLifecycleInstrument("/notes/wam-runtime.mjs", { gallery, wamBuild, wclapBuild })],
-]);
-for (const [route, file] of instruments) assert(file, "missing " + route);
-const mime = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
-  ".wasm": "application/wasm", ".css": "text/css", ".woff2": "font/woff2" };
-// Worklet module imports can be invisible to Playwright page response events.
-// Each page is run in isolation, so count successful loads at the fixture server.
-const assets = new Set();
-const server = createServer(async (req, res) => {
-  try {
-    const url = decodeLocalRequestPath(req.url);
-    const file = url && (instruments.get(url.pathname) ??
-      resolveCanonicalAsset(gallery, url.segments, { indexFile: "index.html" }));
-    if (!file) return sendFixedText(res, 404, "missing");
-    const bytes = await readFile(file);
-    assets.add(url.pathname);
-    res.writeHead(200, {
-      "content-type": mime[extname(file)] || "application/octet-stream",
-      "cross-origin-opener-policy": "same-origin",
-      "cross-origin-embedder-policy": "require-corp",
-      "cross-origin-resource-policy": "same-origin",
-      "cache-control": "no-store",
-    }).end(bytes);
-  } catch {
-    sendFixedText(res, 500, "cannot read fixture");
-  }
-});
+const { server, assets } = createLifecycleServer({ gallery, wamBuild, wclapBuild });
 
 // Leave the worklet and analyser running. Silence every output path, including
 // the player's unlock buffer, before any page code gets a chance to connect it.
@@ -196,10 +160,13 @@ async function check(browser, engine, abi, base) {
   await page.addInitScript(muteOutput);
   const levels = [];
   try {
-    await page.goto(base + "/super-convolver/" + abi + "/");
+    const url = base + "/super-convolver/" + abi + "/";
     let restore = null;
     for (const action of ["start", "reopen", "reload"]) {
-      if (action === "reload") await page.reload();
+      if (action !== "reopen") {
+        const response = action === "reload" ? await page.reload() : await page.goto(url);
+        assert.equal(response?.status(), 200, action + " failed to load " + url);
+      }
       const editor = await openEditor(page);
       const { saved, ...m } = await page.evaluate(measure, { abi, restore });
       console.log(JSON.stringify({ engine, abi, action, editor, bytes: saved.length,

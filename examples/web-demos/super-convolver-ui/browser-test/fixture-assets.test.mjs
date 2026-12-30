@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { mkdir, symlink } from "node:fs/promises";
+import { after, test } from "node:test";
 import { realpathSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { after } from "node:test";
 
-import { resolveFixtureAsset, resolveLifecycleInstrument } from "./fixture-assets.mjs";
+import { LOOPBACK_HOST } from "../../tools/local-http-security.mjs";
+import { createLifecycleServer, resolveFixtureAsset, resolveLifecycleInstrument } from "./fixture-assets.mjs";
 import { selectPulpUiModule } from "../pulp-ui.js";
 
 // This is the existing Node-test entrypoint in web-plugins.yml. Import the
@@ -72,12 +71,8 @@ test("lifecycle instrument routes stay inside their designated roots", async () 
       await mkdir(resolve(file, ".."), { recursive: true });
       writeFileSync(file, "fixture");
     }
-    for (const [route, , relativePath] of routes) {
-      assert.equal(resolveLifecycleInstrument(route, roots), realpathSync(resolve(
-        route === "/notes/wam-dsp.js" ? roots.wamBuild
-          : route === "/notes/TestTone.wasm" ? roots.wclapBuild : roots.gallery,
-        relativePath,
-      )));
+    for (const [route, root, relativePath] of routes) {
+      assert.equal(resolveLifecycleInstrument(route, roots), realpathSync(resolve(root, relativePath)));
     }
     writeFileSync(resolve(outside, "secret.js"), "secret");
     const escaped = resolve(roots.wamBuild, "CvFaceToneWorklet.js");
@@ -87,6 +82,46 @@ test("lifecycle instrument routes stay inside their designated roots", async () 
     assert.equal(resolveLifecycleInstrument("/notes/unknown.js", roots), null);
   } finally {
     await Promise.all(Object.values(roots).concat(outside).map(path => rm(path, { recursive: true, force: true })));
+  }
+});
+
+test("lifecycle HTTP requests reach the gallery index, modules and instrument aliases", async (t) => {
+  const gallery = await mkdtemp(join(tmpdir(), "pulp-lifecycle-server-"));
+  t.after(() => rm(gallery, { recursive: true, force: true }));
+  const wam = join(gallery, "super-convolver", "wam");
+  await mkdir(wam, { recursive: true });
+  writeFileSync(join(wam, "index.html"), "editor");
+  writeFileSync(join(wam, "wam-processor.js"), "processor");
+  writeFileSync(join(wam, "wam-runtime.mjs"), "runtime");
+  writeFileSync(join(gallery, "CvFaceToneWorklet.js"), "instrument");
+  writeFileSync(join(gallery, "TestTone.wasm"), "tone");
+
+  const { server, assets } = createLifecycleServer({ gallery, wamBuild: gallery, wclapBuild: gallery });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, LOOPBACK_HOST, resolve);
+  });
+  try {
+    const base = "http://" + LOOPBACK_HOST + ":" + server.address().port;
+    for (const [path, body] of [
+      ["/super-convolver/wam/", "editor"],
+      ["/super-convolver/wam/wam-runtime.mjs", "runtime"],
+      ["/notes/wam-dsp.js", "instrument"],
+      ["/notes/TestTone.wasm", "tone"],
+      ["/notes/wam-processor.js", "processor"],
+      ["/notes/wam-runtime.mjs", "runtime"],
+    ]) {
+      const response = await fetch(base + path, { signal: AbortSignal.timeout(5000) });
+      assert.equal(response.status, 200, path);
+      assert.equal(await response.text(), body);
+      assert(assets.has(path));
+    }
+    const missing = await fetch(base + "/missing.js", { signal: AbortSignal.timeout(5000) });
+    assert.equal(missing.status, 404);
+    assert.equal(await missing.text(), "missing");
+    assert(!assets.has("/missing.js"));
+  } finally {
+    await new Promise(resolve => server.close(resolve));
   }
 });
 
