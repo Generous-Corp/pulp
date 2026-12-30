@@ -96,6 +96,7 @@ COALESCE_WINDOW_MINUTES = 120
 # merge queue is busy, so on a quiet queue a bump opened after every merge and
 # main released every hour or two. This floor holds a NEW bump PR until this
 # many minutes have passed since the last bump landed, whatever the queue holds.
+# Evidence can only shorten this spacing, with a one-hour floor for failures.
 # Only `release_now` bypasses it. 0 disables it.
 RELEASE_MIN_SPACING_MINUTES = 360
 PLUGIN_PATCH_HOLD_MESSAGE = (
@@ -313,9 +314,9 @@ def _is_verified_bump(repo: Path, config: Config, sha: str,
     return bool(version_files & set(changed.stdout.split()))
 
 
-def verified_last_bump_landing(repo: Path, config: Config, head: str) -> int | None:
-    """Committer time of the first-parent commit on `head` that landed the
-    newest VERIFIED release-bot bump (see `_is_verified_bump`). Marker commits
+def _verified_last_bump(repo: Path, config: Config, head: str) -> tuple[str, int] | None:
+    """SHA and first-parent landing time of the newest verified release-bot
+    bump on `head` (see `_is_verified_bump`). Marker commits
     that fail verification are skipped, never trusted. None when the key pin
     cannot be read or no verified bump is found."""
     signers = _allowed_signers(repo, head)
@@ -336,8 +337,72 @@ def verified_last_bump_landing(repo: Path, config: Config, head: str) -> int | N
             landed = _first_parent_boundary(repo, sha, head)
             stamp = _git(repo, "log", "-1", "--format=%ct", landed,
                          check=False).stdout.strip()
-            return int(stamp) if stamp.isdigit() else None
+            return (sha, int(stamp)) if stamp.isdigit() else None
     return None
+
+
+def verified_last_bump_landing(repo: Path, config: Config, head: str) -> int | None:
+    """Landing epoch of the newest verified release-bot bump."""
+    bump = _verified_last_bump(repo, config, head)
+    return bump[1] if bump else None
+
+
+def release_spacing_epoch(repo: Path, config: Config, head: str,
+                          landed: int | None, minutes: int, now: int) -> tuple[int | None, str]:
+    """Shared drain/alarm deadline. Evidence can shorten, never extend spacing.
+
+    Read evidence only between the one-hour floor and the normal deadline.
+    A retry could still publish, so pending or unknown evidence keeps spacing.
+    """
+    if landed is None:
+        return None, "no verified release-bot bump landing"
+    deadline = landed + minutes * 60
+    if now < landed + 3600 or now >= deadline:
+        return deadline, "normal spacing"
+    bump = _verified_last_bump(repo, config, head)
+    if bump is None or bump[1] != landed:
+        return deadline, "unverified"
+    sha, _ = bump
+    sdk = next((s for s in config.surfaces if s.name == "sdk"), None)
+    if sdk is None:
+        return deadline, "unverified"
+    with _in_repo(repo):
+        version = _current_at_base(sha, sdk)
+        previous = _current_at_base(f"{sha}^1", sdk)
+    if not version or not previous:
+        return deadline, "unverified"
+    if version == previous:
+        return deadline, "plugin-only"
+    state, finished = _release_outcome(repo, "v" + version, landed)
+    if state == "failed":
+        return min(deadline, max(landed + 3600, finished)), state
+    return deadline, state
+
+
+def _release_outcome(repo: Path, tag: str, landed: int) -> tuple[str, int]:
+    """Translate the reconciler's read-only decision for spacing."""
+    import release_reconcile as rr
+
+    full = os.environ.get("GITHUB_REPOSITORY", "")
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", full):
+        return "unverified", 0
+
+    def read(path):
+        return json.loads(_gh(repo, "api", "--paginate", "--slurp",
+                              f"repos/{full}/{path}").stdout)
+
+    def log_read(job):
+        text, error = rr.fetch_job_log(full, job, run=lambda cmd, **kw:
+            _gh(repo, *cmd[1:], check=False, timeout=kw["timeout"]))
+        if error:
+            raise ValueError(error)
+        return text
+
+    try:
+        return rr.release_outcome_for_tag(tag, landed, read=read, log_read=log_read)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError,
+            AttributeError, OverflowError):
+        return "unverified", 0
 
 
 def _other_merge_queue_entries(repo: Path, branch: str) -> int | None:
@@ -1041,10 +1106,10 @@ def apply_and_push(
 
 # ── PR-route transaction (merge-queue compatible) ───────────────────────────
 
-def _gh(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+def _gh(repo: Path, *args: str, check: bool = True, timeout=None) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["gh", *args],
-        cwd=str(repo), check=check, capture_output=True, text=True, encoding="utf-8",
+        cwd=str(repo), check=check, capture_output=True, text=True, encoding="utf-8", timeout=timeout,
     )
 
 
@@ -1680,6 +1745,7 @@ def apply_via_pr(
     release_spacing: int = 0,
     queue_reader: Callable[[Path, str], int | None] | None = None,
     landing_reader: Callable[[Path, Config, str], int | None] | None = None,
+    spacing_reader=None,
     now: int | None = None,
 ) -> tuple[str, list[Assignment]]:
     """PR-route bumper: keep ONE standing `chore: bump versions` PR on
@@ -1820,10 +1886,15 @@ def apply_via_pr(
             return "spaced", plan
         stamp = now if now is not None else int(time.time())
         landed = (landing_reader or verified_last_bump_landing)(repo, config, head)
+        eligible, state = (spacing_reader or release_spacing_epoch)(
+            repo, config, head, landed, release_spacing, stamp)
         minutes = None if landed is None else max(0, (stamp - landed) // 60)
         hold, why = spacing_decision(
             minutes_since_last_bump=minutes,
             spacing_minutes=release_spacing, release_now=release_now)
+        if eligible is not None:
+            hold = stamp < eligible
+            why += f"; release evidence: {state}; eligible at {eligible}"
         if report is not None:
             report.update(spacing=why)
         if hold:

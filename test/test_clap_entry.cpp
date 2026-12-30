@@ -1099,7 +1099,14 @@ TEST_CASE("CLAP GUI extension is hidden under automation env",
     REQUIRE(gui->get_size(plugin, &width, &height));
     REQUIRE(width == 400);
     REQUIRE(height == 300);
+#if defined(__linux__)
+    REQUIRE(gui->set_scale(plugin, 2.0));
+    REQUIRE(gui->get_size(plugin, &width, &height));
+    REQUIRE(width == 800);
+    REQUIRE(height == 600);
+#else
     REQUIRE_FALSE(gui->set_scale(plugin, 2.0));
+#endif
     REQUIRE_FALSE(gui->can_resize(plugin));
     clap_gui_resize_hints_t hints{};
     REQUIRE_FALSE(gui->get_resize_hints(plugin, &hints));
