@@ -28,8 +28,8 @@ use `bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh"`; a relative
 `tools/ci/` path resolves inside the demo tree and fails before compilation.
 
 The workflow's two root configures pass `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`.
-No Vellum SDK targets Emscripten or WASI, so a web build has only Pulp's own UI
-or none (`PULP_WEB_UI` below).
+The standalone Emscripten editor selects its own SDK with
+`PULP_WEB_UI_FROM_VELLUM`. The DSP modules do not link this package.
 
 ## Browser editor build option
 
@@ -1303,7 +1303,12 @@ it.** Where to look:
 - `tools/cmake/PulpWebUi.cmake` — builds the editor + Pulp's view/canvas/Skia stack to wasm.
 - `integrations/pulp-vellum/cmake/PulpWebUiVellum.cmake`: the same `pulp_add_web_ui()` with
   `-DPULP_WEB_UI_FROM_VELLUM=ON`: views, canvas and browser host come from a Vellum SDK's
-  `web/view/` package, and only the parameter store is compiled from Pulp. An editor includes
+  `web/view/` package. The editor uses Pulp's parameter store. With a
+  `vellum.sdk.web-wasm32` pin, configure resolves and verifies the web package
+  before it reads CMake code. `PULP_VELLUM_SDK_ARCHIVE` selects a local copy
+  of the pinned archive. A cached CMake package directory cannot select a
+  different SDK. With no web pin, name a local build with `VellumWebView_ROOT`.
+  An editor includes
   its view layer through a spelling header (`examples/super-convolver/ui_spelling.hpp`), so
   name `vw::` and `cv::` in editor code, never `pulp::view::` or `pulp::canvas::`.
 - The GPU page in `examples/web-demos/wclap-build/cloudflare/assemble-gallery.mjs`
