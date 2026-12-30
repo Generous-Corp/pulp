@@ -19,6 +19,15 @@ makes the archive fixtures reproducible and reviewable.
 zero-byte `./` directory marker followed by regular `./patch.json`. The simpler
 root-member fixture remains as compatibility coverage.
 
+The wavetable test in `test_generate_safety.py` builds a small USTAR inside
+a raw Zstandard frame in memory. It matches the directory layout of Rack 2's
+factory template and includes a synthetic PCM table. The decoder can skip
+one regular `modules/<numeric id>/wavetable.wav` per declared module directory
+after checking the RIFF/WAVE envelope and byte count. It returns only
+`patch.json`. It never extracts or plays the table. The patch identity still
+covers every original byte, including the table. Other module assets remain
+unsupported.
+
 The `traversal`, `absolute`, `symlink`, `hardlink`, `nonregular`, `oversized`,
 `duplicate`, `checksum`, `trailing`, `root-directory-payload`,
 `nested-directory`, `extra-root-regular`, and `extra-nested-regular` variants
