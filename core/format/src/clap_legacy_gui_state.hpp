@@ -41,6 +41,11 @@ struct LegacyClapGui {
     clap_id editor_timer_id = CLAP_INVALID_ID;
     bool editor_parent_attached = false;
     bool editor_visible = false;
+    // CLAP states GUI sizes in physical pixels on Linux. ViewBridge and the
+    // native host use logical view units, so keep the host's scale here even
+    // when it arrives before gui_create().
+    double scale_factor = 1.0;
+    bool scale_stated = false;
 };
 
 /// The instance's create_view() editor state, created on first use.
