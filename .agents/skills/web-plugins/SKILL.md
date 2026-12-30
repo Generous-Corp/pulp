@@ -645,6 +645,15 @@ specific test when a fixture needs semantics beyond those shared invariants.
   root-owned slot (`View::interaction().active_overlay`), never the mirror: the
   mirror names the most recent claim anywhere in the process.
 
+### Keyboard layout on browser startup
+
+Measure the player keyboard's `clientWidth` in an animation frame after
+`ResizeObserver` delivery. A synchronous read while styles load can cause
+WebKit to report undelivered notifications. Coalesce updates and let a
+hidden keyboard wait for the next resize. The keyboard cases in
+`packages/pulp-web-player/test/custom-ui.test.mjs` cover the width change,
+held notes and hidden state.
+
 ### Web-player metadata is text, and links are web-only
 
 `@danielraffel/web-player` is a library boundary: demo titles, subtitles,
