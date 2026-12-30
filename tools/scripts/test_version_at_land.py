@@ -2365,6 +2365,9 @@ class FailedReleaseEvidenceTest(unittest.TestCase):
         self.releases = [[dict(tag_name="v1.2.0", draft="false")]]
         self.assertEqual(self.outcome()[0], "unverified")
         self.releases = [[]]
+        self.run["updated_at"] = None
+        self.assertEqual(self.outcome()[0], "unverified")
+        self.run["updated_at"] = "2026-12-29T23:29:05Z"
         original = self.gh
         def missing_page(repo, *args, **kwargs):
             done = original(repo, *args, **kwargs)

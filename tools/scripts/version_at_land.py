@@ -483,7 +483,8 @@ def _release_outcome(repo: Path, tag: str, landed: int) -> tuple[str, int]:
                         f"&created=%3E%3D{created:%Y-%m-%d}", "workflow_runs"):
             return "unverified", 0
         return "failed", finished
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError,
+            AttributeError, OverflowError):
         return "unverified", 0
 
 
@@ -1873,15 +1874,15 @@ def apply_via_pr(
                      off. The run fails.
       "spaced"     — no bump PR is open, but `spacing_decision` holds a new
                      one: the last VERIFIED release-bot bump landed under
-                     `release_spacing` minutes ago, or main moved while this
-                     drain ran (the push that moved it re-runs the drain). The
+                     `release_spacing` minutes ago, the release can still
+                     publish, or main moved while this drain ran (the push that moved it re-runs the drain). The
                      run is green; a later drain opens the PR once the spacing
                      has passed, and it covers every merge since the last
                      marker. Only `release_now` bypasses it (a due plugin patch
                      does not). `release_spacing` 0 (the default) never holds.
       "spacing-unverified" — spacing is on and the drain would open a new
                      bump PR, but the open-PR lookup failed or no verified
-                     release-bot bump landing could be read. It holds (fails
+                     release-bot bump landing or release evidence could be read. It holds (fails
                      closed) and the run fails, so the gap is visible.
       "coalesced"  — no bump PR is open, but `coalesce_decision` holds a new
                      one: other PRs are waiting in the merge queue and the last
@@ -1972,7 +1973,8 @@ def apply_via_pr(
             repo, config, head, landed, release_spacing)
         if eligible is None:
             if report is not None:
-                report["spacing"] = state
+                report["spacing"] = ("the release is still running or retryable"
+                                     if state == "pending" else state)
             return ("spaced" if state == "pending" else "spacing-unverified"), plan
         minutes = max(0, (stamp - landed) // 60)
         hold, why = spacing_decision(
