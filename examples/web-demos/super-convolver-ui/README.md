@@ -170,3 +170,28 @@ a GPU the same flag is a no-op and the run is a real-GPU proof.
 It prints an FNV-1a fingerprint of the GPU readback for drift observation but does
 **not** gate on it — GPU drivers vary. The gates are the content, text,
 interaction, round-trip, and context-loss assertions above.
+
+## Check both formats with real audio worklets
+
+Use a local [assembled gallery](../wclap-build/cloudflare/README.md) built
+with the SDK editor. Supply its output directory and the two build directories
+from the repository root. The WAM build must include `CvFaceToneWorklet` and
+the WebCLAP build must include `TestTone`. These instruments test MIDI because
+SuperConvolver is an audio effect.
+
+```sh
+test_dir=examples/web-demos/super-convolver-ui/browser-test
+npm ci --prefix "$test_dir" --ignore-scripts
+node "$test_dir/validate-lifecycle.mjs" build-gallery build-wam build-webclap
+```
+
+The test uses headless Chrome, Firefox and WebKit in order. Set `CHROME_PATH`
+to your Chrome executable and point `PLAYWRIGHT_BROWSERS_PATH` at matching
+Playwright browser binaries. Append one or more of `chrome`, `firefox` and
+`webkit` to select engines. A missing browser fails the run.
+
+For each format the test opens the editor, closes it, reopens it and reloads
+the page. It checks the painted canvas and the loaded modules, saves and
+restores PLST bytes, and measures a 6 dB gain change on a stereo sine wave.
+It also checks that MIDI starts and stops the instrument. The fixture mutes
+the destination after the analyser.
