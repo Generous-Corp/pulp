@@ -59,11 +59,15 @@ emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui \
   -DVellumWebView_ROOT=<sdk>/web/view -DPULP_WEBUI_CHOC_INCLUDE=<dir containing choc/>
 ```
 
-When `pulp.lock` has a `vellum.sdk.web-wasm32` entry, omit
-`-DVellumWebView_ROOT` to fetch the pinned release. For offline builds supply
-`-DPULP_VELLUM_SDK_ARCHIVE=<file.tar.gz>`. The build stores the checked payload
-under its own `_deps/vellum-web` directory. A supplied `VellumWebView_ROOT` must
-match the same manifest. If a staged file changes, configure in a clean build
+With a `vellum.sdk.web-wasm32` entry in `pulp.lock`, a supplied
+`VellumWebView_ROOT` must match the pin. Omit it to reuse a checked copy
+under the build's `_deps/vellum-web` directory. Both paths work without an
+archive. On a cache miss, configure fetches the pinned release. To stage it
+offline, pass `-DPULP_VELLUM_SDK_ARCHIVE=<file.tar.gz>`. The resolver checks
+the archive digest whenever you supply a file or it downloads one.
+
+Configure and each editor build verify the source revision, web manifest
+and installed files. If a staged file changes, configure a clean build
 directory using the original archive.
 
 No `SKIA_DIR` is needed, and there is no `.data` file: the library links its ICU

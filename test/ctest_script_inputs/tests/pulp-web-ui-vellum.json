@@ -8,6 +8,7 @@
    "examples/web-demos/wasm-build/browser-test",
    "examples/web-demos/wasm-build/browser-test/CMakeLists.txt",
    "integrations/pulp-vellum/cmake/PulpWebUiVellum.cmake",
+   "tools/ci/governed-build.sh",
    "tools/cmake/PulpWebOptions.cmake",
    "tools/cmake/PulpWebUi.cmake",
    "tools/deps/pulp_lock.py",

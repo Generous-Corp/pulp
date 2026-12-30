@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """pulp_add_web_ui() on a Vellum SDK: what it asks of the SDK's helper, and what it refuses.
 
-Configures a small project with a stand-in for the SDK's package. No Emscripten.
+Builds a small project with a stand-in for the SDK's package. No Emscripten.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -19,6 +20,7 @@ import vellum_web_sdk
 
 # A change to any of these runs this test.
 DECLARED_SCRIPT_INPUTS = (
+    "tools/ci/governed-build.sh",
     "tools/scripts/vellum_web_sdk.py", "tools/scripts/bundle_vellum_sdk.py",
     "tools/deps/pulp_lock.py", "tools/deps/vellum_release.py",
     "tools/cmake/PulpWebOptions.cmake", "tools/cmake/PulpWebUi.cmake", "integrations/pulp-vellum/cmake/PulpWebUiVellum.cmake",
@@ -116,6 +118,33 @@ class WebUiFromVellum(unittest.TestCase):
         code, out = self.configure(**args)
         self.assertNotEqual(code, 0)
         self.assertIn("archive digest differs", out)
+
+    def test_editor_rechecks_the_staged_library_on_an_incremental_build(self):
+        archive, pin = self.package()
+        build = self.root / "editor build"
+        code, out = self.configure(build=build, VellumWebView_ROOT="", PULP_VELLUM_SDK_ARCHIVE=str(archive))
+        self.assertEqual(code, 0, out)
+        self.assertIn("locked-editor", out)
+
+        # Build just the consumer. The stand-in never links the staged library,
+        # so a missing verification dependency would leave Editor up to date.
+        command = ["cmake", "--build", str(build), "--target", "Editor", "--parallel", "1"]
+        if os.name == "posix":
+            command.insert(0, str(ROOT / "tools/ci/governed-build.sh"))
+
+        def build_editor():
+            result = subprocess.run(command, text=True, encoding="utf-8", capture_output=True)
+            return result.returncode, " ".join((result.stdout + result.stderr).split())
+
+        code, out = build_editor()
+        self.assertEqual(code, 0, out)
+        library = build / "_deps/vellum-web" / pin["digest"] / "view/lib/libvellum_web_view.a"
+        self.assertEqual(library.read_bytes(), b"view")
+        library.write_bytes(b"edit")
+        code, out = build_editor()
+        self.assertNotEqual(code, 0, out)
+        self.assertNotIn("locked-editor", out)
+        self.assertIn("changed or unexpected web SDK file: view/lib/libvellum_web_view.a", out)
 
     def test_locked_archive_checks_the_manifest_and_refuses_duplicate_members_and_links(self):
         archive, pin = self.package()

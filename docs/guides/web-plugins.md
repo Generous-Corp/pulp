@@ -33,11 +33,16 @@ keeps the editor module and raster benchmark available until Vellum's host
 replaces them.
 
 Adding `-DPULP_WEB_UI_FROM_VELLUM=ON` builds the editor with Vellum's web view
-library. When `pulp.lock` pins `vellum.sdk.web-wasm32`, configure fetches the
-matching archive or checks the local file named by `PULP_VELLUM_SDK_ARCHIVE`.
-It verifies the archive, the source revision and the web manifest before reading
-the SDK's CMake files. Builds recheck the staged files, including headers and
-static libraries. Without a web pin, supply a local `VellumWebView_ROOT`.
+library. With a `vellum.sdk.web-wasm32` pin in `pulp.lock`, configure can reuse
+a local `VellumWebView_ROOT` or the SDK already staged in the build directory.
+Neither path needs a download. To stage a fresh SDK, configure downloads the
+pinned archive or uses `PULP_VELLUM_SDK_ARCHIVE` for an offline build. It checks
+the digest of any supplied or downloaded archive.
+
+Before loading the SDK's CMake files, configure checks the pinned source
+revision, the manifest digest and every file in the web package. Building the
+editor repeats these checks, even when the target is up to date. Without a
+web pin, supply a local `VellumWebView_ROOT`.
 See the [SuperConvolver README](../../examples/web-demos/super-convolver-ui/README.md#on-a-vellum-sdk).
 
 The [browser editor contract](../../examples/web-demos/super-convolver-ui/editor-contract.md)
