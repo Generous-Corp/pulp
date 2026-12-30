@@ -370,12 +370,15 @@ class SpacingAlignedLivenessTests(unittest.TestCase):
         return self._intent_epoch
 
     def _assess(self, zero: int, at_min: int, *, spacing: int,
-                bump_known: bool = True) -> dict:
+                bump_known: bool = True, failed: bool = False) -> dict:
         bump = zero + self.BUMP_AT_MIN * 60 if bump_known else None
         return pil.assess(self.repo, self.cfg, "HEAD", grace_minutes=210,
                           now_epoch=zero + at_min * 60, route="pr",
                           spacing_minutes=spacing,
-                          landing_reader=lambda repo, cfg, head: bump)
+                          landing_reader=lambda repo, cfg, head: bump,
+                          spacing_reader=lambda r, c, h, t, m:
+                          (None if t is None else t + (60 if failed else m) * 60,
+                           "failed" if failed else "published"))
 
     def test_a_late_merged_intent_waits_for_spacing_eligibility(self) -> None:
         zero = self._fixture()
@@ -387,6 +390,12 @@ class SpacingAlignedLivenessTests(unittest.TestCase):
         due = self.BUMP_AT_MIN + 360 + 210
         self.assertFalse(self._assess(zero, due - 1, spacing=360)["overdue"])
         self.assertTrue(self._assess(zero, due + 1, spacing=360)["overdue"])
+
+    def test_failed_release_starts_grace_after_one_hour(self) -> None:
+        zero = self._fixture()
+        due = self.BUMP_AT_MIN + 60 + 210
+        self.assertFalse(self._assess(zero, due - 1, spacing=360, failed=True)["overdue"])
+        self.assertTrue(self._assess(zero, due, spacing=360, failed=True)["overdue"])
 
     def test_a_daily_spacing_moves_the_alarm_with_it(self) -> None:
         zero = self._fixture()

@@ -52,6 +52,7 @@ from version_at_land import (  # noqa: E402
     first_unheld_landing_epoch,
     oldest_intent_epoch,
     verified_last_bump_landing,
+    release_spacing_epoch,
 )
 
 POSITIVE_LEVELS = ("patch", "minor", "major")
@@ -127,7 +128,7 @@ def assess(
     repo: Path, config_path: Path, head: str = "HEAD",
     grace_minutes: int = DEFAULT_GRACE_MINUTES, now_epoch: int | None = None,
     route: str = "direct", spacing_minutes: int = 0,
-    landing_reader=None,
+    landing_reader=None, spacing_reader=None,
 ) -> dict:
     """Pure detection. Returns a dict:
         {"overdue": [ {surface, level, age_minutes} ... ],
@@ -165,6 +166,8 @@ def assess(
     spaced = holds and spacing_minutes > 0
     last_bump = ((landing_reader or verified_last_bump_landing)(repo, cfg, head)
                  if spaced else None)
+    eligible = ((spacing_reader or release_spacing_epoch)(
+        repo, cfg, head, last_bump, spacing_minutes)[0] if spaced else None)
     for surface in cfg.surfaces:
         level = surface_trailer_override(
             trailers, cfg.trailer_version_bump, surface.name
@@ -190,7 +193,8 @@ def assess(
             landed_at = _landing_epoch(repo, intent_sha, head)
             if landed_at is not None:
                 started = max(started, spacing_eligible_epoch(
-                    landed_at, last_bump, spacing_minutes))
+                    landed_at, last_bump, spacing_minutes) if eligible is None
+                    else max(landed_at, eligible))
         age_min = max(0, (now_epoch - started) // 60)
         row = {"surface": surface.name, "level": level, "age_minutes": age_min}
         (overdue if age_min >= row_grace else pending).append(row)

@@ -160,6 +160,12 @@ PR merge to main
 └─────────────────────────────────────────────────────────┘
 ```
 
+Version-at-land reads the reconciler's failure and retry rules before shortening
+release spacing after an unpublished, terminal failure. The minimum remains one
+hour from bump landing, including consecutive failures. Both version-at-land
+and pending-intent liveness need `actions: read` and `checks: read` for release
+runs, job logs and timeout annotations; neither gains retry permission.
+
 ## Where each release leg runs (and how to move it)
 
 Routing is **data**, not code. `release-cli.yml`'s resolver

@@ -476,7 +476,15 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     a red `spacing-unverified` run, and if main moves while the drain runs it
     holds (green) for the drain that push started. Only `release_now: true`
     bypasses it; a due plugin patch waits too. An already-open bump PR is not
-    held. The predicates are `spacing_decision` and
+    held. An SDK release that definitely failed uses a one-hour floor from
+    bump landing instead, or its last run's completion time if later. This
+    limits consecutive failures to one new bump per hour. The release must be
+    unpublished, every Release CLI run must have completed without success,
+    and the reconciler must have opened its failure circuit or exhausted its
+    retries. A timeout retry still holds the bump. Live or retryable releases
+    hold even after the normal spacing expires; unreadable or ambiguous
+    evidence fails closed. Plugin-only bumps keep the normal spacing.
+    The predicates are `spacing_decision`, `release_spacing_epoch` and
     `verified_last_bump_landing` in `version_at_land.py`, covered by
     `test_version_at_land.py` (`SpacingDecisionTest`, `SpacingValueTest`,
     `VerifiedBumpLandingTest`, `PrRouteSpacingTest`).
@@ -487,8 +495,10 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     bump never reads as a stuck bot. On the PR route the alarm reads the same
     `PULP_RELEASE_MIN_SPACING_MINUTES` value and counts the grace from when the
     spacing makes an intent eligible: the later of the intent's landing on main
-    and the last verified bump landing plus the spacing (one spacing after the
-    intent landed when no bump verifies). `test_pending_intent_liveness.py`
+    and `release_spacing_epoch`'s deadline, including the failed-release rule.
+    When release evidence is unavailable or still pending, the alarm keeps the
+    normal spacing deadline so an unresolved release cannot silence it forever
+    (one spacing after intent landing when no bump verifies). `test_pending_intent_liveness.py`
     fails if the grace drops under that sum, the workflow default and the
     script default disagree, or the two workflows read different spacing
     values. Raising `PULP_BUMP_COALESCE_MINUTES` means raising the grace with

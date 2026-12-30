@@ -2252,6 +2252,153 @@ class VerifiedBumpLandingTest(unittest.TestCase):
         _git(self.repo, "commit", "-q", "-m", "drop the pin")
         self.assertIsNone(self.landing())
 
+    def test_two_failed_bumps_each_keep_an_hour_floor(self) -> None:
+        with unittest.mock.patch.object(val, "_release_outcome", return_value=("failed", 0)) as outcome:
+            for version in ("v0.2.0", "v0.3.0"):
+                landed = self.commit(key=self.bot_key)
+                self.assertEqual(val.release_spacing_epoch(
+                    self.repo, self.cfg, "HEAD", landed, 360), (landed + 3600, "failed"))
+                outcome.assert_called_with(self.repo, version, landed)
+                self.clock += 3600
+
+
+class FailedReleaseEvidenceTest(unittest.TestCase):
+    # Field names and nesting match the runs/jobs REST responses. No network writes.
+    def setUp(self):
+        self.run = dict(id=1, event="push", head_branch="v1.2.0",
+                        status="completed", conclusion="failure", run_attempt=1,
+                        created_at="2026-12-29T22:27:50Z", updated_at="2026-12-29T23:29:05Z")
+        self.job = dict(id=10, name="CLI darwin-x64", status="completed",
+                        conclusion="failure", run_attempt=1,
+                        check_run_url="https://api.github.com/repos/example/project/check-runs/10",
+                        steps=[dict(name="Build SDK tarball (Unix)", conclusion="failure")])
+        self.runs = [self.run]
+        self.releases = [[]]
+        self.annotations = [[]]
+        self.log = "Vellum: unsupported target platform: darwin-x64"
+        self.bad = None
+        self.patch = unittest.mock.patch.dict(os.environ, GITHUB_REPOSITORY="example/project")
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def gh(self, repo, *args, **kwargs):
+        path = next(a for a in args if a.startswith("repos/"))
+        if self.bad and self.bad in path:
+            raise subprocess.CalledProcessError(1, args)
+        if "/releases?" in path:
+            data = self.releases
+        elif "/runs?" in path:
+            data = [dict(total_count=len(self.runs), workflow_runs=self.runs)]
+        elif "/jobs?" in path:
+            data = [dict(total_count=1, jobs=[self.job])]
+        elif "/annotations?" in path:
+            data = self.annotations
+        elif path.endswith("/logs"):
+            return subprocess.CompletedProcess(args, 0, self.log, "")
+        else:
+            raise AssertionError(path)
+        return subprocess.CompletedProcess(args, 0, json.dumps(data), "")
+
+    def outcome(self):
+        with unittest.mock.patch.object(val, "_gh", side_effect=self.gh):
+            return val._release_outcome(Path("."), "v1.2.0", 1798583200)
+
+    def test_failed_immutable_release_is_final(self):
+        self.assertEqual(self.outcome()[0], "failed")
+
+    def test_published_release_keeps_normal_spacing(self):
+        self.releases = [[dict(tag_name="v1.2.0", draft=False)]]
+        self.assertEqual(self.outcome()[0], "published")
+        self.releases[0][0]["draft"] = True
+        self.assertEqual(self.outcome()[0], "failed")
+
+    def test_live_unknown_and_successful_runs_never_count_as_failed(self):
+        for status, conclusion in (("queued", None), ("waiting", None),
+                ("in_progress", None), ("new_state", None), ("completed", "success")):
+            with self.subTest(status=status, conclusion=conclusion):
+                self.runs = [self.run, dict(self.run, id=2, status=status, conclusion=conclusion)]
+                self.assertNotEqual(self.outcome()[0], "failed")
+        self.runs = []
+        self.assertEqual(self.outcome()[0], "pending")
+
+    def test_transient_failure_and_timeout_keep_retry_path(self):
+        self.log = "connection reset"
+        self.assertEqual(self.outcome()[0], "pending")
+        self.job["steps"][0]["name"] = "Smoke CLI"
+        self.annotations = [[dict(message="The action has timed out.")]]
+        self.assertEqual(self.outcome()[0], "pending")
+        self.job["conclusion"] = "timed_out"
+        self.annotations = [[]]
+        self.assertEqual(self.outcome()[0], "pending")
+
+    def test_exhausted_dispatches_have_no_retry_due(self):
+        import release_reconcile as rr
+        self.log = "connection reset"
+        self.job["name"] = "Resolve macOS runner v1.2.0"
+        self.runs = [dict(self.run, id=i, event="workflow_dispatch",
+                         created_at=f"2026-12-29T22:2{i}:50Z")
+                     for i in range(rr.DEFAULT_MAX_ATTEMPTS)]
+        self.assertEqual(self.outcome()[0], "failed")
+        self.annotations = [[dict(message="The action has timed out.")]]
+        self.assertEqual(self.outcome()[0], "pending")
+
+    def test_dispatch_from_main_cannot_hide_a_live_retry(self):
+        self.job["name"] = "Resolve macOS runner v1.2.0"
+        self.runs.append(dict(self.run, id=2, event="workflow_dispatch",
+                              head_branch="main", status="in_progress", conclusion=None))
+        self.assertEqual(self.outcome()[0], "pending")
+        self.job["name"] = "Unresolved target"
+        self.assertEqual(self.outcome()[0], "unverified")
+
+    def test_unreadable_evidence_fails_closed(self):
+        for path in ("releases?", "runs?", "jobs?", "annotations?", "/logs"):
+            with self.subTest(path=path):
+                self.bad = path
+                self.assertEqual(self.outcome()[0], "unverified")
+        self.bad = None
+        del self.run["status"]
+        self.assertEqual(self.outcome()[0], "unverified")
+
+    def test_incomplete_pages_and_malformed_release_are_unknown(self):
+        self.releases = []
+        self.assertEqual(self.outcome()[0], "unverified")
+        self.releases = [[dict(tag_name="v1.2.0", draft="false")]]
+        self.assertEqual(self.outcome()[0], "unverified")
+        self.releases = [[]]
+        original = self.gh
+        def missing_page(repo, *args, **kwargs):
+            done = original(repo, *args, **kwargs)
+            if any("/runs?" in arg for arg in args):
+                pages = json.loads(done.stdout)
+                pages[0]["total_count"] += 1
+                return subprocess.CompletedProcess(args, 0, json.dumps(pages), "")
+            return done
+        with unittest.mock.patch.object(val, "_gh", side_effect=missing_page):
+            self.assertEqual(val._release_outcome(Path("."), "v1.2.0", 1798583200)[0], "unverified")
+
+    def test_retry_starting_during_reads_holds(self):
+        original = self.gh
+        reads = 0
+        def racing(repo, *args, **kwargs):
+            nonlocal reads
+            if any("/runs?" in arg for arg in args):
+                reads += 1
+                if reads == 2:
+                    self.run["status"] = "queued"
+                    self.run["conclusion"] = None
+            return original(repo, *args, **kwargs)
+        with unittest.mock.patch.object(val, "_gh", side_effect=racing):
+            self.assertEqual(val._release_outcome(Path("."), "v1.2.0", 1798583200)[0], "unverified")
+
+    def test_conflicting_run_order_is_unknown(self):
+        self.runs.append(dict(self.run, id=2))
+        self.assertEqual(self.outcome()[0], "unverified")
+
+    def test_retry_budget_matches_workflow(self):
+        import release_reconcile as rr
+        workflow = (HERE.parents[1] / ".github/workflows/release-reconcile.yml").read_text()
+        self.assertIn(f"MAX_ATTEMPTS: '{rr.DEFAULT_MAX_ATTEMPTS}'", workflow)
+
 
 class PrRouteSpacingTest(unittest.TestCase):
     """`apply_via_pr` with release spacing on. On 2026-12-15/16 the merge queue
@@ -2279,6 +2426,9 @@ class PrRouteSpacingTest(unittest.TestCase):
         fake = fake or _FakeGh(open_prs=0)
         val._gh = fake
         report: dict[str, str] = {}
+        kw.setdefault("spacing_reader", lambda r, c, h, t, m:
+                      (None if t is None else t + m * 60,
+                       "no verified release-bot bump" if t is None else "published"))
         kw.setdefault("release_spacing", 360)
         kw.setdefault("landing_reader", lambda repo, config, head: landed)
         clock = (landed if landed is not None else int(time.time()))  # clock-ok: a fixed drain clock for an unknown landing
@@ -2367,6 +2517,24 @@ class PrRouteSpacingTest(unittest.TestCase):
         self.assertEqual(status, "pr-opened")
         self.assertTrue(fake.did("pr", "create"))
 
+    def test_failed_release_opens_after_one_hour(self) -> None:
+        landed = self._land_bump_then_fix()
+        reader = lambda r, c, h, t, m: (t + 3600, "failed")
+        self.assertEqual(self._drain(landed, queue=0, minutes_after=59,
+                                    spacing_reader=reader)[0], "spaced")
+        self.assertEqual(self._drain(landed, queue=0, minutes_after=60,
+                                    spacing_reader=reader)[0], "pr-opened")
+
+    def test_running_and_unreadable_releases_hold_past_spacing(self) -> None:
+        landed = self._land_bump_then_fix()
+        for evidence, expected in (("pending", "spaced"),
+                                   ("unverified", "spacing-unverified")):
+            with self.subTest(evidence=evidence):
+                result = self._drain(landed, queue=0, minutes_after=400,
+                    spacing_reader=lambda *args: (None, evidence))
+                self.assertEqual(result[0], expected)
+                self.assertFalse(result[2].did("pr", "create"))
+
     def test_a_due_plugin_patch_waits_out_the_spacing(self) -> None:
         val._gh = _FakeGh(open_prs=0)
         self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
@@ -2378,6 +2546,7 @@ class PrRouteSpacingTest(unittest.TestCase):
         now = int(time.time())  # clock-ok: the landing is injected relative to the same clock
         status, _ = val.apply_via_pr(self.clone, self._cfg(),
                                      release_spacing=360, now=now,
+                                     spacing_reader=lambda r, c, h, t, m: (t + m * 60, "published"),
                                      landing_reader=lambda r, c, h: now - 60,
                                      queue_reader=lambda repo, branch: 0)
         self.assertEqual(status, "spaced")
@@ -2394,6 +2563,8 @@ class PrRouteSpacingTest(unittest.TestCase):
         os.environ["PULP_BUMP_COALESCE_MINUTES"] = "0"
         os.environ.pop("PULP_BUMP_RELEASE_NOW", None)
         os.environ["GITHUB_STEP_SUMMARY"] = str(self.root / "summary.md")
+        release_reader = val.release_spacing_epoch
+        val.release_spacing_epoch = lambda r, c, h, t, m: (t + m * 60, "published")
         root_probe, reader = val._repo_root, val.verified_last_bump_landing
         val._repo_root = lambda: self.clone
         val.verified_last_bump_landing = lambda repo, config, head: landed
@@ -2403,6 +2574,7 @@ class PrRouteSpacingTest(unittest.TestCase):
                 rc = val.main(["--push", "--route", "pr", "--config",
                                str(HERE / "versioning.json")])
         finally:
+            val.release_spacing_epoch = release_reader
             val._repo_root, val.verified_last_bump_landing = root_probe, reader
             for k, v in prev.items():
                 if v is None:

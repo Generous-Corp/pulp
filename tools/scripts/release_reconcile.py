@@ -60,6 +60,8 @@ INCIDENT_LABEL = "release-guard"
 
 # ── decisions ────────────────────────────────────────────────────────────────
 
+DEFAULT_MAX_ATTEMPTS = 3
+
 OK = "ok"                    # published — nothing to do
 IN_FLIGHT = "in-flight"      # a run is working on it; leave it alone
 GRACE = "grace"              # too young to judge
@@ -1459,7 +1461,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     grace = int(os.environ.get("GRACE_MINUTES", "45"))
     drought_hours = float(os.environ.get("DROUGHT_HOURS", "2"))
     max_age = int(os.environ.get("MAX_AGE_HOURS", "72"))
-    max_attempts = int(os.environ.get("MAX_ATTEMPTS", "3"))
+    max_attempts = int(os.environ.get("MAX_ATTEMPTS", str(DEFAULT_MAX_ATTEMPTS)))
     now = datetime.now(timezone.utc)
 
     # Look slightly further back for RUNS than for tags: a tag at the edge of the
