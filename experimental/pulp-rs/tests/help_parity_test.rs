@@ -67,6 +67,7 @@ fn audio_measurements_are_visible_from_both_help_routes() {
                 let line = line.trim_start();
                 line.starts_with("audio ")
                     && line.contains("phase")
+                    && line.contains("latency")
                     && line.contains("loudness")
                     && line.contains("aliasing")
                     && line.contains("sidebands")

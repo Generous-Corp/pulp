@@ -1,5 +1,7 @@
 #include <pulp/runtime/http.hpp>
 
+#include "http_transport.hpp"
+
 // TLS is provided by cpp-httplib's mbedTLS backend: the pulp-cpp-httplib
 // interface target defines CPPHTTPLIB_MBEDTLS_SUPPORT for every TU that
 // includes httplib.h, and httplib verifies the server certificate and hostname
@@ -63,9 +65,7 @@ void copy_response_metadata(const httplib::Response& source,
         destination.headers[key] = value;
 }
 
-}  // namespace
-
-HttpResponse http_request(const HttpRequest& request) {
+HttpResponse perform(const HttpRequest& request, const std::string& ca_pem) {
     HttpResponse response;
     std::string scheme, host, path;
     int port;
@@ -138,6 +138,9 @@ HttpResponse http_request(const HttpRequest& request) {
             client.set_server_certificate_verifier(
                 [](const httplib::tls::VerifyContext& context) { return context.preverify_ok; });
         }
+        if (!ca_pem.empty())
+            client.load_ca_cert_store(ca_pem.c_str(), ca_pem.size());
+        client.set_socket_options(detail::prepare_http_socket);
         client.set_connection_timeout(request.timeout_seconds);
         client.set_read_timeout(request.timeout_seconds);
         client.set_write_timeout(request.timeout_seconds);
@@ -162,6 +165,16 @@ HttpResponse http_request(const HttpRequest& request) {
         response.body = result->body;
 
     return response;
+}
+
+} // namespace
+
+HttpResponse http_request(const HttpRequest& request) {
+    return perform(request, {});
+}
+
+HttpResponse detail::http_request_trusting(const HttpRequest& request, const std::string& ca_pem) {
+    return perform(request, ca_pem);
 }
 
 HttpResponse http_get(std::string_view url, int timeout_seconds) {

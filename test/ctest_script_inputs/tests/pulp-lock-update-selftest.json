@@ -31,7 +31,8 @@
    "tools/deps/v8_notices.py",
    "tools/deps/vellum_release.py",
    "tools/packages/test-stubs",
-   "tools/scripts/bundle_vellum_sdk.py"
+   "tools/scripts/bundle_vellum_sdk.py",
+   "tools/scripts/vellum_web_sdk.py"
   ],
   "kind": "python"
  }
