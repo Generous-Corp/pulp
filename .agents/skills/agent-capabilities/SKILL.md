@@ -115,6 +115,9 @@ updated to the directories.
   path. Changes to inline filtering still require reviewed fingerprints even
   when signatures stay the same. Keep their capability-key lists empty and
   regenerate only the affected surface records after the final header edits.
+  The scalar lookup table uses this review path. Its prepared table is
+  signal-processing infrastructure. When the public header changes,
+  refresh its registry fingerprint and regenerate its header record.
   The host sample clock contract in `pulp/playback/transport.hpp` uses this
   review path. Its public fields describe runtime timing. The header record
   tracks those declarations for review without advertising a design capability.
