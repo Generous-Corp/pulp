@@ -66,6 +66,7 @@ template <typename SampleType = float> class TptFilterT {
     /// `lp + v`) so the recursion is one subtract and one multiply-add; the
     /// lowpass output is formed off that path.
     SampleType process_lowpass(SampleType input) {
+        input = std::isfinite(input) ? input : SampleType{0};
         const SampleType d = input - state_;
         const SampleType lp = g_ * d + state_;
         // Snap the integrator state where subnormals are slow (see
@@ -76,11 +77,13 @@ template <typename SampleType = float> class TptFilterT {
 
     /// Process and return the highpass output.
     SampleType process_highpass(SampleType input) {
+        input = std::isfinite(input) ? input : SampleType{0};
         return input - process_lowpass(input);
     }
 
     /// Process and return the allpass output.
     SampleType process_allpass(SampleType input) {
+        input = std::isfinite(input) ? input : SampleType{0};
         SampleType lp = process_lowpass(input);
         return SampleType{2.0f} * lp - input;
     }
@@ -116,6 +119,7 @@ template <typename SampleType = float> class TptFilterT {
     };
 
     Outputs process(SampleType input) {
+        input = std::isfinite(input) ? input : SampleType{0};
         const SampleType d = input - state_;
         const SampleType lp = g_ * d + state_;
         state_ = snap_recursion_state(two_g_ * d + state_); // see process_lowpass()
@@ -157,7 +161,7 @@ template <typename SampleType = float> class TptFilterT {
         SampleType s = state_;
         for (const auto [begin, end] : snap_chunks(num_samples)) {
             for (std::size_t i = begin; i < end; ++i) {
-                const SampleType input = buffer[i];
+                const SampleType input = std::isfinite(buffer[i]) ? buffer[i] : SampleType{0};
                 const SampleType d = input - s;
                 const SampleType lp = g * d + s;
                 s = two_g * d + s;

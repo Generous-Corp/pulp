@@ -392,6 +392,36 @@ class PushLinuxTestsOptInTests(unittest.TestCase):
         self.assertIn("Save ccache (main push, GitHub-hosted Linux/Windows)", text)
         self.assertIn("Save FetchContent sources (main push, GitHub-hosted Linux/Windows)", text)
 
+    def test_the_compiler_cache_is_refreshed_by_what_it_missed(self) -> None:
+        data = yaml.safe_load((ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8"))
+        steps = data["jobs"]["build"]["steps"]
+        names = [step.get("name") for step in steps]
+        restore = steps[names.index("Restore ccache (GitHub-hosted)")]
+        stats = names.index("Ccache stats")
+        save = names.index("Save ccache (main push, GitHub-hosted Linux/Windows)")
+        # An exact key would keep an entry that is out of date until the key changes.
+        self.assertIn("github.run_id", restore["with"]["key"])
+        self.assertNotIn("hashFiles", restore["with"]["key"] + restore["with"]["restore-keys"])
+        prefix = restore["with"]["restore-keys"].strip()
+        self.assertTrue(restore["with"]["key"].startswith(prefix))
+        self.assertLess(stats, save)
+        self.assertIn('--github-output "$GITHUB_OUTPUT"', steps[stats]["run"])
+        condition = steps[save]["if"]
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", condition)
+        self.assertIn(f"fromJSON(steps.{steps[stats]['id']}.outputs.misses || '0') >= 150", condition)
+        self.assertIn(f"steps.{restore['id']}.outputs.cache-matched-key == ''", condition)
+
+    def test_main_only_workflows_do_not_store_an_entry_per_commit(self) -> None:
+        workflows = ROOT / ".github" / "workflows"
+        guard = yaml.safe_load((workflows / "non-skia-build-guard.yml").read_text(encoding="utf-8"))
+        cache = [s for s in guard["jobs"]["core-view-no-skia"]["steps"] if "actions/cache" in s.get("uses", "")]
+        self.assertEqual(len(cache), 1)
+        self.assertNotIn("github.", cache[0]["with"]["key"])
+        codeql = yaml.safe_load((workflows / "codeql-advanced.yml").read_text(encoding="utf-8"))
+        # Its overlay databases only serve pull request analysis.
+        self.assertNotIn("pull_request", codeql[True])
+        self.assertEqual(codeql["env"]["CODEQL_ACTION_OVERLAY_ANALYSIS"], "false")
+
 
 class ExampleValidatorInventoryTests(unittest.TestCase):
     def test_enabled_formats_require_their_validators(self) -> None:

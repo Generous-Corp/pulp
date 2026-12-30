@@ -216,6 +216,7 @@ public:
     /// state. The method is allocation-free and real-time safe for an instance
     /// exclusively owned by the calling audio thread.
     SampleType process(SampleType input) noexcept {
+        input = std::isfinite(input) ? input : SampleType{0};
         step_base_rate_controls();
 
         std::array<double, 16> values{};
