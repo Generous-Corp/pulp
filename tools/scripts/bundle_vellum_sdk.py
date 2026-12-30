@@ -132,11 +132,15 @@ def _safe_extract(archive: Path, destination: Path, *, regular_only: bool = Fals
         for member in members:
             if regular_only:
                 name = member.name
-                if (not (member.isreg() or member.isdir()) or not name
-                        or name != _canonical(name).as_posix() or "\\" in name
-                        or name.casefold() in names):
+                # Tar directory members commonly carry a trailing slash.  It
+                # is metadata for extraction, not part of the canonical path
+                # we compare or use for collision detection.
+                canonical_name = name.rstrip("/") if member.isdir() else name
+                if (not (member.isreg() or member.isdir()) or not canonical_name
+                        or canonical_name != _canonical(canonical_name).as_posix()
+                        or "\\" in name or canonical_name.casefold() in names):
                     raise ValueError(f"invalid or repeated web SDK member: {name!r}")
-                names.add(name.casefold())
+                names.add(canonical_name.casefold())
             target = (destination / member.name).resolve()
             if target != root and root not in target.parents:
                 raise ValueError(f"archive member escapes destination: {member.name}")

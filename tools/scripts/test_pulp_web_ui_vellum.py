@@ -174,6 +174,26 @@ class WebUiFromVellum(unittest.TestCase):
                 pin["digest"] = hashlib.sha256(archive.read_bytes()).hexdigest()
                 self.assertIn("invalid or repeated web SDK member", str(errors()))
 
+    def test_locked_archive_accepts_trailing_slash_directory_members(self):
+        archive, pin = self.package()
+        # The stdlib strips a directory member's trailing slash while reading
+        # the header, so restore it at the TarInfo seam to exercise the archive
+        # shape accepted by other tar readers.
+        getmembers = tarfile.TarFile.getmembers
+
+        def trailing_slash_members(bundle):
+            members = getmembers(bundle)
+            for member in members:
+                if member.isdir():
+                    member.name += "/"
+            return members
+
+        with mock.patch.object(tarfile.TarFile, "getmembers", trailing_slash_members):
+            self.assertEqual(
+                vellum_web_sdk.pulp_lock.validate(
+                    self.data, platform="web-wasm32", sdk_archive=archive), []
+            )
+
     def test_a_local_package_cannot_override_the_pin(self):
         archive, pin = self.package()
         args = {"VellumWebView_ROOT": str(self.root / "web/view")}
