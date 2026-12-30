@@ -5799,8 +5799,8 @@ TEST_CASE("AU compact omitted payload clears a refused state without replacing l
 
     CFPropertyListRef resaved = nullptr;
     REQUIRE(loader.SaveState(&resaved) == noErr);
-    CHECK(class_info_blob(resaved, "pulp-state-v2") != class_info_blob(refused_saved,
-                                                                       "pulp-state-v2"));
+    CHECK(class_info_blob(resaved, "pulp-state-v2") !=
+          class_info_blob(refused_saved, "pulp-state-v2"));
 
     CFRelease(resaved);
     CFRelease(omitted_saved);

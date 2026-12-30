@@ -738,7 +738,8 @@ public:
         if (num_bytes < 0) return Steinberg::kInvalidArgument;
         if (pos_ >= static_cast<Steinberg::int64>(buf_.size()) &&
             terminal_result_ != Steinberg::kResultOk) {
-            if (num_bytes_read) *num_bytes_read = 0;
+            if (num_bytes_read)
+                *num_bytes_read = 0;
             return terminal_result_;
         }
         const Steinberg::int64 remaining =
