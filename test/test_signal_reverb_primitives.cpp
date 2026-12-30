@@ -17,9 +17,7 @@ TEST_CASE("reverb primitives recover from non-finite audio", "[signal][reverb][s
         phaser.set_sample_rate(static_cast<float>(sample_rate));
 
         for (int sample = 0; sample < 5000; ++sample) {
-            const float input = sample == 0
-                                    ? std::numeric_limits<float>::quiet_NaN()
-                                    : 0.0f;
+            const float input = sample == 0 ? std::numeric_limits<float>::quiet_NaN() : 0.0f;
             const auto chorus_out = chorus.process(input);
             const auto reverb_out = reverb.process(input);
             const float phaser_out = phaser.process(input);

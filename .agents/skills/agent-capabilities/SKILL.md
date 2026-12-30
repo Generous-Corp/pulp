@@ -2470,3 +2470,13 @@ signatures stay the same. Run
 `agent_capability_manifest.py --accept-fingerprint pulp/signal/analysis_frontends.hpp`,
 then `--write` and `--check`. Commit the accepted fingerprint and the regenerated
 header surface fragment together.
+
+## Realtime reverb-family header review
+
+The scalar `pulp/signal/{chorus,phaser,reverb}.hpp` headers are reviewed
+infrastructure. When their inline processing changes, refresh each reviewed
+header fingerprint and regenerate its surface fragment with
+`agent_capability_manifest.py --write`, then verify with `--check`. Validate
+that non-finite stream samples cannot enter recursive delay or all-pass state,
+and keep the capability keys empty because these processors are not standalone
+agent bindings.
