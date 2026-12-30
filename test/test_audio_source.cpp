@@ -61,6 +61,7 @@ TEST_CASE("AudioFormatReaderSource decodes blocks, offsets, EOF, loop, channel f
     REQUIRE(reader->open(path.string()));
 
     AudioFormatReaderSource src(reader);
+    REQUIRE(src.prepare_file());
     src.prepare_to_play(64, 48000.0);
     REQUIRE(src.get_total_length() == total);  // guards the num_frames field fix
     REQUIRE(src.get_next_read_position() == 0);
@@ -128,7 +129,7 @@ TEST_CASE("AudioFormatReaderSource decodes blocks, offsets, EOF, loop, channel f
     for (float sample : wide[2])
         REQUIRE(sample == 0.0f);
 
-    // Detached source (no reader) zero-fills regardless of scratch state.
+    // Detached source (no reader) zero-fills without a prepared snapshot.
     AudioFormatReaderSource detached;
     detached.prepare_to_play(32, 48000.0);
     REQUIRE(detached.get_total_length() == 0);
@@ -154,6 +155,7 @@ TEST_CASE("AudioFormatReaderSource callback uses prepared data without reader ac
     auto reader = std::make_shared<MemoryMappedAudioReader>();
     REQUIRE(reader->open(path.string()));
     AudioFormatReaderSource source(reader);
+    REQUIRE(source.prepare_file());
     source.prepare_to_play(4, 48000.0);
     reader->close();
 
@@ -171,6 +173,43 @@ TEST_CASE("AudioFormatReaderSource callback uses prepared data without reader ac
     REQUIRE_THAT(output.channel(0)[2], WithinAbs(0.2f, 3e-4f));
     REQUIRE_THAT(output.channel(0)[3], WithinAbs(0.3f, 3e-4f));
     REQUIRE(source.get_next_read_position() == 3);
+
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("AudioSourcePlayer keeps a prepared file across callback re-preparation",
+          "[audio][source-player][format-reader][rt-safety]") {
+    const auto path = fr_tmp_wav();
+    AudioFileData data;
+    data.sample_rate = 48000;
+    data.channels = {{0.1f, 0.2f, 0.3f, 0.4f}};
+    REQUIRE(write_wav_file(path.string(), data));
+
+    auto reader = std::make_shared<MemoryMappedAudioReader>();
+    REQUIRE(reader->open(path.string()));
+    AudioFormatReaderSource source(reader);
+    REQUIRE(source.prepare_file());
+    reader->close();
+
+    AudioSourcePlayer player;
+    player.set_source(&source);
+    Buffer<float> output(1, 4);
+    {
+        pulp::test::RtAllocationProbe probe;
+        player.audio_callback(output.view(), 4, 48000.0);
+        REQUIRE(probe.allocation_count() == 0);
+    }
+    REQUIRE_THAT(output.channel(0)[0], WithinAbs(0.1f, 3e-4f));
+    REQUIRE_THAT(output.channel(0)[3], WithinAbs(0.4f, 3e-4f));
+
+    source.set_next_read_position(0);
+    {
+        pulp::test::RtAllocationProbe probe;
+        player.audio_callback(output.view(), 4, 96000.0);
+        REQUIRE(probe.allocation_count() == 0);
+    }
+    REQUIRE_THAT(output.channel(0)[0], WithinAbs(0.1f, 3e-4f));
+    REQUIRE_THAT(output.channel(0)[3], WithinAbs(0.4f, 3e-4f));
 
     std::filesystem::remove(path);
 }
@@ -538,9 +577,10 @@ TEST_CASE("AudioFormatReaderSource preserves prepared playback across block shap
         auto reader = std::make_shared<MemoryMappedAudioReader>();
         REQUIRE(reader->open(path.string()));
         AudioFormatReaderSource source(reader);
+        REQUIRE(source.prepare_file());
         source.prepare_to_play(1025, rate);
         source.set_looping(true);
-        // Decoder setup is separate from the source's channel-pointer storage.
+        // File decoding is separate from the host callback lifecycle.
         Buffer<float> warm(1, 257);
         source.get_next_audio_block(warm.view(), 0, 257);
 
@@ -610,8 +650,8 @@ TEST_CASE("AudioFormatReaderSource silences an unprepared reader channel change"
         channel.assign(32, 0.25f);
     REQUIRE(write_wav_file(path.string(), data));
 
-    // Construct and prepare before opening the reader. Its channel count is
-    // therefore unknown when the source sizes its persistent pointer scratch.
+    // Prepare before opening the reader. No file snapshot exists until the
+    // reader is explicitly prepared after opening.
     auto reader = std::make_shared<MemoryMappedAudioReader>();
     AudioFormatReaderSource source(reader);
     source.prepare_to_play(32, 48000.0);

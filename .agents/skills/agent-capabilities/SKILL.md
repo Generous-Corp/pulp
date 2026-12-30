@@ -127,12 +127,13 @@ updated to the directories.
   zero audio input ports. A zero in cached `PluginInfo::num_inputs` can
   also mean port metadata was unavailable.
   `pulp/audio/format_reader_source.hpp` tracks a runtime decoder adapter as
-  infrastructure. Prepared channel-pointer storage covers the file channels.
-  Extra output lanes are silent. The decoder still has its own allocation and
-  locking costs.
-  When this adapter changes, keep decoding in preparation and make playback
-  copy only from prepared samples. Refresh the registry fingerprint and surface
-  record together with the implementation change.
+  infrastructure. A control-thread file snapshot covers the file channels.
+  Extra output lanes are silent. Callback playback copies only from that
+  snapshot, while decoding retains its allocation and locking costs off-thread.
+  When this adapter changes, keep snapshot decoding outside callback lifecycle
+  methods and make playback copy only from prepared samples. Refresh the
+  registry fingerprint and surface record together with the implementation
+  change.
   In `pulp/signal/units.hpp`, the beat-division mapping is capability support.
   The one-pole coefficient calculation is a scalar conversion, so precision
   changes there update the header fingerprint and keep the existing capability key.

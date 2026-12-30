@@ -20,8 +20,9 @@ namespace pulp::audio {
 /// Loops back to 0 when `set_looping(true)` is set and the read head
 /// reaches the end. Past-end reads on non-looping sources fill the
 /// remainder of the requested block with silence.
-/// Call prepare_to_play() off the audio thread because it decodes the file.
-/// Prepare again after replacing or reopening the reader to play the new file.
+/// Call prepare_file() off the audio thread after opening or replacing the reader.
+/// The AudioSource lifecycle methods only retain and play that snapshot, so a
+/// host callback may safely re-prepare the source.
 class AudioFormatReaderSource : public PositionableAudioSource {
 public:
     AudioFormatReaderSource() = default;
@@ -33,6 +34,7 @@ public:
         reader_ = std::move(reader);
         read_pos_ = 0;
         prepared_data_.reset();
+        prepared_length_ = 0;
     }
 
     /// Non-owning accessor — useful when the caller already owns the
@@ -41,17 +43,20 @@ public:
 
     // ── AudioSource ────────────────────────────────────────────────────────
 
-    void prepare_to_play(int /*samples_per_block*/, double /*sample_rate*/) override {
-        prepared_data_.reset();
-        if (reader_) {
-            prepared_data_ = reader_->read_all();
-            prepared_length_ = reader_->info().num_frames;
-        }
+    /// Decode and retain the reader's immutable file snapshot. This is a
+    /// control-thread operation and must not be called from an audio callback.
+    bool prepare_file() {
+        if (!reader_) return false;
+        auto decoded = reader_->read_all();
+        if (!decoded) return false;
+        prepared_length_ = decoded->num_frames();
+        prepared_data_ = std::move(decoded);
+        return true;
     }
 
-    void release_resources() override {
-        prepared_data_.reset();
-    }
+    void prepare_to_play(int /*samples_per_block*/, double /*sample_rate*/) override {}
+
+    void release_resources() override {}
 
     void get_next_audio_block(BufferView<float> out,
                                int start_sample,

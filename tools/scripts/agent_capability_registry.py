@@ -1094,12 +1094,12 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/audio/format_reader_source.hpp",
-        "fingerprint": "sha256:f1fd84976b31a5acf3688bc82715ca56ab263fc2dc3ad69f4362b3052bbc52ad",
+        "fingerprint": "sha256:492bb186efd45f27d412903e3683ba4275f99d0914b900f0150c7f2507a46d47",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
-            "Seekable file-source adapter that decodes during preparation and copies "
-            "samples during playback without reader access."
+            "Seekable file-source adapter that decodes a control-thread snapshot and "
+            "copies samples during callback playback without reader access."
         ),
     },
     {
