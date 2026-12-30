@@ -383,6 +383,18 @@ class RackLaunchSafety(SdkIsolatedTestCase):
         return str(decoder)
 
     @unittest.skipUnless(sys.platform == "darwin",
+                         "Forge compares the saved-patch decoder's Mach-O identity")
+    def test_decoder_rebuild_retains_its_stamp_identity(self) -> None:
+        # The linker folds the output basename into its ad-hoc signature
+        # and UUID. Repackaging identical inputs must not signal drift.
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            first = pathlib.Path(self._archive_runtime(base / "original"))
+            second = pathlib.Path(self._archive_runtime(base / "rebuild"))
+            self.assertEqual(hashlib.sha256(first.read_bytes()).hexdigest(),
+                             hashlib.sha256(second.read_bytes()).hexdigest())
+
+    @unittest.skipUnless(sys.platform == "darwin",
                          "requested Mach-O architecture is a macOS surface")
     def test_decoder_build_honors_requested_architecture(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

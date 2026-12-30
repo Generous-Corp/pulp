@@ -304,6 +304,11 @@ Other assets are unsupported. Keep the size limits, metadata-only AppleDouble
 checks and rejection of traversal, links, duplicates, bad checksums and
 trailing ambiguity. Never extract these files to preview a patch.
 
+Stage that executable with a fixed basename in a unique directory. With a
+random output filename, the Apple linker changes the Mach-O UUID even for
+identical inputs. Signing-independent content checks then report false drift
+between fresh builds.
+
 Build the helper on the maintainer/package path with
 `tools/rack/build_rack_patch_decode.sh build/rack_patch_decode`. The signed app
 ships that prebuilt binary beside `shape_text`, and `install_toolchain.sh` only
