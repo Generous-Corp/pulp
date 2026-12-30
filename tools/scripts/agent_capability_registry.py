@@ -200,18 +200,18 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         "rationale": "One-pole DC removal used by audio processors; a bounded DSP primitive with finite recursive history and no separate installed agent capability.",
     },
     {
-        "include": "pulp/signal/ota_cascade_filter.hpp",
-        "fingerprint": "sha256:a31baec757274f5400c713214d0611d96a3fdc00c5247ff5e080aa24aa945e19",
-        "disposition": "infrastructure",
-        "capability_keys": [],
-        "rationale": "Fixed-storage nonlinear cascade and oversampling engine for analog filter voicings; a shared DSP implementation without a separate installed agent capability.",
-    },
-    {
         "include": "pulp/signal/frequency_shifter_ssb.hpp",
         "fingerprint": "sha256:fa54920051204da5562dc32c689c8c818df9765afabc76d00de39dfd68e2cd1c",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": "Hilbert quadrature and single-sideband frequency-shift primitives with prepared delay storage; no separate installed agent capability claim.",
+    },
+    {
+        "include": "pulp/signal/ota_cascade_filter.hpp",
+        "fingerprint": "sha256:a31baec757274f5400c713214d0611d96a3fdc00c5247ff5e080aa24aa945e19",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Fixed-storage nonlinear cascade and oversampling engine for analog filter voicings; a shared DSP implementation without a separate installed agent capability.",
     },
     {'include': 'pulp/audio/audio_focus.hpp', 'fingerprint': 'sha256:caaf1e488668a0e65baa2eb6f54775663f8b0f27c48ad47e71a8ea51d4356ce8', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Cross-platform control-thread audio-focus observer registry with atomic current-state reads and bounded subscription lifetime; infrastructure rather than an audio generator capability.'},
     {'include': 'pulp/audio/performance_gesture.hpp', 'fingerprint': 'sha256:22e56bff24ed6c7f9bd2a8c9d1d10edfe72cc41f1b54d9c99d095213d3aa00f7', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Allocation-free normalized physical-performance gesture and deterministic voice variation contract used by plugin, offline, and Forge adapters.'},
@@ -1086,14 +1086,24 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
+        "include": "pulp/audio/format_reader_source.hpp",
+        "fingerprint": "sha256:b8260c9dde67d55ca647c8bbbdcbb802bcc2d4383e048e4b8abbbb1e9a6245e4",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Seekable file-source adapter with prepared channel pointers and silent "
+            "unused output lanes. Decoder costs remain outside an RT guarantee."
+        ),
+    },
+    {
         "include": "pulp/signal/units.hpp",
-        "fingerprint": "sha256:2f0af86ba3fccbb3017339235c05b7d43b492939c111fc67e93ee2046ee6e264",
+        "fingerprint": "sha256:d9f697ffd6bc5180d9596719b4bc0d185fc9a72b949b3c74d1243ee887af81dc",
         "disposition": "capability_support",
         "capability_keys": ["timebase.beat-division"],
         "rationale": (
-            "The signal Division compatibility vocabulary now derives from the "
-            "canonical timebase BeatDivision table. The broad signal unit-conversion "
-            "header remains outside this slice's generator-facing claims."
+            "Signal divisions derive from the canonical timebase table. Scalar "
+            "unit conversions include cancellation-free one-pole coefficients; "
+            "they do not add a generator capability."
         ),
     },
     {
@@ -1200,7 +1210,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/biquad.hpp",
-        "fingerprint": "sha256:d39ede68bfba00b7af1de27a591408397b298bb41ed47d8aa348f8321b929a62",
+        "fingerprint": "sha256:99dd5bcfa10bf3aeacd509929f01a58265bedfccb8d7900275f193de4388cf88",
         "disposition": "capability_support",
         "capability_keys": ["signal.sos-cascade"],
         "rationale": (
@@ -1697,7 +1707,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/transport.hpp",
-        "fingerprint": "sha256:482eca0bee5e4d234b272f9826a7e91ee995f5afc53d4ab24739aff157f78e8c",
+        "fingerprint": "sha256:768e73187e779b654e79377485678f0bcd99aa0ccf41eec8974d706a4521836a",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (

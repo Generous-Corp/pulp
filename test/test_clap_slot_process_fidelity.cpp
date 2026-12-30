@@ -471,6 +471,23 @@ TEST_CASE("CLAP plugin receives the host transport", "[host][clap][transport]") 
     CHECK(t.bar_start == (clap_beattime)(9.0 * CLAP_BEATTIME_FACTOR));
 }
 
+TEST_CASE("CLAP slot forwards the host bar start instead of rebuilding it",
+          "[host][clap][transport][bar-start]") {
+    fmt::ProcessContext ctx;
+    ctx.position_beats = 5.0;
+    ctx.time_sig_numerator = 3;
+    ctx.time_sig_denominator = 4;
+    ctx.bar = 1;
+    ctx.bar_start_beats = 4.0;
+    using F = fmt::TransportField;
+    for (auto field : {F::BeatPosition, F::TimeSignature, F::Bar, F::BarStart})
+        ctx.transport_validity.set(field);
+    clap_event_transport_t t{};
+    pulp::host::clap_transport_from_context(ctx, t);
+    CHECK(t.bar_start == (clap_beattime)(4.0 * CLAP_BEATTIME_FACTOR));
+    CHECK(t.bar_number == 1);
+}
+
 TEST_CASE("CLAP transport claims only what the host supplied", "[host][clap][transport]") {
     fmt::ProcessContext ctx;
     ctx.is_playing = true;

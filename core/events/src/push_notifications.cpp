@@ -20,6 +20,7 @@
 #include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace pulp::events {
 namespace {
@@ -57,6 +58,15 @@ std::unique_ptr<PushNotifications>& instance_slot() {
     return slot;
 }
 
+// `instance()` returns a reference, so replacing the backend cannot destroy
+// the object that an existing caller still holds. Retired backends remain
+// alive until process shutdown; their own state remains responsible for
+// synchronizing concurrent calls.
+std::vector<std::unique_ptr<PushNotifications>>& retired_backends() {
+    static std::vector<std::unique_ptr<PushNotifications>> retired;
+    return retired;
+}
+
 } // namespace
 
 // Backends register themselves by calling this from a translation-unit
@@ -64,6 +74,8 @@ std::unique_ptr<PushNotifications>& instance_slot() {
 // default platform backend with a test double.
 void install_push_notifications_backend(std::unique_ptr<PushNotifications> backend) {
     std::lock_guard lock(instance_mutex());
+    if (instance_slot())
+        retired_backends().push_back(std::move(instance_slot()));
     instance_slot() = std::move(backend);
 }
 

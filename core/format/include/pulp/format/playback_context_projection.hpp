@@ -76,6 +76,10 @@ project_process_context(const playback::TransportSnapshot& snapshot,
     context.transport_validity.set(TransportField::SamplePosition);
     context.transport_validity.set(TransportField::TimeSignature);
     context.transport_validity.set(TransportField::Bar);
+    if (range.has_host_bar_start) {
+        context.bar_start_beats = range.host_bar_start_beats;
+        context.transport_validity.set(TransportField::BarStart);
+    }
     if (snapshot.loop.enabled)
         context.transport_validity.set(TransportField::LoopRange);
     if (options.host_time_ns != 0)
