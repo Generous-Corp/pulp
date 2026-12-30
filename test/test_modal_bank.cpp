@@ -327,8 +327,7 @@ TEST_CASE("reactivating a removed modal does not restore stale ringing state",
 
     ModalBank bank;
     bank.prepare(48000.0, 2);
-    const std::vector<ModalMode> modes = {
-        {220.0f, 10.0f, 1.0f}, {440.0f, 10.0f, 1.0f}};
+    const std::vector<ModalMode> modes = {{220.0f, 10.0f, 1.0f}, {440.0f, 10.0f, 1.0f}};
     bank.set_modes(modes);
 
     std::vector<float> impulse(1024, 0.0f);
