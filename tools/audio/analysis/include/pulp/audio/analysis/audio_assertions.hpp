@@ -63,6 +63,8 @@ CheckResult assert_frequency_near(std::span<const float> samples,
                                   double tolerance_cents = 5.0);
 
 /// The peak and its zero-based location are meaningful for matching shapes.
+/// A non-finite sample in either buffer fails the check: the peak is then
+/// infinite and the location is the first such sample.
 struct NullComparisonResult {
     CheckResult check;
     double peak_dbfs = kSilenceFloorDb;
