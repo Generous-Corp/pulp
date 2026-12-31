@@ -1,0 +1,9 @@
+{
+  "domain": "signal",
+  "source": "core/signal/include/pulp/signal/spatial/spatial_models.hpp",
+  "fingerprint": "sha256:efc68d46c43912f004eab62cb8fd612d231d680e381f41b47ace648304d81308",
+  "include": "pulp/signal/spatial/spatial_models.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Prepared distance, occlusion, Doppler and first-order room geometry models for the spatial renderer. They are realtime support primitives without a separate capability."
+}
