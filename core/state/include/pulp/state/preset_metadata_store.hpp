@@ -111,6 +111,7 @@ class PresetMetadataStore {
         std::map<std::string, PresetRecord> records;
         std::string program_map_json;
         std::int64_t program_map_updated_ms = 0;
+        bool out_of_memory = false; ///< nothing was read, and the file may be good
     };
     bool read_file(Disk& out) const;
     bool write_file();

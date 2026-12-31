@@ -5,6 +5,7 @@
 #include <pulp/host/processor_restore.hpp>
 #include <pulp/host/sample_region_parameters.hpp>
 #include <pulp/runtime/crypto.hpp>
+#include <pulp/runtime/json_text.hpp>
 #include <pulp/runtime/log.hpp>
 
 #include "graph_load_refusal.hpp"
@@ -1706,7 +1707,7 @@ GraphSerializer::migrate_saved_document(std::string_view json) {
             }
             root.setMember("subgraphs", records);
         }
-        auto migrated = choc::json::toString(root, true);
+        auto migrated = runtime::json_text(root, true);
         // The result must be a valid v7 document; anything else is a defect
         // in this function, refused rather than returned.
         const auto check = inspect_document(migrated);

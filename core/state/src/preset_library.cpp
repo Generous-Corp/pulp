@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <new>
 #include <set>
 
 namespace fs = std::filesystem;
@@ -555,7 +556,12 @@ void PresetLibrary::load_program_map_locked() {
 }
 
 bool PresetLibrary::save_program_map_locked() {
-    const bool ok = store_.set_program_map_json(program_map_.to_json());
+    bool ok = false;
+    try {
+        ok = store_.set_program_map_json(program_map_.to_json());
+    } catch (const std::bad_alloc&) {
+        // The file keeps the map it had; this session keeps the new one.
+    }
     if (!ok)
         persist_ok_ = false;
     ++generation_;

@@ -1,13 +1,13 @@
 #include <pulp/state/preset_metadata_store.hpp>
 
-#include <choc/text/choc_JSON.h>
+#include <pulp/runtime/json_text.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
-#include <sstream>
+#include <new>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -82,12 +82,12 @@ class DirLock {
 };
 
 std::string join_strings(const std::vector<std::string>& values) {
-    std::ostringstream out;
+    runtime::CheckedTextStream out;
     out << "[";
     for (std::size_t i = 0; i < values.size(); ++i) {
         if (i > 0)
             out << ", ";
-        out << choc::json::getEscapedQuotedString(values[i]);
+        out << runtime::json_quoted(values[i]);
     }
     out << "]";
     return out.str();
@@ -149,8 +149,9 @@ bool PresetMetadataStore::read_file(Disk& disk) const {
     std::ifstream in(file_);
     if (!in.is_open())
         return false;
-    std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     try {
+        const std::string body((std::istreambuf_iterator<char>(in)),
+                               std::istreambuf_iterator<char>());
         auto doc = choc::json::parse(body);
         if (!doc.isObject() || !doc.hasObjectMember("records"))
             return false;
@@ -160,7 +161,7 @@ bool PresetMetadataStore::read_file(Disk& disk) const {
         // The stamp is decoded on its own: a cleared map persists as a stamp with
         // no payload, and that stamp must still outrank an older map elsewhere.
         if (doc.hasObjectMember("program_map") && doc["program_map"].isObject())
-            disk.program_map_json = choc::json::toString(doc["program_map"]);
+            disk.program_map_json = runtime::json_text(doc["program_map"]);
         if (doc.hasObjectMember("program_map_updated") && is_int(doc["program_map_updated"]))
             disk.program_map_updated_ms = as_int(doc["program_map_updated"]);
         for (std::uint32_t i = 0; i < records.size(); ++i) {
@@ -183,6 +184,10 @@ bool PresetMetadataStore::read_file(Disk& disk) const {
                 rec.deleted = r["deleted"].getBool();
             out[rec.key] = std::move(rec);
         }
+    } catch (const std::bad_alloc&) {
+        disk = {};
+        disk.out_of_memory = true;
+        return false;
     } catch (...) {
         disk = {};
         return false;
@@ -206,7 +211,7 @@ bool PresetMetadataStore::write_file() {
     if (file_.has_parent_path())
         fs::create_directories(file_.parent_path(), ec);
 
-    std::ostringstream out;
+    runtime::CheckedTextStream out;
     out << "{\n  \"schema\": " << kSchema << ",\n  \"revision\": " << (revision_ + 1)
         << ",\n  \"records\": [";
     bool first = true;
@@ -216,13 +221,13 @@ bool PresetMetadataStore::write_file() {
             continue; // compact old tombstones
         out << (first ? "\n" : ",\n");
         first = false;
-        out << "    {\"key\": " << choc::json::getEscapedQuotedString(rec.key);
+        out << "    {\"key\": " << runtime::json_quoted(rec.key);
         if (!rec.digest.empty())
-            out << ", \"digest\": " << choc::json::getEscapedQuotedString(rec.digest);
+            out << ", \"digest\": " << runtime::json_quoted(rec.digest);
         if (rec.favourite)
             out << ", \"favourite\": true";
         if (!rec.display_name.empty())
-            out << ", \"display_name\": " << choc::json::getEscapedQuotedString(rec.display_name);
+            out << ", \"display_name\": " << runtime::json_quoted(rec.display_name);
         if (!rec.tags_add.empty())
             out << ", \"tags_add\": " << join_strings(rec.tags_add);
         if (!rec.tags_remove.empty())
@@ -340,7 +345,7 @@ std::int64_t PresetMetadataStore::next_stamp(std::int64_t after) const {
 
 // `apply` makes the change and returns false when, against the merged state,
 // there is nothing to change; the file is then left alone and commit() fails.
-template <typename Apply> bool PresetMetadataStore::commit(Apply&& apply) {
+template <typename Apply> bool PresetMetadataStore::commit(Apply&& apply) try {
     if (file_.empty())
         return apply();
     std::error_code ec;
@@ -364,12 +369,19 @@ template <typename Apply> bool PresetMetadataStore::commit(Apply&& apply) {
     // Lamport clock per record: an edit always outranks the state it was made
     // over, even when both share a clock tick or this machine's clock is behind.
     Disk disk;
-    if (!read_file(disk))
+    if (!read_file(disk)) {
+        if (disk.out_of_memory) { // the file is good: do not write over it
+            apply();
+            return false;
+        }
         disk = {}; // a corrupt file is replaced by the merged state
+    }
     merge_disk(disk);
     if (!apply())
         return false;
     return write_file();
+} catch (const std::bad_alloc&) {
+    return false; // out of memory: the file on disk is as it was
 }
 
 template <typename Edit>

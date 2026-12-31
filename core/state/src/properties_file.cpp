@@ -1,6 +1,6 @@
 #include <pulp/state/properties_file.hpp>
 #include <pulp/platform/special_dir.hpp>
-#include <choc/text/choc_JSON.h>
+#include <pulp/runtime/json_text.hpp>
 #include <cerrno>
 #include <cctype>
 #include <cmath>
@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 #include <filesystem>
+#include <new>
 
 namespace pulp::state {
 
@@ -94,7 +95,7 @@ bool PropertiesFile::save() const {
     return save_to(path_);
 }
 
-bool PropertiesFile::save_to(const std::string& dest) const {
+bool PropertiesFile::save_to(const std::string& dest) const try {
     auto parent = std::filesystem::path(dest).parent_path();
     if (!parent.empty()) {
         std::error_code ec;
@@ -103,7 +104,7 @@ bool PropertiesFile::save_to(const std::string& dest) const {
     auto obj = choc::value::createObject("settings");
     for (auto& [key, value] : values_)
         obj.addMember(key, value);
-    std::string json = choc::json::toString(obj, true);
+    const std::string json = runtime::json_text(obj, true);
 
     // Atomic save: write to a sibling temp file, fully flush it, then rename it
     // onto the destination. A crash, power loss, or full disk mid-write
@@ -133,6 +134,8 @@ bool PropertiesFile::save_to(const std::string& dest) const {
         return false;
     }
     return true;
+} catch (const std::bad_alloc&) {
+    return false; // out of memory: the file on disk is as it was
 }
 
 std::optional<std::string> PropertiesFile::get_string(std::string_view key) const {
