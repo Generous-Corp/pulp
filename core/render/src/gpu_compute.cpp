@@ -914,8 +914,12 @@ static const char* backend_name(wgpu::BackendType type) {
     }
 }
 
-static const char* adapter_type_name(wgpu::AdapterType type) {
-    switch (type) {
+static const char* adapter_type_name(const wgpu::AdapterInfo& info) {
+    // Windows' software renderer (WARP, "Microsoft Basic Render Driver") calls
+    // itself an integrated GPU.
+    if (info.vendorID == 0x1414 && info.deviceID == 0x8c)
+        return "cpu";
+    switch (info.adapterType) {
         case wgpu::AdapterType::DiscreteGPU:   return "discrete-gpu";
         case wgpu::AdapterType::IntegratedGPU: return "integrated-gpu";
         case wgpu::AdapterType::CPU:           return "cpu";
@@ -2792,7 +2796,7 @@ class DawnGpuCompute : public GpuCompute {
                 adapter_.GetInfo(&info) == wgpu::Status::Success;
             if (r.adapter_info_authentic) {
                 r.backend = backend_name(info.backendType);
-                r.adapter_type = adapter_type_name(info.adapterType);
+                r.adapter_type = adapter_type_name(info);
                 r.name = adapter_string(info.device);
                 r.vendor = adapter_string(info.vendor);
                 r.architecture = adapter_string(info.architecture);

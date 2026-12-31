@@ -100,6 +100,11 @@ TEST_CASE("GpuCompute standalone initialization", "[render][gpu][compute]") {
     }
 
     REQUIRE(compute->is_initialized());
+
+    // An adapter whose name says software renderer is not reported as a GPU.
+    const auto caps = compute->capabilities();
+    if (pulp::test::is_software_adapter(caps))
+        CHECK(caps.adapter_type == "cpu");
 }
 
 TEST_CASE("GpuCompute rejects a shared Dawn null adapter",
