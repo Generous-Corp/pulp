@@ -10573,6 +10573,13 @@ What it does:
   `COMMIT` and `SHA256SUMS`. The runner is a shared virtual Mac, so these timings
   follow its load; a quiet Mac can rerun them from the archive without a build.
   Take the archive only from a `schedule` run on `main`.
+- The build uses the compiler cache of the last scheduled run on `main`, which
+  the first shard uploads as `nightly-ccache` (kept three days)
+  (`tools/ci/nightly_ccache.py`). Each shard's summary shows the hits, the
+  misses and the build's minutes. A manual run reads that cache and leaves
+  none; a tier that calls this workflow builds cold. When there is no usable
+  cache, the step warns and the build is only slower, so keep the build budget
+  sized for a cold build.
 - On a **failed** run, opens or updates a single de-duplicated
   tracking issue and auto-closes it on the next green run — the same
   watchdog pattern as `auto-release-watchdog.yml` and
