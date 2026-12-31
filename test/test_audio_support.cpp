@@ -27,6 +27,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <utility>
 
 #include "pulp_gain.hpp"
 
@@ -201,6 +202,24 @@ TEST_CASE("audio_assertions: sample-rate mismatch shows as pitch shift",
 }
 
 // ── assertions: null + channel routing ──────────────────────────────────
+
+TEST_CASE("audio_assertions: null test refuses non-finite samples", "[audio-support]") {
+    const auto reference = make_sine_f(2, 480, 440.0f, 48000.0, 0.5f);
+    for (const float bad :
+         {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        auto broken = make_sine_f(2, 480, 440.0f, 48000.0, 0.5f);
+        broken.channel(1)[7] = bad;
+
+        const auto result = compare_null(reference.view(), std::as_const(broken).view(), -120.0);
+        CHECK_FALSE(result.check.passed);
+        CHECK(std::isinf(result.peak_dbfs));
+        CHECK(result.worst_channel == 1);
+        CHECK(result.worst_frame == 7);
+        CHECK_FALSE(assert_null_near(broken, reference, -120.0).passed);
+        // The same invalid sample on both sides is still not a match.
+        CHECK_FALSE(assert_null_near(broken, broken, -120.0).passed);
+    }
+}
 
 TEST_CASE("audio_assertions: null test detects exact and near matches",
           "[audio-support]") {

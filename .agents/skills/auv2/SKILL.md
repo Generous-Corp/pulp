@@ -1891,6 +1891,21 @@ There is no bundle id before construction. That is safe because GPU-audio
 devices are created in `prepare()`, never in a constructor. In a Vellum-UI tree
 the GPU device layer's hook registers Dawn's native bootstrap with that bundle.
 
+### Failed saves and refused states
+
+Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
+never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
+the last good payload when `serialize_plugin_state()` throws, and gives a state a
+new instance refused back unchanged until something changes. Begin its
+`Loading` before the base class `RestoreState()`, which already writes to the
+instance. A save that falls back to the last good payload is written as the
+envelope under the legacy `pulp-state` key: the compact blob cannot say that its
+parameters are newer than its payload. An editor counts as a window the user
+could have changed something in only once the view factory calls
+`WindowAttempt::opened()`.
+`test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
+"When a save or a load fails" in `docs/guides/formats.md`.
+
 ## The host downbeat describes the render's first frame
 
 `outCurrentMeasureDownBeat` becomes `bar_start_beats`. The out-param starts as
