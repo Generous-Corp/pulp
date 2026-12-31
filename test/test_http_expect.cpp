@@ -15,11 +15,13 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <future>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace {
 
@@ -72,7 +74,10 @@ TlsContext server_context() {
     return context;
 }
 
-enum class Reply { ignores_expect, accepts, refuses };
+enum class Reply { ignores_expect, accepts, refuses, refuses_in_parts, malformed };
+
+// Longer than the client waits for a reply before it sends the body.
+constexpr auto kPause = std::chrono::milliseconds(CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND + 500);
 
 // Serves one TLS request. Session tickets are held back until the request's
 // headers have arrived, so they reach a client that already waits for a reply.
@@ -179,14 +184,25 @@ class UploadServer {
         if (!held_.empty())
             send(this, reinterpret_cast<const unsigned char*>(held_.data()), held_.size());
 
+        constexpr std::string_view refusal =
+            "HTTP/1.1 413 Too Large\r\nContent-Length: 2\r\n\r\nno";
         if (reply_ == Reply::refuses) {
-            say("HTTP/1.1 413 Too Large\r\nContent-Length: 2\r\n\r\nno");
+            say(refusal);
+        } else if (reply_ == Reply::refuses_in_parts) {
+            say(refusal.substr(0, 10));
+            std::this_thread::sleep_for(kPause);
+            say(refusal.substr(10));
         } else {
+            if (reply_ == Reply::malformed)
+                say("garbage\r\n");
             if (reply_ == Reply::accepts)
                 say("HTTP/1.1 100 Continue\r\n\r\n");
             bool open = true;
             while (open && request.size() < body + body_size_)
                 open = read_more();
+            // The client's own limit applies again, so it still waits for this.
+            if (reply_ == Reply::ignores_expect)
+                std::this_thread::sleep_for(kPause);
             if (open)
                 say("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
         }
@@ -211,17 +227,31 @@ class UploadServer {
 struct Outcome {
     httplib::Result result;
     UploadServer::Seen seen;
+    timeval read_limit; // the socket's, when the final response arrived
 };
 
 Outcome upload(Reply reply, bool tickets, const std::string& body) {
     UploadServer server(reply, tickets, body.size());
     httplib::SSLClient client("localhost", server.port());
     client.load_ca_cert_store(certificate().cert_pem.data(), certificate().cert_pem.size());
-    client.set_socket_options([](int fd) { prepare(fd, kClientReadTimeoutSeconds); });
+    int socket = -1;
+    client.set_socket_options([&](int fd) {
+        prepare(fd, 0);
+        socket = fd;
+    });
     client.set_read_timeout(kClientReadTimeoutSeconds);
-    auto result = client.Post("/", body, "application/x-www-form-urlencoded");
+    timeval read_limit{};
+    httplib::Request request;
+    request.method = "POST";
+    request.path = "/";
+    request.body = body;
+    request.response_handler = [&](const httplib::Response&) {
+        socklen_t size = sizeof read_limit;
+        return ::getsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &read_limit, &size) == 0;
+    };
+    auto result = client.send(request);
     client.stop();
-    return {std::move(result), server.seen()};
+    return {std::move(result), server.seen(), read_limit};
 }
 
 } // namespace
@@ -229,17 +259,24 @@ Outcome upload(Reply reply, bool tickets, const std::string& body) {
 TEST_CASE("A large TLS upload reaches the server whatever it says to Expect",
           "[runtime][http][tls][expect]") {
     const bool tickets = GENERATE(false, true);
-    const auto reply = GENERATE(Reply::ignores_expect, Reply::accepts, Reply::refuses);
+    const auto reply = GENERATE(Reply::ignores_expect, Reply::accepts, Reply::refuses,
+                                Reply::refuses_in_parts, Reply::malformed);
     CAPTURE(tickets, static_cast<int>(reply));
 
     const std::string body(CPPHTTPLIB_EXPECT_100_THRESHOLD, 'u');
-    const auto [result, seen] = upload(reply, tickets, body);
+    const auto [result, seen, read_limit] = upload(reply, tickets, body);
     CAPTURE(httplib::to_string(result.error()));
     REQUIRE((seen.ticket_bytes > 0) == tickets);
     REQUIRE(seen.headers.find("Expect: 100-continue\r\n") != std::string::npos);
     REQUIRE(seen.body_before_reply == 0);
+    if (reply == Reply::malformed) {
+        REQUIRE(result.error() == httplib::Error::Read);
+        REQUIRE(seen.body.empty());
+        return;
+    }
     REQUIRE(result);
-    if (reply == Reply::refuses) {
+    REQUIRE(read_limit.tv_sec == kClientReadTimeoutSeconds);
+    if (reply != Reply::ignores_expect && reply != Reply::accepts) {
         REQUIRE(result->status == 413);
         REQUIRE(result->body == "no");
         REQUIRE(seen.body.empty());
@@ -255,7 +292,7 @@ TEST_CASE("A small TLS upload is sent without asking", "[runtime][http][tls][exp
     CAPTURE(tickets);
 
     const std::string body(CPPHTTPLIB_EXPECT_100_THRESHOLD - 1, 'u');
-    const auto [result, seen] = upload(Reply::ignores_expect, tickets, body);
+    const auto [result, seen, read_limit] = upload(Reply::ignores_expect, tickets, body);
     CAPTURE(httplib::to_string(result.error()));
     REQUIRE((seen.ticket_bytes > 0) == tickets);
     REQUIRE(seen.headers.find("Expect") == std::string::npos);
