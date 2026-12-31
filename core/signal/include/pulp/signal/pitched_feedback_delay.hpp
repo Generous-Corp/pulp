@@ -87,14 +87,13 @@ public:
     void reset() {
         std::fill(ring_.begin(), ring_.end(), SampleType{0});
         write_pos_ = 0;
+        clamp_delay_state();
         delay_current_ = delay_target_;
         gate_ = 1.0;
     }
 
     void set_delay_ms(float ms) {
-        delay_target_ = std::clamp(static_cast<double>(ms) * 0.001 * sample_rate_,
-                                   static_cast<double>(min_delay_samples()),
-                                   static_cast<double>(max_delay_samples_));
+        delay_target_ = clamp_delay_samples(static_cast<double>(ms) * 0.001 * sample_rate_);
         // Before the stream starts there is nothing to glide from.
         if (write_pos_ == 0) delay_current_ = delay_target_;
     }
@@ -111,10 +110,17 @@ public:
                                SampleType{0}, static_cast<SampleType>(0.99));
     }
 
-    void set_loop_processor(FeedbackLoopProcessorT<SampleType>* processor) {
+    /// Attach an in-loop processor when its latency fits the prepared ring.
+    /// Returns false for an unsupported latency and leaves the current
+    /// processor and delay state unchanged.
+    bool set_loop_processor(FeedbackLoopProcessorT<SampleType>* processor) {
+        if (processor != nullptr &&
+            processor->loop_latency_samples() + 1 > ring_capacity_delay_samples())
+            return false;
         loop_ = processor;
-        // Re-apply the floor in case the new processor's latency raised it.
-        delay_target_ = std::max(delay_target_, static_cast<double>(min_delay_samples()));
+        // Reconcile both bounds and current state when processor latency changes.
+        clamp_delay_state();
+        return true;
     }
 
     /// Minimum legal delay: the in-loop processor's latency plus one.
@@ -137,7 +143,30 @@ public:
         }
     }
 
-private:
+  private:
+    int ring_capacity_delay_samples() const {
+        // Keep a few guard samples for the interpolated read at D + 1.
+        return std::max(1, ring_size_ - 4);
+    }
+
+    int effective_max_delay_samples() const {
+        // A loop processor may require a longer delay than the configured
+        // maximum.  Its latency is a hard floor, so the effective interval
+        // must expand to remain valid rather than passing inverted bounds to
+        // std::clamp.
+        return std::max(max_delay_samples_, min_delay_samples());
+    }
+
+    double clamp_delay_samples(double samples) const {
+        return std::clamp(samples, static_cast<double>(min_delay_samples()),
+                          static_cast<double>(effective_max_delay_samples()));
+    }
+
+    void clamp_delay_state() {
+        delay_target_ = clamp_delay_samples(delay_target_);
+        delay_current_ = clamp_delay_samples(delay_current_);
+    }
+
     void process_chunk(const SampleType* const* in, SampleType* const* out, int offset, int n) {
         const bool frozen = loop_ != nullptr && loop_->loop_is_frozen();
         const double gate_target = frozen ? 0.0 : 1.0;

@@ -480,6 +480,54 @@ TEST_CASE("PitchedFeedbackDelay computes min delay from the loop processor's lat
     REQUIRE(std::abs(best - (50 + 101)) <= 1);
 }
 
+TEST_CASE("PitchedFeedbackDelay reconciles processor latency above the configured maximum",
+          "[signal][pitched-delay][bounds]") {
+    PitchedFeedbackDelay delay;
+    PitchedFeedbackDelay::Config config;
+    config.max_delay_seconds = 0.01f; // 480 samples at 48 kHz
+    delay.prepare(kSr, config);
+    FakeLoop loop(500); // minimum legal delay is 501, above the configured maximum
+    delay.set_loop_processor(&loop);
+    delay.set_feedback(0.0f);
+
+    std::vector<float> in(2048, 0.0f), out(2048, 0.0f);
+    in[0] = 1.0f;
+    const float* ip[1] = {in.data()};
+    float* op[1] = {out.data()};
+    delay.process(ip, op, static_cast<int>(out.size()));
+
+    int best = 0;
+    for (int i = 1; i < static_cast<int>(out.size()); ++i)
+        if (std::abs(out[static_cast<std::size_t>(i)]) >
+            std::abs(out[static_cast<std::size_t>(best)]))
+            best = i;
+    REQUIRE(std::abs(best - 501) <= 1);
+}
+
+TEST_CASE("PitchedFeedbackDelay rejects processor latency beyond ring storage",
+          "[signal][pitched-delay][bounds]") {
+    PitchedFeedbackDelay delay;
+    PitchedFeedbackDelay::Config config;
+    config.max_delay_seconds = 0.01f;
+    delay.prepare(kSr, config);
+    FakeLoop loop(1000); // the prepared ring cannot hold latency + one sample
+    REQUIRE_FALSE(delay.set_loop_processor(&loop));
+    REQUIRE(delay.min_delay_samples() == 1);
+
+    std::vector<float> in(2048, 0.0f), out(2048, 0.0f);
+    in[0] = 1.0f;
+    const float* ip[1] = {in.data()};
+    float* op[1] = {out.data()};
+    delay.process(ip, op, static_cast<int>(out.size()));
+
+    int best = 0;
+    for (int i = 1; i < static_cast<int>(out.size()); ++i)
+        if (std::abs(out[static_cast<std::size_t>(i)]) >
+            std::abs(out[static_cast<std::size_t>(best)]))
+            best = i;
+    REQUIRE(std::abs(best - 480) <= 1);
+}
+
 TEST_CASE("PitchedFeedbackDelay honors a short configured maximum delay",
           "[signal][pitched-delay][bounds]") {
     PitchedFeedbackDelay delay;
