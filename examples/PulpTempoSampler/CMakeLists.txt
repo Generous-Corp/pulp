@@ -47,6 +47,12 @@ if(PULP_BUILD_TESTS)
         $<$<NOT:$<BOOL:${UNIX}>>:${PROJECT_SOURCE_DIR}/test/harness/rt_allocation_probe.cpp>)
     target_link_libraries(pulp-tempo-sampler-test PRIVATE
         pulp::format pulp::audio pulp::signal Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
+    # On Apple platforms the RT interceptor reports lock calls through this
+    # library. Targets under test/ get it from PulpTestSharedObjects.cmake,
+    # which does not see this directory.
+    if(APPLE)
+        target_link_libraries(pulp-tempo-sampler-test PRIVATE pulp-test-callback-lock-interpose)
+    endif()
     target_compile_definitions(pulp-tempo-sampler-test PRIVATE
         $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
     # settings_panel.hpp (included unconditionally) declares its meters with

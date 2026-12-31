@@ -940,6 +940,16 @@ and view tree remain process-live so their teardown cannot touch the freed
 store. Keep this exception scoped to that AU v2 ownership wrapper; ordinary
 ViewBridge adapters still use the owner-observer close path.
 
+### An Audio Unit editor counts as opened only when it did open
+
+The Audio Unit view factories and view controllers hold a
+`plugin_state_io::WindowAttempt` around the editor's construction and call
+`opened()` after the bridge or contract session opened. An attempt that ends
+without `opened()` leaves the instance's `StateKeeper` as it was. Do not call it
+on a failure path or before `ViewBridge::open()` returned: once a window has
+opened, the user may have changed something, and the keeper no longer writes a
+refused state back unchanged.
+
 ### Release open parameter gestures on editor teardown
 
 An editor closed **mid-drag** (the user closes the plugin window without

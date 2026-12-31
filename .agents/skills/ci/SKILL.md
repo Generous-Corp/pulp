@@ -11745,14 +11745,16 @@ for visibility/drift, never inside `rules[].required_status_checks`.
 
 **Drift enforcement:** `.github/workflows/ruleset-drift-check.yml` runs
 on PR (when `.github/rulesets/**` changes) and weekly on cron. It reads **both**
-live surfaces — the named ruleset and classic branch protection — and diffs
+live surfaces — the named ruleset and classic branch protection, the latter from
+`/branches/main` because the workflow token gets a 403 from
+`/branches/main/protection` — and diffs
 their union against the checked-in JSON. PR runs post/update a single comment;
 the cron job fails loudly on drift so it shows up as a red check on `main`.
 
 A missing ruleset is **not** drift by itself: the contract may live entirely in
-classic branch protection, which is the case here. An unreadable surface (403 —
-the token lacks `administration: read`) **is** drift, deliberately, so a scope
-problem can never be mistaken for "nothing is required". Reading only
+classic branch protection, which is the case here. An unreadable surface (a
+failed read, or an answer without the list of checks) **is** drift, deliberately,
+so it can never be mistaken for "nothing is required". Reading only
 `/rulesets` is what kept this check red on cron from 2026-07-14 onward while the
 real contract was intact.
 
@@ -11775,16 +11777,15 @@ ghapp api repos/Generous-Corp/pulp/branches/main/protection \
 ```
 
 which today returns `macos`, `Enforce version & skill sync`, `Build + prove +
-(owner-gated) deploy`, `Vellum trusted freeze`, `Vellum freeze`, and
-`drift-fast`. Never
+(owner-gated) deploy`, `Vellum trusted freeze`, `Vellum freeze`, `drift-fast`,
+`workflow-lint`, and `review-verdict`. Never
 describe a check as non-blocking, or propose deleting it, on ruleset evidence
 alone.
 
 Two consequences worth knowing. `.github/rulesets/main-protection.json`
-declares a ruleset named `main-protection` that **does not exist live**, so the
-scheduled `ruleset-drift-check.yml` has been failing — the checked-in intent is
-currently aspiration, and the file's two required contexts are a subset of the
-five that classic protection really enforces. And a PR whose only red checks are
+declares a ruleset named `main-protection` that **does not exist live**; its
+required contexts are enforced by classic protection, and
+`ruleset-drift-check.yml` compares the two. And a PR whose only red checks are
 Vellum ones is genuinely **not mergeable**, even though nothing in the ruleset
 says so; arming auto-merge on it is safe but will simply wait.
 

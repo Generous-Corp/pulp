@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <limits>
 #include <span>
 #include <sstream>
 
@@ -207,6 +208,15 @@ NullComparisonResult compare_null(const pulp::audio::BufferView<const float>& a,
         auto sb = b.channel(ch);
         for (std::size_t i = 0; i < sa.size(); ++i) {
             const double diff = std::abs(static_cast<double>(sa[i]) - sb[i]);
+            // A NaN difference never compares greater, so it would read as a match.
+            if (!std::isfinite(diff)) {
+                result.peak_dbfs = std::numeric_limits<double>::infinity();
+                result.worst_channel = ch;
+                result.worst_frame = i;
+                result.check.message = "null test: non-finite sample at ch" + std::to_string(ch) +
+                                       " frame " + std::to_string(i);
+                return result;
+            }
             if (diff > residual_peak) {
                 residual_peak = diff;
                 result.worst_channel = ch;
