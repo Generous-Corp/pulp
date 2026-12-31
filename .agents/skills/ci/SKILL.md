@@ -2888,6 +2888,9 @@ install tree carrying `vellum-artifact.json`). With both set, that run's SDK
 artifact replaces the `pulp.lock` pin and the ledger runs in Vellum mode
 against it. Leave them empty to smoke the pinned SDK. The artifact name must
 match the platform; `tools/ci/vellum_product_smoke.py` refuses any other.
+On Windows both configure steps pass only `-A`: the hosted images change their
+Visual Studio release, and a generator name that is not installed fails before
+any source is compiled.
 
 ### A PR does not re-pin `gpu-vellum-handoff.yaml` — the version bot does
 
