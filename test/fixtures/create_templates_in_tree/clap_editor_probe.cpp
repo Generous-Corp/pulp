@@ -1,8 +1,8 @@
 // Loads a built CLAP module the way a host does, instantiates its first
-// plug-in, and, with --editor, opens the plug-in's editor without a parent
-// window and writes its first frame as PNG through the opt-in
-// pulp.editor-automation extension. Nothing is attached to a window, so the
-// run shows nothing on screen.
+// plug-in, and, with --editor, opens the plug-in's editor and writes its first
+// frame as PNG through the opt-in pulp.editor-automation extension. The editor
+// gets no parent window, so the run shows nothing on screen; except on Windows,
+// where an editor draws only inside a visible window.
 //
 //   pulp-create-template-clap-probe <module>
 //       [--editor <out.png> [--tree <out.json>]
@@ -23,6 +23,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+
+#include <ole2.h>
 #else
 #include <dlfcn.h>
 #endif
@@ -100,6 +102,51 @@ bool param_value(const clap_plugin_t* plugin, const clap_plugin_params_t* params
     return false;
 }
 
+#if defined(_WIN32)
+// The host's side of an open editor: a thread that can use OLE and a visible
+// window for the editor to live in.
+class HostWindow {
+  public:
+    HostWindow() : ole_(OleInitialize(nullptr)) {}
+    ~HostWindow() {
+        if (window_ != nullptr)
+            DestroyWindow(window_);
+        if (SUCCEEDED(ole_))
+            OleUninitialize();
+    }
+    HostWindow(const HostWindow&) = delete;
+    HostWindow& operator=(const HostWindow&) = delete;
+
+    bool show(const clap_plugin_t* plugin, const clap_plugin_gui_t* gui, std::uint32_t width,
+              std::uint32_t height) {
+        RECT frame{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+        AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
+        window_ = CreateWindowExW(0, L"STATIC", L"clap-probe", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0,
+                                  0, frame.right - frame.left, frame.bottom - frame.top, nullptr,
+                                  nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (window_ == nullptr)
+            return false;
+        clap_window_t parent{};
+        parent.api = CLAP_WINDOW_API_WIN32;
+        parent.win32 = window_;
+        if (!gui->set_parent(plugin, &parent))
+            return false;
+        gui->show(plugin);
+        // An editor that keeps asking for frames would never empty the queue.
+        MSG message{};
+        for (int i = 0; i < 200 && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE); ++i) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        return true;
+    }
+
+  private:
+    HRESULT ole_;
+    HWND window_ = nullptr;
+};
+#endif
+
 // Opens the editor, drags when asked, writes the tree and the first frame.
 int run_editor(const clap_plugin_t* plugin, const Options& options) {
     const auto* gui =
@@ -120,6 +167,7 @@ int run_editor(const clap_plugin_t* plugin, const Options& options) {
     }
 #if defined(_WIN32)
     const char* api = CLAP_WINDOW_API_WIN32;
+    HostWindow host_window;
 #elif defined(__linux__)
     const char* api = CLAP_WINDOW_API_X11;
 #else
@@ -135,6 +183,10 @@ int run_editor(const clap_plugin_t* plugin, const Options& options) {
     std::uint32_t height = 0;
     if (!gui->get_size(plugin, &width, &height) || width == 0 || height == 0)
         status = fail("the editor reports no size");
+#if defined(_WIN32)
+    if (status == 0 && !host_window.show(plugin, gui, width, height))
+        status = fail("the editor did not open inside a window");
+#endif
 
     std::uint8_t* data = nullptr;
     std::size_t size = 0;
