@@ -102,6 +102,13 @@ class ProblemCodeCheckerTests(unittest.TestCase):
     def test_empty_code_list_is_rejected(self) -> None:
         self.assert_rejected("version: 1\ncodes: []\n", "non-empty list")
 
+    def test_dedented_field_is_rejected(self) -> None:
+        self.assert_rejected(
+            YAML.replace("    next_action: Take the next action.",
+                         "next_action: Take the next action."),
+            "malformed registry structure",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

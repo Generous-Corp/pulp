@@ -60,12 +60,16 @@ def _read_yaml_rows(path: Path) -> tuple[list[dict[str, object]], list[str]]:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if stripped == "codes:":
+        indent = len(line) - len(line.lstrip())
+        if stripped == "codes:" and indent == 0:
             in_codes = True
             continue
         if not in_codes:
             continue
-        if stripped.startswith("- "):
+        if indent < 2:
+            errors.append(f"{path}: malformed registry structure: {line}")
+            continue
+        if stripped.startswith("- ") and indent == 2:
             if current is not None:
                 rows.append(current)
             current = {}
@@ -74,8 +78,8 @@ def _read_yaml_rows(path: Path) -> tuple[list[dict[str, object]], list[str]]:
                 key, value = field.split(":", 1)
                 current[key.strip()] = _yaml_scalar(value)
             continue
-        if current is None or ":" not in stripped:
-            errors.append(f"{path}: malformed registry line: {line}")
+        if current is None or indent != 4 or ":" not in stripped:
+            errors.append(f"{path}: malformed registry structure: {line}")
             continue
         key, value = stripped.split(":", 1)
         current[key.strip()] = _yaml_scalar(value)
