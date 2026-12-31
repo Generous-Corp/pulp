@@ -17709,6 +17709,12 @@ struct MbedTlsSession {
   std::string hostname;     // For client: set via set_sni
   std::string sni_hostname; // For server: received from client via SNI callback
 
+  // Local change, as in later upstream versions: Mbed TLS cannot peek, so
+  // is_peer_closed() has to read a byte. If that byte is application data, it
+  // is kept here and the next read() returns it.
+  unsigned char peeked_byte = 0;
+  bool has_peeked_byte = false;
+
   MbedTlsSession() { mbedtls_ssl_init(&ssl); }
 
   ~MbedTlsSession() { mbedtls_ssl_free(&ssl); }
@@ -18355,6 +18361,22 @@ inline ssize_t read(session_t session, void *buf, size_t len, TlsError &err) {
   }
 
   auto msession = static_cast<impl::MbedTlsSession *>(session);
+
+  // Local change: return the byte that is_peer_closed() read, together with
+  // what is already decrypted, so that this never waits for more.
+  if (msession->has_peeked_byte && len > 0) {
+    auto out = static_cast<unsigned char *>(buf);
+    out[0] = msession->peeked_byte;
+    msession->has_peeked_byte = false;
+    ssize_t size = 1;
+    if (len > 1 && mbedtls_ssl_get_bytes_avail(&msession->ssl) > 0) {
+      auto more = mbedtls_ssl_read(&msession->ssl, out + 1, len - 1);
+      if (more > 0) { size += more; }
+    }
+    err.code = ErrorCode::Success;
+    return size;
+  }
+
   int ret =
       mbedtls_ssl_read(&msession->ssl, static_cast<unsigned char *>(buf), len);
 
@@ -18405,7 +18427,8 @@ inline int pending(const_session_t session) {
   if (!session) { return 0; }
   auto msession =
       static_cast<impl::MbedTlsSession *>(const_cast<void *>(session));
-  return static_cast<int>(mbedtls_ssl_get_bytes_avail(&msession->ssl));
+  return static_cast<int>(mbedtls_ssl_get_bytes_avail(&msession->ssl)) +
+         (msession->has_peeked_byte ? 1 : 0);
 }
 
 inline void shutdown(session_t session, bool graceful) {
@@ -18433,7 +18456,7 @@ inline bool is_peer_closed(session_t session, socket_t sock) {
 
   // Check if there's already decrypted data available in the TLS buffer
   // If so, the connection is definitely alive
-  if (mbedtls_ssl_get_bytes_avail(&msession->ssl) > 0) { return false; }
+  if (pending(session) > 0) { return false; }
 
   // Set socket to non-blocking to avoid blocking on read
   detail::set_nonblocking(sock, true);
@@ -18441,11 +18464,14 @@ inline bool is_peer_closed(session_t session, socket_t sock) {
       detail::scope_exit([&]() { detail::set_nonblocking(sock, false); });
 
   // Try a 1-byte read to check connection status
-  // Note: This will consume the byte if data is available, but for the
-  // purpose of checking if peer is closed, this should be acceptable
-  // since we're only called when we expect the connection might be closing
+  // Local change: keep the byte for the next read(). The peer may already have
+  // answered, and losing the first byte makes the answer unreadable.
   unsigned char buf;
   int ret = mbedtls_ssl_read(&msession->ssl, &buf, 1);
+  if (ret > 0) {
+    msession->peeked_byte = buf;
+    msession->has_peeked_byte = true;
+  }
 
   // If we got data or WANT_READ (would block), connection is alive
   if (ret > 0 || ret == MBEDTLS_ERR_SSL_WANT_READ) { return false; }

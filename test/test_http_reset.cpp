@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <string>
 #include <thread>
@@ -215,6 +216,72 @@ class Server {
     std::thread thread_;
 };
 
+namespace tls = httplib::tls;
+using TlsContext = std::unique_ptr<void, decltype(&tls::free_context)>;
+using TlsSession = std::unique_ptr<void, decltype(&tls::free_session)>;
+
+TlsContext server_context() {
+    TlsContext context(tls::create_server_context(), &tls::free_context);
+    REQUIRE(context);
+    REQUIRE(tls::set_server_cert_pem(context.get(), certificate().cert_pem.c_str(),
+                                     certificate().key_pem.c_str(), nullptr));
+    return context;
+}
+
+bool send_text(tls::session_t session, const std::string& text) {
+    tls::TlsError error;
+    return tls::write(session, text.data(), text.size(), error) ==
+           static_cast<ssize_t>(text.size());
+}
+
+// Answers one TLS upload after its first piece, and only then reads the rest.
+class EarlyAnswer : public Listener {
+  public:
+    EarlyAnswer() : context_(server_context()) {
+        // Small enough that the client cannot send its whole body at once.
+        const int size = 64 * 1024;
+        REQUIRE(::setsockopt(socket_.get(), SOL_SOCKET, SO_RCVBUF, &size, sizeof size) == 0);
+        served_ = std::async(std::launch::async, [this] { return serve(); });
+    }
+    bool served() {
+        return served_.get();
+    }
+
+  private:
+    bool serve() {
+        if (!has_connection(10s))
+            return false;
+        const Socket client(::accept(socket_.get(), nullptr, nullptr));
+        const timeval limit{10, 0};
+        ::setsockopt(client.get(), SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+        detail::prepare_http_socket(client.get());
+        const TlsSession session(tls::create_session(context_.get(), client.get()),
+                                 &tls::free_session);
+        if (!session || tls::accept(session.get()).code != tls::ErrorCode::Success)
+            return false;
+
+        std::array<char, 16 * 1024> buffer;
+        tls::TlsError error;
+        std::string head;
+        while (head.find("\r\n\r\n") == std::string::npos) {
+            const auto size = tls::read(session.get(), buffer.data(), buffer.size(), error);
+            if (size <= 0)
+                return false;
+            head.append(buffer.data(), static_cast<std::size_t>(size));
+        }
+        if (!send_text(session.get(), "HTTP/1.1 100 Continue\r\n\r\n") ||
+            tls::read(session.get(), buffer.data(), buffer.size(), error) <= 0 ||
+            !send_text(session.get(), "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nearly"))
+            return false;
+        while (tls::read(session.get(), buffer.data(), buffer.size(), error) > 0) {
+        }
+        return true;
+    }
+
+    TlsContext context_;
+    std::future<bool> served_;
+};
+
 class TemporaryFolder {
   public:
     TemporaryFolder() {
@@ -375,6 +442,59 @@ TEST_CASE("A dropped connection is an error and does not end the process",
         REQUIRE(WEXITSTATUS(status) == 0);
     }
     REQUIRE(relay.resets() == (resets ? attempts : 0));
+}
+
+TEST_CASE("Checking a TLS connection keeps the data that has arrived", "[runtime][http][tls]") {
+    std::array<int, 2> ends{};
+    REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, ends.data()) == 0);
+    const Socket near(ends[0]), far(ends[1]);
+    const auto accepting = server_context();
+    const TlsContext connecting(tls::create_client_context(), &tls::free_context);
+    REQUIRE(connecting);
+    REQUIRE(tls::load_ca_pem(connecting.get(), certificate().cert_pem.data(),
+                             certificate().cert_pem.size()));
+    const TlsSession server(tls::create_session(accepting.get(), far.get()), &tls::free_session);
+    const TlsSession client(tls::create_session(connecting.get(), near.get()), &tls::free_session);
+    REQUIRE(server);
+    REQUIRE(client);
+    REQUIRE(tls::set_sni(client.get(), "localhost"));
+    auto accepted = std::async(std::launch::async, [&] { return tls::accept(server.get()).code; });
+    REQUIRE(tls::connect(client.get()).code == tls::ErrorCode::Success);
+    REQUIRE(accepted.get() == tls::ErrorCode::Success);
+
+    const std::string text = GENERATE("H", "HTTP/1.1 200 OK");
+    const std::size_t piece = GENERATE(1, 64);
+    CAPTURE(text, piece);
+    REQUIRE_FALSE(tls::is_peer_closed(client.get(), near.get()));
+    REQUIRE(send_text(server.get(), text));
+    // The second check must not replace what the first one kept.
+    REQUIRE_FALSE(tls::is_peer_closed(client.get(), near.get()));
+    REQUIRE_FALSE(tls::is_peer_closed(client.get(), near.get()));
+    REQUIRE(tls::pending(client.get()) == static_cast<int>(text.size()));
+
+    std::string received;
+    while (tls::pending(client.get()) > 0) {
+        std::array<char, 64> buffer;
+        tls::TlsError error;
+        const auto size = tls::read(client.get(), buffer.data(), piece, error);
+        REQUIRE(size > 0);
+        received.append(buffer.data(), static_cast<std::size_t>(size));
+    }
+    REQUIRE(received == text);
+}
+
+TEST_CASE("A TLS answer that arrives during the upload is read in full", "[runtime][http][tls]") {
+    EarlyAnswer server;
+    HttpRequest request;
+    request.url = "https://localhost:" + std::to_string(server.port()) + "/upload";
+    request.method = "POST";
+    request.body = std::string(4 * kBodySize, 'u');
+    request.timeout_seconds = 10;
+    const auto response = detail::http_request_trusting(request, certificate().cert_pem);
+    CAPTURE(response.error);
+    REQUIRE(response.status_code == 200);
+    REQUIRE(response.body == "early");
+    REQUIRE(server.served());
 }
 
 #if defined(SO_NOSIGPIPE)
