@@ -59,8 +59,7 @@ TEST_CASE("native version probes preserve a pending upgrade for the next command
     const auto sdk_value_start = sdk_start + sdk_prefix.size();
     const auto sdk_end = version_probe.stdout_output.find_first_of("\r\n", sdk_value_start);
     REQUIRE(sdk_end != std::string::npos);
-    const auto sdk =
-        version_probe.stdout_output.substr(sdk_value_start, sdk_end - sdk_value_start);
+    const auto sdk = version_probe.stdout_output.substr(sdk_value_start, sdk_end - sdk_value_start);
     const auto marker = home / "pending-upgrade";
     const auto pending = "{\"version\":\"" + sdk + "\",\"staged_at\":1,\"binary\":\"\"}\n";
     const auto binary = home / pulp_binary().filename();
@@ -128,7 +127,6 @@ TEST_CASE("PULP_DEBUG=1 surfaces phase markers to stderr (#682)", "[cli][shellou
         REQUIRE(r.stderr_output.find("[pulp-debug") == std::string::npos);
         pulp_unsetenv("PULP_DEBUG");
     }
-
 }
 
 TEST_CASE("status and doctor observe an absent control broker without side effects",
