@@ -82,6 +82,8 @@ jobs:
     # suites 3, ctest 87, recording and uploads 5.
     timeout-minutes: 216
     permissions:
+      # Finding the last night's compiler cache.
+      actions: read
       contents: read
     strategy:
       # One shard's failure must not cancel the other's half of the suite.
@@ -123,6 +125,16 @@ jobs:
             brew install ccache
           }
 
+      # Without a cache the build is slow, not broken, so this never fails the
+      # shard, and the script gives up after four minutes. Only a run of this
+      # workflow itself takes part; a tier that calls it builds cold.
+      - name: Restore the last night's compiler cache
+        if: format('{0}', inputs.report_issue) == ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/nightly_ccache.py restore --repo "${GITHUB_REPOSITORY}" --dir "${RUNNER_TEMP}/nightly-ccache"
+
       - name: Bootstrap repository dependencies
         run: ./setup.sh --ci --deps-only
         shell: bash
@@ -161,8 +173,16 @@ jobs:
         id: build
         timeout-minutes: 103
         shell: bash
+        # Only this step uses the cache that travels: the trees that ctest
+        # builds have new paths every night and would only push objects out.
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/nightly-ccache
+          CCACHE_MAXSIZE: 3G
+          # The compiler's date does not prove that it is the same compiler.
+          CCACHE_COMPILERCHECK: content
         run: |
           set -o pipefail
+          ccache --zero-stats
           # cmake itself has no --keep-going flag — pass Ninja's
           # keep-going (`-k 0`) through `--` so one broken target does
           # not mask the rest. tee the full output for the report.
@@ -171,6 +191,12 @@ jobs:
           else
             echo "status=fail" >> "$GITHUB_OUTPUT"
           fi
+          {
+            echo "## Compiler cache, shard ${CTEST_SHARD} (build: $((SECONDS / 60)) minutes)"
+            echo '```'
+            ccache --show-stats
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Install visual-analysis Python dependencies
         # Without numpy, Pillow and scikit-image the picture tests skip
@@ -323,6 +349,28 @@ jobs:
           name: nightly-ctest-junit-shard-${{ matrix.shard }}
           path: ctest-junit-shard-${{ matrix.shard }}.xml
           retention-days: 14
+          if-no-files-found: ignore
+
+      # Both shards compile the same files, so one cache is enough. Only the
+      # scheduled run on main leaves one for the next night. A build that ran
+      # out of time leaves what it has.
+      - name: Pack the compiler cache
+        id: pack_ccache
+        if: >-
+          always() && matrix.shard == 1 && steps.build.outcome != 'skipped'
+          && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+          && format('{0}', inputs.report_issue) == ''
+        shell: bash
+        run: python3 tools/ci/nightly_ccache.py pack --dir "${RUNNER_TEMP}/nightly-ccache" --output "${RUNNER_TEMP}/ccache.tar"
+
+      - name: Upload the compiler cache
+        if: always() && steps.pack_ccache.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: nightly-ccache
+          path: ${{ runner.temp }}/ccache.tar
+          retention-days: 3
+          compression-level: 0
           if-no-files-found: ignore
 
       - name: Upload gallery renders

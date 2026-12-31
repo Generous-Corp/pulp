@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import signal
 import stat
 import subprocess
@@ -154,6 +153,24 @@ class GateHostPythonLanes(unittest.TestCase):
             # A sandbox that denies setpriority runs the lane at the caller's niceness.
             self.assertIn(f"nice={os.getpriority(os.PRIO_PROCESS, 0)}", calls)
 
+    def test_no_lane_runs_under_taskpolicy_which_throttles_disk_reads(self) -> None:
+        # A recording taskpolicy first on PATH: `-b` and `-c utility` both slow
+        # disk reads on macOS until whole-tree scans pass their timeouts.
+        used = self.root.parent / "taskpolicy-used"
+        fakes = self.root.parent / "fakes"
+        fakes.mkdir()
+        fake = fakes / "taskpolicy"
+        fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TASKPOLICY_USED\"\nshift 2\nexec \"$@\"\n",
+                        encoding="utf-8")
+        fake.chmod(0o755)
+        env = {"PATH": f"{fakes}{os.pathsep}{os.environ.get('PATH', '')}", "TASKPOLICY_USED": str(used)}
+        proc, calls = self.run_blocks("dev-overflow", **env)
+        self.assertEqual(len(calls), 5, proc.stderr)
+        self.assertFalse(used.exists(), used.read_text(encoding="utf-8") if used.exists() else "")
+        # Control: the recorder is the taskpolicy a lane would have found.
+        subprocess.run(["taskpolicy", "-c", "utility", "true"], check=True, env={**os.environ, **env})
+        self.assertEqual(used.read_text(encoding="utf-8"), "-c utility true\n")
+
     def test_a_lane_that_hits_the_wall_time_cap_is_not_checked_not_failed(self) -> None:
         proc, _ = self.run_blocks("dev-overflow", hang="pr-fast", PULP_GATES_GATE_HOST_CAP_S="1")
         self.assertIn("RESULT fail=0", proc.stdout, proc.stderr)
@@ -220,18 +237,6 @@ def priority_change_allowed() -> bool:
     return probe.returncode == 0
 
 
-def taskpolicy_background_allowed() -> bool:
-    """True when `taskpolicy -b` can run a command here."""
-    exe = shutil.which("taskpolicy")
-    if not exe:
-        return False
-    try:
-        probe = subprocess.run([exe, "-b", sys.executable, "-c", "pass"], capture_output=True, check=False, timeout=30)
-    except subprocess.TimeoutExpired:
-        return False
-    return probe.returncode == 0
-
-
 class RunCappedTests(unittest.TestCase):
     def test_nice_is_absolute_when_the_caller_already_runs_below_zero(self) -> None:
         # A hosted runner starts below zero; a relative increment of 19 from -10
@@ -252,7 +257,7 @@ class RunCappedTests(unittest.TestCase):
         self.assertEqual(calls, [(module.os.PRIO_PROCESS, 0, 19)])
 
     def test_a_denied_priority_change_does_not_stop_the_command_or_its_cap(self) -> None:
-        # Agent sandboxes deny setpriority and taskpolicy. The command must still
+        # Agent sandboxes deny setpriority. The command must still
         # run (status passed through) and the wall-time cap must still fire.
         import importlib.util
         spec = importlib.util.spec_from_file_location("run_capped_denied", HERE / "run_capped.py")
@@ -272,30 +277,24 @@ class RunCappedTests(unittest.TestCase):
                   "os.setpriority = deny\n"
                   "sys.argv = ['run_capped.py'] + sys.argv[1:]\n"
                   f"runpy.run_path({str(HERE / 'run_capped.py')!r}, run_name='__main__')\n")
-        with tempfile.TemporaryDirectory() as tmp:
-            fake = Path(tmp) / "taskpolicy"
-            fake.write_text("#!/bin/sh\necho 'taskpolicy: setpriority(): Operation not permitted' >&2\nexit 1\n", encoding="utf-8")
-            fake.chmod(0o755)
-            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}"}
-            run = lambda seconds, code: subprocess.run(  # noqa: E731
-                [sys.executable, "-c", denied, "--seconds", str(seconds), "--nice", "19", "--background", "--",
-                 sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", check=False, env=env)
-            ran = run(30, "print('ran'); raise SystemExit(7)")
-            self.assertEqual((ran.returncode, ran.stdout.strip()), (7, "ran"), ran.stderr)
-            self.assertIn("cannot lower priority", ran.stderr)
-            self.assertIn("taskpolicy is denied here", ran.stderr)
-            capped = run(1, "import time; time.sleep(60)")
-            self.assertEqual(capped.returncode, 124, capped.stderr)
+        run = lambda seconds, code: subprocess.run(  # noqa: E731
+            [sys.executable, "-c", denied, "--seconds", str(seconds), "--nice", "19", "--",
+             sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", check=False)
+        ran = run(30, "print('ran'); raise SystemExit(7)")
+        self.assertEqual((ran.returncode, ran.stdout.strip()), (7, "ran"), ran.stderr)
+        self.assertIn("cannot lower priority", ran.stderr)
+        capped = run(1, "import time; time.sleep(60)")
+        self.assertEqual(capped.returncode, 124, capped.stderr)
 
-            # A diagnostic that cannot be written must not stop the suite: with
-            # stderr closed, both refusal notes fail to write and the command
-            # still runs and returns its own status.
-            blind = ("import os\nos.close(2)\n" + denied)
-            quiet = subprocess.run(
-                [sys.executable, "-c", blind, "--seconds", "30", "--nice", "19", "--background", "--",
-                 sys.executable, "-c", "print('ran'); raise SystemExit(9)"],
-                capture_output=True, text=True, encoding="utf-8", check=False, env=env)
-            self.assertEqual((quiet.returncode, quiet.stdout.strip()), (9, "ran"), quiet.stderr)
+        # A diagnostic that cannot be written must not stop the suite: with
+        # stderr closed, the refusal note fails to write and the command
+        # still runs and returns its own status.
+        blind = ("import os\nos.close(2)\n" + denied)
+        quiet = subprocess.run(
+            [sys.executable, "-c", blind, "--seconds", "30", "--nice", "19", "--",
+             sys.executable, "-c", "print('ran'); raise SystemExit(9)"],
+            capture_output=True, text=True, encoding="utf-8", check=False)
+        self.assertEqual((quiet.returncode, quiet.stdout.strip()), (9, "ran"), quiet.stderr)
 
     def run_capped(self, seconds: float, *cmd: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", str(seconds), "--", *cmd],
@@ -318,48 +317,6 @@ class RunCappedTests(unittest.TestCase):
                               env={**os.environ, "PULP_RUN_CAPPED_GRACE": "1"}, timeout=60)
         self.assertEqual(proc.returncode, 124, proc.stderr)
 
-    @unittest.skipUnless(taskpolicy_background_allowed(), "taskpolicy -b is not permitted on this host")
-    @unittest.skipUnless(priority_change_allowed(), "setpriority is denied on this host")
-    def test_background_lowers_cpu_priority_without_throttling_disk_io(self) -> None:
-        # PRIO_DARWIN_BG is what throttles a process's disk I/O; the lane must run without it.
-        probe = "import os; print('nice=%d darwin_bg=%d' % (os.getpriority(os.PRIO_PROCESS, 0), os.getpriority(4, 0)))"
-        proc = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "30", "--nice", "19",
-                               "--background", "--", sys.executable, "-c", probe],
-                              capture_output=True, text=True, encoding="utf-8", check=False)
-        self.assertEqual(proc.stdout.strip(), "nice=19 darwin_bg=0", proc.stderr)
-        # Control: the probe does see background QoS when it is applied.
-        control = subprocess.run(["taskpolicy", "-b", sys.executable, "-c", probe],
-                                 capture_output=True, text=True, encoding="utf-8", check=False)
-        self.assertIn("darwin_bg=1", control.stdout, control.stderr)
-
-    def test_background_runs_the_command_under_exactly_the_utility_clamp(self) -> None:
-        # A recording taskpolicy first on PATH. Each call appends its argv, so the
-        # probe and the real command are told apart: the real command has its own
-        # argv and must be the last call, run through `-c utility`.
-        with tempfile.TemporaryDirectory() as tmp:
-            record = Path(tmp) / "argv"
-            fake = Path(tmp) / "taskpolicy"
-            fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$RECORD\"\nshift 2\nexec \"$@\"\n",
-                            encoding="utf-8")
-            fake.chmod(0o755)
-            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}", "RECORD": str(record)}
-            real = "pass  # the-real-command"
-            command = [sys.executable, "-c", real]
-            run = lambda *flags: subprocess.run(  # noqa: E731
-                [sys.executable, str(HERE / "run_capped.py"), "--seconds", "30", *flags, "--", *command],
-                capture_output=True, text=True, encoding="utf-8", check=False, env=env)
-            proc = run("--background")
-            self.assertEqual(proc.returncode, 0, proc.stderr)
-            calls = record.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(len(calls), 2, calls)  # the availability probe, then the real command
-            self.assertNotIn("the-real-command", calls[0])
-            self.assertEqual(calls[1], f"-c utility {sys.executable} -c {real}")
-            # Control: without --background the recorder is never run, so the
-            # calls above came from the clamp and not from any run.
-            record.unlink()
-            self.assertEqual(run().returncode, 0)
-            self.assertFalse(record.exists())
-
     def test_a_closed_stderr_still_stops_a_timed_out_suite_and_reports_its_status(self) -> None:
         # The wall-time and launch-error diagnostics are best effort too: with
         # stderr closed, a suite past its cap is still killed with its group and
@@ -378,87 +335,6 @@ class RunCappedTests(unittest.TestCase):
             missing = subprocess.run([sys.executable, "-c", blind, "--seconds", "5", "--", str(Path(tmp) / "no-such")],
                                      capture_output=True, text=True, encoding="utf-8", check=False)
             self.assertEqual(missing.returncode, 127, missing.stderr)
-
-    def test_the_taskpolicy_probe_runs_in_the_launch_context_under_the_wall_time_cap(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            record = Path(tmp) / "calls"
-            fake = Path(tmp) / "taskpolicy"
-            # Each call logs whether it leads its own session, as the real launch does.
-            fake.write_text(
-                "#!/bin/sh\n"
-                "\"$PY\" -c 'import os,sys; open(sys.argv[1],\"a\").write(\"session_leader=%s\\n\" % (os.getsid(0)==os.getppid()))' \"$RECORD\"\n"
-                "shift 2\nexec \"$@\"\n", encoding="utf-8")
-            fake.chmod(0o755)
-            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}", "RECORD": str(record),
-                   "PY": sys.executable,
-                   "PROBE_PID": str(Path(tmp) / "probe.pid")}
-            ran = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "30", "--background", "--",
-                                  sys.executable, "-c", "pass"], capture_output=True, text=True,
-                                 encoding="utf-8", check=False, env=env)
-            self.assertEqual(ran.returncode, 0, ran.stderr)
-            # The probe and the real command both ran as session leaders (the launch context).
-            self.assertEqual(record.read_text(encoding="utf-8").splitlines(), ["session_leader=True"] * 2)
-
-            # A probe that outlives the cap is stopped and the wrapper returns within it.
-            hang = Path(tmp) / "hang"
-            hang.mkdir()
-            slow = hang / "taskpolicy"
-            slow.write_text('#!/bin/sh\necho $$ > "$PROBE_PID"\nexec sleep 60\n', encoding="utf-8")
-            slow.chmod(0o755)
-            env["PATH"] = f"{hang}{os.pathsep}{env['PATH']}"
-            started = time.monotonic()
-            capped = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "2", "--background",
-                                     "--", sys.executable, "-c", "pass"], capture_output=True, text=True,
-                                    encoding="utf-8", check=False, env=env, timeout=40)
-            self.assertLess(time.monotonic() - started, 30)
-            self.assertEqual(capped.returncode, 124, capped.stderr)
-            self.assertIs(process_liveness.pid_alive(int((Path(tmp) / "probe.pid").read_text(encoding="utf-8"))), False)
-
-    def test_a_cap_spent_by_the_probe_does_not_start_the_command(self) -> None:
-        # The probe outlives the cap and fails; the real command is fast and
-        # would exit 0 before any poll. It must not run, and the cap wins.
-        with tempfile.TemporaryDirectory() as tmp:
-            slow = Path(tmp) / "taskpolicy"
-            slow.write_text("#!/bin/sh\nsleep 3\nexit 1\n", encoding="utf-8")
-            slow.chmod(0o755)
-            marker = Path(tmp) / "ran"
-            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}"}
-            code = f"open({str(marker)!r}, 'w').write('x')"
-            capped = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "1", "--background",
-                                     "--", sys.executable, "-c", code], capture_output=True, text=True,
-                                    encoding="utf-8", check=False, env=env, timeout=40)
-            self.assertEqual(capped.returncode, 124, capped.stderr)
-            self.assertFalse(marker.exists())
-            # The refusal is named: the command never started, which a launch
-            # followed by an instant kill would not say.
-            self.assertIn("expired before", capped.stderr)
-            self.assertNotIn("stopping", capped.stderr)
-            # Control: with budget to spare the same command runs and exits 0.
-            ok = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "30", "--",
-                                 sys.executable, "-c", code], capture_output=True, text=True,
-                                encoding="utf-8", check=False, env=env, timeout=40)
-            self.assertEqual(ok.returncode, 0, ok.stderr)
-            self.assertTrue(marker.exists())
-
-    def test_term_during_the_taskpolicy_probe_does_not_leave_the_probe_running(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            slow = Path(tmp) / "taskpolicy"
-            slow.write_text('#!/bin/sh\necho $$ > "$PROBE_PID"\nexec sleep 60\n', encoding="utf-8")
-            slow.chmod(0o755)
-            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}",
-                   "PROBE_PID": str(Path(tmp) / "probe.pid")}
-            proc = subprocess.Popen([sys.executable, str(HERE / "run_capped.py"), "--seconds", "60", "--background",
-                                     "--", sys.executable, "-c", "pass"], env=env,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            pidfile = Path(tmp) / "probe.pid"
-            for _ in range(100):
-                if pidfile.exists() and pidfile.read_text(encoding="utf-8").strip():
-                    break
-                time.sleep(0.1)
-            probe_pid = int(pidfile.read_text(encoding="utf-8"))
-            proc.send_signal(signal.SIGTERM)
-            self.assertEqual(proc.wait(timeout=30), 128 + signal.SIGTERM)
-            self.assertIs(process_liveness.pid_alive(probe_pid), False)
 
     def test_a_budget_spent_by_the_launch_is_a_timeout_even_when_the_child_succeeded(self) -> None:
         # The launch itself uses up the cap. The child exits 0 before the first
@@ -494,14 +370,13 @@ class RunCappedTests(unittest.TestCase):
             marker = Path(tmp) / "ran"
             code = f"open({str(marker)!r}, 'w').write('x')"
             for bad in ("inf", "-inf", "nan", "0", "-5", "-0.0"):
-                for flags in ([], ["--background"]):
-                    with self.subTest(seconds=bad, flags=flags):
-                        proc = subprocess.run(
-                            [sys.executable, str(HERE / "run_capped.py"), "--seconds=" + bad, *flags, "--",
-                             sys.executable, "-c", code],
-                            capture_output=True, text=True, encoding="utf-8", check=False, timeout=40)
-                        self.assertNotEqual(proc.returncode, 0, proc.stderr)
-                        self.assertFalse(marker.exists())
+                with self.subTest(seconds=bad):
+                    proc = subprocess.run(
+                        [sys.executable, str(HERE / "run_capped.py"), "--seconds=" + bad, "--",
+                         sys.executable, "-c", code],
+                        capture_output=True, text=True, encoding="utf-8", check=False, timeout=40)
+                    self.assertNotEqual(proc.returncode, 0, proc.stderr)
+                    self.assertFalse(marker.exists())
             # Control: a finite positive budget runs the same command.
             ok = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds=30", "--",
                                  sys.executable, "-c", code], capture_output=True, text=True,

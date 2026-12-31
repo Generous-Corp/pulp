@@ -1234,6 +1234,11 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   240-minute cutoff is unchanged, and
   `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
   budget reaches it. When the suite outgrows two shards, add a shard.
+- **The compiler cache travels from night to night.** The first shard of the
+  scheduled run on `main` uploads its ccache directory as `nightly-ccache`,
+  kept three days, and the next night's shards start from it
+  (`tools/ci/nightly_ccache.py`). The budget above still fits a cold build,
+  because the cache may be missing.
 - **Other tiers call it.** The workflow is also `workflow_call`-able. Its
   `result` output is the report job's verdict (a called workflow whose jobs
   all skipped still reports success, so read `result`). The `report_issue`
