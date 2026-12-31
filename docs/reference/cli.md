@@ -4135,6 +4135,18 @@ pulp audit --licenses     # verify license compatibility
 
 These flags are handled natively; without them, `pulp audit` delegates to the Python audit script as before.
 
+### music
+
+**Status**: experimental
+
+Validate a deterministic, data-only music rule file. The checker refuses unknown
+fields, missing required fields, invalid ranges, and chord/bar mismatches.
+
+```bash
+pulp music rules check path/to/rules.json
+pulp music rules check path/to/rules.json --json
+```
+
 ## Global Flags
 
 | Flag | Description |
