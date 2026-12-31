@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The Linux release legs' SDK with Vellum's UI. release-cli.yml holds the macOS one.
+# The Linux and Windows release legs' SDK with Vellum's UI. release-cli.yml holds
+# the macOS one. On Windows run it from Git Bash.
 # Run from the Pulp source root. Configure owns the verified archive download.
 set -euo pipefail
 
@@ -10,11 +11,20 @@ fi
 action=$1 platform=$2 work=$3 target=$4
 shift 4
 case "$platform" in
-    linux-x64|linux-arm64) ;;
+    linux-x64|linux-arm64) python=python3 ;;
+    # A python3 there can be the Microsoft Store's stub.
+    windows-x64|windows-arm64) python=python ;;
     *) echo "Unsupported Vellum release platform: $platform" >&2; exit 2 ;;
 esac
+# The path as the programs this script starts read it: C:/x, not Git Bash's /c/x.
+native_path() {
+    case "$platform" in
+        windows-*) cygpath -m "$1" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
 mkdir -p "$work"
-work="$(cd "$work" && pwd -P)"
+work="$(native_path "$(cd "$work" && pwd -P)")"
 lock="${PULP_RELEASE_VELLUM_LOCK:-$PWD/pulp.lock}"
 cache="$work/cache"
 
@@ -41,7 +51,9 @@ case "$action" in
                 -DPULP_UI_FROM_VELLUM_IN_TREE=ON
         ;;
     stage|smoke)
-        archive="$(python3 - "$lock" "$platform" "$cache" <<'PY'
+        # No newline in the output: Python writes \r\n on Windows, and the shell
+        # would keep the \r.
+        archive="$("$python" - "$lock" "$platform" "$cache" <<'PY'
 import sys
 from pathlib import Path, PurePosixPath
 
@@ -49,26 +61,30 @@ sys.path.insert(0, "tools/scripts")
 from bundle_vellum_sdk import locked_sdk
 
 _, sdk = locked_sdk(Path(sys.argv[1]), sys.argv[2])
-print(Path(sys.argv[3]) / PurePosixPath(sdk["url"]).name)
+print((Path(sys.argv[3]) / PurePosixPath(sdk["url"]).name).as_posix(), end="")
 PY
 )"
         if [ "$action" = stage ]; then
-            python3 tools/scripts/bundle_vellum_sdk.py --lock "$lock" \
+            "$python" tools/scripts/bundle_vellum_sdk.py --lock "$lock" \
                 --platform "$platform" --prefix "$target" --archive "$archive" \
                 --integrations integrations
         fi
-        python3 tools/scripts/check_vellum_sdk_staging.py "$target" --lock "$lock" \
+        "$python" tools/scripts/check_vellum_sdk_staging.py "$target" --lock "$lock" \
             --platform "$platform" --expect-ui-from-vellum ON --archive "$archive"
-        if [ "$action" = stage ]; then
-            python3 tools/scripts/check_linux_sdk_elf.py "$target" --platform "$platform"
+        if [ "$action" = stage ] && [[ "$platform" == linux-* ]]; then
+            "$python" tools/scripts/check_linux_sdk_elf.py "$target" --platform "$platform"
         fi
         if [ "$action" = smoke ]; then
-            prefix="$(cd "$target" && pwd -P)"
+            prefix="$(native_path "$(cd "$target" && pwd -P)")"
             unset LD_LIBRARY_PATH LD_PRELOAD LD_AUDIT
             cmake -S tools/scripts/vellum-release-consumer -B "$work/consumer-build" \
                 -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$prefix" -DPULP_SMOKE_PREFIX="$prefix"
             tools/ci/governed-build.sh cmake --build "$work/consumer-build" --config Release
-            python3 tools/scripts/check_linux_sdk_elf.py "$prefix" "$prefix/../vellum-consumer" \
+            if [[ "$platform" == windows-* ]]; then
+                "$work/consumer-build/bin/vellum-consumer.exe"
+                exit
+            fi
+            "$python" tools/scripts/check_linux_sdk_elf.py "$prefix" "$prefix/../vellum-consumer" \
                 --platform "$platform"
             "$prefix/../vellum-consumer"
         fi

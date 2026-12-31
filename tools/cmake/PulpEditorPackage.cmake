@@ -9,7 +9,7 @@
 #   PULP_EDITOR_FACTORY_HEADER    the header on the package's include path
 #                                 that declares it
 #
-# and may declare a third:
+# and may declare two more:
 #
 #   PULP_EDITOR_RUNTIME_LIBRARIES shared-library targets the editor loads at
 #                                 run time. Each plug-in module copies them
@@ -17,6 +17,9 @@
 #                                 @loader_path rpath, so the bundle carries its
 #                                 editor's libraries instead of pointing at the
 #                                 SDK it was built against.
+#   PULP_EDITOR_RUNTIME_DATA      files and directories the editor reads at run
+#                                 time from beside its module, as
+#                                 <source>|<path beside the module>|<component>.
 #
 # An installed package lists them in its targets' EXPORT_PROPERTIES so they
 # survive install(EXPORT).
@@ -169,6 +172,28 @@ function(_pulp_attach_ui_package target ui)
     _pulp_warn_ui_package_formats("${target}" "${ui}")
 endfunction()
 
+# After `module` links, copy each PULP_EDITOR_RUNTIME_DATA entry below `dest`.
+function(_pulp_copy_ui_package_data module dest entries)
+    foreach(_entry IN LISTS entries)
+        if(NOT _entry MATCHES "^([^|]+)\\|([^|]+)\\|([^|]+)$")
+            message(FATAL_ERROR
+                "PULP_EDITOR_RUNTIME_DATA entry '${_entry}' is not <source>|<path>|<component>")
+        endif()
+        set(_source "${CMAKE_MATCH_1}")
+        set(_path "${CMAKE_MATCH_2}")
+        if(IS_DIRECTORY "${_source}")
+            set(_copy copy_directory)
+        else()
+            set(_copy copy_if_different)
+        endif()
+        add_custom_command(TARGET "${module}" POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${dest}"
+            COMMAND "${CMAKE_COMMAND}" -E ${_copy} "${_source}" "${dest}/${_path}"
+            COMMENT "Staging ${_path} for ${module}"
+            VERBATIM)
+    endforeach()
+endfunction()
+
 # Stage the UI package's runtime libraries beside `module`, a format or
 # standalone target of plug-in `plugin`. Called while the format target is
 # created, before its post-build checks, so the relocatable check sees the
@@ -178,6 +203,11 @@ function(_pulp_stage_ui_package_runtime plugin module)
     set(_ui "${PULP_${plugin}_UI_PACKAGE}")
     if(NOT _ui OR NOT TARGET "${_ui}" OR NOT TARGET "${module}")
         return()
+    endif()
+    get_target_property(_data "${_ui}" PULP_EDITOR_RUNTIME_DATA)
+    if(_data)
+        _pulp_copy_ui_package_data("${module}" "$<TARGET_FILE_DIR:${module}>" "${_data}")
+        set_property(TARGET "${module}" PROPERTY PULP_UI_PACKAGE_RUNTIME_DATA "${_data}")
     endif()
     get_target_property(_libraries "${_ui}" PULP_EDITOR_RUNTIME_LIBRARIES)
     if(NOT _libraries)
@@ -220,6 +250,10 @@ endfunction()
 function(_pulp_copy_ui_package_runtime module dest)
     if(NOT TARGET "${module}")
         return()
+    endif()
+    get_target_property(_data "${module}" PULP_UI_PACKAGE_RUNTIME_DATA)
+    if(_data)
+        _pulp_copy_ui_package_data("${module}" "${dest}" "${_data}")
     endif()
     get_target_property(_libraries "${module}" PULP_UI_PACKAGE_RUNTIME_LIBRARIES)
     if(NOT _libraries)

@@ -104,7 +104,8 @@ jobs:
           set -euo pipefail
           mkdir -p "$SMOKE_EVIDENCE"
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            generator=(-G "Visual Studio 17 2022" -A "$VS_ARCH")
+            # No version: the hosted images change it, and CMake finds the newest.
+            generator=(-A "$VS_ARCH")
           else
             generator=(-G Ninja)
           fi
@@ -232,7 +233,8 @@ jobs:
           set -euo pipefail
           mkdir -p "$LEDGER_EVIDENCE"
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            generator=(-G "Visual Studio 17 2022" -A "$VS_ARCH")
+            # No version: the hosted images change it, and CMake finds the newest.
+            generator=(-A "$VS_ARCH")
           else
             generator=(-G Ninja)
           fi

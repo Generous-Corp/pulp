@@ -22,7 +22,7 @@
     "                            review-verdict-merge-group.yml (merge groups)",
     "",
     "These eight mirror LIVE enforcement, which is read from",
-    "`/repos/{owner}/{repo}/branches/main/protection` — NOT from",
+    "`.protection` in `/repos/{owner}/{repo}/branches/main` — NOT from",
     "`/repos/{owner}/{repo}/rulesets`. This repo's only branch ruleset",
     "(`main-merge-queue`) carries a `merge_queue` rule and no",
     "`required_status_checks` rule, so ruleset evidence alone reads as",
