@@ -7436,7 +7436,9 @@ Intel safety net for this profile. It runs GitHub-hosted `ubuntu-latest` and
 `windows-latest`, files or updates one deduped issue per broken platform, and
 auto-closes the tracker when the platform recovers. Do not add a duplicate
 nightly Intel workflow unless this one is deliberately retired. Its Linux
-ARM64 leg runs on Mondays only until it first passes.
+ARM64 leg runs on Mondays only until it first passes. A leg that a run leaves
+out on purpose does not touch its tracker. Windows counts as broken when the job
+that looks up its runner fails, although GitHub reports Windows as skipped then.
 
 After the Windows Release build succeeds, the workflow runs
 `cmake-pulp-windows-std-exceptions` separately from the main CTest suite.

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Exercise the release recipe and ELF checks without a Linux toolchain."""
+"""Exercise the release recipe and ELF checks without a Linux or Windows toolchain."""
 
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import shutil
 import tempfile
@@ -18,6 +19,17 @@ import test_check_vellum_sdk_staging as staging_fixture
 
 REPO = Path(__file__).resolve().parents[2]
 RECIPE = REPO / "tools/scripts/release_vellum_sdk.sh"
+
+
+def write_windows_tools(folder, strip_drive=False):
+    """cygpath -m and python as Git Bash on Windows has them; python3 is the Store's stub."""
+    answer = '"$2"' if strip_drive else '"C:$2"'
+    for name, body in (("cygpath", f'[ "$1" = -m ] && printf "%s\\r\\n" {answer} | tr -d "\\r"'),
+                       ("python", f'exec "{sys.executable}" "$@"'),
+                       ("python3", 'echo "Python was not found" >&2; exit 9009')):
+        path = folder / name
+        path.write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
+        path.chmod(0o755)
 
 
 class ConfigureRecipe(unittest.TestCase):
@@ -49,6 +61,25 @@ class ConfigureRecipe(unittest.TestCase):
                 self.assertIn(f"-DPULP_VELLUM_LOCK_FILE={self.env['PULP_RELEASE_VELLUM_LOCK']}", run)
                 self.assertIn("-DPULP_ENABLE_INSPECTOR=ON", run)
                 self.assertFalse(any(arg.startswith("-DCMAKE_PREFIX_PATH") for arg in run))
+
+    def test_the_configure_of_both_windows_legs(self):
+        write_windows_tools(self.root)
+        for platform in ("windows-x64", "windows-arm64"):
+            with self.subTest(platform=platform):
+                run = subprocess.check_output(
+                    ["bash", str(RECIPE), "configure", platform, str(self.root / "work"), "build-sdk"],
+                    cwd=REPO, env=self.env, text=True, encoding="utf-8",
+                ).splitlines()
+                # CMake gets the path in the form Windows programs read.
+                self.assertEqual(run[0], f"C:{(self.root / 'work').resolve()}/cache")
+                self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", run)
+                self.assertIn("-DCMAKE_BUILD_TYPE=Release", run)
+
+    def test_an_unknown_platform_is_refused(self):
+        run = subprocess.run(["bash", str(RECIPE), "configure", "windows-x86", str(self.root), "b"],
+                             cwd=REPO, env=self.env, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("Unsupported Vellum release platform", run.stderr)
 
     def test_linux_workflow_reaches_recipe_only_when_on(self):
         step = _run_block(RELEASE_CLI, "Prepare SDK build dir (Linux)")
@@ -98,6 +129,35 @@ class StageRecipe(unittest.TestCase):
         bad = subprocess.run(command, cwd=REPO, env=env, capture_output=True, text=True, encoding="utf-8")
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("archive digest mismatch", bad.stderr + bad.stdout)
+
+
+    def test_windows_stages_without_the_linux_audit_or_python3(self):
+        fixture = staging_fixture.CheckVellumSdkStagingTests()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        prefix, lock, archive = fixture.make_archived_mode_prefix()
+        data = json.loads(lock.read_text(encoding="utf-8"))
+        sdk = data["vellum"]["sdk"]
+        sdk["windows-x64"] = sdk.pop("darwin-arm64")
+        lock.write_text(json.dumps(data), encoding="utf-8")
+        work = prefix.parent / f"{prefix.name}-work"
+        self.addCleanup(shutil.rmtree, work)
+        (work / "cache").mkdir(parents=True)
+        reference = work / "cache/v.tar.gz"
+        shutil.copyfile(archive, reference)
+        write_windows_tools(work, strip_drive=True)
+        env = dict(os.environ, PATH=f"{work}:{os.environ['PATH']}", PULP_RELEASE_VELLUM_LOCK=str(lock))
+        command = ["bash", str(RECIPE), "stage", "windows-x64", str(work), str(prefix)]
+
+        missing = subprocess.run(command, cwd=REPO, env=env, capture_output=True, text=True, encoding="utf-8")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("lib/pulp-vellum.lib is missing", missing.stdout + missing.stderr)
+
+        (prefix / "lib/libpulp-vellum.a").rename(prefix / "lib/pulp-vellum.lib")
+        shutil.rmtree(prefix / "share/pulp/integrations", ignore_errors=True)
+        good = subprocess.run(command, cwd=REPO, env=env, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        self.assertNotIn("ELF", good.stdout)
 
 
 class ElfArchive(unittest.TestCase):
