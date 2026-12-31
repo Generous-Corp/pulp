@@ -298,3 +298,33 @@ TEST_CASE("FreezeLoopSampler reads reject invalid audio buffers and frame counts
     sampler.read(outputs, -1);
     REQUIRE(sampler.snapshot() == before);
 }
+
+TEST_CASE("FreezeLoopSampler completes the seam fade inside short loops",
+          "[signal][freeze-loop][short-loop]") {
+    for (const int sample_rate : {44100, 48000, 96000, 192000}) {
+        const int crossfade = sample_rate / 250;
+        for (const int length : {1, 2, sample_rate / 1000, crossfade, crossfade + 17}) {
+            CAPTURE(sample_rate, length, crossfade);
+            FreezeLoopSampler sampler;
+            sampler.prepare(2, sample_rate, crossfade);
+            std::vector<float> left(sample_rate / 10, 0.25f);
+            std::vector<float> right(left.size(), -0.5f);
+            const float* input[]{left.data(), right.data()};
+            sampler.write(input, static_cast<int>(left.size()));
+            sampler.freeze(length);
+            REQUIRE(sampler.loop_length() == length);
+
+            const int fade = std::min(crossfade, length);
+            for (int frame = 0; frame < length; ++frame) {
+                const double t = fade > 1 ? static_cast<double>(frame) / (fade - 1) : 1.0;
+                const double gain = frame < fade ? std::sin(kPi * 0.5 * t) +
+                                                      std::cos(kPi * 0.5 * t)
+                                                : 1.0;
+                CHECK_THAT(sampler.loop_sample(0, frame), WithinAbs(0.25 * gain, 1e-7));
+                CHECK_THAT(sampler.loop_sample(1, frame), WithinAbs(-0.5 * gain, 2e-7));
+            }
+            CHECK_THAT(sampler.loop_sample(0, length - 1), WithinAbs(0.25, 1e-7));
+            CHECK_THAT(sampler.loop_sample(1, length - 1), WithinAbs(-0.5, 2e-7));
+        }
+    }
+}
