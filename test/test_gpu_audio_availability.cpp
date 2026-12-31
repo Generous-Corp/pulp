@@ -19,6 +19,7 @@
 #include <pulp/gpu_audio/spectral_stack.hpp>
 #include <pulp/render/gpu_compute.hpp>
 
+#include "support/allow_software_gpu_audio.hpp"
 #include "support/fake_gpu_compute.hpp"
 #endif
 #if PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO
@@ -245,9 +246,15 @@ TEST_CASE("GPU audio refuses a device that runs on the CPU", "[gpu_audio][acquis
     const auto leased = detail::acquire_compute(&lease);
     CHECK(leased.device == nullptr);
     CHECK(leased.reason == GpuAudioUnavailableReason::SoftwareAdapterOnly);
-    detail::allow_software_device_for_test(true);
-    CHECK(detail::acquire_compute(&lease).device == &lease);
-    detail::allow_software_device_for_test(false);
+    {
+        const pulp::test::ScopedSoftwareGpuAudio software;
+        CHECK(detail::acquire_compute(&lease).device == &lease);
+        {
+            const pulp::test::ScopedSoftwareGpuAudio nested;
+        }
+        CHECK(detail::acquire_compute(&lease).device == &lease);
+    }
+    CHECK(detail::acquire_compute(&lease).device == nullptr);
 
     // This node has no CPU path, so its caller must be able to say why it failed.
     GpuMultiConvolver multi(64, kRate, {{1.0f, 0.5f}, {0.25f}});

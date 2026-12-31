@@ -44,6 +44,7 @@ void fill_windowed_sine(std::vector<float>& f, uint32_t k) {
 }  // namespace
 
 TEST_CASE("GpuSpectralStack stacks and morphs frozen layers", "[gpu_audio][spectral][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     constexpr uint32_t FFT = 512, HOP = 128, K1 = 21, K2 = 53;
     GpuSpectralStack st;
     REQUIRE(st.prepare(FFT, HOP, 3));
@@ -79,6 +80,7 @@ TEST_CASE("GpuSpectralStack stacks and morphs frozen layers", "[gpu_audio][spect
 }
 
 TEST_CASE("GpuSpectralStack smear spreads spectral energy", "[gpu_audio][spectral][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     constexpr uint32_t FFT = 512, HOP = 128, K1 = 40;
     GpuSpectralStack st;
     REQUIRE(st.prepare(FFT, HOP, 1));
@@ -99,6 +101,7 @@ TEST_CASE("GpuSpectralStack smear spreads spectral energy", "[gpu_audio][spectra
 }
 
 TEST_CASE("GpuSpectralStack render before capture fails", "[gpu_audio][spectral][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     GpuSpectralStack st;
     REQUIRE(st.prepare(256, 128, 2));
     if (!st.available())
@@ -155,6 +158,7 @@ float max_abs_diff(const std::vector<float>& a, const std::vector<float>& b) {
 // weight binding). Together this pins CPU/GPU parity for the parked-layer case.
 TEST_CASE("SpectralStack keeps a muted layer's phase advancing (no un-mute click)",
           "[gpu_audio][spectral][sf4][regression]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     constexpr uint32_t FFT = 512, HOP = 128, K1 = 21, K2 = 53;
     constexpr int kMutedHops = 7;
 

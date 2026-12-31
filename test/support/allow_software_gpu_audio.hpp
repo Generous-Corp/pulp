@@ -1,17 +1,28 @@
 #pragma once
 
-// Include this in a suite that proves GPU audio's kernels, not its choice of
-// device. Hosted Linux and Windows have only a software renderer, which GPU
-// audio refuses; without this the kernels would be tested on macOS alone.
-//
-// It counts for the whole test program, which may hold other suites too. A case
-// that tests the refusal belongs in a program without it.
+// GPU audio refuses a software renderer, and hosted Linux and Windows have
+// nothing else. A case that proves GPU audio's kernels, not its choice of
+// device, puts one of these first; otherwise the kernels would be tested on
+// macOS alone.
 
 #include "../../core/gpu_audio/src/detail/gpu_compute_acquisition.hpp"
 
 namespace pulp::test {
 
-inline const bool software_gpu_audio_allowed =
-    (gpu_audio::detail::allow_software_device_for_test(true), true);
+/// Lets GPU audio take a software device while it lives.
+class ScopedSoftwareGpuAudio {
+  public:
+    ScopedSoftwareGpuAudio() {
+        gpu_audio::detail::allow_software_device_for_test(true);
+    }
+    ~ScopedSoftwareGpuAudio() {
+        gpu_audio::detail::allow_software_device_for_test(before_);
+    }
+    ScopedSoftwareGpuAudio(const ScopedSoftwareGpuAudio&) = delete;
+    ScopedSoftwareGpuAudio& operator=(const ScopedSoftwareGpuAudio&) = delete;
+
+  private:
+    const bool before_ = gpu_audio::detail::software_device_allowed_for_test();
+};
 
 } // namespace pulp::test

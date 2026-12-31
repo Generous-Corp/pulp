@@ -172,6 +172,7 @@ using pulp::audio::BufferView;
 // Golden test: the GPU FFT/overlap-add convolver must reproduce direct linear
 // convolution of the input stream with the IR, within f32 tolerance.
 TEST_CASE("GpuConvolver matches direct convolution", "[gpu_audio][convolver][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     constexpr uint32_t CH = 1, BS = 64, SR = 48000;
     constexpr int M = 300; // IR length (spans several blocks)
 
@@ -783,6 +784,7 @@ TEST_CASE("GpuConvolver miss substitute zeroes a non-finite sample and keeps the
 // on the very next finite block.
 TEST_CASE("GpuConvolver worker fallback recovers from a NaN input block",
           "[gpu_audio][convolver]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     constexpr uint32_t CH = 1, BS = 64, SR = 48000;
     constexpr int M = 200; // IR spans several blocks: a smear would last many blocks
     std::vector<float> ir(M);
@@ -1586,6 +1588,7 @@ TEST_CASE("GpuConvolver shared-path status latches the offline fence as Degraded
 
 TEST_CASE("GpuConvolver staged status is honest and reports a lost device",
           "[gpu_audio][convolver][status][health]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     GpuConvolver convolver(1, 32, 48000, {1.0f});
     REQUIRE(convolver.set_provider_policy(GpuConvolver::ProviderPolicy::StagedOnly));
     REQUIRE(convolver.prepare());

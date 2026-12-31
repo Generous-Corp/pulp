@@ -37,6 +37,7 @@ double frame_correlation(const std::vector<float>& a, const std::vector<float>& 
 }  // namespace
 
 TEST_CASE("GpuSpectralFreeze sustains pitch with an evolving phase", "[gpu_audio][spectral][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     constexpr uint32_t FFT = 512, HOP = 128, K0 = 21;  // K0 not a multiple of 4 → phase evolves
 
     GpuSpectralFreeze fz;
@@ -71,6 +72,7 @@ TEST_CASE("GpuSpectralFreeze sustains pitch with an evolving phase", "[gpu_audio
 }
 
 TEST_CASE("GpuSpectralFreeze jitter stays real and on-pitch", "[gpu_audio][spectral][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     // Phase jitter is applied conjugate-symmetrically; a broken pairing would
     // make the spectrum non-Hermitian and the real-part output collapse/corrupt.
     constexpr uint32_t FFT = 512, HOP = 128, K0 = 21;
@@ -95,6 +97,7 @@ TEST_CASE("GpuSpectralFreeze jitter stays real and on-pitch", "[gpu_audio][spect
 }
 
 TEST_CASE("GpuSpectralFreeze render before capture fails", "[gpu_audio][spectral][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     GpuSpectralFreeze fz;
     REQUIRE(fz.prepare(256, 128));
     if (!fz.gpu_available())
@@ -112,6 +115,7 @@ TEST_CASE("GpuSpectralFreeze render before capture fails", "[gpu_audio][spectral
 // ~2*pi-shallower LCG model at max would only mildly perturb it).
 TEST_CASE("GpuSpectralFreeze jitter is deep (2pi-scaled) per the shared contract",
           "[gpu_audio][spectral][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     constexpr uint32_t FFT = 512, HOP = 128, K0 = 20;  // static loop at jitter 0
     std::vector<float> frame(FFT);
     for (uint32_t i = 0; i < FFT; ++i)
@@ -147,6 +151,7 @@ TEST_CASE("GpuSpectralFreeze jitter is deep (2pi-scaled) per the shared contract
 // available CPU reference the GPU stack is bit-matched against).
 TEST_CASE("GpuSpectralFreeze matches CpuSpectralStack under the unified jitter",
           "[gpu_audio][spectral][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     constexpr uint32_t FFT = 512, HOP = 128;
     constexpr float JIT = 0.6f;
 
