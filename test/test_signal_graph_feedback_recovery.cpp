@@ -13,8 +13,8 @@ TEST_CASE("Graph feedback recovers on the next finite block", "[host][graph][fee
         for (bool routed : {false, true}) {
             for (int frames : {1, 17, 64}) {
                 for (float nonfinite : {std::numeric_limits<float>::quiet_NaN(),
-                                       std::numeric_limits<float>::infinity(),
-                                       -std::numeric_limits<float>::infinity()}) {
+                                        std::numeric_limits<float>::infinity(),
+                                        -std::numeric_limits<float>::infinity()}) {
                     CAPTURE(rate, routed, frames, nonfinite);
                     SignalGraph graph;
                     graph.set_canonical_executor_routing_enabled(routed);

@@ -47,7 +47,7 @@ constexpr double kSineHz = 220.0;
 // automatable parameter so the swap admission gate exercises the parameter-
 // contract path, and a small state blob so save/restore runs on commit.
 class PassthroughSlot final : public PluginSlot {
-public:
+  public:
     explicit PassthroughSlot(PluginInfo info, float scale = 1.0f)
         : info_(std::move(info)), scale_(scale) {}
 
@@ -291,8 +291,8 @@ TEST_CASE("live plugin replacement honors its fade duration and curve",
                     info.num_inputs = 1;
                     info.num_outputs = 1;
                     const auto input = graph.add_input_node(1);
-                    const auto plugin = graph.add_plugin_node(
-                        std::make_unique<PassthroughSlot>(info), 1, 1);
+                    const auto plugin =
+                        graph.add_plugin_node(std::make_unique<PassthroughSlot>(info), 1, 1);
                     const auto output = graph.add_output_node(1);
                     REQUIRE(graph.connect(input, 0, plugin, 0));
                     REQUIRE(graph.connect(plugin, 0, output, 0));
@@ -330,15 +330,18 @@ TEST_CASE("live plugin replacement honors its fade duration and curve",
                     std::size_t block = 0;
                     while (position < capacity) {
                         render(0);
-                        const int frames = std::min(capacity - position,
-                                                    split ? sizes[block++ % sizes.size()] : capacity);
+                        const int frames = std::min(
+                            capacity - position, split ? sizes[block++ % sizes.size()] : capacity);
                         render(frames);
                         for (int i = 0; i < frames; ++i) {
-                            const double t = fade_samples == 0 ? 1.0 :
-                                std::min(1.0, double(position + i) / fade_samples);
+                            const double t =
+                                fade_samples == 0
+                                    ? 1.0
+                                    : std::min(1.0, double(position + i) / fade_samples);
                             const double u = t * t * (3.0 - 2.0 * t);
                             const double expected = curve == LiveSwapCurve::Smoothstep
-                                ? 1.0 - u : std::cos(u * std::numbers::pi / 2.0);
+                                                        ? 1.0 - u
+                                                        : std::cos(u * std::numbers::pi / 2.0);
                             error = std::max(error, std::abs(double(out[i]) - expected));
                         }
                         position += frames;
