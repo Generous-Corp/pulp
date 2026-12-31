@@ -615,7 +615,14 @@ class VellumProductSmokeTests(unittest.TestCase):
                             absolute_error=None, code="stft_software_adapter_refused")
             return probe
 
-        self.assertIn("SKIP (UNMEASURED)", product_smoke.check_gpu_probe(refused(), 2))
+        def run(command: list, stdout: io.BufferedWriter, env: dict) -> subprocess.CompletedProcess:
+            stdout.write(json.dumps(refused()).encode())
+            return subprocess.CompletedProcess(command, 2)
+
+        with (tempfile.TemporaryDirectory() as tmp,
+              mock.patch.object(product_smoke.subprocess, "run", side_effect=run)):
+            self.assertIn("SKIP (UNMEASURED)",
+                          product_smoke.run_gpu_probe(Path("pulp"), Path(tmp) / "stft"))
         hardware = refused("Apple M3")
         hardware["adapter"]["class"] = "hardware"
         failed = refused()

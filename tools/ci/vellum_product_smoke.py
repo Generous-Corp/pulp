@@ -499,7 +499,8 @@ def run_gpu_probe(cli: Path, destination: Path, *, disabled: bool = False) -> st
         )
     report = load_json(receipt)
     verdict = check_gpu_probe(report, run.returncode, disabled=disabled)
-    if not disabled:
+    # A refused adapter did no work, so there are no numbers to check.
+    if not disabled and report["passes"][0]["code"] != STFT_REFUSED_CODE:
         check_stft_oracle(report, payload)
     return verdict
 
