@@ -1,7 +1,9 @@
 // The contract-editor standalone on Windows and desktop Linux, in an SDL window
 // (standalone_contract_editor_sdl_window.hpp).
 
-#include "standalone_contract_editor_sdl_window.hpp"
+#include "standalone_contract_editor_sdl_platform.hpp"
+
+#include <pulp/format/detail/standalone_contract_editor.hpp>
 
 namespace pulp::format::detail {
 

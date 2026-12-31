@@ -689,4 +689,9 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
     return ok;
 }
 
+bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, EditorFactory& factory,
+                             const StandaloneContractEditorOptions& options) {
+    return run_sdl_contract_editor(processor, store, factory, options, SdlStandaloneSeams{});
+}
+
 } // namespace pulp::format::detail
