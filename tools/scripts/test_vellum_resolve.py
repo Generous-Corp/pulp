@@ -294,6 +294,17 @@ class VellumResolveTests(ResolveCase):
         self.assertEqual(second.calls, [])
 
     @needs_darwin_arm64
+    def test_without_home_the_user_profile_holds_the_staging(self) -> None:
+        # PowerShell and cmd set USERPROFILE and no HOME.
+        profile = self.base / "profile"
+        result = self.configure("-DPULP_UI=vellum", env={
+            "HOME": "", "USERPROFILE": str(profile), "PULP_VELLUM_SDK_ROOT": "", "PULP_VELLUM_SDK_CACHE": ""})
+        self.assertConfigured(result)
+        staged = f"{profile}/.local/share/pulp/vellum/{PINNED}/share/pulp/vellum-sdk/1.0.0/sdk"
+        self.assertIn(staged, result.fixture_line())
+        self.assertTrue((profile / ".cache/pulp/vellum-sdk").is_dir())
+
+    @needs_darwin_arm64
     def test_a_staging_without_a_manifest_is_staged_again(self) -> None:
         self.assertConfigured(self.configure("-DPULP_UI=vellum"))
         staged = self.sdk_root / PINNED / "share/pulp/vellum-sdk" / PINNED.removeprefix("v")
