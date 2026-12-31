@@ -25,7 +25,7 @@ endif()
 # The WidgetBridge cases that recurse until QuickJS's own stack limit trips need
 # more native stack than MSVC's 1 MB default, or the process overflows first.
 # The web-compat executables get the same headroom on Apple and Linux.
-if(MSVC)
+if(MSVC AND TARGET pulp-test-group-view-widgets)
     target_link_options(pulp-test-group-view-widgets PRIVATE /STACK:16777216)
 endif()
 

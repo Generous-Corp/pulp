@@ -1487,6 +1487,19 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
             rac.expected_pulp_libraries("windows-arm64", rac.DEFAULT_MATRIX),
         )
 
+    def test_windows_with_vellums_ui_trades_pulps_ui_libraries_for_the_bridge(self) -> None:
+        bridge = {"pulp-vellum", "pulp-vellum-audio", "pulp-vellum-components", "pulp-vellum-scripted"}
+        for platform in ("windows-x64", "windows-arm64"):
+            with self.subTest(platform=platform):
+                own = rac.expected_pulp_libraries(platform, rac.DEFAULT_MATRIX)
+                served = rac.expected_pulp_libraries(platform, rac.DEFAULT_MATRIX, ui_from_vellum=True)
+                # Off is what the release builds: nothing of the bridge is expected there.
+                self.assertFalse(own & bridge)
+                self.assertEqual(served - own, bridge)
+                self.assertEqual(own - served, own & rac.DEFAULT_MATRIX.ui_from_vellum_absent_library_stems)
+                self.assertIn("pulp-sdk/lib/pulp-vellum.lib",
+                              rac.required_sdk_members(platform, ui_from_vellum=True))
+
     def test_platform_cli_members_are_required_only_on_the_selected_leg(self) -> None:
         platform = "windows-arm64"
         runtime = "vellum-runtime.dll"
