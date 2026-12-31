@@ -89,7 +89,7 @@ TEST_CASE("native version probes preserve a pending upgrade for the next command
     fs::remove_all(home);
 }
 
-// #682 — PULP_DEBUG=1 must emit timestamped phase markers to stderr so
+// PULP_DEBUG=1 must emit timestamped phase markers to stderr so
 // future "pulp hung at 0% CPU" reports pin themselves. Unset by default
 // it must stay silent so scripts that parse stderr aren't affected.
 TEST_CASE("PULP_DEBUG=1 surfaces phase markers to stderr (#682)", "[cli][shellout][issue-682]") {
@@ -98,7 +98,7 @@ TEST_CASE("PULP_DEBUG=1 surfaces phase markers to stderr (#682)", "[cli][shellou
     }
 
     // Disable the update-check network path so the test stays offline
-    // and deterministic — we're testing the instrumentation hook, not
+    // and deterministic. This tests the instrumentation hook, not
     // the network dependency.
     ScopedEnvVar update_disabled("PULP_UPDATE_CHECK_DISABLED");
     update_disabled.set("1");
