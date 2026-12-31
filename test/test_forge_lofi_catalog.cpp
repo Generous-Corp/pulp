@@ -50,6 +50,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -1131,6 +1132,43 @@ TEST_CASE("Forge lo-fi: dynamics nodes keep output finite and bounded at extreme
 }
 
 // ── Width: stereo ports and the live amount parameter reach shared M/S math ─
+TEST_CASE("Forge lo-fi: non-finite input cannot poison recursive state",
+          "[host][baked][forge][forge-lofi]") {
+    const std::vector<float> bad(kFrames, 0.0f);
+    const std::vector<float> finite(kFrames, 0.0f);
+    auto check_mono = [&](const CustomNodeType& type) {
+        BakedFixture fx(type);
+        auto first = bad;
+        first[0] = std::numeric_limits<float>::quiet_NaN();
+        run_block(*fx.result.processor, first);
+        const auto second = run_block(*fx.result.processor, finite);
+        CHECK(std::all_of(second.begin(), second.end(),
+                          [](float sample) { return std::isfinite(sample); }));
+    };
+    check_mono(lofi::make_delay_node());
+    check_mono(lofi::make_filter_node());
+    check_mono(lofi::make_gate_node());
+    check_mono(lofi::make_delay_cv_node());
+
+    BakedFixture ping(lofi::make_ping_pong_node(), 2, 2);
+    std::vector<std::vector<float>> bad_stereo{bad, finite};
+    bad_stereo[0][0] = std::numeric_limits<float>::quiet_NaN();
+    run_block_multi(*ping.result.processor, bad_stereo, 2);
+    const auto ping_second = run_block_multi(
+        *ping.result.processor, std::vector<std::vector<float>>{finite, finite}, 2);
+    for (const auto& channel : ping_second)
+        CHECK(std::all_of(channel.begin(), channel.end(),
+                          [](float sample) { return std::isfinite(sample); }));
+
+    BakedFixture filter_cv(lofi::make_filter_cv_node(), 2, 1);
+    bad_stereo[1][0] = std::numeric_limits<float>::quiet_NaN();
+    run_block_multi(*filter_cv.result.processor, bad_stereo, 1);
+    const auto filter_cv_second = run_block_multi(
+        *filter_cv.result.processor, std::vector<std::vector<float>>{finite, finite}, 1);
+    CHECK(std::all_of(filter_cv_second.front().begin(), filter_cv_second.front().end(),
+                      [](float sample) { return std::isfinite(sample); }));
+}
+
 TEST_CASE("Forge lo-fi: width parameter controls the baked stereo image",
           "[host][baked][param-injection][forge][forge-lofi][width]") {
     BakedFixture fx(lofi::make_width_node(), /*input_channels=*/2,
