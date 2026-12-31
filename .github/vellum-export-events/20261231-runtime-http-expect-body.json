@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261231-runtime-http-expect-body",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-31T02:16:30Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "external/cpp-httplib/httplib.h"
+  ],
+  "vellum_inherits": false,
+  "rationale": "An HTTPS upload of 1,024 bytes or more now waits for the server's status line instead of a readable socket, so a TLS 1.3 session ticket no longer keeps the body from being sent. A TLS read of no bytes returns at once. Vellum is past its framework transfer and keeps its own copy of this file, so no re-export carries this edit. Its copy at the linked commit does not have the fix and needs the same change there.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum@7e34218e2b8d48c04fedac31e7374fee9d87382c",
+  "covers_commits": [
+    "9f7a24fbfc42bae3fd7849c721d711d11023ffa7"
+  ]
+}
