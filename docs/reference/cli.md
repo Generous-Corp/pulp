@@ -4179,6 +4179,9 @@ These flags are handled natively; without them, `pulp audit` delegates to the Py
 
 Validate a deterministic, data-only music rule file. The checker refuses unknown
 fields, missing required fields, invalid ranges, and chord/bar mismatches.
+It accepts one file and an optional `--json`; unsupported arguments return exit
+code 2. JSON findings are capped at 64 entries, including an omission notice when
+needed. Field paths longer than 256 bytes are replaced with an omission message.
 
 ```bash
 pulp music rules check path/to/rules.json

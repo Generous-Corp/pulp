@@ -4,7 +4,6 @@
 
 #include <choc/text/choc_JSON.h>
 
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -15,6 +14,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -33,8 +33,33 @@ struct Finding {
     std::string message;
 };
 
+// Keep both the count and individual field paths bounded for malformed rule files.
+class Findings {
+  public:
+    void push_back(Finding finding) {
+        if (values_.size() >= kLimit)
+            return;
+        if (values_.size() == kLimit - 1) {
+            values_.push_back({"diagnostics_truncated", "$", "additional diagnostics omitted"});
+            return;
+        }
+        // Omit an oversized path whole so a UTF-8 code point is never split.
+        if (finding.field.size() > 256)
+            finding.field = "$.[field path omitted: exceeds 256 bytes]";
+        values_.push_back(std::move(finding));
+    }
+    bool empty() const { return values_.empty(); }
+    std::size_t size() const { return values_.size(); }
+    const Finding& front() const { return values_.front(); }
+    const Finding& operator[](std::size_t index) const { return values_[index]; }
+
+  private:
+    static constexpr std::size_t kLimit = 64;
+    std::vector<Finding> values_;
+};
+
 bool object_has_only(const Value& value, std::initializer_list<std::string_view> allowed,
-                     std::string_view prefix, std::vector<Finding>& findings) {
+                     std::string_view prefix, Findings& findings) {
     if (!value.isObject())
         return false;
     std::set<std::string> names;
@@ -54,7 +79,7 @@ bool object_has_only(const Value& value, std::initializer_list<std::string_view>
 }
 
 bool required(const Value& value, std::string_view name, std::string_view prefix,
-              std::vector<Finding>& findings) {
+              Findings& findings) {
     if (!value.hasObjectMember(name)) {
         findings.push_back({"missing_field", std::string(prefix) + "." + std::string(name),
                             "required field is missing"});
@@ -64,7 +89,7 @@ bool required(const Value& value, std::string_view name, std::string_view prefix
 }
 
 bool number_between(const Value& value, double lo, double hi, std::string field,
-                    std::vector<Finding>& findings, bool exclusive_lo = false) {
+                    Findings& findings, bool exclusive_lo = false) {
     if (!value.isFloat() && !value.isInt()) {
         findings.push_back({"wrong_type", std::move(field), "expected a number"});
         return false;
@@ -85,7 +110,7 @@ double as_number(const Value& value) {
 }
 
 bool integer_between(const Value& value, std::int64_t lo, std::int64_t hi, std::string field,
-                     std::vector<Finding>& findings) {
+                     Findings& findings) {
     if (!value.isInt()) {
         findings.push_back({"wrong_type", std::move(field), "expected an integer"});
         return false;
@@ -99,8 +124,8 @@ bool integer_between(const Value& value, std::int64_t lo, std::int64_t hi, std::
     return true;
 }
 
-std::vector<Finding> validate_rule(const Value& root) {
-    std::vector<Finding> findings;
+Findings validate_rule(const Value& root) {
+    Findings findings;
     if (!root.isObject()) {
         findings.push_back({"invalid_document", "$", "rule file must contain an object"});
         return findings;
@@ -215,12 +240,13 @@ std::vector<Finding> validate_rule(const Value& root) {
 }
 
 int cmd_music_rules_check(const std::vector<std::string>& args) {
-    if (args.size() < 3) {
+    if (args.size() < 3 || args.size() > 4 ||
+        (args.size() == 4 && args[3] != "--json") || args[2].starts_with("-")) {
         usage(std::cerr);
         return 2;
     }
     const std::string path = args[2];
-    const bool json = std::find(args.begin() + 3, args.end(), "--json") != args.end();
+    const bool json = args.size() == 4;
     std::ifstream file(path, std::ios::binary);
     if (!file) {
         if (json)
