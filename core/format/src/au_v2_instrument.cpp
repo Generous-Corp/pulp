@@ -476,7 +476,10 @@ OSStatus PulpAUInstrument::Initialize()
     // MIDI and SysEx payload storage belongs to the adapter, not the audio
     // callback. Reserve the full bounded block shape before Render() starts and
     // make overflow lossy rather than permitting an RT allocation.
-    midi_in_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
+    // Room for a full block and for every release a skipped block left behind.
+    midi_in_.reserve(kMaxEventsPerBlock + SkippedReleases::kMaxEvents, kMaxSysexPerBlock,
+                     kMaxSysexPayloadBytes);
+    skipped_releases_.clear();
     midi_out_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
     midi_in_.set_realtime_capacity_limit(true);
     midi_out_.set_realtime_capacity_limit(true);
@@ -682,6 +685,7 @@ OSStatus PulpAUInstrument::Render(AudioUnitRenderActionFlags& ioActionFlags,
     midi_in_.clear_sysex();
     midi_out_.clear();
     midi_out_.clear_sysex();
+    skipped_releases_.hand_over(midi_in_);
     while (auto ev = midi_in_queue_.try_pop())  // lock-free drain
         midi_in_.add(*ev);
     while (auto sx = sysex_in_queue_.try_pop()) // lock-free drain
@@ -774,6 +778,7 @@ OSStatus PulpAUInstrument::Render(AudioUnitRenderActionFlags& ioActionFlags,
     // contended block renders silence.
     auto render_lock = state_restore_gate_.lock_for_render();
     if (!render_lock) {
+        skipped_releases_.keep(midi_in_);
         for (std::size_t b = 0; b < routed; ++b)
             silence_block(output_buses[b].buffer);
         return noErr;

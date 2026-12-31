@@ -44,6 +44,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -490,6 +491,74 @@ inline constexpr std::size_t kMaxMidiEventsPerBlock = 2048;
 /// whole: cut short, it would reach the Processor as a different message
 /// without its closing F7.
 inline constexpr std::size_t kMaxSysexInputBytes = 1024;
+
+/// The messages that end sound, from blocks the Processor did not see.
+///
+/// A block that meets a state restore has already taken the host's MIDI out of
+/// the inbound queue. A note-off lost there leaves its note sounding for good.
+/// This keeps one mark per key and channel, plus one per channel for pedal up,
+/// all notes off and all sound off, and hands them to the next block that runs
+/// ahead of that block's own events. Everything else in a skipped block is
+/// dropped: a note that starts late is worse than one that does not start.
+/// Render thread only; allocates nothing.
+class SkippedReleases {
+  public:
+    static constexpr std::size_t kChannels = 16;
+    static constexpr std::size_t kMaxEvents = kChannels * (128 + 3);
+
+    void keep(const midi::MidiBuffer& skipped) noexcept {
+        for (const auto& event : skipped) {
+            if (event.size() < 3) continue;
+            const auto* bytes = event.data();
+            auto& channel = channels_[bytes[0] & 0x0F];
+            const auto kind = bytes[0] & 0xF0;
+            if (kind == 0x80 || (kind == 0x90 && bytes[2] == 0)) {
+                channel.keys.set(bytes[1] & 0x7F);
+            } else if (kind == 0xB0) {
+                if (bytes[1] == 64 && bytes[2] < 64) channel.pedal_up = true;
+                else if (bytes[1] == 120) channel.sound_off = true;
+                else if (bytes[1] >= 123) channel.notes_off = true;  // 124-127 imply it
+                else continue;
+            } else {
+                continue;
+            }
+            any_ = true;
+        }
+    }
+
+    /// Call on the empty inbound buffer, before the block's own events go in:
+    /// MidiBuffer::sort() keeps the order of events on one frame.
+    void hand_over(midi::MidiBuffer& next) noexcept {
+        if (!any_) return;
+        for (std::size_t c = 0; c < kChannels; ++c) {
+            const auto channel = static_cast<std::uint8_t>(c);
+            const auto& held = channels_[c];
+            if (held.keys.any())
+                for (std::size_t key = 0; key < held.keys.size(); ++key)
+                    if (held.keys.test(key))
+                        next.add(midi::MidiEvent::note_off(channel, static_cast<std::uint8_t>(key)));
+            if (held.pedal_up) next.add(midi::MidiEvent::cc(channel, 64, 0));
+            if (held.notes_off) next.add(midi::MidiEvent::cc(channel, 123, 0));
+            if (held.sound_off) next.add(midi::MidiEvent::cc(channel, 120, 0));
+        }
+        clear();
+    }
+
+    void clear() noexcept {
+        channels_ = {};
+        any_ = false;
+    }
+
+  private:
+    struct Channel {
+        std::bitset<128> keys;
+        bool pedal_up = false;
+        bool notes_off = false;
+        bool sound_off = false;
+    };
+    std::array<Channel, kChannels> channels_{};
+    bool any_ = false;
+};
 
 struct MidiOutputPacketBuilder {
     // Bound the per-block output by the same event budget the MIDI input path
