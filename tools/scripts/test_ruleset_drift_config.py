@@ -12,7 +12,12 @@ Run:
 from __future__ import annotations
 
 import json
+import os
 import pathlib
+import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -156,6 +161,79 @@ class RulesetDriftConfig(unittest.TestCase):
             "scheduled/manual drift must surface as a failing check while PR "
             "drift remains advisory",
         )
+
+
+FAKE_GH = """#!/bin/bash
+for path in "$@"; do :; done
+case "$path" in
+  */rulesets*) echo '[]' ;;
+  */protection) echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1 ;;
+  */branches/main)
+    [ -e "$FAKE_BRANCH" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
+    cat "$FAKE_BRANCH" ;;
+  *) echo "unexpected: $path" >&2; exit 1 ;;
+esac
+"""
+
+
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
+class LiveReadTests(unittest.TestCase):
+    """The workflow's own scripts, with a gh that may not read branch protection."""
+
+    def report(self, branch: object) -> tuple[bool, str]:
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["diff"]["steps"]
+        scripts = [next(s["run"] for s in steps if s.get("id") == name) for name in ("fetch", "diff")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "bin").mkdir()
+            gh = root / "bin" / "gh"
+            gh.write_text(FAKE_GH, encoding="utf-8")
+            gh.chmod(0o755)
+            if branch is not None:
+                (root / "branch.json").write_text(json.dumps(branch), encoding="utf-8")
+            env = {**os.environ, "PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                   "FAKE_BRANCH": str(root / "branch.json"), "GITHUB_OUTPUT": str(root / "output"),
+                   "CHECKED_IN_PATH": str(RULESET), "RULESET_NAME": "main-protection",
+                   "PROTECTED_BRANCH": "main"}
+            for script in scripts:
+                script = script.replace("${{ github.repository }}", "o/r")
+                self.assertIsNone(re.search(r"\$\{\{", script))
+                done = subprocess.run(["bash", "-c", script], cwd=root, env=env, check=False,
+                                      capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(done.returncode, 0, done.stderr)
+            output = (root / "output").read_text(encoding="utf-8")
+            self.assertRegex(output, r"(?m)^drift=(true|false)$")
+            return "drift=true" in output, (root / "drift-report.md").read_text(encoding="utf-8")
+
+    @staticmethod
+    def branch(contexts: list[str]) -> dict:
+        checks = {"contexts": contexts, "checks": [{"context": c, "app_id": 1} for c in contexts]}
+        return {"protected": True, "protection": {"enabled": True, "required_status_checks": checks}}
+
+    def test_the_same_checks_are_no_drift(self) -> None:
+        drift, report = self.report(self.branch(sorted(EXPECTED_REQUIRED_CONTEXTS)))
+        self.assertFalse(drift, report)
+        self.assertIn("No drift detected", report)
+
+    def test_a_changed_name_is_drift_in_both_directions(self) -> None:
+        live = sorted(EXPECTED_REQUIRED_CONTEXTS - {"macos"} | {"mac"})
+        drift, report = self.report(self.branch(live))
+        self.assertTrue(drift)
+        self.assertRegex(report, r"Missing on GitHub[^\n]*\n- `macos`")
+        self.assertRegex(report, r"Extra on GitHub[^\n]*\n- `mac`")
+
+    def test_a_read_without_an_answer_is_drift_and_never_an_empty_list(self) -> None:
+        for branch in (None, {"protected": True}, {"protected": True, "protection": {"enabled": True}},
+                       {"message": "Not Found"}):
+            with self.subTest(branch=branch):
+                drift, report = self.report(branch)
+                self.assertTrue(drift)
+                self.assertIn("Could not read classic branch protection", report)
+
+    def test_an_unprotected_branch_is_drift_and_not_a_failed_read(self) -> None:
+        drift, report = self.report({"protected": False})
+        self.assertTrue(drift)
+        self.assertNotIn("Could not read", report)
 
 
 if __name__ == "__main__":
