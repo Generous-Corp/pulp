@@ -61,28 +61,28 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreAudioKit/CoreAudioKit.h>
 #import <TargetConditionals.h>
-#include <optional>
-#include <array>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <limits>
 #import <mach/mach_time.h>
 #include <memory>
-#include <pulp/format/detail/main_thread_timer.hpp>
+#include <optional>
 #include <pulp/events/plugin_main_thread.hpp>
 #include <pulp/format/adapter_boundary.hpp>
-#include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/ara.hpp>
 #include <pulp/format/au_factory_presets.hpp>
 #include <pulp/format/audio_workgroup_client.hpp>
+#include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/detail/audio_buffer_list_validation.hpp>
 #include <pulp/format/detail/host_sample_position.hpp>
+#include <pulp/format/detail/main_thread_timer.hpp>
 #include <pulp/format/detail/playhead_diff.hpp>
+#include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/host_quirks.hpp>
 #include <pulp/format/parameter_text.hpp>
 #include <pulp/format/plugin_state_io.hpp>
-#include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/quirk_apply.hpp>
 #include <pulp/format/registry.hpp>
@@ -95,12 +95,12 @@
 #include <pulp/runtime/alive_token.hpp>
 #include <pulp/runtime/assert.hpp>
 #include <pulp/runtime/log.hpp>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
 #include <pulp/runtime/trace_session.hpp>
 #include <pulp/signal/scoped_flush_denormals.hpp>
 #include <pulp/state/parameter_event_queue.hpp>
 #include <vector>
-#include <pulp/runtime/plugin_instance_hooks.hpp>
 
 namespace pulp::format::au {
 
@@ -523,6 +523,7 @@ struct PulpWeakUnit {
 /// bug that the AU v2 path used to hit).
 - (pulp::format::Processor *)pulpProcessor;
 - (pulp::state::StateStore *)pulpStore;
+- (pulp::format::plugin_state_io::StateKeeper*)pulpStateKeeper;
 - (pulp::runtime::AliveToken::Handle)pulpOwnerAlive;
 
 /// ARA companion factory, surfaced under the KVO-standard property
@@ -2532,6 +2533,10 @@ struct PulpWeakUnit {
 - (NSDictionary<NSString *, id> *)fullState {
     if (!_bridge.processor) return [super fullState];
     auto data = _bridge.state_keeper.save(_bridge.store, *_bridge.processor);
+    // AU v3 has no error to return here. No state at all is the only answer a
+    // host cannot take for a complete one.
+    if (data.empty())
+        return nil;
     NSData *nsData = [NSData dataWithBytes:data.data() length:data.size()];
     NSMutableDictionary *state = [[super fullState] mutableCopy] ?: [NSMutableDictionary new];
     state[@"pulpState"] = nsData;
@@ -2544,7 +2549,7 @@ struct PulpWeakUnit {
     // As in AU v2, a preset notice must not interrupt an automation gesture.
     if (!_stateDirty.take(_bridge.store.open_gesture_count() != 0))
         return;
-    _bridge.state_keeper.change_reported();
+    _bridge.state_keeper.change_reported(true);
     [self willChangeValueForKey:@"fullState"];
     [self willChangeValueForKey:@"fullStateForDocument"];
     [self willChangeValueForKey:@"currentPreset"];
@@ -2588,11 +2593,12 @@ struct PulpWeakUnit {
     return _bridge.processor.get();
 }
 
-// The view controller asks for the store when it opens an editor.
 - (pulp::state::StateStore *)pulpStore {
-    if (_bridge.processor)
-        _bridge.state_keeper.window_opening(_bridge.store, *_bridge.processor);
     return &_bridge.store;
+}
+
+- (pulp::format::plugin_state_io::StateKeeper*)pulpStateKeeper {
+    return &_bridge.state_keeper;
 }
 
 - (pulp::runtime::AliveToken::Handle)pulpOwnerAlive {

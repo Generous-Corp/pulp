@@ -100,7 +100,7 @@ PulpAUEffect::PulpAUEffect(AudioComponentInstance ci, ProcessorFactory factory)
                 // automation write, so take() waits a while for it to close.
                 if (!state_dirty_.take(store_.open_gesture_count() != 0))
                     return;
-                state_keeper_.change_reported();
+                state_keeper_.change_reported(true);
                 // Apple documents no "state changed" notice. ClassInfo is the saved
                 // state; some hosts act only on PresentPreset.
                 PropertyChanged(kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0);
@@ -668,12 +668,11 @@ OSStatus PulpAUEffect::GetProperty(AudioUnitPropertyID inID, AudioUnitScope inSc
         if (inElement != 0) return kAudioUnitErr_InvalidElement;
         if (!outData) return kAudioUnitErr_InvalidProperty;
         auto* ctx = static_cast<PulpEditorContext*>(outData);
-        if (processor_)
-            state_keeper_.window_opening(store_, *processor_);
         ctx->processor = processor_.get();
         ctx->store = &store_;
         ctx->owner_alive = owner_alive_.capture();
         ctx->contract_sessions = &contract_sessions_;
+        ctx->state_keeper = &state_keeper_;
         return noErr;
     }
     if (inID == kAudioUnitProperty_CocoaUI && g_cocoa_view_info_filler) {
@@ -1055,14 +1054,17 @@ OSStatus PulpAUEffect::HandleSysEx(const UInt8* inData, UInt32 inLength)
 {
     if (!inData || inLength == 0) return noErr;
     // Lock-free, bounded copy. AU v2 SysEx carries no per-event sample offset at
-    // this SDK layer; it is delivered at block start. SysEx longer than the
-    // chunk (rare — most CI/MTC/identity messages are tiny) is truncated.
+    // this SDK layer; it is delivered at block start. A SysEx that does not fit
+    // is refused whole, never cut short, and counted.
     SysexChunk chunk;
-    chunk.length = static_cast<uint16_t>(std::min<UInt32>(
-        inLength, static_cast<UInt32>(chunk.bytes.size())));
-    std::memcpy(chunk.bytes.data(), inData, chunk.length);
-    sysex_in_queue_.try_push(chunk);
-    return noErr;
+    if (inLength <= chunk.bytes.size()) {
+        chunk.length = static_cast<uint16_t>(inLength);
+        std::memcpy(chunk.bytes.data(), inData, chunk.length);
+        if (sysex_in_queue_.try_push(chunk))
+            return noErr;
+    }
+    refused_sysex_.fetch_add(1, std::memory_order_relaxed);
+    return kAudio_ParamError;
 }
 
 OSStatus PulpAUEffect::ProcessBufferLists(AudioUnitRenderActionFlags& ioActionFlags,

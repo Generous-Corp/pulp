@@ -102,8 +102,12 @@ public:
         history_pos_ = (history_pos_ + 1) % kHistory;
         if (history_count_ < kHistory) ++history_count_;
 
-        if (history_count_ < 9 || total < 1e-9)
+        if (history_count_ < 9 || total < 1e-9) {
+            // Silent frames still consume the interval between onset resets.
+            if (refractory_remaining_ > 0)
+                --refractory_remaining_;
             return SampleType{0};
+        }
 
         SampleType sorted[kHistory];
         std::copy(flux_history_, flux_history_ + history_count_, sorted);
@@ -119,11 +123,15 @@ public:
         // transient fire once the guard has elapsed. This collapses a hit's
         // multi-frame decay into a SINGLE reset at its onset instead of one reset
         // per ringing frame — the over-firing that bled the synthesis-phase lead.
-        if (refractory_remaining_ > 0) --refractory_remaining_;
         if (transient && refractory_remaining_ == 0) {
             refractory_remaining_ = config_.refractory_frames;
             return static_cast<SampleType>(config_.strength);
         }
+
+        // Decrement after evaluating the gate so all configured post-reset
+        // frames remain suppressed, including the third frame at the boundary.
+        if (refractory_remaining_ > 0)
+            --refractory_remaining_;
         return SampleType{0};
     }
 

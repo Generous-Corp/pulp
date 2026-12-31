@@ -16,6 +16,7 @@
    "test/ctest_script_inputs",
    "test/fixtures",
    "test/fixtures/perfetto-gpu",
+   "test/png_rgba_decode_apple.cpp",
    "test/support",
    "test/vellum-suite-lane/manifest.json",
    "tools/ci",

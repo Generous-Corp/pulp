@@ -2,6 +2,8 @@
 
 #include <pulp/signal/denormal.hpp>
 
+#include <cmath>
+
 namespace pulp::signal {
 
 /// One-pole DC blocker (first-order high-pass).
@@ -39,6 +41,7 @@ public:
 
     /// Process one sample.
     T process(T x) {
+        x = std::isfinite(x) ? x : T{0};
         // Snap the recursive output state: with a pole near 1 the tail decays
         // slowly toward zero and stalls in denormals with no FTZ guard. This is
         // exactly the pattern denormal.hpp documents. No-op above 1e-15.

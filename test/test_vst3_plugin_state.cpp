@@ -49,7 +49,6 @@
 #include <cstring>
 #include <iterator>
 #include <optional>
-#include <stdexcept>
 #include <semaphore>
 #include <string>
 #include <thread>
@@ -352,8 +351,6 @@ class TestVst3Processor : public pulp::format::Processor {
     }
 
     std::vector<uint8_t> serialize_plugin_state() const override {
-        if (throw_on_serialize)
-            throw std::runtime_error("test save failure");
         std::vector<uint8_t> bytes(plugin_state.begin(), plugin_state.end());
         if (owns_parameters) {
             const float gain = state().get_value(kGainParamId);
@@ -379,7 +376,6 @@ class TestVst3Processor : public pulp::format::Processor {
     }
 
     bool flag_dirty_on_restore = false;
-    bool throw_on_serialize = false;
     bool refuse_restore = false;
     // An edit made on another thread while the host is loading.
     bool edit_during_restore = false;
@@ -7278,6 +7274,67 @@ Steinberg::ViewRect make_rect(int32_t w, int32_t h) {
     return Steinberg::ViewRect(0, 0, w, h);
 }
 
+#if defined(__linux__)
+class ScaledVst3PluginViewHost final : public pulp::view::PluginViewHost {
+  public:
+    pulp::view::NativeViewHandle native_handle() override {
+        return this;
+    }
+    void attach_to_parent(pulp::view::NativeViewHandle parent) override {
+        attached_ = parent != nullptr;
+    }
+    bool is_attached() const noexcept override {
+        return attached_;
+    }
+    void detach() override {
+        attached_ = false;
+    }
+    void repaint() override {}
+    bool present_first_frame() override {
+        return attached_;
+    }
+    void set_size(uint32_t width, uint32_t height) override {
+        size_ = {width, height};
+    }
+    Size get_size() const override {
+        return size_;
+    }
+    void set_scale_factor(float scale) override {
+        scale_ = scale;
+    }
+    float scale_factor() const override {
+        return scale_;
+    }
+
+    Size size_{400, 300};
+    float scale_ = 1.0f;
+    bool attached_ = false;
+};
+
+class ScaleResizeFrame final : public Steinberg::IPlugFrame {
+  public:
+    Steinberg::tresult PLUGIN_API resizeView(Steinberg::IPlugView*,
+                                             Steinberg::ViewRect* rect) override {
+        if (rect != nullptr)
+            seen = {rect->getWidth(), rect->getHeight()};
+        return Steinberg::kResultTrue;
+    }
+    Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID, void** object) override {
+        if (object != nullptr)
+            *object = nullptr;
+        return Steinberg::kNoInterface;
+    }
+    Steinberg::uint32 PLUGIN_API addRef() override {
+        return 1;
+    }
+    Steinberg::uint32 PLUGIN_API release() override {
+        return 1;
+    }
+
+    std::pair<int, int> seen{};
+};
+#endif
+
 }  // namespace
 
 #if defined(__APPLE__)
@@ -7397,6 +7454,49 @@ TEST_CASE("VST3 canResize is true when the plugin declares min bounds",
     pulp::format::vst3::PulpPlugView view(proc, store);
     REQUIRE(view.canResize() == Steinberg::kResultTrue);
 }
+
+#if defined(__linux__)
+TEST_CASE("VST3 legacy GUI converts Linux host pixels at scale 1, 1.5 and 2",
+          "[vst3][gui][scale][linux][issue-14502]") {
+    Vst3ResizeProcessor processor(ViewSize{400, 300, 200, 150, 800, 600, 4.0 / 3.0});
+    pulp::state::StateStore store;
+    pulp::format::vst3::PulpPlugView view(processor, store);
+    ScaleResizeFrame frame;
+    REQUIRE(view.setFrame(&frame) == Steinberg::kResultTrue);
+
+    Steinberg::FUnknownPtr<Steinberg::IPlugViewContentScaleSupport> scale_support(
+        static_cast<Steinberg::IPlugView*>(&view));
+    REQUIRE(scale_support);
+    for (const float scale : {1.0f, 1.5f, 2.0f}) {
+        REQUIRE(scale_support->setContentScaleFactor(scale) == Steinberg::kResultTrue);
+        Steinberg::ViewRect reported;
+        REQUIRE(view.getSize(&reported) == Steinberg::kResultTrue);
+        CHECK(reported.getWidth() == static_cast<int>(400.0f * scale + 0.5f));
+        CHECK(reported.getHeight() == static_cast<int>(300.0f * scale + 0.5f));
+        CHECK(frame.seen == std::pair{reported.getWidth(), reported.getHeight()});
+    }
+
+    struct FactoryReset {
+        ~FactoryReset() {
+            pulp::view::PluginViewHost::clear_factory();
+        }
+    } reset_factory;
+    pulp::view::PluginViewHost::set_factory(
+        [](pulp::view::View&, const pulp::view::PluginViewHost::Options&) {
+            return std::make_unique<ScaledVst3PluginViewHost>();
+        });
+
+    REQUIRE(view.attached(reinterpret_cast<void*>(1), Steinberg::kPlatformTypeX11EmbedWindowID) ==
+            Steinberg::kResultTrue);
+    Steinberg::ViewRect host_size(0, 0, 1600, 1200);
+    REQUIRE(view.onSize(&host_size) == Steinberg::kResultTrue);
+    Steinberg::ViewRect round_trip;
+    REQUIRE(view.getSize(&round_trip) == Steinberg::kResultTrue);
+    CHECK(round_trip.getWidth() == 1600);
+    CHECK(round_trip.getHeight() == 1200);
+    REQUIRE(view.removed() == Steinberg::kResultTrue);
+}
+#endif
 
 // The REAPER-spacebar fix at the VST3 key layer. REAPER (with "send all keyboard
 // input to plug-in" OFF — its default) offers keys through IPlugView::onKeyDown
@@ -8000,8 +8100,10 @@ TEST_CASE("VST3 state keeps saved work through a failed save and a refused load"
         }
         std::vector<uint8_t> save() {
             VectorStream stream;
-            REQUIRE(unit.getState(&stream) == Steinberg::kResultOk);
-            return stream.take();
+            const bool saved = unit.getState(&stream) == Steinberg::kResultOk;
+            auto bytes = stream.take();
+            CHECK(saved != bytes.empty());
+            return bytes;
         }
         void load(const std::vector<uint8_t>& bytes) {
             VectorStream stream(bytes);
@@ -8042,49 +8144,16 @@ TEST_CASE("VST3 hard stream errors do not retain a partial refused state",
     REQUIRE(unit.getState(&complete) == Steinberg::kResultOk);
     const auto state = complete.take();
     REQUIRE(state.size() > 8);
-    std::vector<uint8_t> prefix(state.begin(), state.begin() + 8);
-    VectorStream broken(prefix, Steinberg::kInternalError);
+    processor->plugin_state = "before-error";
+    VectorStream expected_stream;
+    REQUIRE(unit.getState(&expected_stream) == Steinberg::kResultOk);
+    const auto expected = expected_stream.take();
+    VectorStream broken(state, Steinberg::kInternalError);
     REQUIRE(unit.setState(&broken) == Steinberg::kResultFalse);
+    CHECK(processor->plugin_state == "before-error");
 
-    processor->plugin_state = "after-error";
     VectorStream resaved;
     REQUIRE(unit.getState(&resaved) == Steinberg::kResultOk);
-    CHECK(resaved.take() != prefix);
+    CHECK(resaved.take() == expected);
     REQUIRE(unit.terminate() == Steinberg::kResultOk);
-}
-
-TEST_CASE("VST3 failed save with parameter-owning payload keeps current parameters",
-          "[vst3][state][state-keeper]") {
-    reset_test_processor();
-    HostApp host_app;
-    pulp::format::vst3::PulpVst3Processor saver(create_test_processor);
-    REQUIRE(saver.initialize(&host_app) == Steinberg::kResultOk);
-    auto* source = TestVst3Processor::g_last_processor;
-    REQUIRE(source != nullptr);
-    source->owns_parameters = true;
-    source->state().set_value(kGainParamId, -12.0f);
-    source->plugin_state = "older";
-    VectorStream first;
-    REQUIRE(saver.getState(&first) == Steinberg::kResultOk);
-    source->state().set_value(kGainParamId, 6.0f);
-    source->throw_on_serialize = true;
-    VectorStream fallback;
-    REQUIRE(saver.getState(&fallback) == Steinberg::kResultOk);
-    const auto fallback_bytes = fallback.take();
-    const auto diagnostics = pulp::format::plugin_state_io::inspect_restore_blob(fallback_bytes);
-    REQUIRE(diagnostics.ok());
-    CHECK(diagnostics.store_bytes == source->state().serialize().size());
-    REQUIRE(saver.terminate() == Steinberg::kResultOk);
-
-    reset_test_processor();
-    pulp::format::vst3::PulpVst3Processor loader(create_test_processor);
-    REQUIRE(loader.initialize(&host_app) == Steinberg::kResultOk);
-    auto* target = TestVst3Processor::g_last_processor;
-    REQUIRE(target != nullptr);
-    target->owns_parameters = false;
-    target->state().set_value(kGainParamId, 9.0f);
-    VectorStream input(fallback_bytes);
-    REQUIRE(loader.setState(&input) == Steinberg::kResultOk);
-    CHECK(target->state().get_value(kGainParamId) == Catch::Approx(6.0f).margin(0.001f));
-    REQUIRE(loader.terminate() == Steinberg::kResultOk);
 }

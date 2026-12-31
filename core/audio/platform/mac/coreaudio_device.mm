@@ -845,6 +845,8 @@ void CoreAudioDevice::retire_render_context_locked() {
 
 bool CoreAudioDevice::install_render_context_locked() {
     retire_render_context_locked();
+    // Prepare channel pointers before the native callback can use them.
+    output_ptrs_.resize(static_cast<std::size_t>(std::max(0, config_.output_channels)));
     auto context = std::make_unique<CoreAudioCallbackContext>(this);
     const AURenderCallbackStruct callback{render_callback, context.get()};
     const auto status = native_ops_.set_callback(native_ops_.context, audio_unit_,
@@ -1004,12 +1006,19 @@ OSStatus CoreAudioDevice::render_callback(
     // channels) for an input-only unit.
     BufferView<float> output_view;
     if (has_output) {
-        self->output_ptrs_.resize(ioData->mNumberBuffers);
+        if (ioData->mNumberBuffers > self->output_ptrs_.size()) {
+            for (UInt32 i = 0; i < ioData->mNumberBuffers; ++i) {
+                if (ioData->mBuffers[i].mData)
+                    std::memset(ioData->mBuffers[i].mData, 0, ioData->mBuffers[i].mDataByteSize);
+            }
+            self->sample_position_ += inNumberFrames;
+            return noErr;
+        }
         for (UInt32 i = 0; i < ioData->mNumberBuffers; ++i) {
             self->output_ptrs_[i] = static_cast<float*>(ioData->mBuffers[i].mData);
         }
-        output_view = BufferView<float>(self->output_ptrs_.data(),
-            self->output_ptrs_.size(), inNumberFrames);
+        output_view =
+            BufferView<float>(self->output_ptrs_.data(), ioData->mNumberBuffers, inNumberFrames);
     }
 
     // Capture input from bus 1 if enabled

@@ -3,11 +3,11 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 
+#include "support/state_keeper_au_host.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <pulp/audio/async_block_worker.hpp>
-#include <pulp/midi/panic.hpp>
 #include <pulp/format/au_factory_presets.hpp>
 #include <pulp/format/au_v2_adapter.hpp>
 #include <pulp/format/au_v2_instrument.hpp>
@@ -15,11 +15,11 @@
 #include <pulp/format/audio_workgroup_client.hpp>
 #include <pulp/format/host_quirks.hpp>
 #include <pulp/format/host_type.hpp>
-#include "support/state_keeper_scenarios.hpp"
 #include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/quirk_apply.hpp>
 #include <pulp/format/registry.hpp>
+#include <pulp/midi/panic.hpp>
 #include <pulp/midi/ump.hpp>
 #include <pulp/midi/ump_buffer.hpp>
 #include <pulp/runtime/plugin_instance_hooks.hpp>
@@ -41,7 +41,6 @@
 #include <cstring>
 #include <optional>
 #include <thread>
-#include <type_traits>
 #include <vector>
 
 #include "support/unoptimised_build.hpp"
@@ -587,7 +586,16 @@ class TestAUManyParamProcessor : public TestAUEffectProcessor {
         store.set_state_version(g_many_state_version);
         if (g_many_fail_state_migration) {
             REQUIRE(store.register_state_migration(
-                1, 2, [](std::span<const uint8_t>, std::vector<uint8_t>&) { return false; }));
+                1, 2, [](std::span<const uint8_t> in, std::vector<uint8_t>& out) {
+                    if (g_many_fail_state_migration)
+                        return false;
+                    out.assign(in.begin(), in.end());
+                    out[4] = 2;
+                    const auto crc = pulp::format::plugin_state_io::crc32(
+                        std::span<const uint8_t>(out).first(out.size() - 4));
+                    std::memcpy(out.data() + out.size() - 4, &crc, 4);
+                    return true;
+                }));
         }
         for (std::size_t i = 0; i < g_many_param_count; ++i) {
             store.add_parameter({
@@ -5779,7 +5787,7 @@ TEST_CASE("AU compact omitted payload clears a refused state without replacing l
     REQUIRE(refused_source.SaveState(&refused_saved) == noErr);
 
     pulp::format::au::PulpAUEffect loader(nullptr);
-    auto* loader_proc = g_last_effect_processor;
+    auto* loader_proc = static_cast<TestAUManyParamProcessor*>(g_last_effect_processor);
     loader_proc->plugin_state = "live-payload";
     loader_proc->refuse_plugin_state = true;
     REQUIRE(loader.RestoreState(refused_saved) == kAudioUnitErr_InvalidPropertyValue);
@@ -5799,8 +5807,13 @@ TEST_CASE("AU compact omitted payload clears a refused state without replacing l
 
     CFPropertyListRef resaved = nullptr;
     REQUIRE(loader.SaveState(&resaved) == noErr);
-    CHECK(class_info_blob(resaved, "pulp-state-v2") !=
-          class_info_blob(refused_saved, "pulp-state-v2"));
+    // What it holds now, not either of the states it once refused.
+    pulp::format::au::PulpAUEffect same(nullptr);
+    g_last_effect_processor->plugin_state = "live-payload";
+    CFPropertyListRef expected = nullptr;
+    REQUIRE(same.SaveState(&expected) == noErr);
+    CHECK(class_info_blob(resaved, "pulp-state-v2") == class_info_blob(expected, "pulp-state-v2"));
+    CFRelease(expected);
 
     CFRelease(resaved);
     CFRelease(omitted_saved);
@@ -6540,93 +6553,6 @@ TEST_CASE("AU v3 tells the host about non-parameter state changes", "[au][auv3][
 }
 
 namespace {
-/// An AU v2 unit whose saved Pulp bytes a test reads and writes. The rest of the
-/// class info comes from another instance of the same unit.
-template <typename Unit> struct StateKeeperAuHost {
-    Unit unit{nullptr};
-    pulp::test::StateKeeperProcessor* processor = pulp::test::StateKeeperProcessor::last;
-    CFStringRef key = CFSTR("pulp-state-v2");
-
-    static CFDictionaryRef class_info(Unit& from) {
-        CFPropertyListRef saved = nullptr;
-        REQUIRE(from.SaveState(&saved) == noErr);
-        REQUIRE(saved != nullptr);
-        return static_cast<CFDictionaryRef>(saved);
-    }
-    std::vector<uint8_t> save() {
-        CFDictionaryRef info = class_info(unit);
-        const bool compact = CFDictionaryContainsKey(info, CFSTR("pulp-state-v2"));
-        // A load prefers the compact entry, so a save must write only one.
-        CHECK(compact != static_cast<bool>(CFDictionaryContainsKey(info, CFSTR("pulp-state"))));
-        key = compact ? CFSTR("pulp-state-v2") : CFSTR("pulp-state");
-        auto data = static_cast<CFDataRef>(CFDictionaryGetValue(info, key));
-        REQUIRE(data != nullptr);
-        const auto* begin = CFDataGetBytePtr(data);
-        std::vector<uint8_t> bytes(begin, begin + CFDataGetLength(data));
-        CFRelease(info);
-        return bytes;
-    }
-    OSStatus load(const std::vector<uint8_t>& bytes, CFStringRef as = CFSTR("pulp-state-v2")) {
-        Unit other{nullptr};
-        CFDictionaryRef base = class_info(other);
-        CFMutableDictionaryRef info = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, base);
-        CFRelease(base);
-        CFDictionaryRemoveValue(info, CFSTR("pulp-state-v2"));
-        CFDataRef data =
-            CFDataCreate(kCFAllocatorDefault, bytes.data(), static_cast<CFIndex>(bytes.size()));
-        CFDictionarySetValue(info, as, data);
-        CFRelease(data);
-        const OSStatus result = unit.RestoreState(info);
-        CFRelease(info);
-        return result;
-    }
-    void tell_host() {
-        unit.publish_state_dirty();
-    }
-    void play() {
-        AudioStreamBasicDescription format{};
-        format.mSampleRate = 48000.0;
-        format.mFormatID = kAudioFormatLinearPCM;
-        format.mFormatFlags =
-            kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved;
-        format.mBytesPerPacket = sizeof(float);
-        format.mFramesPerPacket = 1;
-        format.mBytesPerFrame = sizeof(float);
-        format.mChannelsPerFrame = 2;
-        format.mBitsPerChannel = 32;
-        constexpr UInt32 kFrames = 64;
-        unit.CreateElements();
-        constexpr bool effect = std::is_same_v<Unit, pulp::format::au::PulpAUEffect>;
-        if constexpr (effect)
-            REQUIRE(unit.Input(0).SetStreamFormat(format) == noErr);
-        REQUIRE(unit.Output(0).SetStreamFormat(format) == noErr);
-        UInt32 max_frames = kFrames;
-        REQUIRE(unit.DispatchSetProperty(kAudioUnitProperty_MaximumFramesPerSlice,
-                                         kAudioUnitScope_Global, 0, &max_frames,
-                                         sizeof(max_frames)) == noErr);
-        REQUIRE(unit.DoInitialize() == noErr);
-        AudioUnitRenderActionFlags flags = 0;
-        if constexpr (effect) {
-            float silence[2][kFrames] = {}, rendered[2][kFrames] = {};
-            struct StereoBufferList {
-                AudioBufferList list;
-                AudioBuffer extra[1];
-            } input{}, output{};
-            input.list.mNumberBuffers = output.list.mNumberBuffers = 2;
-            for (int c = 0; c < 2; ++c) {
-                input.list.mBuffers[c] = {1, sizeof(silence[c]), silence[c]};
-                output.list.mBuffers[c] = {1, sizeof(rendered[c]), rendered[c]};
-            }
-            REQUIRE(unit.ProcessBufferLists(flags, input.list, output.list, kFrames) == noErr);
-        } else {
-            AudioTimeStamp timestamp{};
-            timestamp.mFlags = kAudioTimeStampSampleTimeValid;
-            REQUIRE(unit.Render(flags, timestamp, kFrames) == noErr);
-        }
-        unit.DoCleanup();
-    }
-};
-
 template <typename Unit> void check_state_keeper_legacy_key() {
     pulp::state::StateStore store;
     pulp::test::StateKeeperProcessor source;
@@ -6635,9 +6561,9 @@ template <typename Unit> void check_state_keeper_legacy_key() {
     source.work = "song";
     const auto legacy = pulp::format::plugin_state_io::serialize(store, source);
 
-    StateKeeperAuHost<Unit> host;
+    pulp::test::StateKeeperAuHost<Unit> host;
     host.processor->refused = "song";
-    REQUIRE(host.load(legacy, CFSTR("pulp-state")) != noErr);
+    REQUIRE(host.load(legacy) != noErr);
     CHECK(host.save() == legacy);
     CHECK(CFEqual(host.key, CFSTR("pulp-state")));
 }
@@ -6646,7 +6572,7 @@ template <typename Unit> void check_state_keeper_legacy_key() {
 TEST_CASE("AU v2 effect state keeps saved work through a failed save and a refused load",
           "[au][auv2][state][state-keeper]") {
     ScopedFactoryRegistration registration(pulp::test::create_state_keeper_processor);
-    using Host = StateKeeperAuHost<pulp::format::au::PulpAUEffect>;
+    using Host = pulp::test::StateKeeperAuHost<pulp::format::au::PulpAUEffect>;
     pulp::test::check_state_keeper([] { return std::make_unique<Host>(); });
 }
 
@@ -6665,7 +6591,7 @@ TEST_CASE("AU v2 instrument state keeps saved work through a failed save and a r
         }
     } reset;
     ScopedFactoryRegistration registration(pulp::test::create_state_keeper_processor);
-    using Host = StateKeeperAuHost<pulp::format::au::PulpAUInstrument>;
+    using Host = pulp::test::StateKeeperAuHost<pulp::format::au::PulpAUInstrument>;
     pulp::test::check_state_keeper([] { return std::make_unique<Host>(); });
 }
 
@@ -6692,8 +6618,12 @@ TEST_CASE("AU v3 state keeps saved work through a failed save and a refused load
         }
         std::vector<uint8_t> save() {
             @autoreleasepool {
-                NSData* data = [unit fullState][@"pulpState"];
-                REQUIRE(data != nil);
+                NSDictionary* state = [unit fullState];
+                if (state == nil)
+                    return {};
+                // A state without Pulp's bytes would pass for a complete one.
+                NSData* data = state[@"pulpState"];
+                REQUIRE(data.length > 0);
                 const auto* begin = static_cast<const uint8_t*>(data.bytes);
                 return {begin, begin + data.length};
             }

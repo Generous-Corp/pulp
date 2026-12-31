@@ -61,16 +61,19 @@ startup.
 
 ## When a save or a load fails
 
-The AU v2, AU v3, VST3 and CLAP adapters keep saved work from being replaced by
+The VST3, CLAP and Audio Unit adapters keep saved work from being replaced by
 less than it was (`plugin_state_io::StateKeeper`):
 
 - **`serialize_plugin_state()` throws.** The save writes the payload last saved
   or last loaded, with the current parameters, and logs a warning. The host is
   not told, and no exception reaches it. The two may never have been in use
   together, so a payload must load with any parameter values. With nothing
-  earlier, only the parameters are saved. For a processor that overrides
-  `plugin_state_carries_parameters()`, loading such a save takes the older
-  payload's parameter values.
+  earlier, only the parameters are saved. Loading such a save restores the older
+  payload and keeps the current parameter values, even where the payload sets
+  parameters itself.
+- **The store or the payload is 4 GiB or larger.** The host is told the save
+  failed and nothing is written. AU v3 cannot report that, so its `fullState` is
+  `nil`.
 - **A new instance refuses the state it is given**, for example a project saved
   by a newer version. The host is told the load failed, where the format allows
   it, and the next save writes the same bytes back. That holds only while every
@@ -80,17 +83,16 @@ less than it was (`plugin_state_io::StateKeeper`):
   their own knobs in the same way, so automation that has moved a parameter by
   the time of the save counts as a difference too. The log says when the bytes
   are kept and when they are given up. If a second state is refused meanwhile,
-  its bytes take the place of the first.
+  its bytes take the place of the first. A dirty report raised after refusal
+  gives up the bytes before the host callback delivers it, even if the payload
+  is unchanged or cannot be saved.
+  Reports delivered during restoration, before refusal, do not count as edits.
 
 An instance counts as new until it has rendered a block, loaded a state, had a
 parameter moved from its default, called `flag_state_dirty()`, or changed since
 its window opened. After that it simply keeps what it has when it refuses a
-state. The second rule does not apply
-to an AU v2 processor that overrides `class_info_owns_plugin_state()`, nor to a
-processor whose bytes differ each time they are written.
-
-In AU v3 a new instance that refuses Pulp's bytes keeps the parameter values
-Apple's base class saved beside them. An instance already in use keeps its own.
+state. The second rule does not apply to a processor whose bytes differ each
+time they are written.
 
 When `deserialize_plugin_state()` refuses halfway, the adapter puts the
 processor back by loading what it had just saved. If that save threw, there is
@@ -579,14 +581,15 @@ The AU adapter stores Pulp state alongside the standard AU state dictionary:
 - **Save:** Calls `AUEffectBase::SaveState()` (or `MusicDeviceBase::SaveState()`),
   then adds a `CFData` entry under the key `"pulp-state-v2"`. It lists only the
   parameters that differ from their declared defaults, followed by any non-empty
-  `Processor::serialize_plugin_state()` bytes, and ends in a CRC-32.
+  `Processor::serialize_plugin_state()` bytes, and ends in a CRC-32. When the plug-in
+  failed to save its bytes and older ones are written instead, the entry is the
+  `"pulp-state"` envelope, which can say that its parameters are the newer part.
 - **Load:** Calls the base `RestoreState()`, then reads `"pulp-state-v2"`; when
   that is absent it reads the `"pulp-state"` envelope earlier versions wrote
   (parameter store plus plugin payload), so older sessions still load. Either
   way the parameters are applied before `SetProperty` returns and synced back to
   the AU parameter system via `Globals()->SetParameter()`. A malformed entry
-  fails the restore and leaves the plug-in's state unchanged (see
-  [When a save or a load fails](#when-a-save-or-a-load-fails)). A session saved by
+  fails the restore and leaves the plug-in's state unchanged. A session saved by
   this version and opened by an older build loses its Pulp state, because the
   older build only looks for `"pulp-state"`.
 - A processor whose AU class already stores its own bytes in the class info can

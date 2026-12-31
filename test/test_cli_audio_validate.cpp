@@ -25,6 +25,7 @@
 #include <initializer_list>
 #include <limits>
 #include <numbers>
+#include <random>
 #include <span>
 #include <utility>
 
@@ -417,6 +418,363 @@ TEST_CASE("audio doctor recovers transfer phase and rejects a one-sample delay f
         const auto mixed = run_pulp({"audio", "validate", "doctor", "--json", wet, "--phase", "750",
                                      "--reference", dry, "--channel", "1", "--loudness"});
         CHECK(mixed.exit_code == 2);
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("audio help explains how to check a reported latency against two files",
+          "[cli][shellout][audio-validate][file-latency][latency-help]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    for (const auto& args :
+         std::vector<std::vector<std::string>>{{"--help"},
+                                               {"audio", "--help"},
+                                               {"audio", "validate", "--help"},
+                                               {"audio", "validate", "doctor", "--help"}}) {
+        const auto r = run_pulp(args);
+        REQUIRE(r.exit_code == 0);
+        if (args.size() == 1) {
+            CHECK(r.stdout_output.find("group delay, latency") != std::string::npos);
+            continue;
+        }
+        CHECK(r.stdout_output.find("wet.wav --latency --reference dry.wav "
+                                   "--reported-samples 13 --json") != std::string::npos);
+        if (args.size() == 2) {
+            CHECK(r.stdout_output.find("--input-signal impulse:0 --latency-report latency.json") !=
+                  std::string::npos);
+            CHECK(r.stdout_output.find("audio render --help") != std::string::npos);
+        } else {
+            // The example must not mask a broken option in the usage line.
+            CHECK(r.stdout_output.find("<wet.wav> --latency --reference <dry.wav>") !=
+                  std::string::npos);
+            CHECK(r.stdout_output.find("--latency-policy delayed-null|marker") !=
+                  std::string::npos);
+        }
+        CHECK(r.stderr_output.find("Unknown") == std::string::npos);
+    }
+}
+
+TEST_CASE("offline latency distinguishes a false report, drift and an inconclusive capture",
+          "[cli][shellout][audio-validate][file-latency]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-paired-latency");
+    fs::create_directories(dir);
+    const auto write = [&](const std::string& name, const std::vector<float>& input, int delay,
+                           unsigned rate = 48000, int channels = 1) {
+        pulp::audio::AudioFileData file;
+        file.sample_rate = rate;
+        file.channels.resize(channels, std::vector<float>(input.size()));
+        auto& out = file.channels.back();
+        std::copy_n(input.begin(), input.size() - delay, out.begin() + delay);
+        const auto path = dir / name;
+        REQUIRE(
+            pulp::audio::write_wav_file(path.string(), file, pulp::audio::WavBitDepth::Float32));
+        return path.string();
+    };
+    // Keep the CLI oracle independent of the renderer and its PRNG.
+    std::mt19937 generator(12345);
+    std::vector<float> samples(1001);
+    for (float& sample : samples)
+        sample = static_cast<float>(generator() >> 8) / 16777216.0f - 0.5f;
+    const auto dry = write("dry.wav", samples, 0);
+    const auto wet = write("delayed sample.wav", samples, 13);
+    const auto check = [&](const std::string& input, const std::string& output,
+                           std::vector<std::string> flags, int code) {
+        flags.insert(flags.begin(), {"audio", "validate", "doctor", output, "--latency",
+                                     "--reference", input, "--json"});
+        const auto r = run_pulp(flags);
+        INFO(r.stderr_output);
+        INFO(r.stdout_output);
+        REQUIRE(r.exit_code == code);
+        const auto doc = choc::json::parse(r.stdout_output);
+        CHECK(doc["exit_code"].get<int>() == code);
+        if (code == 2)
+            CHECK(r.stderr_output.find("Cannot measure") != std::string::npos);
+        CHECK(doc["available"].getBool() == (code != 2));
+        CHECK(doc["reason"].getString().empty() == (code == 0));
+        CHECK(doc["gates_failure"].getBool() == (code != 0));
+        CHECK(doc["contract_outcome"].getString() == (code == 2   ? "inconclusive"
+                                                      : code == 1 ? "violated"
+                                                                  : "satisfied"));
+        for (const auto key :
+             {"reported_samples", "final_reported_samples", "measured_samples", "delta_samples",
+              "expected_samples", "null_depth_db", "ambiguity_margin_db", "tolerance_samples",
+              "max_delay_samples", "input_marker_frame", "intrinsic_response_offset"}) {
+            CAPTURE(key);
+            const auto state = doc["availability"][key];
+            CHECK(state["available"].getBool() == doc.hasObjectMember(key));
+            CHECK(state["reason"].getString().empty() == doc.hasObjectMember(key));
+        }
+        return doc;
+    };
+
+    SECTION("timing options without a measurement selector give a usable refusal") {
+        const auto missing = [&](const char* option, const char* value, const char* selector) {
+            CAPTURE(option);
+            const auto r = run_pulp(
+                {"audio", "validate", "doctor", wet, "--reference", dry, option, value, "--json"});
+            INFO(r.stderr_output);
+            CHECK(r.exit_code == 2);
+            if (r.exit_code != 2)
+                return;
+            const auto doc = choc::json::parse(r.stdout_output);
+            CHECK(doc["exit_code"].get<int>() == 2);
+            CHECK_FALSE(doc["available"].getBool());
+            CHECK(doc["reason"].getString().find(selector) != std::string_view::npos);
+        };
+        missing("--reported-samples", "13", "--latency");
+        missing("--latency-policy", "marker", "--latency");
+    }
+    SECTION("the default search fits three seconds of stereo without relaxing an explicit limit") {
+        samples.resize(3 * 48000);
+        for (auto& x : samples)
+            x = static_cast<float>(generator() >> 8) / 16777216.0f - 0.5f;
+        const auto before = write("dry-stereo.wav", samples, 0, 48000, 2);
+        const auto after = write("wet-stereo.wav", samples, 13, 48000, 2);
+        const auto capped =
+            check(before, after, {"--reported-samples", "13", "--latency-max-delay", "8192"}, 2);
+        CHECK_FALSE(capped.hasObjectMember("measured_samples"));
+        const auto automatic = check(before, after, {"--reported-samples", "13"}, 0);
+        CHECK(automatic["measured_samples"].get<int>() == 13);
+        const auto limit = automatic["max_delay_samples"].get<int>();
+        REQUIRE(limit >= 13);
+        REQUIRE(limit < 8192);
+        const auto cost = [&](int n) { return (samples.size() - n) * 2ULL * (n + 1); };
+        CHECK(cost(limit) <= (1ULL << 31));
+        CHECK(cost(limit + 1) > (1ULL << 31));
+    }
+    SECTION("independent latency resource limits refuse each operand") {
+        // A complete PCM16 file occupies half its decoded size. Extend the
+        // file after its marker so the test need not allocate the samples.
+        const auto impulse = [&](std::uint16_t channels, std::uint32_t frames) {
+            using namespace pulp_test::wav;
+            const auto path =
+                dir / (std::to_string(channels) + "-" + std::to_string(frames) + ".wav");
+            const auto size = frames * channels * 2u;
+            auto header = make_wav(make_format(1, channels, 48000, 16), {0, 64});
+            set_u32(header, 4, 36u + size);
+            set_u32(header, 40, size);
+            std::ofstream out(path, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(header.data()),
+                      static_cast<std::streamsize>(header.size()));
+            out.close();
+            REQUIRE(out.good());
+            fs::resize_file(path, 44u + size);
+            return path.string();
+        };
+        const std::vector<std::string> flags{"--latency-policy", "marker", "--reported-samples",
+                                             "0"};
+        for (const bool test_size : {true, false}) {
+            CAPTURE(test_size);
+            const auto limit = test_size ? impulse(1, 1u << 24) : impulse(64, 128);
+            const auto over = test_size ? impulse(1, (1u << 24) + 1) : impulse(65, 128);
+            CHECK(check(limit, limit, flags, 0)["measured_samples"].get<int>() == 0);
+            const auto input = check(over, wet, flags, 2);
+            const auto output = check(dry, over, flags, 2);
+            CHECK(input["reason"].getString().starts_with(
+                "Reference exceeds 64 MiB decoded or 64 channels"));
+            CHECK(output["reason"].getString().starts_with(
+                "Output exceeds 64 MiB decoded or 64 channels"));
+            CHECK_FALSE(input.hasObjectMember("measured_samples"));
+            CHECK_FALSE(output.hasObjectMember("measured_samples"));
+        }
+    }
+    SECTION("the explicit search ceiling is tested independently of the comparison budget") {
+        // Even the rejected request leaves 64 scoring frames and needs
+        // only 65,538 * 64 comparisons, well inside the work budget.
+        samples.resize(65537 + 64);
+        for (float& sample : samples)
+            sample = static_cast<float>(generator() >> 8) / 16777216.0f - 0.5f;
+        const auto audio = write("search.wav", samples, 0);
+        const auto at =
+            check(audio, audio, {"--reported-samples", "0", "--latency-max-delay", "65536"}, 0);
+        CHECK(at["measured_samples"].get<int>() == 0);
+        const auto over =
+            check(audio, audio, {"--reported-samples", "0", "--latency-max-delay", "65537"}, 2);
+        CHECK(over["reason"].getString().find("maximum 65536") != std::string_view::npos);
+        CHECK_FALSE(over.hasObjectMember("measured_samples"));
+    }
+    SECTION("a report of zero is different from no report") {
+        const auto zero = check(dry, dry, {"--reported-samples", "0"}, 0);
+        CHECK(zero["measured_samples"].get<int>() == 0);
+        CHECK(zero["reported_samples"].get<int>() == 0);
+        CHECK(zero["report_observation"].getString() == "unobservable");
+        CHECK(zero["observation_mode"].getString() == "none");
+        CHECK_FALSE(zero.hasObjectMember("final_reported_samples"));
+        const auto absent = check(dry, wet, {}, 2);
+        CHECK_FALSE(absent.hasObjectMember("reported_samples"));
+        CHECK_FALSE(absent["availability"]["reported_samples"]["available"].getBool());
+        CHECK(absent["measured_samples"].get<int>() == 13);
+        CHECK(absent["availability"]["measured_samples"]["available"].getBool());
+    }
+    SECTION("measured, reported and expected samples are independent") {
+        const auto pass =
+            check(dry, wet, {"--reported-samples", "13", "--latency-expect", "13"}, 0);
+        CHECK(pass["policy"].getString() == "delayed_passthrough_null");
+        CHECK(pass["report_source"].getString() == "caller");
+        CHECK(pass["report_status"].getString() == "available");
+        CHECK(pass["measured_samples"].get<int>() == 13);
+        CHECK(pass["delta_samples"].get<int>() == 0);
+        CHECK(pass["null_depth_db"].get<double>() < -100.0);
+        CHECK(pass["ambiguity_margin_db"].get<double>() > 12.0);
+        for (const auto key : {"reported_samples", "measured_samples", "delta_samples",
+                               "expected_samples", "null_depth_db", "ambiguity_margin_db"}) {
+            CHECK(pass["availability"][key]["available"].getBool());
+            CHECK(pass["availability"][key]["reason"].getString().empty());
+        }
+        const auto fail = check(dry, wet, {"--reported-samples", "12"}, 1);
+        CHECK(fail["delta_samples"].get<int>() == 1);
+        CHECK(fail["measurement_status"].getString() == "mismatch");
+        const auto drift =
+            check(dry, wet, {"--reported-samples", "13", "--latency-expect", "12"}, 1);
+        CHECK(drift["measurement_status"].getString() == "match");
+        CHECK(drift["expected_samples"].get<int>() == 12);
+        const auto pinned = check(
+            dry, wet,
+            {"--reported-samples", "14", "--latency-expect", "12", "--latency-tolerance", "1"}, 1);
+        CHECK(pinned["measurement_status"].getString() == "match");
+        CHECK(pinned["report_observation"].getString() == "unobservable");
+        const auto reason = pinned["reason"].getString();
+        CHECK(reason.find("measured 13") != std::string_view::npos);
+        CHECK(reason.find("supplied 14") != std::string_view::npos);
+        CHECK(reason.find("expected 12") != std::string_view::npos);
+        CHECK(reason.find("host") == std::string_view::npos);
+        CHECK(reason.find("changed") == std::string_view::npos);
+        check(dry, wet, {"--reported-samples", "12", "--latency-tolerance", "1"}, 0);
+        check(dry, wet, {"--reported-samples", "13", "--latency-max-delay", "8"}, 2);
+    }
+    SECTION("a latency assertion allows small residuals but rejects non-unity processing") {
+        // Aperiodic signs keep energy constant over all search windows.
+        for (auto& sample : samples)
+            sample = sample < 0 ? -0.25f : 0.25f;
+        const auto input = write("bipolar.wav", samples, 0);
+        for (float error : {0.0005f, 0.002f}) {
+            auto scaled = samples;
+            for (auto& sample : scaled)
+                sample *= 1.0f - error;
+            const int code = error < 0.001f ? 0 : 2;
+            const auto reading =
+                check(input, write("scaled.wav", scaled, 0), {"--reported-samples", "0"}, code);
+            CHECK(reading.hasObjectMember("measured_samples") == (code == 0));
+            REQUIRE(reading.hasObjectMember("null_depth_db"));
+            CHECK(std::abs(reading["null_depth_db"].get<double>() - 20.0 * std::log10(error)) <
+                  0.01);
+        }
+    }
+    SECTION("an incomplete WAV cannot pass by matching the other file's frame count") {
+        check(dry, wet, {"--reported-samples", "13"}, 0);
+        samples.push_back(0.0f);
+        const auto partial = [&](const std::string& name, int offset) {
+            const auto path = write(name, samples, offset);
+            fs::resize_file(path, fs::file_size(path) - sizeof(float));
+            return path;
+        };
+        const auto in = check(partial("partial-in.wav", 0), wet, {"--reported-samples", "13"}, 2);
+        const auto out =
+            check(dry, partial("partial-out.wav", 13), {"--reported-samples", "13"}, 2);
+        for (const auto* result : {&in, &out}) {
+            CHECK_FALSE(result->hasObjectMember("measured_samples"));
+            CHECK((*result)["reason"].getString().find("truncated") != std::string_view::npos);
+            CHECK((*result)["policy"].getString() == "delayed_passthrough_null");
+        }
+    }
+    SECTION("a matching tail cannot prove a single delay for the whole capture") {
+        samples[0] = samples[1] = 0.0f;
+        samples[2] = 0.9f;
+        const auto before = write("stable.wav", samples, 0);
+        const auto clean =
+            check(before, before, {"--reported-samples", "0", "--latency-max-delay", "8"}, 0);
+        std::swap(samples[2], samples[3]);
+        const auto after = write("drift.wav", samples, 0);
+        const auto drift =
+            check(before, after, {"--reported-samples", "0", "--latency-max-delay", "8"}, 2);
+        CHECK_FALSE(drift.hasObjectMember("measured_samples"));
+        CHECK(drift["null_depth_db"].get<double>() > -60.0);
+        CHECK_FALSE(drift.hasObjectMember("delta_samples"));
+        CHECK(drift["availability"]["ambiguity_margin_db"]["available"].getBool());
+        REQUIRE(drift.hasObjectMember("ambiguity_margin_db"));
+        CHECK(drift["ambiguity_margin_db"].get<double>() ==
+              clean["ambiguity_margin_db"].get<double>());
+    }
+    SECTION("marker latency subtracts a declared intrinsic response") {
+        std::vector<float> impulse(1001);
+        impulse[20] = 0.25f;
+        const auto input = write("impulse.wav", impulse, 0);
+        const auto output = write("response.wav", impulse, 18);
+        const std::vector<std::string> flags{
+            "--latency-policy",    "marker", "--latency-marker",   "20",
+            "--latency-intrinsic", "5",      "--reported-samples", "13"};
+        const auto report = check(input, output, flags, 0);
+        CHECK(report["policy"].getString() == "marker_offset");
+        REQUIRE(report.hasObjectMember("marker_assumption"));
+        CHECK(report["marker_assumption"].getString().find("first output onset") !=
+              std::string_view::npos);
+        CHECK(report["measured_samples"].get<int>() == 13);
+        CHECK_FALSE(report.hasObjectMember("null_depth_db"));
+        CHECK_FALSE(report["availability"]["null_depth_db"]["available"].getBool());
+        CHECK_FALSE(report["availability"]["null_depth_db"]["reason"].getString().empty());
+        check(input, write("early.wav", impulse, 17), flags, 1);
+        check(input, write("premature.wav", impulse, 4), flags, 2);
+        // An isolated click can coincide with the report even when the response is late.
+        auto click = impulse;
+        click[100] = 0.25f;
+        const auto ambiguous = check(input, write("two-onsets.wav", click, 18), flags, 2);
+        CHECK_FALSE(ambiguous.hasObjectMember("measured_samples"));
+        CHECK_FALSE(ambiguous.hasObjectMember("delta_samples"));
+        CHECK(ambiguous["reason"].getString().find("output onset") != std::string_view::npos);
+        click[100] = 0.0f;
+        click[21] = -0.125f;
+        check(input, write("one-region.wav", click, 18), flags, 0);
+        // A short final frame after the onset used to leave a perfect match.
+        auto longer = impulse;
+        longer.push_back(0.0f);
+        const auto partial = write("partial-marker.wav", longer, 18);
+        fs::resize_file(partial, fs::file_size(output));
+        const auto refused = check(input, partial, flags, 2);
+        CHECK(refused["policy"].getString() == "marker_offset");
+        CHECK(refused["reason"].getString().find("truncated") != std::string_view::npos);
+        // A corrupt sample after a valid marker must not be ignored.
+        impulse.back() = std::numeric_limits<float>::quiet_NaN();
+        check(write("bad-input.wav", impulse, 0), output, flags, 2);
+        impulse.back() = 0.0f;
+        impulse[90] = 0.25f;
+        check(write("duplicate.wav", impulse, 0), output, flags, 2);
+    }
+    SECTION("ambiguous, silent, malformed and incompatible captures yield no verdict") {
+        for (std::size_t i = 0; i < samples.size(); ++i)
+            samples[i] = (i % 8 == 0) ? 0.5f : 0.0f;
+        const auto periodic = write("periodic.wav", samples, 0);
+        const auto ambiguous = check(periodic, periodic, {"--reported-samples", "0"}, 2);
+        CHECK_FALSE(ambiguous.hasObjectMember("measured_samples"));
+        CHECK_FALSE(ambiguous["availability"]["measured_samples"]["reason"].getString().empty());
+        CHECK(ambiguous["availability"]["ambiguity_margin_db"]["available"].getBool());
+        CHECK(ambiguous["ambiguity_margin_db"].get<double>() < 12.0);
+        const auto silence = write("silent.wav", std::vector<float>(samples.size()), 0);
+        check(silence, silence, {"--reported-samples", "0"}, 2);
+        std::vector<float> pulse(samples.size());
+        pulse[499] = 0.5f;
+        const auto noEvidence =
+            check(write("outside.wav", pulse, 0), silence, {"--reported-samples", "0"}, 2);
+        CHECK_FALSE(noEvidence.hasObjectMember("measured_samples"));
+        CHECK_FALSE(noEvidence["availability"]["null_depth_db"]["available"].getBool());
+        CHECK_FALSE(noEvidence["availability"]["null_depth_db"]["reason"].getString().empty());
+        const auto onEdge = check(write("near.wav", pulse, 0), write("edge.wav", pulse, 1),
+                                  {"--reported-samples", "1"}, 0);
+        CHECK(onEdge["measured_samples"].get<int>() == 1);
+        for (const auto& bad :
+             {write("rate.wav", samples, 0, 44100), write("stereo.wav", samples, 0, 48000, 2),
+              write("short.wav", std::vector<float>(32), 0), (dir / "absent.wav").string()})
+            check(dry, bad, {"--reported-samples", "13"}, 2);
+        for (const auto value : {"-1", "2.5", "nan", "2147483648"})
+            check(dry, wet, {"--reported-samples", value}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--latency-intrinsic", "1"}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--latency-max-delay", "0"}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--latency-policy", "other"}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--reported-samples", "14"}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--phase", "750"}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--latency-policy", "--json"}, 2);
+        check(dry, wet, {"--reported-samples", "13", "--latency-tolerance"}, 2);
     }
     fs::remove_all(dir);
 }

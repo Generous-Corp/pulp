@@ -2231,6 +2231,11 @@ jobs:
       # Keep the ordinary build matrix out of sanitizer-owned build dirs so
       # cached CMake flags such as -fsanitize=address cannot bleed into it.
       PULP_BUILD_DIR: build-${{ matrix.key }}
+      # A short `pulp` command ends before its background update check can write
+      # its cache, so each one the tests start asks GitHub again, without a
+      # token. One full suite used up the 60 anonymous reads an hour that every
+      # runner behind the same address shares.
+      PULP_UPDATE_CHECK_DISABLED: "1"
       # ── ccache correctness overrides ─────────────────────────────────────
       # The self-hosted macOS runners' service env (~/actions-runner-*/.env)
       # sets CCACHE_DEPEND=true with the default compiler_check=mtime on a
@@ -2630,9 +2635,10 @@ jobs:
             ~/Library/Caches/ccache
             ~/.cache/ccache
             ~/AppData/Local/ccache
-          key: ${{ runner.os }}-${{ matrix.key || 'build' }}-ccache-${{ hashFiles('**/CMakeLists.txt', 'tools/cmake/*.cmake') }}-${{ github.ref }}
+          # Never an exact match: the prefix restores the newest entry of main.
+          # ccache checks every object itself, so no input hash belongs here.
+          key: ${{ runner.os }}-${{ matrix.key || 'build' }}-ccache-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-${{ matrix.key || 'build' }}-ccache-${{ hashFiles('**/CMakeLists.txt', 'tools/cmake/*.cmake') }}-
             ${{ runner.os }}-${{ matrix.key || 'build' }}-ccache-
 
       - name: Activate pinned mise candidate toolchain
@@ -3382,6 +3388,7 @@ jobs:
           retention-days: 14
 
       - name: Ccache stats
+        id: ccache-stats
         if: always()
         run: |
           if command -v ccache >/dev/null 2>&1; then
@@ -3395,21 +3402,21 @@ jobs:
             # counter-less snapshot exits 2 and prints no per-job line, so an
             # absent line is never read as a hit.
             ccache --print-stats > "$RUNNER_TEMP/ccache-after.txt" || true
-            python3 tools/ci/ccache_job_delta.py \
+            python3 tools/ci/ccache_job_delta.py --github-output "$GITHUB_OUTPUT" \
               "$RUNNER_TEMP/ccache-before.txt" "$RUNNER_TEMP/ccache-after.txt" || true
           else
             echo "ccache not available; skipping stats"
           fi
         shell: bash
 
-      # Same scope as the FetchContent save above. `cache-hit != 'true'` means
-      # this refreshes once per distinct primary key: the key embeds
-      # hashFiles('**/CMakeLists.txt', 'tools/cmake/*.cmake'), so a main push
-      # republishes whenever the build definition moves and rides the existing
-      # entry otherwise. GitHub cache keys are immutable, so a hit cannot be
-      # overwritten in place regardless.
+      # Same scope as the FetchContent save above, but only when this build had to
+      # compile 150 files or more, or started without a cache. An entry goes out of
+      # date when main changes a widely included header, not when a CMake file
+      # changes: with a CMake hash as the key, every job compiled the same 600
+      # files again (17 minutes each) until the next CMake change, and 1.3 GB
+      # entries that saved nothing filled the repository's 10 GB cache.
       - name: Save ccache (main push, GitHub-hosted Linux/Windows)
-        if: runner.environment == 'github-hosted' && runner.os != 'macOS' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ccache-cache.outputs.cache-hit != 'true'
+        if: runner.environment == 'github-hosted' && runner.os != 'macOS' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (steps.ccache-cache.outputs.cache-matched-key == '' || fromJSON(steps.ccache-stats.outputs.misses || '0') >= 150)
         uses: actions/cache/save@v6
         with:
           path: |

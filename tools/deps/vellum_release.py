@@ -33,6 +33,7 @@ from typing import Any, Iterable
 REPOSITORY = "Generous-Corp/vellum"
 REPOSITORY_URL = f"https://github.com/{REPOSITORY}"
 PLATFORM = "darwin-arm64"
+WEB_SDK = "web-wasm32"
 # The platform names Pulp's configure can derive for a target, spelled the way
 # Vellum names its release archives (tools/cmake/PulpVellumLock.cmake).
 PLATFORMS = (
@@ -79,7 +80,7 @@ def gpu_checksum_names(platform: str = PLATFORM) -> tuple[str, str]:
 def published_platforms(names: Iterable[str], tag: str) -> tuple[list[str], list[str]]:
     """The known platforms whose SDK and gpu-runtime archives are among <names>."""
     present = set(names)
-    return ([p for p in PLATFORMS if sdk_asset_name(tag, p) in present],
+    return ([p for p in (*PLATFORMS, WEB_SDK) if sdk_asset_name(tag, p) in present],
             [p for p in PLATFORMS if gpu_asset_name(tag, p) in present])
 
 

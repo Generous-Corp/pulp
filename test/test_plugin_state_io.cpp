@@ -63,7 +63,8 @@ public:
 
     std::vector<uint8_t> serialize_plugin_state() const override {
         ++serialize_calls;
-        if (throw_on_serialize) throw std::runtime_error("serialize");
+        if (throw_on_serialize)
+            throw std::runtime_error("serialize");
         return std::vector<uint8_t>(plugin_state.begin(), plugin_state.end());
     }
 
@@ -1094,6 +1095,31 @@ TEST_CASE("StateKeeper notices a block that ran after a load began",
     CHECK(rig.save() != rig.song);
 }
 
+TEST_CASE("StateKeeper drops a refusal when a dirty report follows it during the load",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    {
+        Loading loading(rig.keeper, rig.store, rig.processor);
+        REQUIRE(loading.was_untouched());
+        REQUIRE_FALSE(rig.keeper.load(rig.song, rig.store, rig.processor, loading));
+        rig.keeper.change_reported();
+    }
+    CHECK(rig.save() != rig.song);
+}
+
+TEST_CASE("StateKeeper remembers dirty reports without refused bytes",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    if (GENERATE(false, true))
+        REQUIRE_FALSE(rig.load({}));
+    rig.keeper.change_reported();
+    CHECK_FALSE(rig.untouched());
+    rig.processor.refused = "song";
+    REQUIRE_FALSE(rig.load(rig.song));
+    CHECK(rig.save() != rig.song);
+}
+
 TEST_CASE("StateKeeper keeps the last of two refused states",
           "[format][plugin-state][state-keeper]") {
     KeeperRig rig;
@@ -1136,4 +1162,62 @@ TEST_CASE("StateKeeper keeps a refused state when the plug-in can save again but
         rig.processor.fail_to_save = false;
         CHECK(rig.save() != rig.song);
     }
+}
+
+TEST_CASE("StateKeeper reuses the payload captured while checking a changed refusal",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    REQUIRE_FALSE(rig.load(rig.song));
+    CHECK(rig.save() == rig.song);
+    rig.processor.work = "mine";
+    rig.processor.throw_after_serialize = rig.processor.saves + 1;
+    const auto saved = rig.save();
+    KeeperRig reopened;
+    REQUIRE(reopened.load(saved));
+    CHECK(reopened.processor.work == "mine");
+}
+
+TEST_CASE("plugin_state_io restores current parameters after an older payload that sets them",
+          "[format][plugin-state][state-keeper][owned-state]") {
+    const pulp::test::PayloadSetsAmount payload(GENERATE(false, true));
+    const bool failed = GENERATE(false, true);
+    KeeperRig rig;
+    rig.processor.set_amount(2.5f); // the payload rounds it to 2
+    REQUIRE_FALSE(rig.save().empty());
+    rig.processor.fail_to_save = failed;
+    KeeperRig later;
+    REQUIRE(pulp::format::plugin_state_io::deserialize(rig.save(), later.store, later.processor));
+    CHECK(later.processor.amount() == (failed ? 2.5f : 2.0f));
+}
+
+TEST_CASE("plugin_state_io keeps the whole 32-bit length range and reports what exceeds it",
+          "[format][plugin-state][state-keeper]") {
+    namespace io = pulp::format::plugin_state_io;
+    KeeperRig rig;
+    auto large = rig.song;
+    large[15] |= 0x80; // 2 GiB more than there is
+    CHECK(io::inspect_restore_blob(large).status ==
+          io::RestoreDiagnosticStatus::payload_size_mismatch);
+    CHECK_FALSE(rig.load(large));
+
+    rig.processor.work = std::string(100, 'w');
+    const auto restore =
+        pulp::runtime::make_scope_guard([] { io::detail::max_section_bytes.store(UINT32_MAX); });
+    io::detail::max_section_bytes.store(100);
+    CHECK_FALSE(rig.save().empty());
+    io::detail::max_section_bytes.store(99);
+    CHECK(rig.save().empty());
+}
+
+TEST_CASE("StateKeeper cancels an unsuccessful provisional window probe",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    rig.processor.fail_to_save = true;
+    rig.keeper.window_probing(rig.store, rig.processor);
+    rig.keeper.window_probe_cancel();
+    rig.processor.fail_to_save = false;
+    REQUIRE_FALSE(rig.load(rig.song));
+    CHECK(rig.save() == rig.song);
 }

@@ -105,6 +105,10 @@
 
 set -u
 
+# Short `pulp` commands started by tests would each ask GitHub for the latest
+# release, without a token (see the build job in .github/workflows/build.yml).
+export PULP_UPDATE_CHECK_DISABLED=1
+
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"
 if [ -z "$ROOT" ]; then
     echo "gates.sh: not in a git working tree" >&2

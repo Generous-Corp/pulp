@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <numeric>
 #include <vector>
 
@@ -108,4 +109,22 @@ TEST_CASE("DcBlocker preserves state across irregular callback partitions",
     const auto replayed_output = process_partitioned(partitioned);
     REQUIRE(replayed_output == scalar_output);
     REQUIRE(replayed_output == partitioned_output);
+}
+
+TEST_CASE("DcBlocker keeps finite history", "[signal][dc-blocker][finite-history]") {
+    const auto check = []<typename T>() {
+        for (T bad : {std::numeric_limits<T>::quiet_NaN(), std::numeric_limits<T>::infinity(),
+                      -std::numeric_limits<T>::infinity()}) {
+            DcBlocker<T> actual, expected;
+            for (int i = 0; i < 4096; ++i) {
+                const T clean = i == 65 ? T{0} : T(0.1 * std::sin(i * 0.17));
+                CHECK(actual.process(i == 65 ? bad : clean) == expected.process(clean));
+            }
+            actual.reset();
+            expected.reset();
+            CHECK(actual.process(T{0.25}) == expected.process(T{0.25}));
+        }
+    };
+    check.template operator()<float>();
+    check.template operator()<double>();
 }

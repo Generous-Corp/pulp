@@ -109,6 +109,7 @@ enum class StoreLayout : uint8_t {
 /// serialize() with an explicit store layout. serialize(store, processor) is
 /// StoreLayout::full. The result always loads through deserialize(), and a
 /// parameter-free store blob is also valid for releases that predate the layout.
+/// Empty when a section is too large for the envelope's 32-bit lengths.
 std::vector<uint8_t> serialize(const state::StateStore& store, const Processor& processor,
                                StoreLayout layout);
 
@@ -136,28 +137,27 @@ std::shared_ptr<const std::vector<uint8_t>> plugin_state_payload(const Processor
 bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint8_t> plugin_blob,
                        state::StateStore& store, Processor& processor);
 
+namespace detail {
+/// Most bytes the store or the payload may take in an envelope. Tests lower it.
+inline std::atomic<uint32_t> max_section_bytes{UINT32_MAX};
+} // namespace detail
+
 /// Keeps a plug-in instance's saved work from being replaced by less than it
-/// was. The AU v2, AUv3, VST3 and CLAP adapters each own one.
+/// was. The VST3 and CLAP adapters each own one in this split.
 ///
-/// - A save whose serialize_plugin_state() throws writes the processor's last
-///   good payload beside the current parameters and logs a warning. The last
-///   good payload is the one last saved or last restored, so the two may never
-///   have been in use together: a payload that depends on parameter values must
-///   load with any. A payload read while a load runs is never the last good one. Without one, the parameters are saved alone. When the
-///   payload also carries the parameters
-///   (Processor::plugin_state_carries_parameters()), loading such a save takes
-///   the parameter values of the older payload.
+/// - A save whose serialize_plugin_state() throws writes the payload last saved
+///   or last restored beside the current parameters. A payload read while a load
+///   runs never counts. Without one, the parameters are saved alone.
 /// - A state refused by an instance nothing has happened to yet is written back
-///   unchanged by the next save, for as long as the instance stays as the
-///   refusal left it. A newer release may be able to read it. The first save or
-///   load that finds a parameter or the payload different gives those bytes up
-///   for good, so a damaged state never replaces new work. A change undone
-///   before then is no change. While the processor cannot say what its payload
-///   is, only the parameters are compared; if it never could, any data of its own wins
-///   as soon as it can. "Nothing has happened" means: no block rendered, no
+///   unchanged by the next save, until a save or load finds a parameter or the
+///   payload different. "Nothing has happened" means: no block rendered, no
 ///   state loaded, every parameter at its default, no change reported, and
-///   nothing changed since a window was opened.
+///   nothing changed since a window was opened. While the processor cannot say
+///   what its payload is, only the parameters are compared; if it never could,
+///   any data of its own wins as soon as it can.
 /// - A second refused state takes the place of the first.
+///
+/// "When a save or a load fails" in docs/guides/formats.md has the full rules.
 ///
 /// It costs a plug-in nothing until a load is refused or a window opens before
 /// the first block and load. No lock is held while the processor runs.
@@ -204,6 +204,7 @@ class StateKeeper {
         bool untouched_ = false;
         bool holding_ = false; ///< the keeper already held a refused state
         bool keep_ = true;
+        std::uint64_t begun_ = 0;
     };
 
     /// Forget everything; the processor was just built.
@@ -217,13 +218,25 @@ class StateKeeper {
 
     /// A window is about to open, through which the user can change anything.
     void window_opening(const state::StateStore& store, const Processor& processor);
+    /// Capture the pre-creation baseline. Call window_opened() only when the
+    /// editor was actually created; failed probes must not count as a window.
+    void window_probing(const state::StateStore& store, const Processor& processor);
+    void window_opened() noexcept;
+    void window_probe_cancel() noexcept;
 
     /// The adapter took a raised Processor::flag_state_dirty(). Main thread.
-    void change_reported();
+    void change_reported(bool from_restore = false);
 
     [[nodiscard]] Save prepare_save(const state::StateStore& store, const Processor& processor);
 
-    /// serialize() and deserialize() with the rules above.
+    /// The envelope for @p state, which prepare_save() returned and refused
+    /// nothing. It says when the parameters are newer than the payload.
+    static std::vector<uint8_t> wrap(const Save& state, const state::StateStore& store,
+                                     const Processor& processor,
+                                     StoreLayout layout = StoreLayout::full);
+
+    /// serialize() and deserialize() with the rules above. An empty save() has
+    /// failed: tell the host, so that it keeps what it has.
     std::vector<uint8_t> save(const state::StateStore& store, const Processor& processor,
                               StoreLayout layout = StoreLayout::full);
     bool load(std::span<const uint8_t> bytes, state::StateStore& store, Processor& processor,
@@ -236,7 +249,7 @@ class StateKeeper {
     /// the last good payload for a later save fallback.
     void accepted_without_payload();
     void refused(std::span<const uint8_t> bytes, const state::StateStore& store,
-                 const Processor& processor, const Loading& loading, int container = 0);
+                 Processor& processor, const Loading& loading, int container = 0);
 
   private:
     struct Snapshot {
@@ -246,7 +259,10 @@ class StateKeeper {
     static std::shared_ptr<const Snapshot> capture(const state::StateStore& store,
                                                    const Processor& processor);
 
-    bool untouched(const state::StateStore& store, const Processor& processor);
+    bool untouched(const state::StateStore& store, const Processor& processor,
+                   std::shared_ptr<const Snapshot>* observed = nullptr);
+    /// A report is waiting that the refused restore did not raise. Under mutex_.
+    bool edited_since_refusal(const Processor& processor) const;
     /// Drop baseline and refused state. @return true when there was one.
     bool forget_refused();
 
@@ -254,11 +270,41 @@ class StateKeeper {
     std::mutex mutex_;
     /// What an untouched instance looks like, once there is a reason to know.
     std::shared_ptr<const Snapshot> baseline_;
+    std::shared_ptr<const Snapshot> provisional_baseline_;
     std::shared_ptr<const Refused> refused_;
     std::shared_ptr<const Bytes> last_good_;
     bool window_opened_ = false; ///< ever, so the user may have cleared something
     int loads_running_ = 0;
     std::uint64_t loads_begun_ = 0;
+    std::uint64_t refused_load_ = 0;
+    bool dirty_pending_from_restore_ = false;
+    const Processor* processor_ = nullptr;
+};
+
+/// One attempt to open an editor: counts as a window only once opened() is
+/// called, so an editor that fails to open leaves the keeper as it was. A null
+/// keeper does nothing.
+class WindowAttempt {
+  public:
+    WindowAttempt(StateKeeper* keeper, const state::StateStore& store, const Processor& processor)
+        : keeper_(keeper) {
+        if (keeper_)
+            keeper_->window_probing(store, processor);
+    }
+    WindowAttempt(const WindowAttempt&) = delete;
+    WindowAttempt& operator=(const WindowAttempt&) = delete;
+    ~WindowAttempt() {
+        if (keeper_)
+            keeper_->window_probe_cancel();
+    }
+    void opened() noexcept {
+        if (keeper_)
+            keeper_->window_opened();
+        keeper_ = nullptr;
+    }
+
+  private:
+    StateKeeper* keeper_;
 };
 
 } // namespace plugin_state_io

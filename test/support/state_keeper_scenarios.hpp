@@ -4,9 +4,12 @@
 // state when something goes wrong, run against each adapter through its own
 // host-facing calls. See plugin_state_io::StateKeeper.
 
+#include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/processor.hpp>
+#include <pulp/runtime/scope_guard.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -23,6 +26,8 @@ class StateKeeperProcessor : public format::Processor {
     static constexpr state::ParamID kAmount = 1;
     static inline StateKeeperProcessor* last = nullptr;
     static inline format::PluginCategory category = format::PluginCategory::Effect;
+    static inline bool payload_sets_amount = false;
+    static inline bool declares_parameters = false;
 
     StateKeeperProcessor() {
         last = this;
@@ -51,18 +56,30 @@ class StateKeeperProcessor : public format::Processor {
         out.clear();
     }
 
+    bool plugin_state_carries_parameters() const override {
+        return declares_parameters;
+    }
     std::vector<uint8_t> serialize_plugin_state() const override {
         ++saves;
         if (fail_to_save)
             throw std::runtime_error("cannot save");
-        return {work.begin(), work.end()};
+        if (throw_after_serialize > 0 && saves > throw_after_serialize)
+            throw std::runtime_error("cannot save");
+        std::vector<uint8_t> bytes(work.begin(), work.end());
+        if (payload_sets_amount)
+            bytes.push_back(static_cast<uint8_t>(amount()));
+        return bytes;
     }
     bool deserialize_plugin_state(std::span<const uint8_t> bytes) override {
         if (during_load)
             during_load();
-        const std::string incoming(bytes.begin(), bytes.end());
+        std::string incoming(bytes.begin(), bytes.end());
         if (!refused.empty() && incoming == refused)
             return false;
+        if (payload_sets_amount && !incoming.empty()) {
+            set_amount(static_cast<float>(incoming.back()));
+            incoming.pop_back();
+        }
         work = incoming;
         return true;
     }
@@ -78,7 +95,20 @@ class StateKeeperProcessor : public format::Processor {
     std::string refused; ///< a payload it cannot read
     bool fail_to_save = false;
     mutable int saves = 0;
+    int throw_after_serialize = 0;
     std::function<void()> during_load;
+};
+
+/// While it lives, the payload also holds the amount, in whole units.
+struct PayloadSetsAmount {
+    explicit PayloadSetsAmount(bool declared) {
+        StateKeeperProcessor::payload_sets_amount = true;
+        StateKeeperProcessor::declares_parameters = declared;
+    }
+    ~PayloadSetsAmount() {
+        StateKeeperProcessor::payload_sets_amount = StateKeeperProcessor::declares_parameters =
+            false;
+    }
 };
 
 inline std::unique_ptr<format::Processor> create_state_keeper_processor() {
@@ -86,9 +116,9 @@ inline std::unique_ptr<format::Processor> create_state_keeper_processor() {
 }
 
 /// @p make returns a unique_ptr to a new instance with `processor`, `save()`,
-/// which returns Pulp's bytes from the saved state, `load(bytes)`, `play()`,
-/// which renders one block, and `tell_host()`, which lets the adapter deliver
-/// what the processor reported.
+/// which returns Pulp's bytes from the saved state or none when it failed,
+/// `load(bytes)`, `play()`, which renders one block, and `tell_host()`, which
+/// lets the adapter deliver what the processor reported.
 template <typename Make> void check_state_keeper(Make make) {
     using Bytes = std::vector<uint8_t>;
     const auto saved_state = [&](const char* work, float amount) {
@@ -124,6 +154,23 @@ template <typename Make> void check_state_keeper(Make make) {
         host->processor->fail_to_save = false;
         host->processor->work = "newer";
         CHECK((reopen(host->save()) == Found{"newer", 5.0f}));
+    }
+    SECTION("a failed save keeps the current parameters where the payload sets them too") {
+        const PayloadSetsAmount payload(GENERATE(false, true));
+        auto host = make();
+        host->processor->work = "mine";
+        CHECK((reopen(host->save()) == Found{"mine", 1.0f}));
+        host->processor->set_amount(5.0f);
+        host->processor->fail_to_save = true;
+        CHECK((reopen(host->save()) == Found{"mine", 5.0f}));
+    }
+    SECTION("a state too large to write fails the save") {
+        auto& limit = format::plugin_state_io::detail::max_section_bytes;
+        const runtime::ScopeGuard restore([&] { limit.store(UINT32_MAX); });
+        auto host = make();
+        host->processor->work = "mine";
+        limit.store(1);
+        CHECK(host->save().empty());
     }
     SECTION("a failed save after opening a song keeps the song's data") {
         auto host = make();
@@ -209,6 +256,44 @@ template <typename Make> void check_state_keeper(Make make) {
         host->load(song);
         CHECK((reopen(host->save()).work == "mine"));
     }
+    SECTION("a dirty report delivered during restoration keeps the refused state") {
+        auto host = make();
+        host->processor->refused = "song";
+        if (GENERATE(false, true))
+            host->load(song);
+        host->processor->during_load = [&] {
+            host->processor->flag_state_dirty();
+            host->tell_host();
+        };
+        host->load(song);
+        CHECK(host->save() == song);
+    }
+    SECTION("a dirty report after a refusal drops the refused state") {
+        auto host = make();
+        host->processor->refused = "song";
+        host->load(song);
+        host->processor->fail_to_save = GENERATE(false, true);
+        host->processor->flag_state_dirty();
+        if (GENERATE(false, true)) // the host is told before it saves
+            host->tell_host();
+        CHECK(host->save() != song);
+    }
+    SECTION("a report raised by a refused load, and not delivered before it ends") {
+        auto host = make();
+        auto* processor = host->processor;
+        processor->refused = "song";
+        processor->during_load = [=] { processor->flag_state_dirty(); };
+        for (int loads = GENERATE(1, 2); loads > 0; --loads)
+            host->load(song);
+        REQUIRE(processor->state_dirty_pending());
+        const bool edited = GENERATE(false, true);
+        processor->fail_to_save = GENERATE(false, true);
+        if (edited)
+            processor->flag_state_dirty();
+        if (GENERATE(false, true)) // the host is told before it saves
+            host->tell_host();
+        CHECK((host->save() == song) != edited);
+    }
     SECTION("a new instance gives a damaged state back unchanged") {
         Bytes damaged = song;
         damaged.back() ^= 0x5a;
@@ -241,6 +326,24 @@ template <typename Make> void check_state_keeper(Make make) {
         host->load(song);
         CHECK(host->processor->work == "mine");
     }
+}
+
+/// @p open tries to open @p processor's editor; @p opens says whether it should.
+/// Only then may the user have changed something the processor could not say.
+template <typename Open>
+void check_state_keeper_window(format::plugin_state_io::StateKeeper& keeper,
+                               state::StateStore& store, StateKeeperProcessor& processor,
+                               bool opens, Open open) {
+    processor.work = "song";
+    const auto song = format::plugin_state_io::serialize(store, processor);
+    processor.work.clear();
+    processor.refused = "song";
+    processor.fail_to_save = true;
+    open();
+    const format::plugin_state_io::StateKeeper::Loading loading(keeper, store, processor);
+    REQUIRE_FALSE(keeper.load(song, store, processor, loading));
+    processor.fail_to_save = false;
+    CHECK((keeper.save(store, processor) == song) != opens);
 }
 
 } // namespace pulp::test

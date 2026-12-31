@@ -2015,6 +2015,7 @@ new instance refused back unchanged until something changes. Begin its
 `Loading` before `[super setFullState:]`, which writes the
 parameter values the base class saved; for an instance already in use the adapter
 takes those back before it loads Pulp's bytes, so a refused state leaves the
-parameters alone.
+parameters alone. `fullState` is `nil` when Pulp's bytes cannot be written, and
+a view controller calls `WindowAttempt::opened()` only once its editor exists.
 `test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
 "When a save or a load fails" in `docs/guides/formats.md`.

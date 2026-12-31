@@ -399,7 +399,10 @@ void PulpVst3Processor::terminate_contract_views() {
 }
 
 bool PulpVst3Processor::contract_host_action(const HostActionRequest& request) {
-    if (request.action != HostAction::mark_state_dirty || componentHandler == nullptr)
+    if (request.action != HostAction::mark_state_dirty)
+        return false;
+    state_keeper_.change_reported();
+    if (componentHandler == nullptr)
         return false;
     Steinberg::FUnknownPtr<Steinberg::Vst::IComponentHandler2> handler(componentHandler);
     return handler && handler->setDirty(true) == Steinberg::kResultOk;
@@ -1314,7 +1317,7 @@ IPlugView* PLUGIN_API PulpVst3Processor::createView(FIDString name) {
             return nullptr;
         }
         if (processor_)
-            state_keeper_.window_opening(store_, *processor_);
+            state_keeper_.window_probing(store_, *processor_);
         // A processor with an editor factory opens its editor through the
         // editor-host contract; create_view() stays the path without one.
         if (processor_) {
@@ -1324,16 +1327,26 @@ IPlugView* PLUGIN_API PulpVst3Processor::createView(FIDString name) {
                                                       [this](const HostActionRequest& request) {
                                                           return contract_host_action(request);
                                                       });
-                if (view != nullptr)
+                if (view != nullptr) {
+                    state_keeper_.window_opened();
                     contract_views_.push_back(view);
+                } else {
+                    state_keeper_.window_probe_cancel();
+                }
                 return view;
             }
         }
         if (processor_ && processor_->has_editor()) {
             trace.mark("before_make_plug_view");
-            return make_plug_view(*processor_, store_, owner_alive_.capture(),
-                                  remembered_editor_size_);
+            auto* view = make_plug_view(*processor_, store_, owner_alive_.capture(),
+                                        remembered_editor_size_);
+            if (view != nullptr)
+                state_keeper_.window_opened();
+            else
+                state_keeper_.window_probe_cancel();
+            return view;
         }
+        state_keeper_.window_probe_cancel();
 #endif
     }
     return nullptr;
@@ -1850,7 +1863,7 @@ void PulpVst3Processor::deliver_pending_dirty() {
     // next drain would re-deliver a stale dirty long after the change.
     if (!processor_->consume_state_dirty_flag())
         return;
-    state_keeper_.change_reported();
+    state_keeper_.change_reported(true);
     // setDirty lives on IComponentHandler2, not IComponentHandler, so it has to
     // be queried off the handler the host gave us. Hosts that only implement the
     // v1 interface return null here and the edge is dropped.
@@ -3409,8 +3422,18 @@ tresult PLUGIN_API PulpVst3Processor::getState(IBStream* stream) {
     if (!processor_) return kResultFalse;
     auto data = state_keeper_.save(store_, *processor_,
                                    plugin_state_io::StoreLayout::processor_owned_when_declared);
-    int32 written;
-    return stream->write(data.data(), static_cast<int32>(data.size()), &written);
+    if (data.empty())
+        return kResultFalse; // too large to write; the host keeps what it has
+    constexpr std::size_t kMostPerWrite = std::size_t{1} << 30; // write() counts in int32
+    for (std::size_t at = 0; at < data.size();) {
+        const auto n = std::min(data.size() - at, kMostPerWrite);
+        int32 written = 0;
+        if (const auto result = stream->write(data.data() + at, static_cast<int32>(n), &written);
+            result != kResultOk)
+            return result;
+        at += n;
+    }
+    return kResultOk;
 }
 
 tresult PLUGIN_API PulpVst3Processor::setState(IBStream* stream) {
@@ -3434,9 +3457,11 @@ tresult PLUGIN_API PulpVst3Processor::setState(IBStream* stream) {
 
     plugin_state_io::StateKeeper::Loading loading(state_keeper_, store_, *processor_);
     // Streams end with kResultOk or kResultFalse. Anything else is an error, and
-    // bytes cut short by one are not the host's state to give back.
-    if (read != kResultOk && read != kResultFalse)
+    // bytes cut short by one are not the host's state to apply or give back.
+    if (read != kResultOk && read != kResultFalse) {
         loading.do_not_keep();
+        return kResultFalse;
+    }
     {
         // Hosts call setState while the plug-in is active and rendering, so
         // hold the gate across the restore: acquiring it proves no audio

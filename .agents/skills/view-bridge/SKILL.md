@@ -19,6 +19,8 @@ A/B-against-Pulp-UI measurement discipline, live in the
 
 On macOS, closing the native Audio/MIDI Settings window can leave an active standalone without a key window. The host returns focus to the previously focused window if it is still visible and no other window has taken focus.
 
+That window closes itself on Command-W in `performKeyEquivalent:`, because the standalone menu has no Close item. A new native window in a standalone needs the same handling.
+
 ## Windows editor client pixels
 
 `PluginViewHost::set_size()` and `get_size()` use logical units. HWND client
@@ -4597,7 +4599,7 @@ The GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SH
 
 A plug-in instance that refused its saved state gives those bytes back until
 something changes (`plugin_state_io::StateKeeper`). A user can change anything
-through a window, so every path that opens an editor in the AU v2, AUv3, VST3 or
-CLAP adapter calls `window_opening()` first: the AU v2 editor-context property,
-AUv3 `pulpStore`, `createView()`, and both CLAP `gui_create()` functions. A new
-path must do the same.
+through a window, so every VST3 or CLAP path that opens an editor calls
+`window_probing()` first, then `window_opened()` once the editor exists or
+`window_probe_cancel()` when it could not be made: VST3 `createView()` and both
+CLAP `gui_create()` functions. A new path must do the same.

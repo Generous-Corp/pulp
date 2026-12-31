@@ -830,7 +830,8 @@ std::vector<std::uint8_t> encode(const state::StateStore& store,
                                  std::span<const std::uint8_t> plugin_payload, bool omit_payload) {
     if (omit_payload)
         plugin_payload = {};
-    if (plugin_payload.size() > std::numeric_limits<std::uint32_t>::max())
+    if (plugin_payload.size() >
+        plugin_state_io::detail::max_section_bytes.load(std::memory_order_relaxed))
         return {};
 
     const auto params = store.all_params();
@@ -947,9 +948,16 @@ CFStringRef state_key(int key) {
 }
 
 OSStatus put_state(std::span<const std::uint8_t> data, int key, CFPropertyListRef* out_data) {
-    CFDataRef cf_data = CFDataCreate(kCFAllocatorDefault, data.data(),
-                                     static_cast<CFIndex>(data.size()));
-    if (!cf_data) return noErr;
+    CFDataRef cf_data = data.empty() ? nullptr
+                                     : CFDataCreate(kCFAllocatorDefault, data.data(),
+                                                    static_cast<CFIndex>(data.size()));
+    // Without Pulp's bytes the dictionary would pass for a complete state.
+    if (!cf_data) {
+        if (*out_data)
+            CFRelease(*out_data);
+        *out_data = nullptr;
+        return kAudioUnitErr_InvalidPropertyValue;
+    }
 
     CFMutableDictionaryRef dict = nullptr;
     if (*out_data && CFGetTypeID(*out_data) == CFDictionaryGetTypeID()) {
@@ -984,6 +992,7 @@ OSStatus restore_state(state::StateStore& store, Processor& processor, StateRest
         const std::span<const std::uint8_t> bytes(
             CFDataGetBytePtr(cf_data), static_cast<std::size_t>(CFDataGetLength(cf_data)));
 
+        // Called with the gate held, so that no block starts beside it.
         const auto refuse = [&] {
             if (keeper)
                 keeper->refused(bytes, store, processor, *loading, kCompactKey);
@@ -991,10 +1000,10 @@ OSStatus restore_state(state::StateStore& store, Processor& processor, StateRest
         };
 
         compact_state::Decoded decoded;
-        if (compact_state::decode(bytes, store, decoded) != compact_state::DecodeStatus::ok)
-            return refuse();
-
+        const auto status = compact_state::decode(bytes, store, decoded);
         auto restore_lock = gate.lock_for_restore();
+        if (status != compact_state::DecodeStatus::ok)
+            return refuse();
         if (decoded.payload_omitted) {
             if (!store.deserialize(decoded.store_blob))
                 return refuse();
@@ -1051,6 +1060,11 @@ OSStatus save_pulp_state(state::StateStore& store, Processor& processor,
     const auto state = keeper.prepare_save(store, processor);
     if (state.refused)
         return put_state(state.refused->bytes, state.refused->container, out_data);
+    // The compact blob cannot say that its parameters are newer than its payload.
+    // The envelope can, and every release reads it under the legacy key.
+    if (state.payload_is_older && !state.payload->empty())
+        return put_state(plugin_state_io::StateKeeper::wrap(state, store, processor), kLegacyKey,
+                         out_data);
     return put_state(compact_state::encode(store, *state.payload), kCompactKey, out_data);
 }
 

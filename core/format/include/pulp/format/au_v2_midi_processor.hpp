@@ -20,6 +20,7 @@
 #include <pulp/state/parameter_event_queue.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 
@@ -144,6 +145,12 @@ public:
 
     OSStatus SaveState(CFPropertyListRef* outData) override;
     OSStatus RestoreState(CFPropertyListRef plist) override;
+    /// Host SysEx messages refused so far, because they were longer than
+    /// `kMaxSysexInputBytes` or too many were waiting. Any thread.
+    std::uint32_t refused_sysex_count() const noexcept {
+        return refused_sysex_.load(std::memory_order_relaxed);
+    }
+
     /// One check of Processor::flag_state_dirty(), as the paced poll makes it.
     void publish_state_dirty() {
         state_dirty_.poll();
@@ -240,7 +247,7 @@ private:
     // effect adapter so behavior is uniform across formats.
     static constexpr std::size_t kMaxEventsPerBlock = kMaxMidiEventsPerBlock;
     static constexpr std::size_t kMaxSysexPerBlock = 64;
-    static constexpr std::size_t kMaxSysexPayloadBytes = 512;
+    static constexpr std::size_t kMaxSysexPayloadBytes = kMaxSysexInputBytes;
     midi::MidiBuffer midi_in_;
     midi::MidiBuffer midi_out_;
 
@@ -254,6 +261,7 @@ private:
         uint16_t length = 0;
     };
     runtime::SpscQueue<SysexChunk, 32> sysex_in_queue_;
+    std::atomic<std::uint32_t> refused_sysex_{0};
 
     // MIDI output: the host installs a callback via
     // kAudioUnitProperty_MIDIOutputCallback (main thread) that the render path
