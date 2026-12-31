@@ -396,6 +396,36 @@ TEST_CASE("AUv3 contextName reaches the processor", "[au][auv3][host-track]") {
     }
 }
 
+TEST_CASE("AUv3 contextName queued off the main thread does not undo a newer one",
+          "[au][auv3][host-track]") {
+    static pulp::format::Processor* processor = nullptr;
+    ScopedFactoryRegistration factory([]() -> std::unique_ptr<pulp::format::Processor> {
+        auto made = create_multibus();
+        processor = made.get();
+        return made;
+    });
+    @autoreleasepool {
+        PulpAudioUnit* unit = make_unit('TstB');
+        dispatch_group_t group = dispatch_group_create();
+        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+          unit.contextName = @"Old";
+        });
+        dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+        dispatch_release(group);
+        unit.contextName = @"New"; // "Old" is still queued
+        CHECK(processor->host_track_info().name == "New");
+        __block bool drained = false;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          drained = true;
+        });
+        for (int i = 0; i < 200 && !drained; ++i)
+            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        REQUIRE(drained);
+        CHECK(processor->host_track_info().name == "New");
+        [unit release];
+    }
+}
+
 TEST_CASE("AUv3 contextName queued off the main thread survives the host releasing the unit",
           "[au][auv3][host-track]") {
     static std::vector<std::string> events;

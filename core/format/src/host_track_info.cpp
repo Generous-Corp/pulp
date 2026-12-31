@@ -38,8 +38,15 @@ std::shared_ptr<HostTrackInfoState> obtain_state(const void* owner) {
 }
 
 void release_host_track_info(const void* owner) {
+    // Destroyed after the lock is released: what the callbacks captured may use
+    // another processor's state as it goes away.
+    std::shared_ptr<HostTrackInfoState> doomed;
     std::lock_guard<std::mutex> lock(table().mutex);
-    table().states.erase(owner);
+    const auto it = table().states.find(owner);
+    if (it == table().states.end())
+        return;
+    doomed = std::move(it->second);
+    table().states.erase(it);
 }
 
 } // namespace detail

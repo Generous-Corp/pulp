@@ -24,6 +24,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <future>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -2016,6 +2017,37 @@ TEST_CASE("host callbacks on two threads may unsubscribe each other",
         // Whichever ran first removed the other.
         REQUIRE(calls == 1);
     }
+}
+
+TEST_CASE("destroying a processor frees its subscribers' captures without a lock held",
+          "[format][host-track][host-name]") {
+    // A capture may use another processor's host information as it goes away.
+    // The other thread is left behind if that deadlocks, so it owns what it uses.
+    struct Shared {
+        Plain other;
+        std::promise<std::string> seen;
+    };
+    struct ReadsOnDestruction {
+        explicit ReadsOnDestruction(std::shared_ptr<Shared> s) : shared(std::move(s)) {}
+        std::shared_ptr<Shared> shared;
+        ~ReadsOnDestruction() {
+            shared->seen.set_value(shared->other.host_name());
+        }
+    };
+    auto shared = std::make_shared<Shared>();
+    shared->other.set_host_name("Logic Pro");
+    auto seen = shared->seen.get_future();
+
+    std::thread([shared] {
+        auto processor = std::make_unique<Plain>();
+        auto capture = std::make_shared<ReadsOnDestruction>(shared);
+        auto subscription =
+            processor->subscribe_host_track_info([capture](const HostTrackInfo&) {});
+        capture.reset();
+        processor.reset();
+    }).detach();
+    REQUIRE(seen.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    CHECK(seen.get() == "Logic Pro");
 }
 
 } // namespace host_track_tests

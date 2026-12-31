@@ -484,6 +484,8 @@ struct PulpWeakUnit {
     pulp::format::ContractSessionRegistry _contractSessions;
     // Reports Processor::flag_state_dirty(). -dealloc stops it first.
     pulp::format::detail::StateDirtyWatch _stateDirty;
+    // Counts -setContextName: calls, so a queued older name is not published.
+    std::atomic<std::uint64_t> _contextNameSerial;
     AUAudioUnitBus *_inputBus;
     AUAudioUnitBus *_outputBus;
     AUAudioUnitBusArray *_inputBusArray;
@@ -565,8 +567,9 @@ struct PulpWeakUnit {
     [super setContextName:contextName];
     // Manual retain/release: the block retains both while it is queued.
     NSString* name = [[contextName copy] autorelease];
+    const std::uint64_t serial = ++_contextNameSerial;
     void (^publish)(void) = ^{
-      if (self->_bridge.processor) {
+      if (self->_bridge.processor && self->_contextNameSerial == serial) {
           self->_bridge.processor->set_host_track_info(
               pulp::format::detail::track_info_from_context_name((CFStringRef)name));
       }
