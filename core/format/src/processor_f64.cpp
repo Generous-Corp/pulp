@@ -324,18 +324,15 @@ bool Processor::set_host_track_info(HostTrackInfo info) {
         listeners = state->listeners;
     }
 
-    // Callbacks run unlocked. One that publishes a newer value has already
-    // delivered it to everyone, so stop handing out the older one.
-    const auto superseded = [&] {
-        std::lock_guard<std::mutex> lock(state->mutex);
-        return state->generation != generation;
-    };
     on_host_track_info_changed(info);
     for (const auto& listener : listeners) {
-        if (superseded())
-            break;
+        std::lock_guard<std::recursive_mutex> delivery(state->delivery_mutex);
         {
             std::lock_guard<std::mutex> lock(state->mutex);
+            // Whoever published a newer value delivers it to everyone, so stop
+            // handing out the older one.
+            if (state->generation != generation)
+                break;
             if (!state->is_listening(listener.id))
                 continue;
         }
@@ -379,6 +376,7 @@ bool Processor::set_host_name(std::string_view name) {
     }
     on_host_name_changed(clean);
     for (const auto& listener : listeners) {
+        std::lock_guard<std::recursive_mutex> delivery(state->delivery_mutex);
         {
             std::lock_guard<std::mutex> lock(state->mutex);
             if (state->host_name_generation != generation)

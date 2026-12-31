@@ -1628,7 +1628,7 @@ public:
 
     /// The host changed what it says about this plug-in's track: see
     /// `pulp/format/host_track_info.hpp`. Called on the thread the host
-    /// delivers on (main or control, never the audio thread; AAX may use any
+    /// delivers on (usually main or control; AU v2 and AAX hosts may use any
     /// non-audio thread), with the whole
     /// current value, only when it differs from the last one. It may arrive
     /// before `prepare()`, while an editor is open, repeatedly, or never. Do

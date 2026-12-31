@@ -152,11 +152,11 @@ HostTrackInfoSubscription::~HostTrackInfoSubscription() {
 
 void HostTrackInfoSubscription::reset() noexcept {
     if (auto state = state_.lock()) {
-        // Destroy the callback outside the lock: its captures may own another
+        // Destroy the callback outside `mutex`: its captures may own another
         // subscription.
         std::shared_ptr<std::function<void(const HostTrackInfo&)>> doomed;
         std::shared_ptr<std::function<void(const std::string&)>> doomed_name;
-        std::lock_guard<std::mutex> lock(state->mutex);
+        std::unique_lock<std::mutex> lock(state->mutex);
         for (auto it = state->listeners.begin(); it != state->listeners.end(); ++it) {
             if (it->id == id_) {
                 doomed = std::move(it->callback);
@@ -171,6 +171,9 @@ void HostTrackInfoSubscription::reset() noexcept {
                 break;
             }
         }
+        lock.unlock();
+        // Wait for a call already running on another thread.
+        std::lock_guard<std::recursive_mutex> delivery(state->delivery_mutex);
     }
     state_.reset();
     id_ = 0;

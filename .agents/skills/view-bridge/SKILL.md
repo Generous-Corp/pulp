@@ -4622,7 +4622,8 @@ CLAP `gui_create()` functions. A new path must do the same.
 
 An editor reads `Processor::host_track_info()` and then subscribes with
 `subscribe_host_track_info()`, which does not replay the current value. Every
-field is optional. Under AAX the callback may arrive off the main thread. See
+field is optional. Under AU v2 and AAX the callback may arrive off the main
+thread; unsubscribing waits for it, so it must not wait for the UI thread. See
 `docs/guides/host-track-info.md`.
 
 `Processor::host_name()` and `subscribe_host_name()` work the same way; the

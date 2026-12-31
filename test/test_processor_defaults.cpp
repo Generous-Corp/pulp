@@ -21,8 +21,12 @@
 #endif
 
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1938,6 +1942,79 @@ TEST_CASE("a track subscription may outlive its processor", "[format][host-track
     }
     CHECK_FALSE(subscription.active());
     subscription.reset();
+}
+
+// A host may deliver off the main thread while the editor is closing. Once
+// reset() returns, the editor may be freed, so no callback may still be running.
+// `subscribe` gets the callback body; `publish` makes the host deliver.
+template <typename Subscribe, typename Publish>
+bool reset_waits_for_running_callback(Subscribe subscribe, Publish publish) {
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool entered = false;
+    bool reset_returned = false;
+    std::atomic<bool> finished{false};
+
+    HostTrackInfoSubscription subscription = subscribe([&] {
+        std::unique_lock<std::mutex> lock(mutex);
+        entered = true;
+        changed.notify_all();
+        // Stay inside long enough for a reset() that does not wait to return.
+        changed.wait_for(lock, std::chrono::milliseconds(200), [&] { return reset_returned; });
+        finished = true;
+    });
+    std::thread host([&] { publish(); });
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        changed.wait(lock, [&] { return entered; });
+    }
+    subscription.reset();
+    const bool finished_first = finished;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        reset_returned = true;
+    }
+    changed.notify_all();
+    host.join();
+    return finished_first;
+}
+
+TEST_CASE("unsubscribing waits for a callback running on another thread",
+          "[format][host-track][host-name]") {
+    Plain processor;
+    CHECK(reset_waits_for_running_callback(
+        [&](auto body) {
+            return processor.subscribe_host_track_info([body](const HostTrackInfo&) { body(); });
+        },
+        [&] { processor.set_host_track_info(named("Break")); }));
+    CHECK(reset_waits_for_running_callback(
+        [&](auto body) {
+            return processor.subscribe_host_name([body](const std::string&) { body(); });
+        },
+        [&] { processor.set_host_name("Logic Pro"); }));
+}
+
+TEST_CASE("host callbacks on two threads may unsubscribe each other",
+          "[format][host-track][host-name]") {
+    for (int round = 0; round < 200; ++round) {
+        Plain processor;
+        HostTrackInfoSubscription track;
+        HostNameSubscription name;
+        std::atomic<int> calls{0};
+        track = processor.subscribe_host_track_info([&](const HostTrackInfo&) {
+            ++calls;
+            name.reset();
+        });
+        name = processor.subscribe_host_name([&](const std::string&) {
+            ++calls;
+            track.reset();
+        });
+        std::thread other([&] { processor.set_host_name("Logic Pro"); });
+        processor.set_host_track_info(named("Break"));
+        other.join();
+        // Whichever ran first removed the other.
+        REQUIRE(calls == 1);
+    }
 }
 
 } // namespace host_track_tests

@@ -85,7 +85,11 @@ struct HostTrackInfoState;
 }
 
 /// Keeps one `subscribe_host_track_info()` callback registered. Destroying or
-/// resetting it removes the callback. It may outlive the processor.
+/// resetting it removes the callback, first waiting for a call that is running
+/// on another thread, so what the callback uses may be freed afterwards. A
+/// callback may reset any subscription of the same processor, its own included.
+/// It must not wait for another thread, which could be the one resetting. The
+/// subscription may outlive the processor.
 class [[nodiscard]] HostTrackInfoSubscription {
   public:
     HostTrackInfoSubscription() = default;

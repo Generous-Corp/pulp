@@ -26,7 +26,10 @@ void on_host_track_info_changed(const pulp::format::HostTrackInfo& info) overrid
 
 An editor that is not the processor subscribes instead. The callback does not
 replay the current value, so read it first. Destroying the subscription removes
-the callback, and it may safely outlive the processor.
+the callback and waits for a call that is running on another thread, so the
+editor may be freed right after. The callback must therefore not wait for
+another thread, such as the UI thread; post work to it instead. The subscription
+may safely outlive the processor.
 
 ```cpp
 refresh(processor.host_track_info());
@@ -34,11 +37,11 @@ subscription_ = processor.subscribe_host_track_info(
     [this](const pulp::format::HostTrackInfo& info) { refresh(info); });
 ```
 
-Both run on the thread the host delivers on (main or control; Pro Tools may use
-any non-audio thread, so move UI work to the UI thread), only when the
-value differs from the last one, processor first. The value may arrive before
-`prepare()`, while the editor is open, repeatedly, or never. Instances are
-independent.
+Both run on the thread the host delivers on: usually main or control, but an
+AU v2 host or Pro Tools may use any non-audio thread, so move UI work to the UI
+thread. They run only when the value differs from the last one, processor first.
+The value may arrive before `prepare()`, while the editor is open, repeatedly,
+or never. Instances are independent.
 
 None of this is for the audio thread: `host_track_info()` locks and copies. If
 `process()` needs a fact such as `is_master`, store it in an atomic from the
