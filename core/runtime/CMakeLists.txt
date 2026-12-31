@@ -116,6 +116,7 @@ target_sources(pulp-runtime PRIVATE
     src/log_sink.cpp
     src/async_stream.cpp
     src/background_job.cpp
+    src/problem.cpp
     src/search_index.cpp
     src/network_stream.cpp
     src/memory_message_channel.cpp
