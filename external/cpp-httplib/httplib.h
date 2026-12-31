@@ -13620,13 +13620,32 @@ inline bool ClientImpl::process_request(Stream &strm, Request &req,
   }
 #endif
 
-  // Handle Expect: 100-continue with timeout
-  if (expect_100_continue && CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND > 0) {
-    time_t sec = CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND / 1000;
-    time_t usec = (CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND % 1000) * 1000;
-    auto ret = detail::select_read(strm.socket(), sec, usec);
-    if (ret <= 0) {
-      // Timeout or error: send body anyway (server didn't respond in time)
+  // Handle Expect: 100-continue.
+  //
+  // Local change, taken from upstream's fix for its issue 2458: wait for the
+  // status line itself. A readable TLS socket may hold only a TLS 1.3 session
+  // ticket, and taking that for a response withheld the body for good. If no
+  // status line arrives in time, send the body anyway.
+  auto status_line_read = false;
+  if (expect_100_continue && write_request_success) {
+    if (CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND > 0) {
+      time_t sec = CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND / 1000;
+      time_t usec = (CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND % 1000) * 1000;
+      // Not in upstream: after a ticket, Mbed TLS 3.6 waits for the next record
+      // inside its read, which only the socket's own timeout ends.
+      auto set_read_timeout = [&](time_t s, time_t us) {
+        strm.set_read_timeout(s, us);
+        detail::set_socket_opt_time(strm.socket(), SOL_SOCKET, SO_RCVTIMEO, s,
+                                    us);
+      };
+      set_read_timeout(sec, usec);
+      status_line_read = read_response_line(strm, req, res, false);
+      set_read_timeout(read_timeout_sec_, read_timeout_usec_);
+    }
+
+    if (!status_line_read) {
+      // No interim response within the timeout: send the body and handle the
+      // response as usual.
       if (!write_request_body(strm, req, error)) { return false; }
       expect_100_continue = false; // Switch to normal response handling
     }
@@ -13634,7 +13653,8 @@ inline bool ClientImpl::process_request(Stream &strm, Request &req,
 
   // Receive response and headers
   // When using Expect: 100-continue, don't auto-skip `100 Continue` response
-  if (!read_response_line(strm, req, res, !expect_100_continue) ||
+  if ((!status_line_read &&
+       !read_response_line(strm, req, res, !expect_100_continue)) ||
       !detail::read_headers(strm, res.headers)) {
     if (write_request_success) { error = Error::Read; }
     output_error_log(error, &req);
@@ -18352,6 +18372,11 @@ inline ssize_t read(session_t session, void *buf, size_t len, TlsError &err) {
   if (!session || !buf) {
     err.code = ErrorCode::Fatal;
     return -1;
+  }
+  // Local change: Mbed TLS would wait for a record even to read no bytes.
+  if (len == 0) {
+    err.code = ErrorCode::Success;
+    return 0;
   }
 
   auto msession = static_cast<impl::MbedTlsSession *>(session);
