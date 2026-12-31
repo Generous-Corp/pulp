@@ -19,7 +19,7 @@
 
 namespace {
 
-using Value = choc::value::Value;
+using Value = choc::value::ValueView;
 
 void usage(std::ostream& out) {
     out << "Usage: pulp music rules check <file> [--json]\n"
@@ -160,7 +160,7 @@ std::vector<Finding> validate_rule(const Value& root) {
         } else {
             std::int64_t progression_bars = 0;
             for (std::size_t i = 0; i < progression.size(); ++i) {
-                const auto chord = progression[i];
+                const auto chord = progression[static_cast<std::uint32_t>(i)];
                 const auto prefix = "$.chord_progression[" + std::to_string(i) + "]";
                 object_has_only(chord, {"symbol", "bars"}, prefix, findings);
                 if (!chord.isObject()) {
@@ -187,7 +187,7 @@ std::vector<Finding> validate_rule(const Value& root) {
         if (!voices.isObject()) {
             findings.push_back({"wrong_type", "$.voices", "voices must be an object"});
         } else {
-            object_has_only(voices, names, "$.voices", findings);
+            object_has_only(voices, {"kick", "snare", "hat", "bass", "arp"}, "$.voices", findings);
             for (const auto name : names) {
                 if (!required(voices, name, "$.voices", findings))
                     continue;
@@ -232,16 +232,20 @@ int cmd_music_rules_check(const std::vector<std::string>& args) {
     std::ostringstream buffer;
     buffer << file.rdbuf();
     try {
-        const auto findings = validate_rule(choc::json::parse(buffer.str()));
+        const auto owned = choc::json::parse(buffer.str());
+        const auto findings = validate_rule(owned);
         if (json) {
             std::cout << "{\"valid\":" << (findings.empty() ? "true" : "false") << ",\"code\":\""
                       << (findings.empty() ? "ok" : findings.front().code) << "\",\"findings\":[";
             for (std::size_t i = 0; i < findings.size(); ++i) {
                 if (i)
                     std::cout << ',';
-                std::cout << "{\"code\":\"" << findings[i].code << "\",\"field\":\""
-                          << findings[i].field << "\",\"message\":\"" << findings[i].message
-                          << "\"}";
+                const auto quote = [](const std::string& value) {
+                    return choc::json::getEscapedQuotedString(value);
+                };
+                std::cout << "{\"code\":" << quote(findings[i].code) << ",\"field\":"
+                          << quote(findings[i].field) << ",\"message\":"
+                          << quote(findings[i].message) << "}";
             }
             std::cout << "]}\n";
         } else if (findings.empty()) {
