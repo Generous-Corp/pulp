@@ -235,6 +235,29 @@ TEST_CASE("A forced acquisition refuses an owned and a leased device alike",
 #endif
 }
 
+#if PULP_TEST_HAS_GPU_COMPUTE
+TEST_CASE("GPU audio refuses a device that runs on the CPU", "[gpu_audio][acquisition]") {
+    pulp::test::FakeGpuCompute lease;
+    CHECK(detail::acquire_compute(&lease).device == &lease);
+    lease.set_adapter_type("integrated-gpu");
+    CHECK(detail::acquire_compute(&lease).device == &lease);
+    lease.set_adapter_type("cpu");
+    const auto leased = detail::acquire_compute(&lease);
+    CHECK(leased.device == nullptr);
+    CHECK(leased.reason == GpuAudioUnavailableReason::SoftwareAdapterOnly);
+
+    auto own = pulp::render::GpuCompute::create();
+    if (!own || !own->initialize_standalone())
+        return;
+    const bool software = own->capabilities().adapter_type == "cpu";
+    const auto owned = detail::acquire_compute();
+    CHECK((owned.device == nullptr) == software);
+    CHECK(owned.owned.get() == owned.device);
+    CHECK(owned.reason == (software ? GpuAudioUnavailableReason::SoftwareAdapterOnly
+                                    : GpuAudioUnavailableReason::None));
+}
+#endif
+
 TEST_CASE("Adapter facts describe the adapter without creating a device",
           "[gpu_audio][adapter-facts]") {
     const auto facts = adapter_facts();

@@ -12,8 +12,10 @@ namespace pulp::gpu_audio::detail {
 ///
 /// With `leased` null it creates and initializes an owned standalone device.
 /// With `leased` non-null it borrows that device (a surface's or an
-/// application's) as given; the consumer's own device checks still apply. Either way a forced process gets no device,
-/// exactly as on a machine without one, and `reason` says why. On success
+/// application's) as given; the consumer's own device checks still apply. Either
+/// way a forced process gets no device, exactly as on a machine without one, and
+/// a device known to run on the CPU is refused; `reason` says why. A leased
+/// surface device does not say what it runs on, so it is taken. On success
 /// `device` is the usable device, `owned` holds it when it was created here,
 /// and `reason` is None. Host thread; may block on adapter and device
 /// requests. Every gpu_audio source that needs a GpuCompute calls this rather

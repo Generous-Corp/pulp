@@ -21,6 +21,7 @@
 #endif
 
 #include "gpu_compute_pool.hpp"
+#include "software_adapter.hpp"
 #include "wavenet_layer_wgsl.hpp"
 
 #include <algorithm>
@@ -2792,10 +2793,9 @@ class DawnGpuCompute : public GpuCompute {
                 adapter_.GetInfo(&info) == wgpu::Status::Success;
             if (r.adapter_info_authentic) {
                 r.backend = backend_name(info.backendType);
-                // Windows' software renderer (WARP, "Microsoft Basic Render
-                // Driver") calls itself an integrated GPU.
-                const bool warp = info.vendorID == 0x1414 && info.deviceID == 0x8c;
-                r.adapter_type = warp ? "cpu" : adapter_type_name(info.adapterType);
+                const bool software = detail::is_software_adapter(
+                    info.adapterType == wgpu::AdapterType::CPU, info.vendorID, info.deviceID);
+                r.adapter_type = software ? "cpu" : adapter_type_name(info.adapterType);
                 r.name = adapter_string(info.device);
                 r.vendor = adapter_string(info.vendor);
                 r.architecture = adapter_string(info.architecture);
