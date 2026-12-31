@@ -83,6 +83,90 @@ prime() {
     ensure_shared_git_source "Dep" "file://$UPSTREAM" "v1" "dep-v1" > "$OUT" 2>&1
 }
 
+echo "== a read-only cache serves complete entries and reports a missing entry"
+(
+    load_setup_lib
+    tmp="$(mktemp -d)" || exit 1
+    export FETCHCONTENT_CACHE_ROOT="$tmp/cache"
+    trap 'chmod u+w "$tmp/cache"; rm -rf "$tmp"' EXIT
+    make_upstream "$tmp/upstream"
+    mkdir -p "$tmp/upstream/gpu-runtime" "$tmp/cache/archive"
+    echo source > "$tmp/upstream/gpu-runtime/source"
+    git -C "$tmp/upstream" add gpu-runtime
+    git -C "$tmp/upstream" commit -qm runtime
+    pin="$(git -C "$tmp/upstream" rev-parse HEAD)"
+    repo="file://$tmp/upstream"
+    git clone -q "$repo" "$tmp/cache/runtime"
+    git clone -q "$repo" "$tmp/cache/dep"
+    mark_source_cache_complete dep "$pin"
+    mark_source_cache_complete archive url digest
+    chmod 555 "$tmp/cache" || exit 1
+    # Root and some Windows filesystems ignore chmod. Record every attempt
+    # and supply the same error there.
+    mkdir -p "$tmp/bin"
+    REAL_MKDIR="$(command -v mkdir)"
+    export REAL_MKDIR
+    cat > "$tmp/bin/mkdir" <<'EOF'
+#!/bin/sh
+case "$1" in
+    *.lock)
+        echo "$1" >> "$FETCHCONTENT_CACHE_ROOT/../attempts"
+        if [ -w "$FETCHCONTENT_CACHE_ROOT" ]; then
+            echo "mkdir: $1: Permission denied" >&2
+            exit 1
+        fi ;;
+esac
+exec "$REAL_MKDIR" "$@"
+EOF
+    chmod +x "$tmp/bin/mkdir"
+    PATH="$tmp/bin:$PATH"
+    export LC_ALL=C
+    run_cache() { "$@" > "$tmp/out" 2>&1; }
+    check "$(run_bounded 3 run_cache prime_gpu_runtime_source "$repo" "$pin" runtime)" 0 "reuse pinned runtime"
+    check "$(run_bounded 3 run_cache ensure_shared_git_source Dep "$repo" "$pin" dep)" 0 "reuse complete Git checkout"
+    check "$(run_bounded 3 run_cache ensure_shared_archive_source Archive url archive unused digest)" 0 "reuse verified archive"
+    check "$([ -e "$tmp/attempts" ] && echo yes || echo no)" no "no lock attempt on a hit"
+    check "$(run_bounded 3 run_cache ensure_shared_git_source_with_retry Dep "$repo" "$pin" missing)" 73 \
+        "a lock failure stops before any clone retry"
+    check "$(grep -Fc "$tmp/cache/.missing.lock" "$tmp/out")" 1 "one error names the lock"
+    check "$(grep -c 'Permission denied' "$tmp/out")" 1 "mkdir explains the failure"
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
+echo "== a vanished lock costs no sleep, but a live successor does"
+(
+    load_setup_lib
+    tmp="$(mktemp -d)" || exit 1
+    trap 'rm -rf "$tmp"' EXIT
+    source_cache_pid_alive() { [ "$1" = "$$" ]; }
+    lock="$tmp/lock"
+    mkdir "$lock"
+    mkdir() {
+        if [ ! -e "$tmp/released" ]; then
+            command mkdir "$1" 2>/dev/null || rmdir "$1"
+            touch "$tmp/released"
+            return 1
+        fi
+        if [ ! -e "$tmp/held" ]; then
+            command mkdir "$1"
+            printf 'pid=%s\nhost=%s\nstarted=%s\n' "$$" "$(source_cache_host)" "$(date +%s)" > "$1/owner"
+            touch "$tmp/held"
+        fi
+        command mkdir "$1"
+    }
+    sleep() {
+        if [ -e "$tmp/waits" ] && [ ! -d "$lock" ]; then exit 1; fi
+        echo wait >> "$tmp/waits"
+        if [ -e "$tmp/held" ]; then release_source_cache_lock "$lock"; fi
+    }
+    acquire_source_cache_lock "$lock" Dep > "$tmp/out" 2>&1
+    check "$?" 0 "the waiter acquires the released lock"
+    check "$(cat "$tmp/waits")" wait "only the live owner causes a sleep"
+    check "$(grep -c "pid $$ on" "$tmp/out")" 1 "the wait names the live owner"
+    check "$(grep -c '^pid=' "$lock/owner")" 1 "the waiter records ownership"
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
 echo "== a lock left by a killed priming run is reclaimed, not waited on"
 (
     load_setup_lib

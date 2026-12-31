@@ -74,6 +74,48 @@ private:
 
 } // namespace
 
+TEST_CASE("Problem registry resolves known and unknown codes", "[runtime][problem]") {
+    const auto known = lookup_problem_code("broker-unavailable");
+    REQUIRE(known.has_value());
+    REQUIRE(known->valid());
+    REQUIRE(known->retryable);
+    REQUIRE(is_registered_problem_code("broker-unavailable"));
+
+    REQUIRE_FALSE(lookup_problem_code("missing-problem").has_value());
+    REQUIRE_FALSE(lookup_problem_code("").has_value());
+    REQUIRE_FALSE(is_registered_problem_code("missing-problem"));
+    REQUIRE_FALSE(is_registered_problem_code(""));
+}
+
+TEST_CASE("Every built-in Problem registry entry is complete", "[runtime][problem]") {
+    constexpr std::array<std::string_view, 8> kCodes{{
+        "broker-unavailable",
+        "instance-not-found",
+        "permission-denied",
+        "unknown-needs-refresh",
+        "no-such-file",
+        "unreadable-audio",
+        "invalid-artifact",
+        "invalid-argument",
+    }};
+
+    for (const auto code : kCodes) {
+        const auto entry = lookup_problem_code(code);
+        REQUIRE(entry.has_value());
+        REQUIRE(entry->valid());
+        REQUIRE(entry->code == code);
+    }
+}
+
+TEST_CASE("Problem valid requires all actionable fields", "[runtime][problem]") {
+    Problem problem;
+    REQUIRE_FALSE(problem.valid());
+    problem.code = "example";
+    problem.sentence = "A sentence.";
+    problem.next_action = "Take an action.";
+    REQUIRE(problem.valid());
+}
+
 TEST_CASE("RuntimeBudgetPolicy keeps critical audio running",
           "[runtime][budget-policy]") {
     RuntimeBudgetRequest request;
