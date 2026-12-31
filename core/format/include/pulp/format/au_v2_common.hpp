@@ -508,17 +508,22 @@ class SkippedReleases {
 
     void keep(const midi::MidiBuffer& skipped) noexcept {
         for (const auto& event : skipped) {
-            if (event.size() < 3) continue;
+            if (event.size() < 3)
+                continue;
             const auto* bytes = event.data();
             auto& channel = channels_[bytes[0] & 0x0F];
             const auto kind = bytes[0] & 0xF0;
             if (kind == 0x80 || (kind == 0x90 && bytes[2] == 0)) {
                 channel.keys.set(bytes[1] & 0x7F);
             } else if (kind == 0xB0) {
-                if (bytes[1] == 64 && bytes[2] < 64) channel.pedal_up = true;
-                else if (bytes[1] == 120) channel.sound_off = true;
-                else if (bytes[1] >= 123) channel.notes_off = true;  // 124-127 imply it
-                else continue;
+                if (bytes[1] == 64 && bytes[2] < 64)
+                    channel.pedal_up = true;
+                else if (bytes[1] == 120)
+                    channel.sound_off = true;
+                else if (bytes[1] >= 123)
+                    channel.notes_off = true; // 124-127 imply it
+                else
+                    continue;
             } else {
                 continue;
             }
@@ -529,17 +534,22 @@ class SkippedReleases {
     /// Call on the empty inbound buffer, before the block's own events go in:
     /// MidiBuffer::sort() keeps the order of events on one frame.
     void hand_over(midi::MidiBuffer& next) noexcept {
-        if (!any_) return;
+        if (!any_)
+            return;
         for (std::size_t c = 0; c < kChannels; ++c) {
             const auto channel = static_cast<std::uint8_t>(c);
             const auto& held = channels_[c];
             if (held.keys.any())
                 for (std::size_t key = 0; key < held.keys.size(); ++key)
                     if (held.keys.test(key))
-                        next.add(midi::MidiEvent::note_off(channel, static_cast<std::uint8_t>(key)));
-            if (held.pedal_up) next.add(midi::MidiEvent::cc(channel, 64, 0));
-            if (held.notes_off) next.add(midi::MidiEvent::cc(channel, 123, 0));
-            if (held.sound_off) next.add(midi::MidiEvent::cc(channel, 120, 0));
+                        next.add(
+                            midi::MidiEvent::note_off(channel, static_cast<std::uint8_t>(key)));
+            if (held.pedal_up)
+                next.add(midi::MidiEvent::cc(channel, 64, 0));
+            if (held.notes_off)
+                next.add(midi::MidiEvent::cc(channel, 123, 0));
+            if (held.sound_off)
+                next.add(midi::MidiEvent::cc(channel, 120, 0));
         }
         clear();
     }

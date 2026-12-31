@@ -78,7 +78,8 @@ class RtInstrumentProcessor : public format::Processor {
         return while_restoring ? std::vector<std::uint8_t>{1} : std::vector<std::uint8_t>{};
     }
     bool deserialize_plugin_state(std::span<const std::uint8_t>) override {
-        if (while_restoring) while_restoring();
+        if (while_restoring)
+            while_restoring();
         return true;
     }
 
@@ -198,9 +199,9 @@ AudioStreamBasicDescription make_float_format(double sample_rate,
 // What a host sends in a block that is skipped, and what must survive it.
 template <class Unit> void send_skipped_events(Unit& unit) {
     REQUIRE(unit.MIDIEvent(0x80, 60, 0, 5) == noErr);
-    REQUIRE(unit.MIDIEvent(0x91, 62, 0, 6) == noErr);  // a note-off by velocity 0
+    REQUIRE(unit.MIDIEvent(0x91, 62, 0, 6) == noErr); // a note-off by velocity 0
     REQUIRE(unit.MIDIEvent(0xB0, 64, 0, 7) == noErr);
-    REQUIRE(unit.MIDIEvent(0x90, 70, 100, 8) == noErr);  // these two are dropped
+    REQUIRE(unit.MIDIEvent(0x90, 70, 100, 8) == noErr); // these two are dropped
     REQUIRE(unit.MIDIEvent(0xB0, 1, 99, 9) == noErr);
     REQUIRE(unit.MIDIEvent(0xB2, 123, 0, 10) == noErr);
     REQUIRE(unit.MIDIEvent(0xB2, 120, 0, 11) == noErr);
@@ -393,7 +394,7 @@ TEST_CASE("AU v2 instrument keeps the note-offs of a block skipped by a restore"
     REQUIRE(g_last_rt_processor != nullptr);
 
     RtInstrumentProcessor::while_restoring = [&] {
-        g_last_rt_processor->seen_midi_count = 99;  // untouched by a skipped block
+        g_last_rt_processor->seen_midi_count = 99; // untouched by a skipped block
         for (int block = 0; block < 2; ++block) {
             send_skipped_events(instrument);
             OSStatus status = noErr;
@@ -421,9 +422,9 @@ TEST_CASE("AU v2 instrument keeps the note-offs of a block skipped by a restore"
     }
     REQUIRE(status == noErr);
     REQUIRE(allocations == 0);
-    const std::vector<std::array<std::uint8_t, 3>> expected{
-        {{0x80, 60, 0}}, {{0xB0, 64, 0}}, {{0x81, 62, 0}},
-        {{0xB2, 123, 0}}, {{0xB2, 120, 0}}, {{0x90, 60, 100}}};
+    const std::vector<std::array<std::uint8_t, 3>> expected{{{0x80, 60, 0}},  {{0xB0, 64, 0}},
+                                                            {{0x81, 62, 0}},  {{0xB2, 123, 0}},
+                                                            {{0xB2, 120, 0}}, {{0x90, 60, 100}}};
     REQUIRE(g_last_rt_processor->seen_midi_count == expected.size());
     for (std::size_t i = 0; i < expected.size(); ++i) {
         CAPTURE(i);
@@ -431,7 +432,7 @@ TEST_CASE("AU v2 instrument keeps the note-offs of a block skipped by a restore"
         REQUIRE(g_last_rt_processor->seen_midi[i].offset == 0);
     }
     REQUIRE(instrument.Render(flags, timestamp, kFrames) == noErr);
-    REQUIRE(g_last_rt_processor->seen_midi_count == 0);  // once only
+    REQUIRE(g_last_rt_processor->seen_midi_count == 0); // once only
 
     instrument.DoCleanup();
 }

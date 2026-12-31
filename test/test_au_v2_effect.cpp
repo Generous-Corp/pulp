@@ -2635,7 +2635,8 @@ class CountingTriggerEffect : public pulp::format::Processor {
         return while_restoring ? std::vector<uint8_t>{1} : std::vector<uint8_t>{};
     }
     bool deserialize_plugin_state(std::span<const uint8_t>) override {
-        if (while_restoring) while_restoring();
+        if (while_restoring)
+            while_restoring();
         return true;
     }
 
@@ -2816,9 +2817,9 @@ namespace {
 // What a host sends in a block that is skipped, and what must survive it.
 template <class Unit> void send_skipped_events(Unit& unit) {
     REQUIRE(unit.MIDIEvent(0x80, 60, 0, 5) == noErr);
-    REQUIRE(unit.MIDIEvent(0x91, 62, 0, 6) == noErr);  // a note-off by velocity 0
+    REQUIRE(unit.MIDIEvent(0x91, 62, 0, 6) == noErr); // a note-off by velocity 0
     REQUIRE(unit.MIDIEvent(0xB0, 64, 0, 7) == noErr);
-    REQUIRE(unit.MIDIEvent(0x90, 70, 100, 8) == noErr);  // these two are dropped
+    REQUIRE(unit.MIDIEvent(0x90, 70, 100, 8) == noErr); // these two are dropped
     REQUIRE(unit.MIDIEvent(0xB0, 1, 99, 9) == noErr);
     REQUIRE(unit.MIDIEvent(0xB2, 123, 0, 10) == noErr);
     REQUIRE(unit.MIDIEvent(0xB2, 120, 0, 11) == noErr);
@@ -2882,9 +2883,9 @@ TEST_CASE("AU v2 effect: the note-offs of a block skipped by a restore still arr
 
     // Ahead of the next block's own events, even one for the same key.
     REQUIRE(effect.MIDIEvent(0x90, 60, 100, 0) == noErr);
-    const std::vector<std::array<std::uint8_t, 3>> expected{
-        {{0x80, 60, 0}}, {{0xB0, 64, 0}}, {{0x81, 62, 0}},
-        {{0xB2, 123, 0}}, {{0xB2, 120, 0}}, {{0x90, 60, 100}}};
+    const std::vector<std::array<std::uint8_t, 3>> expected{{{0x80, 60, 0}},  {{0xB0, 64, 0}},
+                                                            {{0x81, 62, 0}},  {{0xB2, 123, 0}},
+                                                            {{0xB2, 120, 0}}, {{0x90, 60, 100}}};
     REQUIRE(render() == expected.size());
     for (std::size_t i = 0; i < expected.size(); ++i) {
         CAPTURE(i);

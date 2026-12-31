@@ -118,7 +118,8 @@ public:
         return while_restoring ? std::vector<std::uint8_t>{1} : std::vector<std::uint8_t>{};
     }
     bool deserialize_plugin_state(std::span<const std::uint8_t>) override {
-        if (while_restoring) while_restoring();
+        if (while_restoring)
+            while_restoring();
         return true;
     }
 
@@ -246,9 +247,9 @@ struct LiveMidiProcessor {
 // What a host sends in a block that is skipped, and what must survive it.
 template <class Unit> void send_skipped_events(Unit& unit) {
     REQUIRE(unit.MIDIEvent(0x80, 60, 0, 5) == noErr);
-    REQUIRE(unit.MIDIEvent(0x91, 62, 0, 6) == noErr);  // a note-off by velocity 0
+    REQUIRE(unit.MIDIEvent(0x91, 62, 0, 6) == noErr); // a note-off by velocity 0
     REQUIRE(unit.MIDIEvent(0xB0, 64, 0, 7) == noErr);
-    REQUIRE(unit.MIDIEvent(0x90, 70, 100, 8) == noErr);  // these two are dropped
+    REQUIRE(unit.MIDIEvent(0x90, 70, 100, 8) == noErr); // these two are dropped
     REQUIRE(unit.MIDIEvent(0xB0, 1, 99, 9) == noErr);
     REQUIRE(unit.MIDIEvent(0xB2, 123, 0, 10) == noErr);
     REQUIRE(unit.MIDIEvent(0xB2, 120, 0, 11) == noErr);
@@ -713,8 +714,7 @@ TEST_CASE("AU v2 MIDI processor round-trips its state through an AU preset",
 // A block that meets a state restore is skipped, and its MIDI is gone from the
 // queue by then. The note-offs in it must still arrive, or their notes hang.
 TEST_CASE("AU v2 MIDI processor keeps the note-offs of a block skipped by a restore",
-          "[au][au-v2][midi-processor][state][skipped]")
-{
+          "[au][au-v2][midi-processor][state][skipped]") {
     ScopedFactoryRegistration registration;
     LiveMidiProcessor live;
     TransposeProcessor::while_restoring = [&] {
@@ -739,11 +739,12 @@ TEST_CASE("AU v2 MIDI processor keeps the note-offs of a block skipped by a rest
         REQUIRE(packet.timestamp == 0);
         got.insert(got.end(), packet.bytes.begin(), packet.bytes.end());
     }
-    REQUIRE(got == std::vector<std::uint8_t>{0x80, 60, 0, 0xB0, 64, 0, 0x81, 62, 0, 0xB2, 123, 0, 0xB2, 120, 0, 0x90, 60, 100});
+    REQUIRE(got == std::vector<std::uint8_t>{0x80, 60, 0, 0xB0, 64, 0, 0x81, 62, 0, 0xB2, 123, 0,
+                                             0xB2, 120, 0, 0x90, 60, 100});
 
     g_capture.packets.clear();
     REQUIRE(live.render() == noErr);
-    REQUIRE(g_capture.packets.empty());  // once only
+    REQUIRE(g_capture.packets.empty()); // once only
 }
 
 // A MIDI processor that delays events (a quantizer, a humanizer with lookahead)

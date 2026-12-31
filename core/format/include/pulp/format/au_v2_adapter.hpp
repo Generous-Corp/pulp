@@ -589,7 +589,7 @@ private:
     // blocking the render (lossy, like the RT parameter notify path). aufx
     // effects never receive MIDI, so the queues stay empty.
     runtime::SpscQueue<midi::MidiEvent, 1024> midi_in_queue_;
-    SkippedReleases skipped_releases_;  // render thread, and Initialize()
+    SkippedReleases skipped_releases_; // render thread, and Initialize()
     struct SysexChunk {
         std::array<uint8_t, kMaxSysexPayloadBytes> bytes{};
         uint16_t length = 0;
