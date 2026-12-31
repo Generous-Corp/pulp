@@ -368,7 +368,8 @@ the versions the legs build with. It links and runs a
 headless consumer from the extracted SDK archive. The
 [Linux trial script](../../tools/scripts/trial_linux_vellum_sdk.sh) runs these
 steps from a clean checkout with the release toolchain installed. UI launch
-coverage is still open. See the [cutover checklist](vellum-release-cutover-checklist.md).
+coverage is still open. The recipe also stages and smokes a Windows SDK, without
+the ELF check, but the Windows legs do not call it and ship Pulp UI. See the [cutover checklist](vellum-release-cutover-checklist.md).
 
 ### Platform names and Intel testing
 

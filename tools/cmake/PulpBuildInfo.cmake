@@ -379,6 +379,23 @@ function(_pulp_attach_build_info target format_target format name bundle_id vers
                 "{\"file\": \"$<TARGET_FILE_NAME:${_ui_library}>\", \"component\": \"${_ui_library}\", \"version\": null}")
         endforeach()
     endif()
+    # Of its data, the single files: a consumer checks each entry as a file
+    # beside the module.
+    get_target_property(_ui_data ${format_target} PULP_UI_PACKAGE_RUNTIME_DATA)
+    if(_ui_data)
+        foreach(_ui_entry IN LISTS _ui_data)
+            if(NOT _ui_entry MATCHES "^[^|]+\\|([^|/]+)\\|([^|]+)$")
+                continue()
+            endif()
+            set(_ui_file "\"file\": \"${CMAKE_MATCH_1}\"")
+            set(_ui_component "${CMAKE_MATCH_2}")
+            string(FIND "${_libs}" "${_ui_file}" _listed)
+            if(_listed EQUAL -1)
+                list(APPEND _libs
+                    "{${_ui_file}, \"component\": \"${_ui_component}\", \"version\": null}")
+            endif()
+        endforeach()
+    endif()
     set(_j_libs "[")
     set(_first TRUE)
     foreach(_lib IN LISTS _libs)
