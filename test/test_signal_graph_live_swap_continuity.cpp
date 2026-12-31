@@ -342,6 +342,7 @@ TEST_CASE("live plugin replacement honors its fade duration and curve",
                             const double expected = curve == LiveSwapCurve::Smoothstep
                                                         ? 1.0 - u
                                                         : std::cos(u * std::numbers::pi / 2.0);
+                            REQUIRE(std::isfinite(out[i]));
                             error = std::max(error, std::abs(double(out[i]) - expected));
                         }
                         position += frames;
