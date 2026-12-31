@@ -37,8 +37,7 @@ void write_f32(std::vector<std::byte>& bytes, float value) {
     write_u32(bytes, std::bit_cast<std::uint32_t>(value));
 }
 
-std::vector<std::byte> make_hrtf(float left_delay = 4.0f,
-                                 float right_delay = 6.0f,
+std::vector<std::byte> make_hrtf(float left_delay = 4.0f, float right_delay = 6.0f,
                                  float coefficient = 1.0f) {
     std::vector<std::byte> bytes;
     for (const char c : std::string_view{"PULPHRTF"})
@@ -115,11 +114,12 @@ TEST_CASE("direction smoothing avoids a sample jump while circling the listener"
     CHECK(largest_step < 0.1f);
 }
 
-TEST_CASE("non-finite direction controls are sanitized", "[signal][spatial][direction][negative-control]") {
+TEST_CASE("non-finite direction controls are sanitized",
+          "[signal][spatial][direction][negative-control]") {
     BinauralPanner panner;
     panner.prepare(kSampleRate, HrtfSet::computed_spherical_head(), 8);
     const auto cues = panner.cues_for_direction(std::numeric_limits<float>::quiet_NaN(),
-                                               std::numeric_limits<float>::infinity());
+                                                std::numeric_limits<float>::infinity());
     CHECK(std::isfinite(cues.left_gain));
     CHECK(std::isfinite(cues.right_gain));
     CHECK(std::isfinite(cues.left_delay_samples));

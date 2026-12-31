@@ -2235,7 +2235,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/spatial/binaural_panner.hpp",
-        "fingerprint": "sha256:251d4d30eae7531ff92a1cf861ec6348a0c518cf4a3f5aded8feb73d594863de",
+        "fingerprint": "sha256:28ce1ddb0fb8215876553cc2314d07e13ecba5722aad8f02eebcfae04bfbd644",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -2246,7 +2246,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/spatial/hrtf.hpp",
-        "fingerprint": "sha256:e2e7b457744e9b5be9ec855dd7713f37d59f7fa9785e5a86387bc8d615a678f2",
+        "fingerprint": "sha256:43fb302e821efeb8ddc67dc1c1d6ac1da531fddcc60143913a342d10587b1727",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (

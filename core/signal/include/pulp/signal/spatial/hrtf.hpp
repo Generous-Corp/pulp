@@ -171,12 +171,11 @@ inline HrtfSetLoadResult HrtfSet::load(std::span<const std::byte> bytes) noexcep
             offset += 4;
         }
         const float max_delay = static_cast<float>(kHistorySamples - taps - 2u);
-        if (!std::isfinite(direction.azimuth_rad) ||
-            !std::isfinite(direction.elevation_rad) ||
+        if (!std::isfinite(direction.azimuth_rad) || !std::isfinite(direction.elevation_rad) ||
             !std::isfinite(direction.left_delay_samples) ||
-            !std::isfinite(direction.right_delay_samples) ||
-            direction.left_delay_samples < 0.0f || direction.left_delay_samples > max_delay ||
-            direction.right_delay_samples < 0.0f || direction.right_delay_samples > max_delay ||
+            !std::isfinite(direction.right_delay_samples) || direction.left_delay_samples < 0.0f ||
+            direction.left_delay_samples > max_delay || direction.right_delay_samples < 0.0f ||
+            direction.right_delay_samples > max_delay ||
             std::abs(direction.azimuth_rad) > kHalfPi ||
             std::abs(direction.elevation_rad) > kHalfPi)
             return {{}, HrtfLoadError::invalid_measurement};
