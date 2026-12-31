@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +22,7 @@ enum class HrtfLoadError : std::uint8_t {
     invalid_sample_rate,
     invalid_direction_count,
     invalid_tap_count,
+    invalid_measurement,
 };
 
 struct HrtfDirection {
@@ -43,6 +45,7 @@ class HrtfSet {
   public:
     static constexpr std::size_t kMaxDirections = 64;
     static constexpr std::size_t kMaxTaps = 64;
+    static constexpr std::size_t kHistorySamples = 256;
     static constexpr float kDefaultHeadRadiusMetres = 0.0875f;
     static constexpr float kDefaultSpeedOfSoundMetresPerSecond = 343.0f;
     static constexpr float kDefaultMaximumItdSeconds = 0.00063f;
@@ -113,15 +116,21 @@ inline HrtfSetLoadResult HrtfSet::load(std::span<const std::byte> bytes) noexcep
     constexpr char magic[] = "PULPHRTF";
     if (std::memcmp(bytes.data(), magic, 8) != 0)
         return {{}, HrtfLoadError::bad_magic};
-    auto read_u16 = [&](std::size_t offset) {
-        std::uint16_t value{};
-        std::memcpy(&value, bytes.data() + offset, sizeof(value));
-        return value;
+    const auto byte = [&](std::size_t offset) {
+        return std::to_integer<std::uint8_t>(bytes[offset]);
     };
-    auto read_u32 = [&](std::size_t offset) {
-        std::uint32_t value{};
-        std::memcpy(&value, bytes.data() + offset, sizeof(value));
-        return value;
+    const auto read_u16 = [&](std::size_t offset) {
+        return static_cast<std::uint16_t>(byte(offset)) |
+               (static_cast<std::uint16_t>(byte(offset + 1u)) << 8u);
+    };
+    const auto read_u32 = [&](std::size_t offset) {
+        return static_cast<std::uint32_t>(byte(offset)) |
+               (static_cast<std::uint32_t>(byte(offset + 1u)) << 8u) |
+               (static_cast<std::uint32_t>(byte(offset + 2u)) << 16u) |
+               (static_cast<std::uint32_t>(byte(offset + 3u)) << 24u);
+    };
+    const auto read_f32 = [&](std::size_t offset) {
+        return std::bit_cast<float>(read_u32(offset));
     };
     if (read_u16(8) != 1u)
         return {{}, HrtfLoadError::unsupported_version};
@@ -147,18 +156,30 @@ inline HrtfSetLoadResult HrtfSet::load(std::span<const std::byte> bytes) noexcep
     std::size_t offset = kHeaderSize;
     for (std::size_t d = 0; d < directions; ++d) {
         auto& direction = result.directions_[d];
-        std::memcpy(&direction.azimuth_rad, bytes.data() + offset, 4);
-        std::memcpy(&direction.elevation_rad, bytes.data() + offset + 4, 4);
-        std::memcpy(&direction.left_delay_samples, bytes.data() + offset + 8, 4);
-        std::memcpy(&direction.right_delay_samples, bytes.data() + offset + 12, 4);
+        direction.azimuth_rad = read_f32(offset);
+        direction.elevation_rad = read_f32(offset + 4u);
+        direction.left_delay_samples = read_f32(offset + 8u);
+        direction.right_delay_samples = read_f32(offset + 12u);
         offset += 16;
         for (std::size_t tap = 0; tap < taps; ++tap) {
-            std::memcpy(&direction.left[tap], bytes.data() + offset, 4);
+            direction.left[tap] = read_f32(offset);
             offset += 4;
         }
         for (std::size_t tap = 0; tap < taps; ++tap) {
-            std::memcpy(&direction.right[tap], bytes.data() + offset, 4);
+            direction.right[tap] = read_f32(offset);
             offset += 4;
+        }
+        const float max_delay = static_cast<float>(kHistorySamples - taps - 2u);
+        if (!std::isfinite(direction.azimuth_rad) ||
+            !std::isfinite(direction.elevation_rad) ||
+            !std::isfinite(direction.left_delay_samples) ||
+            !std::isfinite(direction.right_delay_samples) ||
+            direction.left_delay_samples < 0.0f || direction.left_delay_samples > max_delay ||
+            direction.right_delay_samples < 0.0f || direction.right_delay_samples > max_delay)
+            return {{}, HrtfLoadError::invalid_measurement};
+        for (std::size_t tap = 0; tap < taps; ++tap) {
+            if (!std::isfinite(direction.left[tap]) || !std::isfinite(direction.right[tap]))
+                return {{}, HrtfLoadError::invalid_measurement};
         }
     }
     return {result, HrtfLoadError::none};

@@ -130,12 +130,13 @@ template <typename SampleType = float> class BinauralPannerT {
     }
 
     [[nodiscard]] SampleType read_delay(float delay) const noexcept {
-        const float position = static_cast<float>(write_index_) - delay;
-        float wrapped = position;
-        while (wrapped < 0.0f)
+        const float safe_delay = std::clamp(std::isfinite(delay) ? delay : 0.0f, 0.0f,
+                                            static_cast<float>(kHistorySamples - 2u));
+        float wrapped = std::fmod(static_cast<float>(write_index_) - safe_delay +
+                                      static_cast<float>(kHistorySamples),
+                                  static_cast<float>(kHistorySamples));
+        if (wrapped < 0.0f)
             wrapped += static_cast<float>(kHistorySamples);
-        while (wrapped >= static_cast<float>(kHistorySamples))
-            wrapped -= static_cast<float>(kHistorySamples);
         const auto index = static_cast<std::size_t>(wrapped);
         const auto next = (index + 1u) % kHistorySamples;
         const float fraction = wrapped - static_cast<float>(index);

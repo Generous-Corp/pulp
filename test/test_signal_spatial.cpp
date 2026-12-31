@@ -7,9 +7,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <numbers>
+#include <string_view>
 #include <vector>
 
 using Catch::Approx;
@@ -18,6 +22,41 @@ using namespace pulp::signal::spatial;
 namespace {
 constexpr float kHalfPi = static_cast<float>(std::numbers::pi / 2.0);
 constexpr float kSampleRate = 48000.0f;
+
+void write_u16(std::vector<std::byte>& bytes, std::uint16_t value) {
+    bytes.push_back(static_cast<std::byte>(value & 0xffu));
+    bytes.push_back(static_cast<std::byte>((value >> 8u) & 0xffu));
+}
+
+void write_u32(std::vector<std::byte>& bytes, std::uint32_t value) {
+    for (unsigned shift = 0; shift < 32; shift += 8)
+        bytes.push_back(static_cast<std::byte>((value >> shift) & 0xffu));
+}
+
+void write_f32(std::vector<std::byte>& bytes, float value) {
+    write_u32(bytes, std::bit_cast<std::uint32_t>(value));
+}
+
+std::vector<std::byte> make_hrtf(float left_delay = 4.0f,
+                                 float right_delay = 6.0f,
+                                 float coefficient = 1.0f) {
+    std::vector<std::byte> bytes;
+    for (const char c : std::string_view{"PULPHRTF"})
+        bytes.push_back(static_cast<std::byte>(c));
+    write_u16(bytes, 1);
+    write_u16(bytes, 1);
+    write_u16(bytes, 2);
+    write_u32(bytes, 48000);
+    write_f32(bytes, 0.0f);
+    write_f32(bytes, 0.0f);
+    write_f32(bytes, left_delay);
+    write_f32(bytes, right_delay);
+    write_f32(bytes, coefficient);
+    write_f32(bytes, 0.0f);
+    write_f32(bytes, coefficient * 0.5f);
+    write_f32(bytes, 0.0f);
+    return bytes;
+}
 } // namespace
 
 TEST_CASE("computed spherical head gives an earlier, louder ipsilateral cue",
@@ -82,6 +121,71 @@ TEST_CASE("HRTF loader rejects malformed input without allocating",
     const auto result = HrtfSet::load(truncated);
     CHECK_FALSE(result);
     CHECK(result.error == HrtfLoadError::truncated);
+}
+
+TEST_CASE("measured HRTF data round-trips and renders its FIR cues", "[signal][spatial][hrtf]") {
+    const auto bytes = make_hrtf();
+    const auto result = HrtfSet::load(bytes);
+    REQUIRE(result);
+    CHECK(result.value.kind() == HrtfSet::Kind::measured);
+    CHECK(result.value.sample_rate() == 48000);
+    CHECK(result.value.direction_count() == 1);
+    CHECK(result.value.taps() == 2);
+
+    BinauralPanner panner;
+    panner.prepare(kSampleRate, result.value, 32);
+    const auto cues = panner.cues_for_direction(0.0f, 0.0f);
+    CHECK(cues.left_delay_samples == Approx(4.0f));
+    CHECK(cues.right_delay_samples == Approx(6.0f));
+    CHECK(cues.left_gain == Approx(1.0f));
+    CHECK(cues.right_gain == Approx(0.5f));
+
+    std::array<float, 16> input{};
+    input[0] = 1.0f;
+    std::array<float, 16> left{};
+    std::array<float, 16> right{};
+    panner.process(input.data(), left.data(), right.data(), static_cast<int>(input.size()));
+    CHECK(left[4] == Approx(1.0f));
+    CHECK(right[6] == Approx(0.5f));
+}
+
+TEST_CASE("HRTF loader reports each malformed header and measurement error",
+          "[signal][spatial][hrtf][negative-control]") {
+    const auto valid = make_hrtf();
+    auto bad_magic = valid;
+    bad_magic[0] = static_cast<std::byte>('X');
+    CHECK(HrtfSet::load(bad_magic).error == HrtfLoadError::bad_magic);
+
+    auto bad_version = valid;
+    bad_version[8] = static_cast<std::byte>(2);
+    CHECK(HrtfSet::load(bad_version).error == HrtfLoadError::unsupported_version);
+
+    auto bad_rate = valid;
+    bad_rate[14] = std::byte{0};
+    bad_rate[15] = std::byte{0};
+    bad_rate[16] = std::byte{0};
+    bad_rate[17] = std::byte{0};
+    CHECK(HrtfSet::load(bad_rate).error == HrtfLoadError::invalid_sample_rate);
+
+    auto bad_directions = valid;
+    bad_directions[10] = std::byte{0};
+    bad_directions[11] = std::byte{0};
+    CHECK(HrtfSet::load(bad_directions).error == HrtfLoadError::invalid_direction_count);
+
+    auto bad_taps = valid;
+    bad_taps[12] = std::byte{0};
+    bad_taps[13] = std::byte{0};
+    CHECK(HrtfSet::load(bad_taps).error == HrtfLoadError::invalid_tap_count);
+
+    auto truncated_body = valid;
+    truncated_body.resize(18);
+    CHECK(HrtfSet::load(truncated_body).error == HrtfLoadError::truncated);
+
+    CHECK(HrtfSet::load(make_hrtf(std::numeric_limits<float>::quiet_NaN())).error ==
+          HrtfLoadError::invalid_measurement);
+    CHECK(HrtfSet::load(make_hrtf(std::numeric_limits<float>::infinity())).error ==
+          HrtfLoadError::invalid_measurement);
+    CHECK(HrtfSet::load(make_hrtf(256.0f)).error == HrtfLoadError::invalid_measurement);
 }
 
 TEST_CASE("inverse distance follows the six-decibel doubling law", "[signal][spatial][distance]") {
