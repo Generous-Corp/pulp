@@ -1492,6 +1492,22 @@ TEST_CASE("StateTreeSynchroniser preserves negative child indexes in encoding",
     REQUIRE(decoded[1].child_index == -1);
 }
 
+TEST_CASE("StateTreeSynchroniser preserves child indexes beyond one-byte range", "[state][sync]") {
+    const SyncDelta delta{SyncDeltaType::ChildAdd, "", "tail", {}, 128};
+    const auto encoded = StateTreeSynchroniser::encode({delta});
+    const auto decoded = StateTreeSynchroniser::decode(encoded.data(), encoded.size());
+
+    REQUIRE(decoded.size() == 1);
+    REQUIRE(decoded[0].child_index == 128);
+
+    auto mirror = StateTree::create("root");
+    for (int i = 0; i < 128; ++i)
+        mirror->add_child(StateTree::create("existing"));
+    StateTreeSynchroniser::apply(*mirror, decoded);
+    REQUIRE(mirror->child_count() == 129);
+    REQUIRE(mirror->child(128)->type_name() == "tail");
+}
+
 TEST_CASE("StateTreeSynchroniser decode rejects unknown value types",
           "[state][sync]") {
     SyncDelta delta{SyncDeltaType::PropertySet, "root", "mystery", {}, -1};
