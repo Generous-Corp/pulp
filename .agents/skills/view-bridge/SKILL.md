@@ -19,6 +19,8 @@ A/B-against-Pulp-UI measurement discipline, live in the
 
 On macOS, closing the native Audio/MIDI Settings window can leave an active standalone without a key window. The host returns focus to the previously focused window if it is still visible and no other window has taken focus.
 
+That window closes itself on Command-W in `performKeyEquivalent:`, because the standalone menu has no Close item. A new native window in a standalone needs the same handling.
+
 ## Windows editor client pixels
 
 `PluginViewHost::set_size()` and `get_size()` use logical units. HWND client
@@ -4592,3 +4594,12 @@ so an editor opened afterwards finds Dawn already bootstrapped.
 ## Commit IDs are 40 or 64 hex
 
 The GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+### Opening an editor and refused states
+
+A plug-in instance that refused its saved state gives those bytes back until
+something changes (`plugin_state_io::StateKeeper`). A user can change anything
+through a window, so every VST3 or CLAP path that opens an editor calls
+`window_probing()` first, then `window_opened()` once the editor exists or
+`window_probe_cancel()` when it could not be made: VST3 `createView()` and both
+CLAP `gui_create()` functions. A new path must do the same.

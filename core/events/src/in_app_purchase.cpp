@@ -70,6 +70,14 @@ std::unique_ptr<IapClient>& instance_slot() {
     return slot;
 }
 
+// `instance()` returns a reference, so replacing the backend cannot destroy
+// an object that an existing caller still holds. Retired backends remain alive
+// until process shutdown; their own state synchronizes concurrent calls.
+std::vector<std::unique_ptr<IapClient>>& retired_backends() {
+    static std::vector<std::unique_ptr<IapClient>> retired;
+    return retired;
+}
+
 } // namespace
 
 // Backends register themselves by calling this from a translation-unit
@@ -77,6 +85,8 @@ std::unique_ptr<IapClient>& instance_slot() {
 // application can override the default stub with a test double.
 void install_iap_backend(std::unique_ptr<IapClient> backend) {
     std::lock_guard lock(instance_mutex());
+    if (instance_slot())
+        retired_backends().push_back(std::move(instance_slot()));
     instance_slot() = std::move(backend);
 }
 

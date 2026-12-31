@@ -49,13 +49,26 @@ The source subset, the link flags, and the export table are in
 
 The same editor can take its views, canvas, renderer and browser host from an
 installed Vellum SDK that carries the web view library (`web/view/`). It needs
-the Emscripten release that library was built with, which configure checks:
+the Emscripten release that library was built with. Configure checks the
+compiler version. For a local SDK build, use the directory containing the
+package's `include` and `lib` folders.
 
 ```sh
 emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui \
   -DPULP_WEB_UI=ON -DPULP_WEB_UI_FROM_VELLUM=ON -DCMAKE_BUILD_TYPE=Release \
   -DVellumWebView_ROOT=<sdk>/web/view -DPULP_WEBUI_CHOC_INCLUDE=<dir containing choc/>
 ```
+
+With a `vellum.sdk.web-wasm32` entry in `pulp.lock`, a supplied
+`VellumWebView_ROOT` must match the pin. Omit it to reuse a checked copy
+under the build's `_deps/vellum-web` directory. Both paths work without an
+archive. On a cache miss, configure fetches the pinned release. To stage it
+offline, pass `-DPULP_VELLUM_SDK_ARCHIVE=<file.tar.gz>`. The resolver checks
+the archive digest whenever you supply a file or it downloads one.
+
+Configure and each editor build verify the source revision, web manifest
+and installed files. If a staged file changes, configure a clean build
+directory using the original archive.
 
 No `SKIA_DIR` is needed, and there is no `.data` file: the library links its ICU
 data. `browser-test/validate.mjs` runs unchanged. `PULP_WEBUI_SKIA_SIMD` and
@@ -170,3 +183,28 @@ a GPU the same flag is a no-op and the run is a real-GPU proof.
 It prints an FNV-1a fingerprint of the GPU readback for drift observation but does
 **not** gate on it — GPU drivers vary. The gates are the content, text,
 interaction, round-trip, and context-loss assertions above.
+
+## Check both formats with real audio worklets
+
+Use a local [assembled gallery](../wclap-build/cloudflare/README.md) built
+with the SDK editor. Supply its output directory and the two build directories
+from the repository root. The WAM build must include `CvFaceToneWorklet` and
+the WebCLAP build must include `TestTone`. These instruments test MIDI because
+SuperConvolver is an audio effect.
+
+```sh
+test_dir=examples/web-demos/super-convolver-ui/browser-test
+npm ci --prefix "$test_dir" --ignore-scripts
+node "$test_dir/validate-lifecycle.mjs" build-gallery build-wam build-webclap
+```
+
+The test uses headless Chrome, Firefox and WebKit in order. Set `CHROME_PATH`
+to your Chrome executable and point `PLAYWRIGHT_BROWSERS_PATH` at matching
+Playwright browser binaries. Append one or more of `chrome`, `firefox` and
+`webkit` to select engines. A missing browser fails the run.
+
+For each format the test opens the editor, closes it, reopens it and reloads
+the page. It checks the painted canvas and the loaded modules, saves and
+restores PLST bytes, and measures a 6 dB gain change on a stereo sine wave.
+It also checks that MIDI starts and stops the instrument. The fixture mutes
+the destination after the analyser.

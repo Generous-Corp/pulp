@@ -115,6 +115,13 @@ triaged. A capture that reaches its deadline reports the phase it died in, the
 last browser call that completed, and the calls still in flight; the same
 detail is written to `capture-error.json`.
 
+A page can be lost right after it loads: its renderer crashes or freezes, and
+the browser process stays healthy. The first call to a loaded page therefore has
+to be answered within 10 seconds, or a third of `--timeout-ms` if that is less.
+Otherwise the capture says why on stderr (`the loaded page is lost: ...`) and
+starts over once, with a fresh browser and profile and under the same deadline.
+A page that is lost again fails the capture.
+
 Arbitrary JavaScript evaluation is intentionally not a CLI escape hatch: it
 would weaken the source/evidence boundary and make captures difficult to
 reproduce or audit.

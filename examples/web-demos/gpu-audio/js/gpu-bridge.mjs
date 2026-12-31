@@ -90,7 +90,13 @@ export async function startGpuLane(opts) {
   ring.prime();
 
   const workerUrl = opts.workerUrl || new URL("./gpu-worker.mjs", import.meta.url);
-  const worker = new Worker(workerUrl, { type: "module" });
+  let worker;
+  try {
+    worker = new Worker(workerUrl, { type: "module" });
+  } catch (err) {
+    // A browser can refuse the worker before it has an error handler.
+    return { ok: false, reason: "worker-error:" + (err?.name || "creation failed") };
+  }
 
   const result = await new Promise((resolve) => {
     const timer = setTimeout(() => resolve({ ok: false, reason: REASONS.TIMEOUT }), BRINGUP_TIMEOUT_MS);

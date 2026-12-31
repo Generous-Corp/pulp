@@ -22,6 +22,8 @@ installer package.
 pulp_add_sparkle(MyPlugin_Standalone
     FEED_URL         "https://github.com/me/myplugin/releases/latest/download/appcast.xml"
     PUBLIC_ED_KEY    "<44-character base64 Ed25519 public key>"
+    PROFILE_ID       "sparkle-ed25519-v1"
+    KEY_ID           "myplugin-update-key-2026"
     RELEASES_URL     "https://github.com/me/myplugin/releases"
     INSTALLER        package          # the update is the signed .pkg
     AUTOMATIC_CHECKS ON)              # check on a schedule without asking first
@@ -38,6 +40,15 @@ packaging and publishing the feed are covered in
 | `RELEASES_URL` | Linked from the Settings note ("Updates download from MyPlugin's GitHub releases."). |
 | `INSTALLER package` | The note says installing quits and reopens the app and asks for an administrator password, which is what a package update does. `app` (a replacement .app) says it quits and reopens, without the password. Omitted: the note says nothing about installing. |
 | `AUTOMATIC_INSTALL ON` | Lets Sparkle install updates in the background. Off by default, and the note then says updates are never installed automatically. |
+| `PROFILE_ID` + `KEY_ID` | Records the immutable updater trust profile in the app's Info.plist. The current supported profile is `sparkle-ed25519-v1`, which keeps Sparkle's existing `sparkle:edSignature` format. `KEY_ID` names the public key used by that app. Pulp refuses an unknown algorithm or an incomplete profile. |
+
+The profile metadata is an explicit trust declaration for release tooling. It
+does not add a second signature or make Ed25519 post-quantum. Sparkle's hybrid
+ML-DSA work is tracked upstream in [issue 2970](https://github.com/sparkle-project/Sparkle/issues/2970)
+and [PR 3000](https://github.com/sparkle-project/Sparkle/pull/3000). Use a
+successor profile only after the Sparkle runtime and verifier that consume it
+are available and tested. Keep the old feed and profile during a bridge release
+so existing installs can still update.
 
 The note is generated from these facts, so it stays true for each app instead
 of being copied from another one.

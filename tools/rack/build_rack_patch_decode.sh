@@ -24,9 +24,12 @@ if [ ! -f "$VENDOR/zstddeclib.c" ] || [ ! -f "$VENDOR/LICENSE" ]; then
 fi
 
 mkdir -p "$(dirname "$OUT")"
-BUILD="$(mktemp -d)"
-STAGED="$(mktemp "$(dirname "$OUT")/.rack_patch_decode.XXXXXX")"
-trap 'rm -rf "$BUILD"; rm -f "$STAGED"' EXIT
+# Apple's linker derives the ad-hoc signing identifier and UUID from
+# the output name. Keep that name stable while staging beside the final file.
+BUILD="$(mktemp -d "$(dirname "$OUT")/.rack_patch_decode.XXXXXX")"
+STAGED="$BUILD/rack_patch_decode"
+trap 'rm -f "$BUILD/zstddeclib.o" "$STAGED"; rmdir "$BUILD"' EXIT
+
 if [ -n "$ARCH" ]; then
   "${CC:-/usr/bin/cc}" -arch "$ARCH" -std=c99 -O2 -DNDEBUG \
     -c "$VENDOR/zstddeclib.c" -o "$BUILD/zstddeclib.o"
@@ -41,4 +44,9 @@ else
     "$HERE/rack_patch_decode.cpp" "$BUILD/zstddeclib.o" -o "$STAGED"
 fi
 chmod 0755 "$STAGED"
+# Never let mv treat the requested file (including a symlink) as a folder.
+if [ -d "$OUT" ]; then
+  echo "Decoder output is a directory: $OUT" >&2
+  exit 1
+fi
 mv -f "$STAGED" "$OUT"

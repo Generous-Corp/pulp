@@ -53,6 +53,21 @@ struct Appcast {
     static std::optional<Appcast> from_xml(const std::string& xml);
 };
 
+// The updater trust contract for one standalone app. This is metadata about
+// the verifier and key that consume a Sparkle feed. It does not change
+// Sparkle's XML signature wire format.
+struct SparkleSigningProfile {
+    std::string identifier;     // stable profile name, e.g. sparkle-ed25519-v1
+    std::string algorithm;      // currently "ed25519" only
+    std::string key_id;         // stable public-key identifier
+    std::string public_key_b64; // 32-byte Ed25519 public key, base64
+};
+
+// Return an error message when the profile is not publishable. An empty
+// optional means the profile is valid. Unknown algorithms are refused so a
+// profile cannot claim a verifier that Sparkle does not actually provide.
+std::optional<std::string> validate_sparkle_signing_profile(const SparkleSigningProfile& profile);
+
 // The Sparkle installation type for an update artifact, judged from its file
 // name: "package" for .pkg / .mpkg (case-insensitive), empty otherwise.
 std::string sparkle_installation_type_for(const std::string& artifact_path);
