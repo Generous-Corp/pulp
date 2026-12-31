@@ -493,7 +493,9 @@ if(NOT IOS AND NOT ANDROID)
         COMPILE_DEFINITIONS
             PULP_DL_SHIM_FIXTURE_LEAF_PATH="$<TARGET_FILE:pulp-test-dl-shim-leaf>"
             PULP_DL_SHIM_FIXTURE_DEPENDENT_PATH="$<TARGET_FILE:pulp-test-dl-shim-dependent>")
-    pulp_test_spawns(pulp-test-dl-shim pulp-test-dl-shim-dependent pulp-test-dl-shim-leaf)
+    pulp_test_spawns(pulp-test-dl-shim pulp-test-dl-shim-dependent)
+    # A shared library is not a target that pulp_test_spawns() records.
+    add_dependencies(pulp-test-dl-shim pulp-test-dl-shim-leaf)
 endif()
 # Hosted editor API
 pulp_add_test_suite(pulp-test-hosted-editor GROUP pulp-test-group-view-host-hosting
