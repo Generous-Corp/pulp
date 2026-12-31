@@ -229,6 +229,12 @@ class StateKeeper {
 
     [[nodiscard]] Save prepare_save(const state::StateStore& store, const Processor& processor);
 
+    /// The envelope for @p state, which prepare_save() returned and refused
+    /// nothing. It says when the parameters are newer than the payload.
+    static std::vector<uint8_t> wrap(const Save& state, const state::StateStore& store,
+                                     const Processor& processor,
+                                     StoreLayout layout = StoreLayout::full);
+
     /// serialize() and deserialize() with the rules above. An empty save() has
     /// failed: tell the host, so that it keeps what it has.
     std::vector<uint8_t> save(const state::StateStore& store, const Processor& processor,
@@ -273,6 +279,32 @@ class StateKeeper {
     std::uint64_t refused_load_ = 0;
     bool dirty_pending_from_restore_ = false;
     const Processor* processor_ = nullptr;
+};
+
+/// One attempt to open an editor: counts as a window only once opened() is
+/// called, so an editor that fails to open leaves the keeper as it was. A null
+/// keeper does nothing.
+class WindowAttempt {
+  public:
+    WindowAttempt(StateKeeper* keeper, const state::StateStore& store, const Processor& processor)
+        : keeper_(keeper) {
+        if (keeper_)
+            keeper_->window_probing(store, processor);
+    }
+    WindowAttempt(const WindowAttempt&) = delete;
+    WindowAttempt& operator=(const WindowAttempt&) = delete;
+    ~WindowAttempt() {
+        if (keeper_)
+            keeper_->window_probe_cancel();
+    }
+    void opened() noexcept {
+        if (keeper_)
+            keeper_->window_opened();
+        keeper_ = nullptr;
+    }
+
+  private:
+    StateKeeper* keeper_;
 };
 
 } // namespace plugin_state_io
