@@ -99,7 +99,7 @@ function(_pulp_permissions_declare target context formats permissions
     set(PULP_${target}_LOCAL_NETWORK_USAGE "${local_network_usage}" CACHE INTERNAL "")
     set(PULP_${target}_AU_SANDBOX_DECLARATION "" CACHE INTERNAL "")
 
-    if(au_declaration AND NOT au_declaration MATCHES "^(auto|safe|resource-usage|none)$")
+    if(NOT au_declaration STREQUAL "" AND NOT au_declaration MATCHES "^(auto|safe|resource-usage|none)$")
         message(FATAL_ERROR
             "${context}: AU_SANDBOX_DECLARATION must be auto, safe, "
             "resource-usage or none, not '${au_declaration}'")
@@ -152,7 +152,7 @@ function(_pulp_permissions_declare target context formats permissions
     endforeach()
     list(REMOVE_DUPLICATES _resource_keys)
     set(_mode "${au_declaration}")
-    if(NOT _mode OR _mode STREQUAL "auto")
+    if(_mode STREQUAL "" OR _mode STREQUAL "auto")
         if(_resource_keys)
             set(_mode resource-usage)
         else()
@@ -321,8 +321,9 @@ function(_pulp_permissions_standalone target)
     _pulp_permissions_entitlements(${target} standalone_macos _keys)
     if(NOT "com.apple.security.device.audio-input" IN_LIST _keys)
         message(STATUS
-            "pulp_add_plugin(${target}): the standalone app will be signed without "
-            "audio input. Declare PERMISSIONS microphone if it records from one.")
+            "pulp_add_plugin(${target}): the standalone entitlements file has no "
+            "audio input. Declare PERMISSIONS microphone if it records from one. "
+            "pulp ship does not sign with this file yet.")
     endif()
     _pulp_permissions_runtime_entitlements(_runtime)
     set(_xml "")
@@ -353,6 +354,10 @@ function(_pulp_permissions_finalize_plist target)
     if(NOT _template)
         set(_template "${CMAKE_ROOT}/Modules/MacOSXBundleInfo.plist.in")
     endif()
+    # A project's own template: editing it must configure again, or the copy
+    # made here would keep shipping the old text.
+    set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY
+        CMAKE_CONFIGURE_DEPENDS "${_template}")
     file(READ "${_template}" _text)
     get_target_property(_keys ${target} PULP_PERMISSION_PLIST_XML)
     string(REGEX MATCHALL "<key>NS[A-Za-z]+UsageDescription</key>" _adding "${_keys}")

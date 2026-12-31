@@ -244,7 +244,7 @@
         "com.apple.security.device.audio-input"
       ],
       "where": "ship/templates/entitlements.plist",
-      "when": "`pulp ship` signs a bundle whose project declared no PERMISSIONS"
+      "when": "`pulp ship` signs with its default entitlements, whatever the project declared"
     },
     {
       "keys": [

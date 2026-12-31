@@ -105,7 +105,7 @@ _expect_manifest(client "auv3_macos;bundle_identifier" "com.pulp.test.fixturefx.
 _expect_manifest(client "auv3_macos;entitlements;0" "${_client}")
 _expect_manifest(client "standalone_macos;bundle_identifier" "com.pulp.test.fixturefx")
 _expect_manifest(client "standalone_macos;runtime_entitlements" "[]")
-if(NOT _run_LOG MATCHES "signed[ \n]+without[ \n]+audio input")
+if(NOT _run_LOG MATCHES "file[ \n]+has[ \n]+no[ \n]+audio[ \n]+input")
     _fail("client: no warning that the standalone loses audio input")
 endif()
 
@@ -170,6 +170,9 @@ _refused(auv3-files "PERMISSIONS files-unrestricted" "impossible for AUv3")
 _refused(no-v2-key "PERMISSIONS microphone MICROPHONE_USAGE x AU_SANDBOX_DECLARATION resource-usage"
     "needs a permission that AU v2 can declare")
 _refused(bad-mode "AU_SANDBOX_DECLARATION yes" "must be auto, safe")
+# CMake reads these words as false; they must not pass as `auto`.
+_refused(false-mode "AU_SANDBOX_DECLARATION NO" "must be auto, safe")
+_refused(off-mode "AU_SANDBOX_DECLARATION OFF" "must be auto, safe")
 # A semicolon would cut the sentence short; it is refused instead.
 _refused(semicolon "PERMISSIONS microphone MICROPHONE_USAGE \"one;two\"" "unknown argument.*two")
 
