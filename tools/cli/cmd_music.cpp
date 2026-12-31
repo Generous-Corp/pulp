@@ -48,10 +48,18 @@ class Findings {
             finding.field = "$.[field path omitted: exceeds 256 bytes]";
         values_.push_back(std::move(finding));
     }
-    bool empty() const { return values_.empty(); }
-    std::size_t size() const { return values_.size(); }
-    const Finding& front() const { return values_.front(); }
-    const Finding& operator[](std::size_t index) const { return values_[index]; }
+    bool empty() const {
+        return values_.empty();
+    }
+    std::size_t size() const {
+        return values_.size();
+    }
+    const Finding& front() const {
+        return values_.front();
+    }
+    const Finding& operator[](std::size_t index) const {
+        return values_[index];
+    }
 
   private:
     static constexpr std::size_t kLimit = 64;
@@ -88,8 +96,8 @@ bool required(const Value& value, std::string_view name, std::string_view prefix
     return true;
 }
 
-bool number_between(const Value& value, double lo, double hi, std::string field,
-                    Findings& findings, bool exclusive_lo = false) {
+bool number_between(const Value& value, double lo, double hi, std::string field, Findings& findings,
+                    bool exclusive_lo = false) {
     if (!value.isFloat() && !value.isInt()) {
         findings.push_back({"wrong_type", std::move(field), "expected a number"});
         return false;
@@ -240,8 +248,8 @@ Findings validate_rule(const Value& root) {
 }
 
 int cmd_music_rules_check(const std::vector<std::string>& args) {
-    if (args.size() < 3 || args.size() > 4 ||
-        (args.size() == 4 && args[3] != "--json") || args[2].starts_with("-")) {
+    if (args.size() < 3 || args.size() > 4 || (args.size() == 4 && args[3] != "--json") ||
+        args[2].starts_with("-")) {
         usage(std::cerr);
         return 2;
     }
@@ -282,9 +290,9 @@ int cmd_music_rules_check(const std::vector<std::string>& args) {
                 const auto quote = [](const std::string& value) {
                     return choc::json::getEscapedQuotedString(value);
                 };
-                std::cout << "{\"code\":" << quote(findings[i].code) << ",\"field\":"
-                          << quote(findings[i].field) << ",\"message\":"
-                          << quote(findings[i].message) << "}";
+                std::cout << "{\"code\":" << quote(findings[i].code)
+                          << ",\"field\":" << quote(findings[i].field)
+                          << ",\"message\":" << quote(findings[i].message) << "}";
             }
             std::cout << "]}\n";
         } else if (findings.empty()) {
