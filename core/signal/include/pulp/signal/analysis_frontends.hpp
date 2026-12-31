@@ -417,7 +417,9 @@ template <typename SampleType, std::size_t MaxFftSize> class SuperFluxNoveltyT {
     /// returns its novelty: 0 until `lag` earlier frames exist, NaN if the
     /// spectrum is not finite.
     [[nodiscard]] double process(const std::complex<SampleType>* spectrum) noexcept {
-        auto& current = history_[head_];
+        // At the maximum lag the oldest reference occupies head_. Keep it
+        // intact until the comparison, including its neighbouring bands.
+        std::array<double, kMaxBands> current;
         for (std::size_t i = 0; i < count_; ++i) {
             double weighted = 0.0;
             double weights = 0.0;
@@ -446,6 +448,7 @@ template <typename SampleType, std::size_t MaxFftSize> class SuperFluxNoveltyT {
                 novelty += std::max(0.0, current[i] - reference_max);
             }
         }
+        std::copy_n(current.begin(), count_, history_[head_].begin());
         head_ = (head_ + 1) % kMaxLag;
         if (stored_ < kMaxLag)
             ++stored_;

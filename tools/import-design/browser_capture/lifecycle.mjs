@@ -109,6 +109,38 @@ export function createCaptureProgress(
   };
 }
 
+// How long a loaded page may leave its first protocol call unanswered before
+// the capture gives that browser up. A healthy page answers in milliseconds. On
+// a short deadline the wait shrinks, so a second browser still has two thirds.
+export function pageAnswerLimitMs(timeoutMs) {
+  return Math.min(10000, Math.floor(timeoutMs / 3));
+}
+
+// Makes the first call to a loaded page. Returns "" when the page answers,
+// otherwise why it is lost. A crashed or frozen renderer, or one that waits for
+// a frozen GPU process, never answers, while the browser process stays healthy;
+// without this the capture sits out its whole deadline. `crashed` resolves when
+// the browser reports the renderer's crash. Without `limitMs` only a crash or
+// the capture's own deadline ends the wait.
+export async function pageLoss(firstCall, crashed, limitMs) {
+  let timer;
+  const outcomes = [
+    firstCall().then(() => ""),
+    crashed.then(() => "its renderer crashed"),
+  ];
+  if (limitMs !== undefined) {
+    outcomes.push(new Promise((resolve) => {
+      timer = setTimeout(
+        () => resolve(`it did not answer within ${limitMs}ms`), limitMs);
+    }));
+  }
+  try {
+    return await Promise.race(outcomes);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function armCleanupDeadline({
   timeoutMs,
   cleanup,

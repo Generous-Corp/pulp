@@ -1646,6 +1646,16 @@ bundle; a refusal is logged, never fatal. A test that drives the adapter through
 `PulpClapPlugin` directly must set `descriptor_snapshot.bundle_id` itself, as
 `create_plugin()` would.
 
+### Failed saves and refused states
+
+Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
+never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
+the last good payload when `serialize_plugin_state()` throws, and gives a state a
+new instance refused back unchanged until something changes. Call
+`do_not_keep()` on the load when the host's stream reported a read error.
+`test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
+"When a save or a load fails" in `docs/guides/formats.md`.
+
 ## Bar start
 
 `clap_event_transport::bar_start` has no flag of its own, and a host without a

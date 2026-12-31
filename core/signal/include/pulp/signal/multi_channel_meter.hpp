@@ -277,8 +277,9 @@ struct MultiChannelBallistics {
 /// whether the prepared sample rate and layout have an honest BS.1770
 /// interpretation; peak, RMS, correlation, and clip metering remain available
 /// when they do not.
-/// This supplies the EBU short-term (3 s) and loudness-range core. Scale/UI
-/// behavior and true peak remain outside this processor.
+/// Loudness range estimates the 95th minus the 10th percentile of three-second
+/// windows gated at -70 LUFS and 20 LU below their absolute-gated energy mean.
+/// The histogram uses 0.01 LU bins. UI behavior and true peak remain separate.
 ///
 /// process() works a block at a time: it splits the block at loudness-hop
 /// boundaries, measures each piece's peak, energy, and correlation with vector
@@ -859,16 +860,9 @@ private:
         loudness_hops_completed_ = 0;
         loudness_ring_position_ = 0;
         loudness_short_term_position_ = 0;
-        snapshot_.lufs_momentary = -std::numeric_limits<float>::infinity();
-        snapshot_.lufs_integrated = -std::numeric_limits<float>::infinity();
-        snapshot_.short_term_lufs = -std::numeric_limits<float>::infinity();
-        snapshot_.short_term_valid = false;
-        snapshot_.loudness_range_lu = 0.0f;
-        snapshot_.loudness_range_valid = false;
-        gate_nodes_initialized_ = 0;
-        // A 64-bit epoch cannot wrap in a practical process lifetime. If it
-        // nevertheless exhausts, stop accumulating integrated loudness until
-        // the control thread calls prepare(); never bulk-clear on process().
+        lra_energy_sum_ = 0.0;
+        // If the 64-bit epoch ever exhausts, stop both histograms until the
+        // next prepare() to avoid clearing their storage on the audio thread.
         if (gate_epoch_ == std::numeric_limits<std::uint64_t>::max())
             gate_epoch_active_ = false;
         else
@@ -922,7 +916,6 @@ private:
                 gate_node_epoch_[index] = gate_epoch_;
                 gate_energy_tree_[index] = 0.0;
                 gate_count_tree_[index] = 0;
-                ++gate_nodes_initialized_;
             }
             gate_energy_tree_[index] += energy;
             ++gate_count_tree_[index];
@@ -974,11 +967,16 @@ private:
         if (loudness_hops_completed_ < kShortTermHopCount) return;
         double energy = 0.0;
         for (const double hop : loudness_short_term_ring_) energy += hop;
-        snapshot_.short_term_lufs = energy_to_lufs(energy / kShortTermHopCount);
+        const double short_term_energy = energy / kShortTermHopCount;
+        snapshot_.short_term_lufs = energy_to_lufs(short_term_energy);
         snapshot_.short_term_valid = std::isfinite(snapshot_.short_term_lufs);
-        if (!snapshot_.short_term_valid) return;
-        if (snapshot_.short_term_lufs > kAbsoluteGateLufs)
-            add_lra_block(snapshot_.short_term_lufs);
+        if (!gate_epoch_active_ || !snapshot_.short_term_valid ||
+            snapshot_.short_term_lufs < kAbsoluteGateLufs)
+            return;
+        // EBU Tech 3342 §5 derives the relative gate from these windows' mean
+        // energy. Integrated LUFS uses different windows and its own relative gate.
+        lra_energy_sum_ += short_term_energy;
+        add_lra_block(snapshot_.short_term_lufs);
         update_loudness_range();
     }
 
@@ -1014,12 +1012,14 @@ private:
     }
 
     void update_loudness_range() {
-        if (!std::isfinite(snapshot_.lufs_integrated)) return;
-        const double gate = std::max(kAbsoluteGateLufs,
-            static_cast<double>(snapshot_.lufs_integrated) - 20.0);
-        const auto first_bin = gate <= kAbsoluteGateLufs ? 0 : std::min(kGateBinCount,
-            static_cast<std::size_t>((gate - kAbsoluteGateLufs) / kGateBinWidthLu) + 1);
-        const auto count = lra_prefix_count(kGateBinCount) - lra_prefix_count(first_bin);
+        const auto absolute_count = lra_prefix_count(kGateBinCount);
+        if (absolute_count == 0 || !std::isfinite(lra_energy_sum_))
+            return;
+        const double gate = energy_to_lufs(lra_energy_sum_ / absolute_count) - 20.0;
+        const double threshold = std::clamp(gate, kAbsoluteGateLufs, kGateMaximumLufs);
+        const auto first_bin =
+            static_cast<std::size_t>(std::ceil((threshold - kAbsoluteGateLufs) / kGateBinWidthLu));
+        const auto count = absolute_count - lra_prefix_count(first_bin);
         if (count == 0) return;
         const auto p10 = std::max<std::uint64_t>(1, static_cast<std::uint64_t>(std::ceil(count * 0.10)));
         const auto p95 = std::max<std::uint64_t>(1, static_cast<std::uint64_t>(std::ceil(count * 0.95)));
@@ -1074,7 +1074,7 @@ private:
     std::vector<std::uint64_t> lra_count_tree_;
     std::vector<std::uint64_t> lra_node_epoch_;
     std::uint64_t gate_epoch_ = 0;
-    std::size_t gate_nodes_initialized_ = 0;
+    double lra_energy_sum_ = 0.0;
     bool gate_epoch_active_ = true;
 
     MultiChannelMeterData snapshot_;

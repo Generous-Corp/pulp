@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "event_id": "20261230-runtime-http-dropped-connection",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-30T02:33:41Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/runtime/src/http.cpp",
+    "core/runtime/src/http_transport.hpp",
+    "core/runtime/src/model_download.cpp",
+    "external/cpp-httplib/httplib.h"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Writing to a connection the peer has reset now fails with an error instead of raising SIGPIPE. Vellum is past its framework transfer and keeps its own copy of these files, so no re-export carries this edit. Its copy at the linked commit does not have the fix and needs the same change there.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum@0ae21ba577907a915c1e87ddb6a34124c3c239dc",
+  "covers_commits": [
+    "c693eef94db88c7f2c8c8254210a8ecc4d70418d"
+  ]
+}

@@ -84,7 +84,7 @@ try {
   browser = await chromium.launch({
     executablePath: exe,
     headless: true,
-    args: ["--autoplay-policy=no-user-gesture-required"],
+    args: ["--mute-audio", "--autoplay-policy=no-user-gesture-required"],
   });
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   page.on("console", (m) => { if (/error|fail|gpu/i.test(m.text())) console.log("  [page]", m.text()); });
@@ -156,10 +156,13 @@ try {
   // The switch is the chip at the top right of the editor's canvas, placed by layout() in
   // examples/super-convolver/super_convolver_ui.hpp, so it is clicked as a visitor would.
   const editor = page.locator("#pulp-ui-canvas");
-  const box = await editor.boundingBox();
-  if (!box) throw new Error("the editor's canvas is not on the page");
-  const scale = Math.max(0.5, box.height / 560);
-  await editor.click({ position: { x: box.width - 112 * scale, y: 34 * scale } });
+  const selectGpu = async () => {
+    const box = await editor.boundingBox();
+    if (!box) throw new Error("the editor's canvas is not on the page");
+    const scale = Math.max(0.5, box.height / 560);
+    await editor.click({ position: { x: box.width - 112 * scale, y: 34 * scale } });
+  };
+  await selectGpu();
   await page.evaluate(() => new Promise((r) => setTimeout(r, 2500)));
 
   const sample = () => page.evaluate(() => {
@@ -220,6 +223,55 @@ try {
   });
   check("the page's readout says the GPU is the engine", !!readout,
         readout || `it still says: ${await page.locator("#es-cpu").textContent()}`);
+
+  // Restart on the same document. A retained counter or a changed Engine
+  // parameter cannot establish that the new worklet has a running worker.
+  const restart = async () => {
+    await page.locator("#stop").click();
+    await page.waitForFunction(() => !window.__demo.started && !window.__player.state.ctx);
+    await page.locator("#ov-start").click();
+    await page.waitForFunction(() => window.__demo.started &&
+      !document.querySelector(".pw-customui-loading"), null, { timeout: 15000 });
+  };
+  await restart();
+  await page.waitForFunction(() => !!window.__gpuStats);
+  const initial = await sampleStats();
+  await selectGpu();
+  const resumed = await page.waitForFunction(({ produced, queueSubmits }) => {
+    const st = window.__gpuStats;
+    const gpu = document.getElementById("es-gpu");
+    return st && st.produced > produced && st.queueSubmits > queueSubmits && gpu && !gpu.hidden;
+  }, initial, { timeout: 10000 }).then(() => true, () => false);
+  const again = await sampleStats();
+  check("the reopened editor drives a fresh GPU worker",
+        resumed && initial.produced === 0 && initial.queueSubmits === 0 && again.primed > 0,
+        "produced " + initial.produced + " to " + again.produced +
+        ", queue submits " + initial.queueSubmits + " to " + again.queueSubmits);
+
+  // A browser can refuse worker construction before it can deliver onerror.
+  await page.evaluate(() => {
+    const Worker = window.Worker;
+    window.Worker = class extends Worker {
+      constructor(url, options) {
+        if (String(url).endsWith("gpu-worker.mjs")) {
+          window.Worker = Worker;
+          throw new DOMException("Worker unavailable", "SecurityError");
+        }
+        super(url, options);
+      }
+    };
+  });
+  await restart();
+  const fallback = await page.evaluate(() => ({
+    reason: window.__gpuProbe.reason,
+    attached: !!window.__player.state.wam.descriptor.gpuLane,
+    stale: !!window.__gpuStats,
+    status: document.getElementById("es-cpu")?.textContent,
+    audio: window.__player.state.ctx.state,
+  }));
+  check("a refused worker leaves the reopened editor on CPU with a reason",
+        fallback.reason === "worker-error:SecurityError" && !fallback.attached && !fallback.stale &&
+        fallback.status?.includes(fallback.reason) && fallback.audio === "running", JSON.stringify(fallback));
 } catch (e) {
   check("the page GPU run completed", false, String((e && e.message) || e));
 } finally {

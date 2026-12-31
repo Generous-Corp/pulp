@@ -111,13 +111,38 @@ updated to the directories.
   When reviewing a change to an infrastructure header, update that literal and
   regenerate its header record. Cite the stable include path in exposure rows
   so ordinary header edits do not invalidate unrelated evidence.
+  Sampler heritage execution and character-delay primitives use this review
+  path. Changes to inline filtering still require reviewed fingerprints even
+  when signatures stay the same. Keep their capability-key lists empty and
+  regenerate only the affected surface records after the final header edits.
+  The scalar lookup table uses this review path. Its prepared table is
+  signal-processing infrastructure. When the public header changes,
+  refresh its registry fingerprint and regenerate its header record.
   The host sample clock contract in `pulp/playback/transport.hpp` uses this
   review path. Its public fields describe runtime timing. The header record
   tracks those declarations for review without advertising a design capability.
+  The clip-end ordering accessors in `pulp/playback/audio_renderer.hpp` are
+  also infrastructure. Their flags are prepared with the immutable track and
+  read by the audio renderer; they do not add an authoring capability. Review
+  the header, update its registry literal and regenerate only its surface record.
   The loaded CLAP slot in `pulp/host/plugin_slot.hpp` also uses this path.
   Use `declares_no_audio_inputs()` to confirm that a loaded instance reports
   zero audio input ports. A zero in cached `PluginInfo::num_inputs` can
   also mean port metadata was unavailable.
+  `pulp/audio/format_reader_source.hpp` tracks a runtime decoder adapter as
+  infrastructure. A control-thread file snapshot covers the file channels.
+  Extra output lanes are silent. Callback playback copies only from that
+  snapshot, while decoding retains its allocation and locking costs off-thread.
+  When this adapter changes, keep snapshot decoding outside callback lifecycle
+  methods and make playback copy only from prepared samples. Refresh the
+  registry fingerprint and surface record together with the implementation
+  change.
+  In `pulp/signal/units.hpp`, the beat-division mapping is capability support.
+  The one-pole coefficient calculation is a scalar conversion, so precision
+  changes there update the header fingerprint and keep the existing capability key.
+  `pulp/signal/modal_bank.hpp` is infrastructure. Check that retunes preserve
+  active resonator state and that reactivated modes start silent before
+  refreshing its fingerprint.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by
@@ -175,7 +200,8 @@ inline accessor, a side table in `detail`, a comment) fails the
 mismatch" until the new digest is accepted the same way. Format-adapter work
 that never touches a capability still trips it; budget the
 `--accept-fingerprint pulp/format/processor.hpp` + `--write` + `--check` step
-into any change to that header.
+into any change to that header. Run the script without `python3 -I`: it imports
+modules beside it, and isolated mode hides them (`ModuleNotFoundError`).
 
 ## Why open PRs no longer conflict on these files
 
@@ -268,6 +294,11 @@ comment edit in a public header, grep `docs/status/sequencer-exposure` and
 fingerprint, and move a comment-only note into the `.cpp` when either holds it.
 
 ## Public-header fingerprint refresh
+
+A usage note in `pulp/signal/biquad.hpp` still changes its reviewed fingerprint.
+Refresh the `REVIEWED_HEADERS` entry and regenerate its surface record. Keep
+the `signal.sos-cascade` capability contract unchanged when only the comment
+changes.
 
 Change the reviewed fingerprint in `agent_capability_registry.py` (a
 `REVIEWED_HEADERS` row) or, for a binding header, with `--accept-fingerprint
@@ -2423,6 +2454,11 @@ Refresh those literals, then run `--write` and `--check`.
 
 ## Input guards in reviewed signal headers
 
+Recursive signal guards need stream-level proof as well as a fingerprint refresh.
+Compare finite output against the prior header bytes, then compare recovery with
+a reference stream that preserves history. Exercise scalar and block paths,
+including stereo lane independence and oversampling before updating the registry.
+
 Before accepting a fingerprint for a new input guard, check what it does to valid values.
 A setter that ends in `std::clamp` needs a NaN case only: `std::isfinite` would also turn an
 infinite rate into the neutral value instead of the ceiling. Values that divide or wrap
@@ -2431,3 +2467,36 @@ infinite rate into the neutral value instead of the ceiling. Values that divide 
 ## Fast-math header fingerprint refresh
 
 Changes to `pulp/signal/fast_math.hpp`, including denormal handling or other inline implementation fixes, change its reviewed infrastructure fingerprint. Update the matching `REVIEWED_HEADERS` digest in `tools/scripts/agent_capability_registry.py` and regenerate `docs/status/agent-capability-surface/headers/pulp/signal/fast_math.hpp.json`. Keep capability keys empty because this header is reviewed infrastructure.
+## Transient reset timing
+
+`pulp/signal/transient_phase_policy.hpp` is reviewed infrastructure. Its
+refractory interval counts every analyzed frame, including silence. Keep the
+float and double onset/reset regression when changing that interval; it does
+not add a generator capability.
+## Phase coordinator infrastructure updates
+
+Changes to `pulp/signal/multichannel_phase_coordinator.hpp`, including inline
+state-recovery fixes, require updating its reviewed infrastructure fingerprint
+and rationale in `tools/scripts/agent_capability_registry.py`, then regenerating
+its surface fragment under `docs/status/agent-capability-surface/headers/`.
+Keep the entry's capability keys empty because the coordinator is realtime
+infrastructure rather than an independent generator capability.
+
+## Analysis frontend binding fingerprint
+
+An implementation edit in `pulp/signal/analysis_frontends.hpp`, including a
+SuperFlux history fix, changes the binding fingerprint even when public
+signatures stay the same. Run
+`agent_capability_manifest.py --accept-fingerprint pulp/signal/analysis_frontends.hpp`,
+then `--write` and `--check`. Commit the accepted fingerprint and the regenerated
+header surface fragment together.
+
+## Realtime reverb-family header review
+
+The scalar `pulp/signal/{chorus,phaser,reverb}.hpp` headers are reviewed
+infrastructure. When their inline processing changes, refresh each reviewed
+header fingerprint and regenerate its surface fragment with
+`agent_capability_manifest.py --write`, then verify with `--check`. Validate
+that non-finite stream samples cannot enter recursive delay or all-pass state,
+and keep the capability keys empty because these processors are not standalone
+agent bindings.

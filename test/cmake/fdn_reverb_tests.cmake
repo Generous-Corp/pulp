@@ -17,6 +17,7 @@
 pulp_add_test_suite(pulp-test-fdn-reverb
     SOURCES test_fdn_reverb.cpp test_fdn_reverb_acceptance.cpp
             test_fdn_reverb_block_engine.cpp test_classic_reverb.cpp
+            test_signal_reverb_primitives.cpp
     LIBRARIES pulp::signal pulp::audio-analysis
     TEST_SPEC "~[slow]~[performance]"
     TIMEOUT 900)

@@ -1165,6 +1165,16 @@ therefore skips that step. Set the repository variable `PULP_PUSH_LINUX_TESTS`
 to `1` to run it on push again; pull requests, merge groups and manual
 dispatches are not affected by the variable.
 
+## Tests do not ask GitHub for a newer Pulp
+
+`build.yml` sets `PULP_UPDATE_CHECK_DISABLED` for its build job, and `gates.sh`
+and `local_diff_cover.sh` export it. Tests start many short `pulp` commands, and
+each one could otherwise ask GitHub for the latest release without a token.
+GitHub allows 60 such reads an hour for each internet address, and every runner
+on one network shares them. A test of the update check itself clears the
+variable and keeps a fresh check time in its cache, or puts a fake `curl` on
+`PATH`. If you start `ctest` by hand, export the variable first.
+
 ## A merge group runs the macOS leg only
 
 The advisory Linux leg of a merge group (`continue-on-error`, never a required
@@ -3323,6 +3333,12 @@ Each trigger runs a deliberately different slice of the matrix:
 | `windows-{msvc-release,midi2,ble}-gate` | **no** — see below | **no** — see below | no |
 | required direct `macos` context | yes | yes | no |
 | Writes to GitHub's cloud cache | no | no | Linux + Windows only |
+
+A push run saves the ccache only when it had to compile 150 files or more, or
+restored nothing. Jobs restore the newest entry. An entry goes out of date when
+`main` changes a widely included header, so the misses of the build decide, not a
+hash of the CMake files. The repository's cache holds 10 GB and an entry is
+1.3 GB, so a save that brings nothing pushes out an entry that others need.
 
 ### Why the push run has no macOS leg
 

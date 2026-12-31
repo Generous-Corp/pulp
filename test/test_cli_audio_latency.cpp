@@ -134,6 +134,9 @@ TEST_CASE("render rejects unusable measurement stimuli before loading a bundle",
 #ifdef PULP_STIMULUS_PLUGIN
 TEST_CASE("render measurement stimuli survive an offline half-gain fixture",
           "[cli][audio-render][stimuli]") {
+    if (pulp_binary().empty()) {
+        SKIP("pulp CLI is not built in this configuration");
+    }
     REQUIRE(binary_exists());
     const auto dir = unique_temp_dir("pulp-offline-stimuli");
     fs::create_directories(dir);

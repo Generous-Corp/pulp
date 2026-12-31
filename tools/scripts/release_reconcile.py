@@ -60,6 +60,8 @@ INCIDENT_LABEL = "release-guard"
 
 # ── decisions ────────────────────────────────────────────────────────────────
 
+DEFAULT_MAX_ATTEMPTS = 3
+
 OK = "ok"                    # published — nothing to do
 IN_FLIGHT = "in-flight"      # a run is working on it; leave it alone
 GRACE = "grace"              # too young to judge
@@ -98,8 +100,12 @@ VALIDATION_STEP_PREFIXES = (
 # A pinned-revision digest mismatch is a fact about the tag's tree: the pin and
 # the bytes it names are both frozen at the tag, so every retry recomputes the
 # same digest and fails identically. Re-running provably cannot change it.
+#
+# Vellum refuses a consumer built for another architecture than its package.
+# The consumer and the Vellum pin are both the tag's own.
 TAG_IMMUTABLE_FAILURE_SIGNATURES = (
     "does not match pinned revision",
+    "Vellum: unsupported target platform:",
 )
 
 # A compiler diagnostic against a source file is the same kind of fact: the
@@ -190,6 +196,15 @@ def timeout_evidence(messages: Iterable[str]) -> str | None:
             if pattern.search(message or ""):
                 return (message or "").strip()[:_SIGNATURE_LIMIT]
     return None
+
+
+def job_timeout_evidence(job: dict, messages: list[str],
+                         log_fetcher: Callable[[int], str]) -> str | None:
+    if job["conclusion"] == "failure":
+        messages.append(log_fetcher(job["id"]))
+    return timeout_evidence(messages) or (
+        "job concluded timed_out" if job["conclusion"] == "timed_out" else None
+    )
 
 
 def timeout_rerun_candidate(
@@ -811,32 +826,27 @@ def collect(
             messages: list[str] = []
             if check_run_id is not None:
                 try:
-                    annotations = gh_json(
-                        ["api", f"repos/{repo}/check-runs/{check_run_id}/annotations?per_page=100"]
-                    )
-                    messages = [a.get("message", "") for a in annotations or []]
+                    pages = gh_json([
+                        "api", "--paginate", "--slurp",
+                        f"repos/{repo}/check-runs/{check_run_id}/annotations?per_page=100",
+                    ])
+                    messages = [a.get("message", "") for page in pages for a in page]
                 except (subprocess.CalledProcessError, ValueError):
                     pass
-            if job.get("conclusion") == "timed_out":
-                messages.append("job concluded timed_out")
-            if job.get("conclusion") == "failure":
-                messages.append(log_fetcher(job_id))
-            timeout_cache[job_id] = timeout_evidence(messages)
-            if timeout_cache[job_id] is None and job.get("conclusion") == "timed_out":
-                timeout_cache[job_id] = "job concluded timed_out"
+            timeout_cache[job_id] = job_timeout_evidence(job, messages, log_fetcher)
         return timeout_cache[job_id]
 
     for r in flat_runs:
         if not needs_job_details(r):
             continue
         try:
-            result = gh_json(
+            pages = gh_json(
                 [
-                    "api",
+                    "api", "--paginate", "--slurp",
                     f"repos/{repo}/actions/runs/{r['id']}/jobs?filter=all&per_page=100",
                 ]
             )
-            job_cache[r["id"]] = (result or {}).get("jobs", [])
+            job_cache[r["id"]] = [job for page in pages for job in page["jobs"]]
         except subprocess.CalledProcessError:
             job_cache[r["id"]] = []
 
@@ -846,13 +856,10 @@ def collect(
     for r in flat_runs:
         if r.get("event") != "workflow_dispatch":
             continue
-        found = None
-        for j in job_cache.get(r["id"], []):
-            m = SEMVER_IN_TEXT.search(j.get("name", ""))
-            if m:
-                found = m.group(0)
-                break
-        dispatch_tag[r["id"]] = found
+        targets = {m.group(0)
+                   for j in job_cache.get(r["id"], [])
+                   for m in SEMVER_IN_TEXT.finditer(j.get("name", ""))}
+        dispatch_tag[r["id"]] = targets.pop() if len(targets) == 1 else None
 
     # Sign and Release runs once per tag push, independently of Release CLI. A
     # failure there never stops release-cli from publishing, so it is invisible
@@ -889,7 +896,10 @@ def collect(
     for tag, created_at in tags:
         tag_runs = [
             r for r in flat_runs
-            if runs_this_tag(r, tag, dispatch_tag.get(r["id"]))
+            if not (r.get("event") == "workflow_dispatch"
+                    and r.get("head_branch") == tag
+                    and dispatch_tag.get(r["id"]) is None)
+            and runs_this_tag(r, tag, dispatch_tag.get(r["id"]))
         ]
         rel = by_tag.get(tag)
         root_run, root_jobs = root_cause_run(tag_runs, job_cache)
@@ -924,7 +934,7 @@ def collect(
                 run_states=tuple(r["status"] for r in tag_runs),
                 validation_failures=latest_validation_failures(
                     tag_runs, job_cache, log_fetcher=log_fetcher, timed_out=timed_out
-                ) + immutable + repeated_package_failures(
+                ) + immutable + repeated_failures(
                     tag_runs, job_cache, log_fetcher
                 ),
                 # A tag push produces one `push` run; every run beyond that is a
@@ -1096,6 +1106,11 @@ def incident_stays_open(
     ) and (state.circuit_open or state.dispatch_attempts >= max_attempts)
 
 
+def conflicting_dispatch_target(run: dict, dispatch_tag: str) -> bool:
+    branch = run.get("head_branch") or ""
+    return bool(SEMVER_TAG.fullmatch(branch)) and branch != dispatch_tag
+
+
 def runs_this_tag(run: dict, tag: str, dispatch_tag: str | None = None) -> bool:
     """Does this workflow run belong to `tag`?
 
@@ -1116,9 +1131,161 @@ def runs_this_tag(run: dict, tag: str, dispatch_tag: str | None = None) -> bool:
     from the supervisor, which then reports `queued=0` and never boots a macOS VM.
     No runner, no release, ever. Job names are a separate API field and are safe.
     """
+    if (run.get("event") == "workflow_dispatch"
+            and dispatch_tag is not None
+            and conflicting_dispatch_target(run, dispatch_tag)):
+        return False
     if run.get("head_branch") == tag:
         return True
     return dispatch_tag is not None and dispatch_tag == tag
+
+
+def release_outcome_for_tag(tag: str, landed: int, *, read: Callable[[str], object],
+                            log_read: Callable[[int], str]) -> tuple[str, int]:
+    """Return the spacing outcome using the reconciler's retry decision."""
+    def rows(path: str, key: str | None = None) -> list[dict]:
+        value = read(path)
+        if not isinstance(value, list) or not value:
+            raise ValueError("missing pages")
+        result: list[dict] = []
+        totals: list[int] = []
+        for page in value:
+            if key is None:
+                if not isinstance(page, list):
+                    raise ValueError("invalid collection")
+                result.extend(page)
+            else:
+                if not isinstance(page, dict) or not isinstance(page.get(key), list):
+                    raise ValueError("invalid collection")
+                total = page.get("total_count")
+                if type(total) is not int:
+                    raise ValueError("missing total")
+                result.extend(page[key])
+                totals.append(total)
+        if not all(isinstance(row, dict) for row in result):
+            raise ValueError("invalid or incomplete collection")
+        if totals:
+            if any(n < 0 or n != totals[0] for n in totals) or totals[-1] != len(result):
+                raise ValueError("invalid or incomplete collection")
+        return result
+
+    def publication() -> str:
+        releases: dict[str, bool] = {}
+        for release in rows("releases?per_page=100"):
+            name = release.get("tag_name")
+            draft = release.get("draft")
+            if not isinstance(name, str) or not name or type(draft) is not bool or name in releases:
+                raise ValueError("malformed or duplicate release")
+            releases[name] = draft
+        if tag not in releases:
+            return "absent"
+        return "draft" if releases[tag] else "published"
+
+    def positive_int(value: object) -> bool:
+        return type(value) is int and value > 0
+
+    initial_publication = publication()
+    if initial_publication == "published":
+        return "published", 0
+    created = datetime.fromtimestamp(landed, timezone.utc)
+    run_path = ("actions/workflows/release-cli.yml/runs?per_page=100"
+                f"&created=%3E%3D{created:%Y-%m-%d}")
+    runs = rows(run_path, "workflow_runs")
+    jobs: dict[int, list[dict]] = {}
+    selected: list[dict] = []
+    dispatch: dict[int, str] = {}
+    run_ids: set[int] = set()
+    job_ids: set[int] = set()
+    starts: dict[int, datetime] = {}
+    finishes: dict[int, datetime] = {}
+    for run in runs:
+        if (not positive_int(run.get("id")) or run["id"] in run_ids
+                or not positive_int(run.get("run_attempt")) or run.get("event") not in ("push", "workflow_dispatch")
+                or not isinstance(run.get("head_branch"), str) or not run["head_branch"]
+                or run.get("status") not in LIVE_RUN_STATES | {"completed"}):
+            raise ValueError("malformed run")
+        run_id = run["id"]
+        run_ids.add(run_id)
+        try:
+            created_at = parse_ts(run["created_at"])
+            updated_at = parse_ts(run["updated_at"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise ValueError("malformed run")
+        if created_at.tzinfo is None or updated_at.tzinfo is None or updated_at < created_at:
+            raise ValueError("malformed run timestamps")
+        starts[run_id] = created_at
+        finishes[run_id] = updated_at
+        if run["event"] == "workflow_dispatch" or run["head_branch"] == tag:
+            current = rows(f"actions/runs/{run_id}/jobs?filter=all&per_page=100", "jobs")
+            for job in current:
+                if (not positive_int(job.get("id")) or job["id"] in job_ids
+                        or not positive_int(job.get("run_attempt"))
+                        or not isinstance(job.get("name"), str) or not job["name"]):
+                    raise ValueError("malformed or duplicate job")
+                job_ids.add(job["id"])
+            if current and max(job["run_attempt"] for job in current) != run["run_attempt"]:
+                raise ValueError("inconsistent job attempts")
+            jobs[run_id] = current
+        if run["event"] == "workflow_dispatch":
+            targets = {m.group(0) for job in jobs[run["id"]] for m in SEMVER_IN_TEXT.finditer(job.get("name", ""))}
+            if len(targets) != 1:
+                raise ValueError("ambiguous dispatch")
+            dispatch[run["id"]] = targets.pop()
+            if conflicting_dispatch_target(run, dispatch[run_id]):
+                raise ValueError("conflicting target")
+        if runs_this_tag(run, tag, dispatch.get(run["id"])):
+            selected.append(run)
+    if not selected:
+        return "pending", 0
+    if any(run.get("status") != "completed" for run in selected):
+        return "pending", 0
+    if any(run.get("conclusion") not in JOB_TERMINAL_FAILURE_CONCLUSIONS for run in selected):
+        return "pending", 0
+    selected_starts = {starts[run["id"]] for run in selected}
+    if len(selected_starts) != len(selected) or min(selected_starts) < created:
+        raise ValueError("invalid run start times")
+
+    logs: dict[int, str] = {}
+    timeouts: dict[int, str | None] = {}
+    for run in selected:
+        current = jobs.get(run["id"], [])
+        if not current:
+            raise ValueError("missing jobs")
+        for job in current:
+            if (job.get("status") != "completed" or job.get("conclusion") not in (
+                    JOB_TERMINAL_FAILURE_CONCLUSIONS | {"success", "skipped", "neutral"})):
+                raise ValueError("unrecognized job conclusion")
+            if job["conclusion"] not in JOB_TERMINAL_FAILURE_CONCLUSIONS:
+                continue
+            check = _check_run_id(job)
+            if check is None:
+                raise ValueError("missing check run")
+            annotations = rows(f"check-runs/{check}/annotations?per_page=100")
+            if job["conclusion"] == "failure":
+                logs[job["id"]] = log_read(job["id"])
+            timeouts[job["id"]] = job_timeout_evidence(
+                job, [a["message"] for a in annotations], logs.__getitem__
+            )
+    log_fetcher = lambda job_id: logs[job_id]
+    timed_out = lambda job: timeouts.get(job["id"])
+    failures = latest_validation_failures(selected, jobs, log_fetcher, timed_out) + repeated_failures(selected, jobs, log_fetcher)
+    root_run, root_jobs = root_cause_run(selected, jobs)
+    failures += tuple(
+        f"{d.job}: {d.cause} (tag-immutable; {_IMMUTABLE_WHY.get(d.cause, 'a re-run cannot change it')})"
+        for d in diagnose_run("Release CLI", tag, root_run, root_jobs, log_fetcher)
+        if d.tag_immutable
+    )
+    rerun, legs = timeout_rerun_candidate(selected, jobs, timed_out)
+    state = TagState(tag, created, False, False, frozenset(), tuple(r["status"] for r in selected), failures,
+                     sum(r["event"] == "workflow_dispatch" for r in selected), rerun_run_id=rerun, timed_out_legs=legs)
+    decision = decide(state, created, grace_minutes=0, max_age_hours=72, max_attempts=DEFAULT_MAX_ATTEMPTS)
+    if decision.action not in (CIRCUIT_OPEN, ESCALATE):
+        return "pending", 0
+    if runs != rows(run_path, "workflow_runs"):
+        raise ValueError("changing run snapshot")
+    if publication() != initial_publication:
+        raise ValueError("changing publication state")
+    return "failed", max(int(finishes[run["id"]].timestamp()) for run in selected)
 
 
 def rerun_timed_out(repo: str, tag: str, run_id: int, dry_run: bool) -> None:
@@ -1206,25 +1373,24 @@ def fetch_job_log(
     return "", error
 
 
-# A `Package CLI` step that fails the same way on two separate runs of one tag
-# will keep failing until something changes: the build inputs are frozen in the
-# tag, and a dispatched run's packager is main's copy (release-cli.yml overlays
-# it), which a sweep cannot tell has been fixed. Re-dispatching unchanged only
-# repeats the result — v0.963.0 to v0.965.0 each failed `Package CLI (Unix)` with
+# A step that fails the same way on two separate runs of one tag will most likely
+# keep failing until something changes: the build inputs are frozen in the tag,
+# and a dispatched run's packager is main's copy (release-cli.yml overlays it),
+# which a sweep cannot tell has been fixed. Re-dispatching unchanged only repeats
+# the result: v0.963.0 to v0.965.0 each failed `Package CLI (Unix)` with
 # "wgpu native library not found" and were re-dispatched hourly, seven ~2-hour
 # matrices, before the packager fix reached main. So an identical repeat opens
 # the circuit: the incident names the error, a human (or a redrive) dispatches
 # once after the fix lands, and a passing run clears it. One failure stays on
-# the retry path, since a runner can die mid-package.
-PACKAGE_STEP_PREFIX = "Package CLI"
+# the retry path, since a runner can die mid-step.
 
 
-def repeated_package_failures(
+def repeated_failures(
     runs: Iterable[dict],
     job_cache: dict[int, list[dict]],
     log_fetcher: Callable[[int | None], str],
 ) -> tuple[str, ...]:
-    """Signatures of package failures that repeated across runs of one tag."""
+    """Job, step and first error of failures that repeated across runs of one tag."""
     seen: dict[tuple[str, str, str], set[int]] = {}
     for run in runs:
         if run.get("status") != "completed":
@@ -1237,8 +1403,6 @@ def repeated_package_failures(
             if int(job.get("run_attempt", 1)) != latest or job.get("conclusion") != "failure":
                 continue
             step = _first_failed_step(job)
-            if not step.startswith(PACKAGE_STEP_PREFIX):
-                continue
             # Only an error inside the failing step is evidence. Without one
             # (no log, or a step that was lost or cancelled) two failures cannot be shown
             # to be the same, so the tag stays on the retry path.
@@ -1458,7 +1622,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     grace = int(os.environ.get("GRACE_MINUTES", "45"))
     drought_hours = float(os.environ.get("DROUGHT_HOURS", "2"))
     max_age = int(os.environ.get("MAX_AGE_HOURS", "72"))
-    max_attempts = int(os.environ.get("MAX_ATTEMPTS", "3"))
+    max_attempts = int(os.environ.get("MAX_ATTEMPTS", str(DEFAULT_MAX_ATTEMPTS)))
     now = datetime.now(timezone.utc)
 
     # Look slightly further back for RUNS than for tags: a tag at the edge of the

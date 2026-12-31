@@ -45,6 +45,8 @@ target_include_directories({{TARGET_NAME}}_Core INTERFACE "${CMAKE_CURRENT_SOURC
 #     pulp_add_sparkle({{TARGET_NAME}}_Standalone
 #         FEED_URL         "https://github.com/OWNER/REPO/releases/latest/download/appcast.xml"
 #         PUBLIC_ED_KEY    "PUBLIC_KEY_FROM_generate_keys"
+#         PROFILE_ID       "sparkle-ed25519-v1"
+#         KEY_ID           "{{TARGET_NAME}}-update-key-2026"
 #         RELEASES_URL     "https://github.com/OWNER/REPO/releases"
 #         INSTALLER        package
 #         AUTOMATIC_CHECKS ON)

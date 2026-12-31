@@ -8,6 +8,8 @@
 #   * automatic installation is off unless AUTOMATIC_INSTALL ON, and the
 #     RELEASES_URL / INSTALLER facts the Settings note reads land in the
 #     plist (a bad INSTALLER or a non-https RELEASES_URL is refused),
+#   * profile metadata is explicit and unknown algorithms or incomplete profiles
+#     are refused,
 #   * with FETCHCONTENT_FULLY_DISCONNECTED ON and no pre-supplied distribution,
 #     configure refuses instead of downloading; PULP_SPARKLE_DIST_DIR and a
 #     hash-verified PULP_SPARKLE_ARCHIVE both satisfy it offline.
@@ -89,6 +91,37 @@ file(READ "${FIXTURE_DIR}/before_doc_types/PulpSparkle/App-Info.plist.in" _t)
 string(FIND "${_t}" "CFBundleDocumentTypes" _docs_at)
 if(_docs_at EQUAL -1)
     message(FATAL_ERROR "before_doc_types: the document types were lost")
+endif()
+
+_fixture(profile_metadata
+    "pulp_add_sparkle(App FEED_URL \"https://e.com/a.xml\" PUBLIC_ED_KEY \"${_key}\"
+    PROFILE_ID sparkle-ed25519-v1 KEY_ID fixture-key-2026 DIST_DIR \"${_dist}\")")
+if(NOT _rc EQUAL 0)
+    message(FATAL_ERROR "profile_metadata: configure failed:\n${_log}")
+endif()
+file(READ "${FIXTURE_DIR}/profile_metadata/PulpSparkle/App-Info.plist.in" _profile_t)
+foreach(_needle
+        "<key>PulpSparkleProfile</key>\n\t<string>sparkle-ed25519-v1</string>"
+        "<key>PulpSparkleAlgorithm</key>\n\t<string>ed25519</string>"
+        "<key>PulpSparkleKeyID</key>\n\t<string>fixture-key-2026</string>")
+    string(FIND "${_profile_t}" "${_needle}" _at)
+    if(_at EQUAL -1)
+        message(FATAL_ERROR "profile_metadata: template lacks ${_needle}:\n${_profile_t}")
+    endif()
+endforeach()
+
+_fixture(profile_missing_key
+    "pulp_add_sparkle(App FEED_URL \"https://e.com/a.xml\" PUBLIC_ED_KEY \"${_key}\"
+    PROFILE_ID sparkle-ed25519-v1 DIST_DIR \"${_dist}\")")
+if(_rc EQUAL 0 OR NOT _log MATCHES "PROFILE_ID and KEY_ID must be supplied together")
+    message(FATAL_ERROR "profile_missing_key: incomplete profile was accepted:\n${_log}")
+endif()
+
+_fixture(profile_unknown_algorithm
+    "pulp_add_sparkle(App FEED_URL \"https://e.com/a.xml\" PUBLIC_ED_KEY \"${_key}\"
+    PROFILE_ID sparkle-future-v1 KEY_ID fixture-key-2026 ALGORITHM ml-dsa-65 DIST_DIR \"${_dist}\")")
+if(_rc EQUAL 0 OR NOT _log MATCHES "unsupported ALGORITHM")
+    message(FATAL_ERROR "profile_unknown_algorithm: unknown algorithm was accepted:\n${_log}")
 endif()
 
 # What CMake actually generated into the bundle parses and carries the keys.
