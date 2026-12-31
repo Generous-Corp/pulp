@@ -322,6 +322,7 @@ bool pulp_resize_logic_auv2_editor(NSView* editor_view,
         return nil;
     }
 
+    format::plugin_state_io::WindowAttempt window(ctx.state_keeper, *ctx.store, *ctx.processor);
     auto bridge = std::make_unique<format::ViewBridge>(
         *ctx.processor, *ctx.store, ctx.owner_alive,
         format::ViewBridge::Options::hosted_editor());
@@ -343,6 +344,7 @@ bool pulp_resize_logic_auv2_editor(NSView* editor_view,
         bridge->close();
         return nil;
     }
+    window.opened();
 
     // Viewport pin + aspect lock — parity with VST3 (PulpPlugView::attached)
     // and mac AUv3 (PulpAUViewController), via the shared

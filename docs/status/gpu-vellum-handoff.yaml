@@ -2735,8 +2735,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/pulp-vellum-change-routing/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "c3c724f67d5a979cf4317c98499492c89388acce",
-          "object_id": "e9bd54d81da6cfba404dc33aece8998b202212bc",
+          "revision": "b098d0f2aa5ea48210413cbc60df06ccc70d46f9",
+          "object_id": "d0e575b988d8b92e46b0da8f5587784e327b47dc",
           "object_type": "blob"
         },
         {
@@ -2775,16 +2775,16 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/view-bridge/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "56a3ededb9a226e749d72aa908be40a3d00dce8b",
-          "object_id": "7455331a9d51aba9c2cb6a8c8f15593fa72abc69",
+          "revision": "898011de10ace8d821814e0cce865a8f5bb2192e",
+          "object_id": "51093ddda40b290390801f418ea1fba21f055952",
           "object_type": "blob"
         },
         {
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/web-plugins/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "eed85040c5b9d1bd10f0e85613c14a2f945f9284",
-          "object_id": "d4e41dcd6c1422a8bd5f72ff2bca3360f5ecf330",
+          "revision": "4a091df9490039c5a09b067ef6397530e881cdaa",
+          "object_id": "ca7846bd94ac6006b82e082f802ba49b9376914d",
           "object_type": "blob"
         },
         {
@@ -3058,8 +3058,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/release_product_matrix.json",
           "state": "pulp-owned-retained",
-          "revision": "b2778838a03c9b387035dfa394de414e41c0ff2c",
-          "object_id": "7a9693b5770c69a62c083ee564cf4782517dfbb9",
+          "revision": "1ceb3c42368e33be00309efc08f9ecbc271b3b7b",
+          "object_id": "fa4c94761e8825fcab6447ef82f92a14f12c920e",
           "object_type": "blob"
         },
         {
@@ -3074,8 +3074,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/test_release_artifact_contents.py",
           "state": "pulp-owned-retained",
-          "revision": "a6446a40ffe349084fb333c2e4d4bdb28b8812ad",
-          "object_id": "053e1bbcbabc21e8fcf2c8f95b7a46a54e4553d1",
+          "revision": "1ceb3c42368e33be00309efc08f9ecbc271b3b7b",
+          "object_id": "78bfa2aaa6a57b66fab1194a866da2a45b0071c7",
           "object_type": "blob"
         }
       ],

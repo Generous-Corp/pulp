@@ -4,6 +4,7 @@
 // Implements the CLAP plugin entry point wrapping pulp::format::Processor
 // Built from CLAP specification headers (MIT license)
 
+#include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/trace_session.hpp>
 #include <pulp/format/state_restore_gate.hpp>
@@ -102,6 +103,8 @@ struct PulpClapPlugin {
     // Reports Processor::flag_state_dirty() through clap_host_state. Declared
     // after processor so it stops before the Processor dies.
     detail::StateDirtyWatch state_dirty;
+    // Keeps saved work from being replaced by less than it was.
+    plugin_state_io::StateKeeper state_keeper;
     // Declared after processor so reverse member destruction retires retained
     // editor handles before either referenced object is released.
     runtime::AliveToken owner_alive;

@@ -545,7 +545,9 @@ void capture_feedback(const graph::GraphRuntimePlan& plan,
         const float* src = pool.slot_data(src_slots.output_base + conn.source_port);
         float* prev = pool.slot_data(assignment.feedback_prev_slot[i]);
         if (src == nullptr || prev == nullptr) continue;
-        std::copy_n(src, frames, prev);
+        // Keep nonfinite samples out of retained feedback history.
+        std::transform(src, src + frames, prev,
+                       [](float sample) { return std::isfinite(sample) ? sample : 0.0f; });
     }
 }
 

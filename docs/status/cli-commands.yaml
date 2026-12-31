@@ -496,6 +496,21 @@ commands:
           - name: --trust
             required: false
             description: A trusted signer public-key file (repeatable). No trusted key that matches the signer => REJECTED.
+  - name: music
+    status: experimental
+    summary: Validate deterministic, data-only music rule files.
+    subcommands:
+      - name: rules check
+        summary: Validate a music rule JSON document and report bounded diagnostics.
+        args:
+          - name: file
+            kind: positional
+            required: true
+          - name: --json
+            kind: flag
+            required: false
+    docs: reference/cli.md#music
+
   - name: pr
     status: usable
     summary: Compatibility wrapper for the Shipyard-managed PR flow. Defaults to `shipyard pr`, with explicit `github` and `manual` workflows for users who opt out of Shipyard tracking.
@@ -2667,7 +2682,7 @@ commands:
             kind: flag
             description: Report the input path as given instead of its basename
       - name: validate doctor
-        summary: Measure THD/THD+N or spectrum magnitude, use --phase with a matched dry reference for phase and group delay, analyze aliasing folds and modulation sidebands, or measure BS.1770 integrated LUFS, separately gated LRA, sample peak and true peak (MCP pulp_audio_validate). Aliasing gates modeled orders only and reports residual noise and model limits. Sidebands refuse unresolved lines, missing residual bins, missing carrier energy, and unsupported analysis sizes.
+        summary: Measure THD/THD+N or spectrum magnitude, use --phase with a matched dry reference for phase and group delay, --latency with paired dry/wet WAVs for measured-versus-reported delay, analyze aliasing folds and modulation sidebands, or measure BS.1770 integrated LUFS, separately gated LRA, sample peak and true peak (MCP pulp_audio_validate). Aliasing gates modeled orders only and reports residual noise and model limits. Sidebands refuse unresolved lines, missing residual bins, missing carrier energy, and unsupported analysis sizes.
         args:
           - name: --thd
             kind: flag
@@ -2684,7 +2699,31 @@ commands:
             description: Comma-separated checkpoints in Hz for unwrapped phase (rad) and group delay (samples and seconds), from DC to Nyquist
           - name: --reference
             kind: option
-            description: Dry input matching the output length, channels and rate, required for --phase
+            description: Dry input matching the output length, channels and rate, required for --phase or --latency
+          - name: --latency
+            kind: flag
+            description: Measure a paired dry/wet capture and compare the measured delay with --reported-samples
+          - name: --reported-samples
+            kind: option
+            description: Host or plug-in latency report in samples, including zero
+          - name: --latency-policy
+            kind: option
+            description: delayed-null for a broadband passthrough or marker for a single known onset
+          - name: --latency-tolerance
+            kind: option
+            description: Allowed measured-versus-reported error in samples, default 0
+          - name: --latency-expect
+            kind: option
+            description: Independent intended latency in samples to catch a self-consistent delay increase
+          - name: --latency-max-delay
+            kind: option
+            description: Last delay searched in samples, 3 through 65536. The default fits the capture and reports max_delay_samples.
+          - name: --latency-marker
+            kind: option
+            description: Input marker frame for marker policy, default 0
+          - name: --latency-intrinsic
+            kind: option
+            description: Known intrinsic response offset to subtract in marker policy
           - name: --group-delay-expect
             kind: option
             description: Expected lag in samples at every checkpoint

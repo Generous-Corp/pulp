@@ -241,7 +241,7 @@ class ConfirmedMismatchStopsRedispatchEndToEnd(unittest.TestCase):
                 return [{"workflow_runs": []}]
             if "/jobs?" in path:
                 run_id = int(path.split("/runs/")[1].split("/")[0])
-                return {"jobs": jobs.get(run_id, [])}
+                return [{"jobs": jobs.get(run_id, [])}]
             if path == "repos/danielraffel/skia-builder/releases/tags/chrome/m153":
                 return {"assets": [{"name": "skia-build-win-arm64-gpu-release.zip",
                                     "digest": f"sha256:{upstream_digest}"}]}

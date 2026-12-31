@@ -1165,6 +1165,16 @@ therefore skips that step. Set the repository variable `PULP_PUSH_LINUX_TESTS`
 to `1` to run it on push again; pull requests, merge groups and manual
 dispatches are not affected by the variable.
 
+## Tests do not ask GitHub for a newer Pulp
+
+`build.yml` sets `PULP_UPDATE_CHECK_DISABLED` for its build job, and `gates.sh`
+and `local_diff_cover.sh` export it. Tests start many short `pulp` commands, and
+each one could otherwise ask GitHub for the latest release without a token.
+GitHub allows 60 such reads an hour for each internet address, and every runner
+on one network shares them. A test of the update check itself clears the
+variable and keeps a fresh check time in its cache, or puts a fake `curl` on
+`PATH`. If you start `ctest` by hand, export the variable first.
+
 ## A merge group runs the macOS leg only
 
 The advisory Linux leg of a merge group (`continue-on-error`, never a required
@@ -1224,6 +1234,11 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   240-minute cutoff is unchanged, and
   `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
   budget reaches it. When the suite outgrows two shards, add a shard.
+- **The compiler cache travels from night to night.** The first shard of the
+  scheduled run on `main` uploads its ccache directory as `nightly-ccache`,
+  kept three days, and the next night's shards start from it
+  (`tools/ci/nightly_ccache.py`). The budget above still fits a cold build,
+  because the cache may be missing.
 - **Other tiers call it.** The workflow is also `workflow_call`-able. Its
   `result` output is the report job's verdict (a called workflow whose jobs
   all skipped still reports success, so read `result`). The `report_issue`
@@ -7421,7 +7436,9 @@ Intel safety net for this profile. It runs GitHub-hosted `ubuntu-latest` and
 `windows-latest`, files or updates one deduped issue per broken platform, and
 auto-closes the tracker when the platform recovers. Do not add a duplicate
 nightly Intel workflow unless this one is deliberately retired. Its Linux
-ARM64 leg runs on Mondays only until it first passes.
+ARM64 leg runs on Mondays only until it first passes. A leg that a run leaves
+out on purpose does not touch its tracker. Windows counts as broken when the job
+that looks up its runner fails, although GitHub reports Windows as skipped then.
 
 After the Windows Release build succeeds, the workflow runs
 `cmake-pulp-windows-std-exceptions` separately from the main CTest suite.

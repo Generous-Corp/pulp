@@ -44,6 +44,7 @@ static const Command commands[] = {
     {"ship", "Sign, package, and distribute", cmd_ship},
     {"bake", "Freeze a graph into a signed .pulpbake", cmd_bake},
     {"graph", "Inspect and validate .pulpgraph notation", cmd_graph},
+    {"music", "Validate deterministic music rule files", cmd_music},
     {"design", "Launch the AI design tool", cmd_design},
     {"docs", "Browse local documentation", cmd_docs},
     {"authority", "Find the native source of truth", cmd_authority},
@@ -55,9 +56,8 @@ static const Command commands[] = {
     {"cache", "Manage SDK and asset cache", cmd_cache},
     {"bench", "Compare plugin bundles with paired controls and statistics", cmd_bench},
     {"audio",
-     "Render offline audio and validate phase, group delay, loudness, levels, aliasing, sidebands "
-     "and spectral "
-     "differences",
+     "Render offline audio and validate phase, group delay, latency, loudness, aliasing, "
+     "sidebands and spectral differences",
      cmd_audio},
 #if PULP_ENABLE_PROJECT_PACKAGE
     {"seq", "Inspect and edit timeline projects", cmd_seq},

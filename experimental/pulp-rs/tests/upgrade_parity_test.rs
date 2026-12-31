@@ -62,7 +62,10 @@ fn run(name: &str, extra_env: &[(&str, &str)]) -> std::process::Output {
     let mut cmd = assert_cmd::Command::cargo_bin("pulp").expect("binary");
     cmd.args(["upgrade", "--check-only", "--json"])
         .env("PULP_HOME", home.path())
-        .env("PULP_RS_CLI_VERSION", "0.37.0");
+        .env("PULP_RS_CLI_VERSION", "0.37.0")
+        // The CI build job disables update checks globally; this fixture
+        // supplies its own cache and must exercise the enabled path.
+        .env_remove("PULP_UPDATE_CHECK_DISABLED");
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -125,6 +128,7 @@ fn upgrade_check_only_human_lane_reports_installed_and_latest() {
         .args(["upgrade", "--check-only"])
         .env("PULP_HOME", home.path())
         .env("PULP_RS_CLI_VERSION", "0.37.0")
+        .env_remove("PULP_UPDATE_CHECK_DISABLED")
         .output()
         .expect("run pulp-rs");
     assert!(output.status.success());
@@ -173,6 +177,7 @@ fn upgrade_install_dry_run_plants_pending_marker() {
         .args(["upgrade", "--install", "--json"])
         .env("PULP_HOME", home.path())
         .env("PULP_RS_CLI_VERSION", "0.37.0")
+        .env_remove("PULP_UPDATE_CHECK_DISABLED")
         .env("PULP_UPGRADE_INSTALL_DRY_RUN", "1")
         .output()
         .expect("run pulp-rs");
@@ -198,6 +203,7 @@ fn upgrade_install_refuses_when_running_under_cargo_target() {
         .args(["upgrade", "--install"])
         .env("PULP_HOME", home.path())
         .env("PULP_RS_CLI_VERSION", "0.37.0")
+        .env_remove("PULP_UPDATE_CHECK_DISABLED")
         // No DRY_RUN, no LIVE — guard must catch the install attempt.
         .env_remove("PULP_UPGRADE_INSTALL_DRY_RUN")
         .env_remove("PULP_UPGRADE_INSTALL_LIVE")

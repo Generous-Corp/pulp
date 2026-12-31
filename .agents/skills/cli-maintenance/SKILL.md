@@ -17,6 +17,11 @@ to the consuming repository. A docs-only CLI reference update still runs the
 CLI maintenance skill-sync check, so update this note when that boundary or its
 navigation changes.
 
+For offline audio work, keep the `audio` section's measurement examples
+headless and discoverable. The reference page should point agents to
+`pulp audio render`, `pulp audio validate doctor`, and `pulp audio validate
+compare`, including the JSON availability/reason and exit-code contract.
+
 ## Project design import delegation
 
 `pulp import-design --project` forwards to `vellum import` before resolving
@@ -25,6 +30,15 @@ helper present, as it is in release archives. Project imports preserve the
 interaction plan and strict unresolved-binding flag as well as Vellum's
 exit code. Verify strict import against a Vellum CLI that provides
 `--fail-on-unbound-interactions`; older bundles lack that flag.
+
+For project imports from an unpacked SDK, `cli_delegate.cpp` checks the
+pinned staging receipt, importer files and project identity before letting
+Vellum find its own Python dispatcher. Setting `VELLUM_SDK_ROOT` would
+select an activated installation and require its install manifest and
+backend launchers. Keep that mode for an actual activation, including one
+with a malformed manifest. Run `cli-vellum-design-forward` in a pinned
+Vellum build and look for the real staged project import in verbose CTest
+output as well as the stub arguments and exit codes.
 
 ## Silent validation
 
@@ -820,7 +834,8 @@ looks for the tool in `<root>/bin` and installs it in `<root>/sdk/bin`, and
 passes Pulp's design-tool script, which Vellum's SDK does not carry. The
 `cli-vellum-design-forward` ctest covers both.
 
-`pulp import-design` is different: when `find_build_binary()` finds no
+`pulp import-design` without a project keeps the legacy file grammar.
+When `find_build_binary()` finds no
 `pulp-import-design`, it exits 2 and prints the `vellum import` spelling
 (`import_design_moved.cpp`) without running anything. Vellum imports into a
 Vellum project with its own grammar, so translating flags would hide that the
@@ -4430,6 +4445,13 @@ For paired measurements, keep `audio validate doctor --phase` and
 each reading's availability on failures. A gap can invalidate unwrapped
 phase while leaving usable group delay. Test both gates, the top-level help
 path and MCP from a directory outside the checkout.
+
+For `doctor --latency`, reuse `LatencyEvidence` and the render evaluators.
+Keep measured, reported and intended samples distinct. A caller-supplied
+report leaves host observation unobservable. Preserve explicit zeroes and
+refuse a silent scoring window even when only one delay nulls perfectly.
+Require one marker region in each saved file. Controlled renders can
+use the first output onset for a known multi-tap response.
 
 Keep `audio validate compare` and `pulp_audio_validate` operation `compare`
 on the same verdict. The CLI takes reference then candidate. MCP `file` is

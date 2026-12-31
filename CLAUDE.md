@@ -1081,7 +1081,7 @@ for the real guidance. If nothing here fits, say so — then hand-roll.
 - Render a plugin bundle offline — no DAW, no audio device — to a WAV + metrics. → `pulp audio render`
 - Look at a sample window of a WAV — waveform/spectrum — as JSON or PNG. → `pulp audio scope`
 - Look at a file's spectrum over time as a PNG an agent can read — never to measure or gate. → `pulp audio spectrogram`
-- Measure transfer phase and group delay, modeled alias folds, modulation sidebands or loudness (integrated LUFS, separately gated LRA, sample peak and true peak). Summarize and compare WAVs. MCP pulp_audio_validate supports phase, aliasing, sidebands, loudness and compare. → `pulp audio validate doctor tone.wav`
+- Measure transfer phase and group delay, paired-file latency evidence, modeled alias folds, modulation sidebands or loudness (integrated LUFS, separately gated LRA, sample peak and true peak). Summarize and compare WAVs. MCP pulp_audio_validate supports phase, latency, aliasing, sidebands, loudness and compare. → `pulp audio validate doctor wet.wav`
 - Look at a file's envelope and where it clips, as a PNG — never to measure or gate. → `pulp audio waveform`
 - Check a built .clap against host-visible contracts without a DAW - scan cost, parameter echo, missing input ports, state round trip. → `tools/audio/clap-conformance/run.sh`
 - Validate complete matched GPU-audio trial captures and summarize their declared CPU, latency, transfer, and disposition evidence. → `tools/scripts/gpu_audio_p4_evidence.py`
@@ -1742,8 +1742,8 @@ Git history cannot be established, it removes nothing (exit 3). The main
 checkout is never reaped. `PULP_WORKTREES_ROOT` narrows the sweep and is echoed
 in the header, because it is often already exported and silently halves the
 totals; `PULP_REAP_SAME_DEVICE_AS=<path>` confines candidates to one filesystem,
-since free space is per-volume. Tested by
-`tools/scripts/test_clean_worktree_builds.py`.
+since free space is per-volume. A build that holds a hand-made file (`build_hand_made.py`) stays and is
+named. Tested by `tools/scripts/test_clean_worktree_builds.py`.
 
 Scheduling either reaper is deliberately not wired up here — whether a machine
 runs one on a timer is an operator decision.

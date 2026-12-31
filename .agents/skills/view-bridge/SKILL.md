@@ -19,6 +19,8 @@ A/B-against-Pulp-UI measurement discipline, live in the
 
 On macOS, closing the native Audio/MIDI Settings window can leave an active standalone without a key window. The host returns focus to the previously focused window if it is still visible and no other window has taken focus.
 
+That window closes itself on Command-W in `performKeyEquivalent:`, because the standalone menu has no Close item. A new native window in a standalone needs the same handling.
+
 ## Windows editor client pixels
 
 `PluginViewHost::set_size()` and `get_size()` use logical units. HWND client
@@ -400,7 +402,10 @@ error. Things that are easy to get wrong:
   build rpaths into the SDK: it loads on the build machine and nowhere else,
   and only the AU's post-build relocatable check notices.
   `_pulp_stage_ui_package_runtime()` copies them and sets an `@loader_path`-only
-  rpath, and it must run before the module's own post-build checks.
+  rpath, and it must run before the module's own post-build checks. Files the
+  editor reads go in `PULP_EDITOR_RUNTIME_DATA`: on Windows, `icudtl.dat` and
+  Vellum's fonts. A module without `icudtl.dat` loads and then stops the host
+  process at the first text it shapes.
 - Vellum's SDK defines `vellum::view::PluginViewHost::create()`, its factory
   registry and the macOS GPU host (Skia on Dawn into the view's
   `CAMetalLayer`). Pulp defines none of them: a second definition in a
@@ -937,6 +942,16 @@ close normally. The native host is still released; a retained scripted bridge
 and view tree remain process-live so their teardown cannot touch the freed
 store. Keep this exception scoped to that AU v2 ownership wrapper; ordinary
 ViewBridge adapters still use the owner-observer close path.
+
+### An Audio Unit editor counts as opened only when it did open
+
+The Audio Unit view factories and view controllers hold a
+`plugin_state_io::WindowAttempt` around the editor's construction and call
+`opened()` after the bridge or contract session opened. An attempt that ends
+without `opened()` leaves the instance's `StateKeeper` as it was. Do not call it
+on a failure path or before `ViewBridge::open()` returned: once a window has
+opened, the user may have changed something, and the keeper no longer writes a
+refused state back unchanged.
 
 ### Release open parameter gestures on editor teardown
 
@@ -2658,7 +2673,8 @@ construct, so the slot can only return null or do nothing. Gotchas:
   `view_processor.hpp` does not pull in `ui_components.hpp`.
 - **Public pulp-vellum headers carry weight tests** (`header-weight` label,
   `test/support/PulpHeaderWeight.cmake`): each preprocesses on its own within
-  a line budget and fails if it pulls in a header it keeps out.
+  a line budget and fails if it pulls in a header it keeps out. They need a
+  compiler with GCC's `-E -H`, so an MSVC build does not register them.
 - **All of pulp-format-core builds at macro 0 under the poison**
   (`pulp-test-format-core-ui-free-all`, built with the tests), and so does every
   public format-core header on its own (`pulp-test-format-core-ui-free-headers`,
@@ -4592,3 +4608,12 @@ so an editor opened afterwards finds Dawn already bootstrapped.
 ## Commit IDs are 40 or 64 hex
 
 The GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+### Opening an editor and refused states
+
+A plug-in instance that refused its saved state gives those bytes back until
+something changes (`plugin_state_io::StateKeeper`). A user can change anything
+through a window, so every VST3 or CLAP path that opens an editor calls
+`window_probing()` first, then `window_opened()` once the editor exists or
+`window_probe_cancel()` when it could not be made: VST3 `createView()` and both
+CLAP `gui_create()` functions. A new path must do the same.

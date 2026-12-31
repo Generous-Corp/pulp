@@ -108,6 +108,9 @@ def resolve_archive(lock_path: Path, platform: str, archive: Path | None,
         raise ValueError(
             f"Vellum SDK archive digest mismatch for vellum.sdk_digest: lock {digest}, file {actual}"
         )
+    platform_problem = pulp_lock.archive_platform_error(candidate, platform)
+    if platform_problem:
+        raise ValueError(platform_problem)
     return candidate, digest
 
 
@@ -123,12 +126,24 @@ def _canonical(name: str) -> Path:
     return Path(*[part for part in PurePosixPath(name).parts if part not in (".", "/")])
 
 
-def _safe_extract(archive: Path, destination: Path) -> None:
+def _safe_extract(archive: Path, destination: Path, *, regular_only: bool = False) -> None:
     with tarfile.open(archive, "r:gz") as bundle:
         root = destination.resolve()
         members = bundle.getmembers()
         symlinks: set[Path] = set()
+        names: set[str] = set()
         for member in members:
+            if regular_only:
+                name = member.name
+                # Tar directory members commonly carry a trailing slash.  It
+                # is metadata for extraction, not part of the canonical path
+                # we compare or use for collision detection.
+                canonical_name = name.rstrip("/") if member.isdir() else name
+                if (not (member.isreg() or member.isdir()) or not canonical_name
+                        or canonical_name != _canonical(canonical_name).as_posix()
+                        or "\\" in name or canonical_name.casefold() in names):
+                    raise ValueError(f"invalid or repeated web SDK member: {name!r}")
+                names.add(canonical_name.casefold())
             target = (destination / member.name).resolve()
             if target != root and root not in target.parents:
                 raise ValueError(f"archive member escapes destination: {member.name}")
@@ -251,7 +266,7 @@ def bundle(*, lock_path: Path, prefix: Path, platform: str, archive: Path | None
             raise ValueError(f"the installed Vellum SDK at {staged_sdk_root(prefix, tag)}: {problem}; "
                              f"reinstall from a tree built against pulp.lock's {tag}")
         return _finish_installed(prefix, tag, integrations)
-    return _publish(resolved, digest, tag, prefix, integrations,
+    return _publish(resolved, digest, tag, prefix, integrations, platform,
                     lock_manifest_digest(lock_path, platform))
 
 
@@ -445,6 +460,11 @@ def tree_entries(root: Path) -> dict[str, tuple[str, str, int]]:
 
 
 
+# Windows reports every writable file as 0666 and has no group, other or special
+# bits to compare. Reuse still re-hashes every file against the manifest there.
+HAS_POSIX_MODES = os.name == "posix"
+
+
 def unsafe_entry(root: Path) -> str | None:
     """The first entry under <root> another user could swap or that staging never writes, or None.
 
@@ -462,7 +482,7 @@ def unsafe_entry(root: Path) -> str | None:
                 continue
             if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
                 return f"{relative} is not a file, directory or link"
-            if mode & 0o7022:
+            if HAS_POSIX_MODES and mode & 0o7022:
                 return f"{relative} has mode {stat.S_IMODE(mode):o} (writable by others, or a special bit)"
     return None
 
@@ -567,16 +587,23 @@ def installed_tree_error(sdk_root: Path, archive: Path, digest: str) -> str | No
     return None
 
 
-def archive_manifest_digest(archive: Path, digest: str) -> str:
-    """The sha256 of the manifest a staging of <archive> writes; what pulp.lock pins.
+def archive_manifest_digest(archive: Path, digest: str, *, platform: str = "",
+                            source_commit: str = "") -> str:
+    """Hash the manifest of the files consumers load from the pinned SDK.
 
     The archive is hashed against <digest> and extracted the way staging does,
-    so the value matches what bundle_vellum_sdk.py writes on any host.
+    so the value matches what staging checks on any host. A standalone web SDK
+    carries its own manifest for the web/ tree. It has no native installation.
     """
     with tempfile.TemporaryDirectory(prefix="pulp-vellum-manifest-") as raw:
         unpacked = Path(raw) / "vellum"
         unpacked.mkdir()
-        _safe_extract(_private_copy(archive, Path(raw) / "archive.tar.gz", digest), unpacked)
+        web = platform == vellum_release.WEB_SDK
+        _safe_extract(_private_copy(archive, Path(raw) / "archive.tar.gz", digest),
+                      unpacked, regular_only=web)
+        if web:
+            from vellum_web_sdk import web_manifest_digest
+            return web_manifest_digest(unpacked / "web", source_commit)
         problem = staging_layout_error(unpacked)
         if problem:
             raise ValueError(problem)
@@ -610,13 +637,13 @@ def _private_copy(source: Path, destination: Path, digest: str) -> Path:
 
 
 def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: Path,
-             expected_manifest: str | None = None) -> Path:
+             platform: str, expected_manifest: str | None = None) -> Path:
     prefix.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="pulp-vellum-stage-", dir=prefix.parent) as raw:
         unpacked = Path(raw) / "vellum"
         unpacked.mkdir()
         _safe_extract(_private_copy(resolved, Path(raw) / "archive.tar.gz", digest), unpacked)
-        problem = staging_layout_error(unpacked)
+        problem = staging_layout_error(unpacked) or pulp_lock.tree_platform_error(unpacked, platform)
         if problem:
             raise ValueError(problem)
         sdk_root = staged_sdk_root(prefix, tag)
@@ -796,15 +823,16 @@ def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pa
                 f"the Vellum SDK staged at {staged_sdk_root(prefix, tag)} has digest {recorded}, "
                 f"not pulp.lock's {lock_digest}; remove {prefix} (the staged SDK and its integrations) "
                 f"and configure again")
-        if lock_manifest is not None:
-            try:
+        try:
+            problem = pulp_lock.tree_platform_error(staged_sdk_root(prefix, tag), platform)
+            if problem is None and lock_manifest is not None:
                 problem = staged_tree_error(staged_sdk_root(prefix, tag), recorded, lock_manifest)
-            except (OSError, ValueError) as error:
-                problem = f"it cannot be verified ({error})"
-            if problem:
-                raise vellum_release.Refusal(
-                    f"the Vellum SDK staged at {staged_sdk_root(prefix, tag)}: {problem}; "
-                    f"remove {prefix} (the staged SDK and its integrations) and configure again")
+        except (OSError, ValueError) as error:
+            problem = f"it cannot be verified ({error})"
+        if problem:
+            raise vellum_release.Refusal(
+                f"the Vellum SDK staged at {staged_sdk_root(prefix, tag)}: {problem}; "
+                f"remove {prefix} (the staged SDK and its integrations) and configure again")
         source = "cache"
         digest = recorded
     else:
@@ -822,7 +850,7 @@ def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pa
             if not (archive.is_file() and vellum_release.file_digest(archive) == digest):
                 release.fetch(fetcher, name, archive)
         try:
-            _publish(archive, digest, tag, prefix, integrations, lock_manifest)
+            _publish(archive, digest, tag, prefix, integrations, platform, lock_manifest)
         except (OSError, ValueError) as error:
             raise vellum_release.Refusal(f"could not stage Vellum {tag}: {error}") from error
         source = "fetched"
@@ -830,7 +858,9 @@ def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pa
         "tag": tag,
         "digest": digest,
         "pinned_tag": lock_tag,
-        "sdk_dir": str(staged_sdk_root(prefix, tag) / "sdk"),
+        # Forward slashes on Windows too: configure reads this into CMake code,
+        # where the backslashes of C:\Users are escapes and stop it.
+        "sdk_dir": (staged_sdk_root(prefix, tag) / "sdk").as_posix(),
         "source": source,
     }
 

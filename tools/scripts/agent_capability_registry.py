@@ -24,6 +24,9 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/signal/smoothed_value.hpp": "Pulp::signal",
     "pulp/signal/indexed_control.hpp": "Pulp::signal",
     "pulp/signal/control_math.hpp": "Pulp::signal",
+    "pulp/signal/chorus.hpp": "Pulp::signal",
+    "pulp/signal/phaser.hpp": "Pulp::signal",
+    "pulp/signal/reverb.hpp": "Pulp::signal",
     "pulp/host/signal_graph_authoring.hpp": "Pulp::host",
     "pulp/host/signal_graph.hpp": "Pulp::host",
     "pulp/host/signal_graph_runtime.hpp": "Pulp::host",
@@ -195,6 +198,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     {'include': 'pulp/signal/character_delay/primitives.hpp', 'fingerprint': 'sha256:8f6d360cc5ff62363b96182a1bc32fec9f17dd16e6ebc2a2b6369285f94c8851', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Shared delay-loop filter and state primitives; inverse shelves preserve the forward cutoff clamp and invert the prewarped pole without changing sample loops.'},
     {'include': 'pulp/audio/sample_heritage_engine.hpp', 'fingerprint': 'sha256:be05157c7cc2d5d1d48f418e78f80350a96db7376e7ebf3996c359d8365487d1', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Prepared sampler heritage execution and fixed-capacity filter state; processing infrastructure behind the sampler rather than an independent authoring capability.'},
     {'include': 'pulp/audio/sample_heritage_voice_dsp.hpp', 'fingerprint': 'sha256:ce2acce9f6864255ae7d1c3734bd8f69d0e25b184e6eea42f94c39b4d0f3c623', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Typed per-voice heritage block execution with prepared coefficients and fixed filter storage; shared sampler processing infrastructure.'},
+    {
+        'include': 'pulp/signal/transient_phase_policy.hpp',
+        'fingerprint': 'sha256:cd0c79e7d294f06c7c35fdfac4f65f8ccdfca65321d0f383a8d48f824b33837a',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Prepared spectral-flux detector for phase reset control; counts silent analysis frames toward its refractory interval without allocating. No independent generator capability.',
+    },
     {
         "include": "pulp/signal/dc_blocker.hpp",
         "fingerprint": "sha256:da3409d6883d50cdf79ac7c55b9d3eb6d78ed3d9f43cdd1a13629227f62745b8",
@@ -1091,12 +1101,12 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/audio/format_reader_source.hpp",
-        "fingerprint": "sha256:b8260c9dde67d55ca647c8bbbdcbb802bcc2d4383e048e4b8abbbb1e9a6245e4",
+        "fingerprint": "sha256:00cdd9b407088ee153884b90bab0eb4de9b10b984ca54bd42d2d5f5ad6817924",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
-            "Seekable file-source adapter with prepared channel pointers and silent "
-            "unused output lanes. Decoder costs remain outside an RT guarantee."
+            "Seekable file-source adapter that decodes a control-thread snapshot and "
+            "copies samples during callback playback without reader access."
         ),
     },
     {
@@ -1724,6 +1734,16 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
+        "include": "pulp/signal/modal_bank.hpp",
+        "fingerprint": "sha256:9121b356e978159a66ccd3dcd05d7403071615d8b13b01f08fccedb428dd7eec",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Realtime modal resonator bank with fixed-capacity storage and mode state "
+            "management. The bank has no independent agent capability."
+        ),
+    },
+    {
         "include": "pulp/signal/two_pole_resonator.hpp",
         "fingerprint": "sha256:46c762aca702becc33f51ad1a0db963ee84a3b397e6202a859944c619d9bc2ec",
         "disposition": "infrastructure",
@@ -1742,6 +1762,43 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             "The classic comb-and-allpass reverb tier, driven by the same fdn::Param set as "
             "the FDN engine. A processor primitive driven from the owner's own process(); "
             "it makes no installed agent capability claim of its own."
+        ),
+    },
+    {
+        "include": "pulp/signal/lookup_table.hpp",
+        "fingerprint": "sha256:b40b63effebd97304479ec5c968f88f4245fdb360966add9fd26e89c2f10fefb",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Prepared scalar interpolation for signal shaping with no independent agent capability.",
+    },
+    {
+        "include": "pulp/signal/chorus.hpp",
+        "fingerprint": "sha256:0227c94d012397ab78d35d97aa89ac3e10922cfa4d219de4bf7e74cb6a7ac62c",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "The scalar Chorus processor is realtime signal infrastructure reached through "
+            "owner processing paths; it makes no independently advertised agent capability claim."
+        ),
+    },
+    {
+        "include": "pulp/signal/phaser.hpp",
+        "fingerprint": "sha256:086c724abd00fa517763c0fd246488f969787a8626e2284c597b7c3861e09a79",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "The scalar Phaser processor is realtime signal infrastructure reached through owner "
+            "processing paths; it makes no independently advertised agent capability claim."
+        ),
+    },
+    {
+        "include": "pulp/signal/reverb.hpp",
+        "fingerprint": "sha256:4ab00dfa338e87cb64491f6f03c56edf5c44250df2e2dc1648abfde2186ede9c",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "The scalar four-line reverb processor is realtime signal infrastructure reached "
+            "through owner processing paths; it makes no independently advertised agent capability claim."
         ),
     },
     {
@@ -2174,6 +2231,37 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         "rationale": (
             "Character delay engine shared by delay effects. Input samples that are not finite "
             "enter the loop as silence; the header advertises no generator capability."
+        ),
+    },
+    {
+        "include": "pulp/signal/spatial/binaural_panner.hpp",
+        "fingerprint": "sha256:28ce1ddb0fb8215876553cc2314d07e13ecba5722aad8f02eebcfae04bfbd644",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Fixed-capacity binaural panner support for spatial rendering, with prepared delay "
+            "and filter state. It is a realtime DSP primitive and does not advertise a separate "
+            "installed agent capability."
+        ),
+    },
+    {
+        "include": "pulp/signal/spatial/hrtf.hpp",
+        "fingerprint": "sha256:43fb302e821efeb8ddc67dc1c1d6ac1da531fddcc60143913a342d10587b1727",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Compact HRTF data and computed spherical-head fallback used by the spatial panner. "
+            "This is fixed DSP support with no independent installed agent capability claim."
+        ),
+    },
+    {
+        "include": "pulp/signal/spatial/spatial_models.hpp",
+        "fingerprint": "sha256:efc68d46c43912f004eab62cb8fd612d231d680e381f41b47ace648304d81308",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Prepared distance, occlusion, Doppler and first-order room geometry models for the "
+            "spatial renderer. They are realtime support primitives without a separate capability."
         ),
     },
 ]
