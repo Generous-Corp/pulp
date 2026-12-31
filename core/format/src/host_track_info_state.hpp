@@ -6,6 +6,7 @@
 
 #include <pulp/format/host_track_info.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -16,14 +17,9 @@
 namespace pulp::format::detail {
 
 struct HostTrackInfoState {
-    struct Listener {
+    template <typename Value> struct Listener {
         std::uint64_t id = 0;
-        std::shared_ptr<std::function<void(const HostTrackInfo&)>> callback;
-    };
-
-    struct NameListener {
-        std::uint64_t id = 0;
-        std::shared_ptr<std::function<void(const std::string&)>> callback;
+        std::shared_ptr<std::function<void(const Value&)>> callback;
     };
 
     /// Held while a value is stored and delivered, and taken by reset() after
@@ -39,15 +35,12 @@ struct HostTrackInfoState {
     // that wholesale on every track change.
     std::string host_name;
     std::uint64_t host_name_generation = 0;
-    std::vector<NameListener> name_listeners;
+    std::vector<Listener<std::string>> name_listeners;
     std::uint64_t next_id = 1;
-    std::vector<Listener> listeners;
+    std::vector<Listener<HostTrackInfo>> listeners;
 
-    bool is_listening(std::uint64_t id) {
-        for (const auto& listener : listeners)
-            if (listener.id == id)
-                return true;
-        return false;
+    static auto find(auto& in, std::uint64_t id) {
+        return std::find_if(in.begin(), in.end(), [id](const auto& l) { return l.id == id; });
     }
 };
 

@@ -164,20 +164,14 @@ void HostTrackInfoSubscription::reset() noexcept {
         std::shared_ptr<std::function<void(const HostTrackInfo&)>> doomed;
         std::shared_ptr<std::function<void(const std::string&)>> doomed_name;
         std::unique_lock<std::mutex> lock(state->mutex);
-        for (auto it = state->listeners.begin(); it != state->listeners.end(); ++it) {
-            if (it->id == id_) {
-                doomed = std::move(it->callback);
-                state->listeners.erase(it);
-                break;
+        const auto take = [&](auto& from, auto& callback) {
+            if (const auto it = state->find(from, id_); it != from.end()) {
+                callback = std::move(it->callback);
+                from.erase(it);
             }
-        }
-        for (auto it = state->name_listeners.begin(); it != state->name_listeners.end(); ++it) {
-            if (it->id == id_) {
-                doomed_name = std::move(it->callback);
-                state->name_listeners.erase(it);
-                break;
-            }
-        }
+        };
+        take(state->listeners, doomed);
+        take(state->name_listeners, doomed_name);
         lock.unlock();
         // Wait for a call already running on another thread.
         std::lock_guard<std::recursive_mutex> delivery(state->delivery_mutex);

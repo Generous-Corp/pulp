@@ -316,7 +316,7 @@ bool Processor::set_host_track_info(HostTrackInfo info) {
     const auto state = detail::obtain_state(this);
     std::lock_guard<std::recursive_mutex> delivery(state->delivery_mutex);
     std::uint64_t generation = 0;
-    std::vector<detail::HostTrackInfoState::Listener> listeners;
+    std::vector<detail::HostTrackInfoState::Listener<HostTrackInfo>> listeners;
     {
         std::lock_guard<std::mutex> lock(state->mutex);
         if (state->info == info)
@@ -334,7 +334,7 @@ bool Processor::set_host_track_info(HostTrackInfo info) {
             // everyone, so stop handing out the older one.
             if (state->generation != generation)
                 break;
-            if (!state->is_listening(listener.id))
+            if (state->find(state->listeners, listener.id) == state->listeners.end())
                 continue;
         }
         (*listener.callback)(info);
@@ -367,7 +367,7 @@ bool Processor::set_host_name(std::string_view name) {
     const auto state = detail::obtain_state(this);
     std::lock_guard<std::recursive_mutex> delivery(state->delivery_mutex);
     std::uint64_t generation = 0;
-    std::vector<detail::HostTrackInfoState::NameListener> listeners;
+    std::vector<detail::HostTrackInfoState::Listener<std::string>> listeners;
     {
         std::lock_guard<std::mutex> lock(state->mutex);
         if (state->host_name == clean)
@@ -382,10 +382,7 @@ bool Processor::set_host_name(std::string_view name) {
             std::lock_guard<std::mutex> lock(state->mutex);
             if (state->host_name_generation != generation)
                 break;
-            bool listening = false;
-            for (const auto& current : state->name_listeners)
-                listening = listening || current.id == listener.id;
-            if (!listening)
+            if (state->find(state->name_listeners, listener.id) == state->name_listeners.end())
                 continue;
         }
         (*listener.callback)(clean);
