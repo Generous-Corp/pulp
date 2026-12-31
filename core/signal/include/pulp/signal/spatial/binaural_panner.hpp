@@ -44,6 +44,12 @@ template <typename SampleType = float> class BinauralPannerT {
 
     [[nodiscard]] DirectionCues cues_for_direction(float azimuth_rad,
                                                    float elevation_rad) const noexcept {
+        if (!std::isfinite(azimuth_rad))
+            azimuth_rad = 0.0f;
+        if (!std::isfinite(elevation_rad))
+            elevation_rad = 0.0f;
+        azimuth_rad = std::clamp(azimuth_rad, -kHalfPi, kHalfPi);
+        elevation_rad = std::clamp(elevation_rad, -kHalfPi, kHalfPi);
         if (set_.kind() == HrtfSet::Kind::measured && set_.direction_count() != 0)
             return measured_cues(azimuth_rad, elevation_rad);
         const float side = std::sin(std::clamp(azimuth_rad, -kHalfPi, kHalfPi));

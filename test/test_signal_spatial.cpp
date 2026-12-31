@@ -118,6 +118,12 @@ TEST_CASE("direction smoothing avoids a sample jump while circling the listener"
 TEST_CASE("non-finite direction controls are sanitized", "[signal][spatial][direction][negative-control]") {
     BinauralPanner panner;
     panner.prepare(kSampleRate, HrtfSet::computed_spherical_head(), 8);
+    const auto cues = panner.cues_for_direction(std::numeric_limits<float>::quiet_NaN(),
+                                               std::numeric_limits<float>::infinity());
+    CHECK(std::isfinite(cues.left_gain));
+    CHECK(std::isfinite(cues.right_gain));
+    CHECK(std::isfinite(cues.left_delay_samples));
+    CHECK(std::isfinite(cues.right_delay_samples));
     panner.set_direction(std::numeric_limits<float>::quiet_NaN(),
                          std::numeric_limits<float>::infinity());
     std::array<float, 8> input{};
