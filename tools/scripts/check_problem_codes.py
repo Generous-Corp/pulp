@@ -8,8 +8,6 @@ import re
 import sys
 from pathlib import Path
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = ROOT / "docs" / "status" / "problem-codes.yaml"
 IMPLEMENTATION = ROOT / "core" / "runtime" / "src" / "problem.cpp"
@@ -31,14 +29,60 @@ def _decode_cpp_string(value: str) -> str:
     return json.loads(f'"{value}"')
 
 
+def _yaml_scalar(value: str) -> object:
+    """Decode the scalar forms used by the problem-code registry.
+
+    The registry is intentionally a small, line-oriented YAML document.  Keep
+    this checker runnable in the gate Python, which does not install PyYAML,
+    by parsing only that documented subset instead of adding a dependency.
+    """
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    if value == "true":
+        return True
+    if value == "false":
+        return False
+    return value
+
+
 def _read_yaml_rows(path: Path) -> tuple[list[dict[str, object]], list[str]]:
     errors: list[str] = []
     try:
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
         return [], [f"{path}: cannot read YAML: {exc}"]
-    rows = document.get("codes") if isinstance(document, dict) else None
-    if not isinstance(rows, list) or not rows:
+
+    rows: list[dict[str, object]] = []
+    in_codes = False
+    current: dict[str, object] | None = None
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped == "codes:":
+            in_codes = True
+            continue
+        if not in_codes:
+            continue
+        if stripped.startswith("- "):
+            if current is not None:
+                rows.append(current)
+            current = {}
+            field = stripped[2:]
+            if ":" in field:
+                key, value = field.split(":", 1)
+                current[key.strip()] = _yaml_scalar(value)
+            continue
+        if current is None or ":" not in stripped:
+            errors.append(f"{path}: malformed registry line: {line}")
+            continue
+        key, value = stripped.split(":", 1)
+        current[key.strip()] = _yaml_scalar(value)
+    if current is not None:
+        rows.append(current)
+
+    if not in_codes or not rows:
         return [], [f"{path}: codes must be a non-empty list"]
     for index, row in enumerate(rows):
         where = f"{path}: codes[{index}]"
