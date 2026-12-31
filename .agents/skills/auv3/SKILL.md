@@ -2005,3 +2005,17 @@ returns `false` on one path and an Objective-C `BOOL` on another compiles only
 on arm64. State the return type (`-> bool`), as the resize hook in
 `core/format/src/au_v3_contract_view.mm` does. PR checks build arm64 only.
 To check for this, configure with `-DCMAKE_OSX_ARCHITECTURES=x86_64`.
+
+### Failed saves and refused states
+
+Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
+never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
+the last good payload when `serialize_plugin_state()` throws, and gives a state a
+new instance refused back unchanged until something changes. Begin its
+`Loading` before `[super setFullState:]`, which writes the
+parameter values the base class saved; for an instance already in use the adapter
+takes those back before it loads Pulp's bytes, so a refused state leaves the
+parameters alone. `fullState` is `nil` when Pulp's bytes cannot be written, and
+a view controller calls `WindowAttempt::opened()` only once its editor exists.
+`test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
+"When a save or a load fails" in `docs/guides/formats.md`.
