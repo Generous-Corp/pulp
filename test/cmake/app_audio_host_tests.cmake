@@ -73,7 +73,7 @@ pulp_add_test_suite(pulp-test-preset-program-map GROUP pulp-test-group-app-state
 
 # Not in a group: it replaces operator new to make one memory request fail.
 pulp_add_test_suite(pulp-test-json-text SOURCES test_json_text.cpp
-    LIBRARIES pulp::state pulp::host pulp::audio pulp::runtime)
+    LIBRARIES pulp::standalone pulp::format pulp::state pulp::host pulp::audio pulp::runtime)
 
 # Waveform editor tests
 pulp_add_test_suite(pulp-test-waveform-editor GROUP pulp-test-group-app-view

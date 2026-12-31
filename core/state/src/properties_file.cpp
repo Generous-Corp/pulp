@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
-#include <sstream>
+#include <iterator>
 #include <filesystem>
 #include <new>
 
@@ -43,55 +43,57 @@ static bool parse_property_double(const std::string& text, double& out) {
 }
 
 bool PropertiesFile::load(std::string_view path) {
-    path_ = std::string(path);
-
-    std::ifstream file(path_);
-    if (!file) return false;
-
-    std::ostringstream ss;
-    ss << file.rdbuf();
-    std::string content = ss.str();
-
-    if (content.empty()) {
-        values_.clear();  // Clear any stale state when loading empty file
-        return true;
-    }
-
+    unread_ = true; // until there is an answer, save() leaves the file alone
     try {
-        auto json = choc::json::parse(content);
+        path_ = std::string(path);
+        if (std::ifstream file(path_); file) {
+            const std::string content((std::istreambuf_iterator<char>(file)),
+                                      std::istreambuf_iterator<char>());
+            decltype(values_) values;
+            if (!content.empty()) {
+                auto json = choc::json::parse(content);
+                if (!json.isObject())
+                    return unread_ = false;
 
-        if (!json.isObject()) return false;
+                for (uint32_t i = 0; i < json.size(); ++i) {
+                    auto member = json.getObjectMemberAt(i);
+                    std::string key(member.name);
 
-        values_.clear();
-        for (uint32_t i = 0; i < json.size(); ++i) {
-            auto member = json.getObjectMemberAt(i);
-            std::string key(member.name);
-
-            if (member.value.isString())
-                values_[key] = std::string(member.value.getString());
-            else if (member.value.isBool())
-                values_[key] = member.value.getBool() ? "true" : "false";
-            else if (member.value.isInt32())
-                values_[key] = std::to_string(member.value.getInt32());
-            else if (member.value.isInt64())
-                values_[key] = std::to_string(member.value.getInt64());
-            else if (member.value.isFloat64())
-                values_[key] = std::to_string(member.value.getFloat64());
+                    if (member.value.isString())
+                        values[key] = std::string(member.value.getString());
+                    else if (member.value.isBool())
+                        values[key] = member.value.getBool() ? "true" : "false";
+                    else if (member.value.isInt32())
+                        values[key] = std::to_string(member.value.getInt32());
+                    else if (member.value.isInt64())
+                        values[key] = std::to_string(member.value.getInt64());
+                    else if (member.value.isFloat64())
+                        values[key] = std::to_string(member.value.getFloat64());
+                }
+            }
+            values_.swap(values);
+            unread_ = false;
+            return true;
         }
-
-        return true;
-    } catch (...) {
+    } catch (const std::bad_alloc&) {
         return false;
+    } catch (...) { // not JSON
     }
+    return unread_ = false;
 }
 
-bool PropertiesFile::save(std::string_view path) {
+bool PropertiesFile::save(std::string_view path) try {
+    if (unread_)
+        return false;
     path_ = std::string(path);
     return save_to(path_);
+} catch (const std::bad_alloc&) {
+    return false;
 }
 
 bool PropertiesFile::save() const {
-    if (path_.empty()) return false;
+    if (unread_ || path_.empty())
+        return false;
     return save_to(path_);
 }
 
@@ -209,6 +211,8 @@ ApplicationProperties::ApplicationProperties(std::string_view app_name)
     : app_name_(app_name) {}
 
 void ApplicationProperties::load() {
+    // Making a path can throw: until a file has been read, it is not saved over.
+    user_.unread_ = common_.unread_ = true;
     auto user_dir = user_settings_dir(app_name_);
     auto common_dir = common_settings_dir(app_name_);
 
@@ -216,12 +220,14 @@ void ApplicationProperties::load() {
     common_.load(common_dir + "/settings.json");
 }
 
-void ApplicationProperties::save() {
-    auto user_dir = user_settings_dir(app_name_);
-    auto common_dir = common_settings_dir(app_name_);
+bool ApplicationProperties::save() {
+    // Both paths first: once the user file is written, nothing may throw.
+    const auto user_file = user_settings_dir(app_name_) + "/settings.json";
+    const auto common_file = common_settings_dir(app_name_) + "/settings.json";
 
-    user_.save(user_dir + "/settings.json");
-    common_.save(common_dir + "/settings.json");
+    const bool saved = user_.save(user_file);
+    common_.save(common_file);
+    return saved;
 }
 
 std::string ApplicationProperties::user_settings_dir(std::string_view app_name) {

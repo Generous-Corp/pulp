@@ -141,7 +141,16 @@ bool PresetManager::save(const std::string& name, const std::string& folder) {
 }
 
 bool PresetManager::save(const std::string& name, const std::string& folder,
-                         const PresetMetadata& metadata) try {
+                         const PresetMetadata& metadata) {
+    if (!write_preset(name, folder, metadata))
+        return false;
+    if (on_list_changed)
+        on_list_changed();
+    return true;
+}
+
+bool PresetManager::write_preset(const std::string& name, const std::string& folder,
+                                 const PresetMetadata& metadata) try {
     if (!is_safe_path_component(name) || !is_safe_relative_folder(folder)) {
         return false;
     }
@@ -171,8 +180,7 @@ bool PresetManager::save(const std::string& name, const std::string& folder,
     if (!metadata.author.empty())
         out << "  \"author\": " << runtime::json_quoted(metadata.author) << ",\n";
     if (!metadata.description.empty())
-        out << "  \"description\": " << runtime::json_quoted(metadata.description)
-            << ",\n";
+        out << "  \"description\": " << runtime::json_quoted(metadata.description) << ",\n";
     if (!metadata.tags.empty()) {
         out << "  \"tags\": [";
         for (std::size_t i = 0; i < metadata.tags.size(); ++i) {
@@ -240,8 +248,6 @@ bool PresetManager::save(const std::string& name, const std::string& folder,
     current_name_ = std::move(saved_name);
     unsaved_changes_ = false;
     cache_valid_ = false;
-
-    if (on_list_changed) on_list_changed();
     return true;
 } catch (const std::bad_alloc&) {
     return false; // out of memory: the preset on disk is as it was

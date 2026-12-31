@@ -146,10 +146,10 @@ bool PresetMetadataStore::read_file(Disk& disk) const {
     std::error_code ec;
     if (!fs::exists(file_, ec))
         return true;
-    std::ifstream in(file_);
-    if (!in.is_open())
-        return false;
     try {
+        std::ifstream in(file_);
+        if (!in.is_open())
+            return false;
         const std::string body((std::istreambuf_iterator<char>(in)),
                                std::istreambuf_iterator<char>());
         auto doc = choc::json::parse(body);
@@ -273,6 +273,9 @@ bool PresetMetadataStore::write_file() {
 bool PresetMetadataStore::load() {
     Disk disk;
     const bool ok = read_file(disk);
+    unread_ = disk.out_of_memory;
+    if (unread_)
+        return false; // not marked as seen, so that the next look reads it
     records_ = std::move(disk.records);
     program_map_json_ = std::move(disk.program_map_json);
     program_map_updated_ms_ = disk.program_map_updated_ms;
@@ -285,19 +288,21 @@ bool PresetMetadataStore::load() {
     return ok;
 }
 
-bool PresetMetadataStore::reload_if_changed() {
+bool PresetMetadataStore::reload_if_changed() try {
     if (file_.empty())
         return false;
     std::error_code ec;
     const bool exists = fs::exists(file_, ec);
     if (!exists && !seen_file_)
-        return false;
-    if (exists && seen_file_ && fs::last_write_time(file_, ec) == seen_mtime_ &&
+        return unread_ = false;
+    if (exists && seen_file_ && !unread_ && fs::last_write_time(file_, ec) == seen_mtime_ &&
         fs::file_size(file_, ec) == seen_size_)
         return false;
     Disk disk;
-    if (!read_file(disk))
+    if (!read_file(disk)) {
+        unread_ = disk.out_of_memory;
         return false;
+    }
     // Keep edits made here that have not reached the file.
     auto merged = std::move(disk.records);
     merge_into(merged, records_);
@@ -314,12 +319,16 @@ bool PresetMetadataStore::reload_if_changed() {
         program_map_json_ = std::move(disk.program_map_json);
         program_map_updated_ms_ = disk.program_map_updated_ms;
     }
+    unread_ = false;
     seen_file_ = exists;
     if (exists) {
         seen_mtime_ = fs::last_write_time(file_, ec);
         seen_size_ = fs::file_size(file_, ec);
     }
     return changed;
+} catch (const std::bad_alloc&) {
+    unread_ = true;
+    return false;
 }
 
 const PresetRecord* PresetMetadataStore::find(const std::string& key) const {
@@ -345,14 +354,31 @@ std::int64_t PresetMetadataStore::next_stamp(std::int64_t after) const {
 
 // `apply` makes the change and returns false when, against the merged state,
 // there is nothing to change; the file is then left alone and commit() fails.
+// Memory can run out in the middle of any step, so what was here before goes back.
 template <typename Apply> bool PresetMetadataStore::commit(Apply&& apply) try {
+    Disk before{records_, program_map_json_, program_map_updated_ms_, unread_};
+    try {
+        return merge_apply_write(apply);
+    } catch (...) {
+        records_.swap(before.records);
+        program_map_json_.swap(before.program_map_json);
+        program_map_updated_ms_ = before.program_map_updated_ms;
+        unread_ = before.out_of_memory;
+        throw;
+    }
+} catch (const std::bad_alloc&) {
+    return false;
+}
+
+template <typename Apply> bool PresetMetadataStore::merge_apply_write(Apply&& apply) {
     if (file_.empty())
         return apply();
     std::error_code ec;
     if (file_.has_parent_path()) {
         fs::create_directories(file_.parent_path(), ec);
         if (!fs::is_directory(file_.parent_path(), ec)) {
-            apply(); // the edit lasts for the session
+            if (!unread_)
+                apply(); // the edit lasts for the session
             return false;
         }
     }
@@ -360,7 +386,8 @@ template <typename Apply> bool PresetMetadataStore::commit(Apply&& apply) try {
     lock_path += ".lock";
     DirLock lock(lock_path);
     if (!lock.acquire()) {
-        apply();
+        if (!unread_)
+            apply();
         return false;
     }
 
@@ -370,18 +397,16 @@ template <typename Apply> bool PresetMetadataStore::commit(Apply&& apply) try {
     // over, even when both share a clock tick or this machine's clock is behind.
     Disk disk;
     if (!read_file(disk)) {
-        if (disk.out_of_memory) { // the file is good: do not write over it
-            apply();
+        // The file may be good. An edit made without it would outrank it later.
+        if (disk.out_of_memory)
             return false;
-        }
         disk = {}; // a corrupt file is replaced by the merged state
     }
     merge_disk(disk);
+    unread_ = false;
     if (!apply())
         return false;
     return write_file();
-} catch (const std::bad_alloc&) {
-    return false; // out of memory: the file on disk is as it was
 }
 
 template <typename Edit>

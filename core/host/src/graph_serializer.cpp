@@ -16,8 +16,6 @@
 #include "spectral_graph_persistence.hpp"
 #include "subgraph_voice_records.hpp"
 
-#include <choc/text/choc_JSON.h>
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -124,7 +122,7 @@ bool append_document_canonical(const V& value, std::string& output, GraphDocumen
         for (std::size_t i = 0; i < names.size(); ++i) {
             if (i)
                 output.push_back(',');
-            output += choc::json::toString(choc::value::createString(names[i]), false);
+            output += runtime::json_quoted(names[i]);
             output.push_back(':');
             if (!append_document_canonical(value[names[i]], output, refusal, depth + 1))
                 return false;
@@ -147,7 +145,7 @@ bool append_document_canonical(const V& value, std::string& output, GraphDocumen
         refusal = GraphDocumentRefusal::NonFiniteNumber;
         return false;
     }
-    output += choc::json::toString(value, false);
+    output += runtime::json_text(value, false);
     return true;
 }
 
@@ -470,7 +468,7 @@ bool append_semantic_canonical(const V& value, std::string& output, GraphDocumen
         for (std::size_t i = 0; i < names.size(); ++i) {
             if (i)
                 output.push_back(',');
-            output += choc::json::toString(choc::value::createString(names[i]), false);
+            output += runtime::json_quoted(names[i]);
             output.push_back(':');
             if (!append_semantic_canonical(value[names[i]], output, refusal, depth + 1,
                                            in_node || names[i] == "nodes"))
@@ -490,7 +488,7 @@ bool append_semantic_canonical(const V& value, std::string& output, GraphDocumen
         output.push_back(']');
         return true;
     }
-    output += choc::json::toString(value, false);
+    output += runtime::json_text(value, false);
     return true;
 }
 

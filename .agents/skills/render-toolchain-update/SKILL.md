@@ -421,7 +421,9 @@ retain those fields in the PR/landing evidence.
   `pulp_patch_choc_json_bounded_input` keeps `choc::json::parse(string_view)`
   and `parseValue` inside the view; upstream parses to a null terminator, so
   retire it only when `pulp-test-group-cap-audio "[choc][json]"` passes without
-  it. A new patch function also joins the ordered list in
+  it. `pulp_patch_choc_json_whole_strings` makes the parser build strings
+  without a stream, which loses text when memory runs out; retire it only when
+  `pulp-test-json-text` passes without it. A new patch function also joins the ordered list in
   `tools/scripts/test_vellum_closure.py`.
 - **QuickJS has its own manifest row** even though it rides inside CHOC's `choc_javascript_QuickJS.h`; its version is the embedded `CONFIG_VERSION`. Bumping CHOC must update that row.
 - A V8 bump can break choc's V8 bridge without any Pulp change: the release-path

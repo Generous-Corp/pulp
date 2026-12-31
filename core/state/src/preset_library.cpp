@@ -186,6 +186,8 @@ std::string preset_digest(const fs::path& file) {
             }
             return "sha256:" + runtime::sha256_hex(canon);
         }
+    } catch (const std::bad_alloc&) {
+        throw;
     } catch (...) {
     }
     return "raw:" + runtime::sha256_hex(body);
@@ -197,7 +199,6 @@ PresetLibrary::PresetLibrary(PresetManager& manager, fs::path overlay_file)
     std::lock_guard<std::mutex> lock(mutex_);
     rebuild_locked();
     load_program_map_locked();
-    relink_locked();
 }
 
 fs::path PresetLibrary::default_overlay_path(const std::string& manufacturer,
@@ -210,8 +211,9 @@ fs::path PresetLibrary::default_overlay_path(const std::string& manufacturer,
 }
 
 void PresetLibrary::rebuild_locked() {
-    entries_.clear();
-    by_key_.clear();
+    // Whole or not at all: an edit whose preset is not listed counts as an orphan.
+    std::vector<Entry> entries;
+    std::unordered_map<std::string, std::size_t> by_key;
     const auto factory_dir = manager_.factory_presets_dir();
     const auto user_dir = manager_.user_presets_dir();
     for (const auto& info : manager_.all_presets()) {
@@ -236,11 +238,13 @@ void PresetLibrary::rebuild_locked() {
         }
         // Two installed versions of one pack share a key; keep both listed.
         const std::string base_key = e.key;
-        for (int n = 2; by_key_.count(e.key); ++n)
+        for (int n = 2; by_key.count(e.key); ++n)
             e.key = base_key + "#" + std::to_string(n);
-        by_key_[e.key] = entries_.size();
-        entries_.push_back(std::move(e));
+        by_key[e.key] = entries.size();
+        entries.push_back(std::move(e));
     }
+    entries_.swap(entries);
+    by_key_.swap(by_key);
     ++generation_;
 }
 
@@ -253,13 +257,14 @@ std::string PresetLibrary::digest_of_locked(const Entry& entry) const {
     return preset_digest(entry.info.path);
 }
 
-void PresetLibrary::relink_locked() {
+// False when memory ran out before a number could move with its preset.
+bool PresetLibrary::relink_locked() {
     std::vector<PresetRecord> orphans;
     for (auto& rec : store_.records())
         if (!by_key_.count(rec.key) && !rec.digest.empty())
             orphans.push_back(std::move(rec));
     if (orphans.empty())
-        return;
+        return true;
 
     // Digest of every indexed preset that has no edits of its own yet.
     std::unordered_map<std::string, std::vector<const Entry*>> by_digest;
@@ -282,20 +287,23 @@ void PresetLibrary::relink_locked() {
                 ++count;
             }
         if (count == 1) {
+            // The number first: while the edits are orphaned, this is tried again.
+            ProgramMap moved = program_map_;
+            if (moved.rekey(orphan.key, match->key) && !keep_program_map_locked(std::move(moved)))
+                return false;
             store_.rekey(orphan.key, match->key);
-            if (program_map_.rekey(orphan.key, match->key))
-                save_program_map_locked();
         }
     }
+    return true;
 }
 
 void PresetLibrary::refresh() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        program_map_ready_ = false; // rebuilding may throw
         store_.reload_if_changed();
         rebuild_locked();
         load_program_map_locked();
-        relink_locked();
         if (program_map_enabled_)
             pin_program_defaults_locked();
     }
@@ -466,7 +474,11 @@ bool PresetLibrary::edit_locked(const std::string& key,
     const Entry* e = find_entry_locked(key);
     if (!e)
         return false;
-    const bool ok = apply(digest_of_locked(*e));
+    bool ok = false;
+    try {
+        ok = apply(digest_of_locked(*e));
+    } catch (const std::bad_alloc&) { // nothing has changed
+    }
     if (!ok)
         persist_ok_ = false;
     ++generation_;
@@ -547,25 +559,51 @@ void PresetLibrary::clear_orphans() {
 }
 
 void PresetLibrary::load_program_map_locked() {
-    if (store_.program_map_json().empty()) {
-        program_map_ = {};
+    program_map_ready_ = false;
+    if (store_.unread())
         return;
+    try {
+        if (store_.program_map_json().empty())
+            program_map_ = {};
+        else if (auto parsed = ProgramMap::from_json(store_.program_map_json()))
+            program_map_ = std::move(*parsed);
+        program_map_ready_ = relink_locked();
+    } catch (const std::bad_alloc&) {
     }
-    if (auto parsed = ProgramMap::from_json(store_.program_map_json()))
-        program_map_ = std::move(*parsed);
 }
 
-bool PresetLibrary::save_program_map_locked() {
-    bool ok = false;
-    try {
-        ok = store_.set_program_map_json(program_map_.to_json());
-    } catch (const std::bad_alloc&) {
-        // The file keeps the map it had; this session keeps the new one.
+bool PresetLibrary::ensure_program_map_locked() {
+    if (!program_map_ready_) {
+        store_.reload_if_changed();
+        load_program_map_locked();
     }
-    if (!ok)
+    return program_map_ready_;
+}
+
+// Every change to the map goes through here and is made to a copy, so that one
+// that runs out of memory partway is never seen, or saved by a later change.
+bool PresetLibrary::edit_program_map_locked(const std::function<bool(ProgramMap&)>& change) {
+    try {
+        if (!ensure_program_map_locked())
+            return false;
+        ProgramMap next = program_map_;
+        return change(next) && keep_program_map_locked(std::move(next));
+    } catch (const std::bad_alloc&) {
+        return false;
+    }
+}
+
+// False when memory ran out: the map is then as it was, here and in the file. A
+// map that could not be written for another reason lasts for the session.
+bool PresetLibrary::keep_program_map_locked(ProgramMap next) {
+    const std::string json = next.to_json();
+    if (!store_.set_program_map_json(json))
         persist_ok_ = false;
+    if (store_.program_map_json() != json)
+        return false;
+    program_map_ = std::move(next);
     ++generation_;
-    return ok;
+    return true;
 }
 
 bool PresetLibrary::pin_program_defaults_locked() {
@@ -604,10 +642,7 @@ bool PresetLibrary::pin_program_defaults_locked() {
             label = scope.substr(8, scope.size() - 9);
         make_group(scope, label);
     }
-    if (!program_map_.pin_defaults(groups))
-        return false;
-    save_program_map_locked();
-    return true;
+    return edit_program_map_locked([&](ProgramMap& map) { return map.pin_defaults(groups); });
 }
 
 void PresetLibrary::enable_program_map() {
@@ -653,10 +688,8 @@ bool PresetLibrary::assign_program(BankProgram position, const std::string& key)
     bool ok = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (find_entry_locked(key) && program_map_.assign(position, key)) {
-            save_program_map_locked();
-            ok = true;
-        }
+        ok = find_entry_locked(key) &&
+             edit_program_map_locked([&](ProgramMap& map) { return map.assign(position, key); });
     }
     notify(ok);
     return ok;
@@ -666,9 +699,7 @@ bool PresetLibrary::clear_program(BankProgram position) {
     bool ok;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        ok = program_map_.clear(position);
-        if (ok)
-            save_program_map_locked();
+        ok = edit_program_map_locked([&](ProgramMap& map) { return map.clear(position); });
     }
     notify(ok);
     return ok;
@@ -678,9 +709,8 @@ bool PresetLibrary::set_bank_name(std::uint16_t bank, const std::string& name) {
     bool ok;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        ok = program_map_.set_bank_name(bank, name);
-        if (ok)
-            save_program_map_locked();
+        ok =
+            edit_program_map_locked([&](ProgramMap& map) { return map.set_bank_name(bank, name); });
     }
     notify(ok);
     return ok;
@@ -690,9 +720,8 @@ bool PresetLibrary::renumber_bank(std::uint16_t from, std::uint16_t to) {
     bool ok;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        ok = program_map_.renumber_bank(from, to);
-        if (ok && from != to)
-            save_program_map_locked();
+        const auto renumber = [&](ProgramMap& map) { return map.renumber_bank(from, to); };
+        ok = from == to ? renumber(program_map_) : edit_program_map_locked(renumber);
     }
     notify(ok);
     return ok;

@@ -3,11 +3,15 @@
 // This executable replaces operator new, which is why it is not part of a test
 // group.
 
+#include <pulp/audio/sample_bank.hpp>
+#include <pulp/format/standalone.hpp>
 #include <pulp/host/graph_serializer.hpp>
 #include <pulp/host/signal_graph.hpp>
 #include <pulp/runtime/json_text.hpp>
+#include <pulp/state/preset_library.hpp>
 #include <pulp/state/preset_manager.hpp>
 #include <pulp/state/preset_metadata_store.hpp>
+#include <pulp/state/preset_program_map.hpp>
 #include <pulp/state/properties_file.hpp>
 #include <pulp/state/state_tree.hpp>
 #include <pulp/state/store.hpp>
@@ -22,7 +26,9 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <new>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -103,10 +109,10 @@ choc::value::Value everything() {
     inner.addMember("quote \" slash \\ line\nbell\a", "tab\t unit\x1f delete\x7f");
     inner.addMember("other scripts", "\xc3\xa9 \xe6\x97\xa5 \xf0\x9f\x8e\xb9");
     auto numbers = choc::value::createEmptyArray();
-    for (const double d : {0.0, -0.0, 1.0, -2.5, 0.1, 1e-300, 1.7976931348623157e308, 3.0e15,
-                           std::numeric_limits<double>::infinity(),
-                           -std::numeric_limits<double>::infinity(),
-                           std::numeric_limits<double>::quiet_NaN()})
+    for (const double d :
+         {0.0, -0.0, 1.0, -2.5, 0.1, 1e-300, 1.7976931348623157e308, 3.0e15,
+          std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
+          std::numeric_limits<double>::quiet_NaN()})
         numbers.addArrayElement(d);
     numbers.addArrayElement(0.1f);
     numbers.addArrayElement(std::int32_t{-7});
@@ -135,8 +141,8 @@ TEST_CASE("json_text writes what CHOC writes", "[runtime][json-text]") {
                   choc::json::toString(member.value, lines));
         }
     }
-    for (const auto& text : {std::string(), kLong, std::string("a\"\\\n\x01\xc3\xa9"),
-                             std::string("\0hidden", 7)})
+    for (const auto& text :
+         {std::string(), kLong, std::string("a\"\\\n\x01\xc3\xa9"), std::string("\0hidden", 7)})
         CHECK(runtime::json_quoted(text) == choc::json::getEscapedQuotedString(text));
 }
 
@@ -154,9 +160,10 @@ TEST_CASE("json_text is whole or throws when memory runs out", "[runtime][json-t
     };
     SECTION("a value") {
         const auto make = [&] { return runtime::json_text(value, true); };
-        fail_each_request([] {}, text_or_thrown(make), [&](const std::string& got, bool failed) {
-            CHECK(got == (failed ? "thrown" : whole));
-        });
+        fail_each_request([] {}, text_or_thrown(make),
+                          [&](const std::string& got, bool failed) {
+                              CHECK(got == (failed ? "thrown" : whole));
+                          });
     }
     SECTION("a checked stream") {
         const auto make = [&] {
@@ -166,9 +173,9 @@ TEST_CASE("json_text is whole or throws when memory runs out", "[runtime][json-t
             return out.str();
         };
         const auto good = make();
-        fail_each_request([] {}, text_or_thrown(make), [&](const std::string& got, bool failed) {
-            CHECK(got == (failed ? "thrown" : good));
-        });
+        fail_each_request(
+            [] {}, text_or_thrown(make),
+            [&](const std::string& got, bool failed) { CHECK(got == (failed ? "thrown" : good)); });
     }
 }
 
@@ -176,20 +183,19 @@ TEST_CASE("choc::json::parse is whole or throws when memory runs out", "[runtime
     const auto text = runtime::json_text(everything(), true);
     // Not always the same text: the smallest integer is read as a double.
     const auto whole = runtime::json_text(choc::json::parse(text), true);
-    fail_each_request([] {},
-                      [&]() -> std::string {
-                          choc::value::Value read;
-                          try {
-                              read = choc::json::parse(text);
-                          } catch (const std::bad_alloc&) {
-                              return "thrown";
-                          }
-                          requests_until_failure = -1;
-                          return runtime::json_text(read, true);
-                      },
-                      [&](const std::string& got, bool failed) {
-                          CHECK(got == (failed ? "thrown" : whole));
-                      });
+    fail_each_request(
+        [] {},
+        [&]() -> std::string {
+            choc::value::Value read;
+            try {
+                read = choc::json::parse(text);
+            } catch (const std::bad_alloc&) {
+                return "thrown";
+            }
+            requests_until_failure = -1;
+            return runtime::json_text(read, true);
+        },
+        [&](const std::string& got, bool failed) { CHECK(got == (failed ? "thrown" : whole)); });
 }
 
 // Each saver below: with a good file on disk, a save during which one memory
@@ -247,46 +253,44 @@ TEST_CASE("preset favourites and tags survive an edit that runs out of memory",
         REQUIRE(other.add_tag(kLong + "2", kLong, "digest"));
         return read(path);
     }();
-    fail_each_request(
-        [&] { write(path, good); },
-        [&] {
-            // Empty, so that the file is the only place that has the other edits.
-            bool saved = false;
-            try {
-                state::PresetMetadataStore presets(path);
-                saved = presets.set_favourite(kLong + "3", true, "digest");
-            } catch (const std::bad_alloc&) {
-                // Making the store or the key, not the edit.
-            }
-            return saved;
-        },
-        [&](bool saved, bool failed) {
-            CHECK((failed || saved));
-            if (!saved && read(path) == good)
-                return;
-            state::PresetMetadataStore after(path);
-            REQUIRE(after.load());
-            CHECK(after.find(kLong + "1") != nullptr);
-            CHECK(after.find(kLong + "2") != nullptr);
-            CHECK(after.find(kLong + "3") != nullptr);
-        });
+    fail_each_request([&] { write(path, good); },
+                      [&] {
+                          // Empty, so that the file is the only place that has the other edits.
+                          bool saved = false;
+                          try {
+                              state::PresetMetadataStore presets(path);
+                              saved = presets.set_favourite(kLong + "3", true, "digest");
+                          } catch (const std::bad_alloc&) {
+                              // Making the store or the key, not the edit.
+                          }
+                          return saved;
+                      },
+                      [&](bool saved, bool failed) {
+                          CHECK((failed || saved));
+                          if (!saved && read(path) == good)
+                              return;
+                          state::PresetMetadataStore after(path);
+                          REQUIRE(after.load());
+                          CHECK(after.find(kLong + "1") != nullptr);
+                          CHECK(after.find(kLong + "2") != nullptr);
+                          CHECK(after.find(kLong + "3") != nullptr);
+                      });
 }
 
 TEST_CASE("a state tree is whole or throws when memory runs out", "[state][json-text]") {
     auto tree = state::StateTree::create("Root");
     tree->set("name", kLong);
     const auto whole = tree->to_json();
-    fail_each_request([] {},
-                      [&]() -> std::string {
-                          try {
-                              return tree->to_json();
-                          } catch (const std::bad_alloc&) {
-                              return "thrown";
-                          }
-                      },
-                      [&](const std::string& got, bool failed) {
-                          CHECK(got == (failed ? "thrown" : whole));
-                      });
+    fail_each_request(
+        [] {},
+        [&]() -> std::string {
+            try {
+                return tree->to_json();
+            } catch (const std::bad_alloc&) {
+                return "thrown";
+            }
+        },
+        [&](const std::string& got, bool failed) { CHECK(got == (failed ? "thrown" : whole)); });
 }
 
 TEST_CASE("a graph document is whole or empty when memory runs out", "[host][json-text]") {
@@ -294,10 +298,392 @@ TEST_CASE("a graph document is whole or empty when memory runs out", "[host][jso
     const auto in = graph.add_input_node(2, kLong + " in");
     const auto out = graph.add_output_node(2, kLong + " out");
     REQUIRE(graph.connect(in, 0, out, 0));
-    const auto whole = host::GraphSerializer::to_json(graph);
-    REQUIRE_FALSE(whole.empty());
-    fail_each_request([] {}, [&] { return host::GraphSerializer::to_json(graph); },
+    const auto check = [](auto&& save) {
+        const std::string whole = save();
+        REQUIRE_FALSE(whole.empty());
+        fail_each_request([] {}, save,
+                          [&](const std::string& got, bool failed) {
+                              CHECK((got == whole || (failed && got.empty())));
+                          });
+    };
+    check([&] { return host::GraphSerializer::to_json(graph); });
+    check([&] { return host::GraphSerializer::to_saved_document(graph); });
+}
+
+// A file that could not be read for want of memory may be good. Whatever is
+// edited and saved afterwards, with memory to spare, must not cost its content.
+
+TEST_CASE("settings that memory ran out for are not saved over", "[state][json-text]") {
+    pulp::test::PresetTestSandbox folder("pulp-json-text");
+    const auto path = folder.root / "settings.json";
+    const auto name = path.string();
+    const std::string good =
+        "{\"kept\": \"" + kLong + "\", \"count\": 3, \"also kept\": \"" + kLong + "\"}";
+    write(path, good);
+    state::PropertiesFile settings;
+    fail_each_request([&] { settings = {}; }, [&] { return settings.load(name); },
+                      [&](bool loaded, bool failed) {
+                          CHECK(loaded == !failed);
+                          CHECK(settings.unread() == failed);
+                          settings.set_string("new", "x");
+                          CHECK(settings.save() == loaded);
+                          CHECK(settings.save(path.string()) == loaded);
+                          if (!loaded)
+                              CHECK(read(path) == good);
+                          // Reading it again puts an end to that.
+                          REQUIRE(settings.load(path.string()));
+                          CHECK(settings.get_string("kept") == kLong);
+                          CHECK(settings.get_int("count") == 3);
+                          CHECK(settings.save());
+                          write(path, good);
+                      });
+
+    SECTION("a missing or invalid file is no reason to refuse") {
+        CHECK_FALSE(settings.load((folder.root / "none.json").string()));
+        CHECK(settings.save());
+        write(path, "not settings");
+        CHECK_FALSE(settings.load(path.string()));
+        CHECK(settings.save());
+    }
+}
+
+TEST_CASE("a standalone app's saved state survives a settings save without memory",
+          "[format][json-text]") {
+    using format::StandaloneApp;
+    pulp::test::PresetTestSandbox folder("pulp-json-text");
+    const std::string app = "Pulp JSON Text Test, a name that is not short";
+    const auto path = fs::path(state::ApplicationProperties::user_settings_dir(app));
+    REQUIRE(path.string().rfind(folder.root.string(), 0) == 0);
+    const std::vector<std::uint8_t> before(200, 7), after(300, 9);
+    REQUIRE(StandaloneApp::save_persisted_state(app, before));
+    const auto good = read(path / "settings.json");
+
+    const auto attempt = [&](auto&& save) {
+        fail_each_request([&] { write(path / "settings.json", good); },
+                          [&] {
+                              try {
+                                  return save();
+                              } catch (const std::bad_alloc&) {
+                                  return false;
+                              }
+                          },
+                          [&](bool saved, bool failed) {
+                              CHECK((failed || saved));
+                              const auto now = StandaloneApp::load_persisted_state(app);
+                              CHECK((now == before || (saved && now == after)));
+                          });
+    };
+    attempt([&] { return StandaloneApp::save_persisted_config(app, {}); });
+    attempt([&] { return StandaloneApp::save_persisted_state(app, after); });
+
+    // "Nothing saved" would let the app start clean and save over it.
+    write(path / "settings.json", good);
+    fail_each_request([] {},
+                      [&]() -> std::string {
+                          try {
+                              return StandaloneApp::load_persisted_state(app) == before ? "it"
+                                                                                        : "other";
+                          } catch (const std::bad_alloc&) {
+                              return "thrown";
+                          }
+                      },
                       [&](const std::string& got, bool failed) {
-                          CHECK((got == whole || (failed && got.empty())));
+                          CHECK((got == "it" || (failed && got == "thrown")));
+                      });
+}
+
+namespace {
+/// What the file holds, without the stamps.
+std::string records_in(const fs::path& path) {
+    state::PresetMetadataStore store(path);
+    REQUIRE(store.load());
+    std::string all = store.program_map_json() + "\n";
+    for (const auto& r : store.records()) {
+        all += r.key + "|" + r.display_name + (r.favourite ? "|favourite" : "|");
+        for (const auto& tag : r.tags_add)
+            all += "|" + tag;
+        all += "\n";
+    }
+    return all;
+}
+} // namespace
+
+TEST_CASE("a preset edit that runs out of memory leaves nothing half made", "[state][json-text]") {
+    pulp::test::PresetTestSandbox folder("pulp-json-text");
+    const auto path = folder.root / "presets.json";
+    const std::string one = kLong + "1", two = kLong + "2", other = kLong + "3";
+    using Store = state::PresetMetadataStore;
+    {
+        Store store(path);
+        REQUIRE(store.set_favourite(one, true, "digest"));
+        REQUIRE(store.add_tag(one, kLong, "digest"));
+        REQUIRE(store.add_tag(two, kLong, "digest"));
+        REQUIRE(store.set_program_map_json("{\"banks\": []}"));
+    }
+    const auto good = read(path);
+    std::unique_ptr<Store> store;
+
+    const auto check_edit = [&](bool loaded, auto&& edit) {
+        const auto start = [&] {
+            write(path, good);
+            store = std::make_unique<Store>(path);
+            if (loaded)
+                REQUIRE(store->load());
+        };
+        // One more edit, with memory to spare, writes whatever the first one left.
+        const auto file_after = [&] {
+            REQUIRE(store->set_favourite(other, true, "digest"));
+            return records_in(path);
+        };
+        start();
+        const auto without = file_after();
+        start();
+        REQUIRE(edit(*store));
+        const auto with = file_after();
+        REQUIRE(with != without);
+        fail_each_request(
+            start,
+            [&] {
+                try {
+                    return edit(*store);
+                } catch (const std::bad_alloc&) {
+                    return false; // copying the arguments, before the edit
+                }
+            },
+            [&](bool saved, bool failed) {
+                CHECK((failed || saved));
+                CHECK(file_after() == (saved ? with : without));
+            });
+    };
+    for (const bool loaded : {true, false}) {
+        CAPTURE(loaded);
+        check_edit(loaded, [&](Store& s) { return s.set_display_name(one, kLong, "digest"); });
+        check_edit(loaded, [&](Store& s) { return s.add_tag(two, kLong + "!", "digest"); });
+        check_edit(loaded, [&](Store& s) { return s.rekey(one, kLong + "4"); });
+        check_edit(loaded, [&](Store& s) { return s.erase(two); });
+        check_edit(loaded, [&](Store& s) {
+            return s.set_program_map_json("{\"banks\": [], \"seen\": [\"" + kLong + "\"]}");
+        });
+    }
+
+    // The same after a load that ran out of memory; then the next look finds it.
+    write(path, good);
+    const auto whole = records_in(path);
+    fail_each_request([&] { store = std::make_unique<Store>(path); }, [&] { return store->load(); },
+                      [&](bool ok, bool failed) {
+                          CHECK(ok == !failed);
+                          CHECK(store->unread() == failed);
+                          CHECK(store->reload_if_changed() == failed);
+                          CHECK_FALSE(store->unread());
+                          CHECK(store->find(one) != nullptr);
+                          REQUIRE(store->set_favourite(one, true, "digest"));
+                          CHECK(records_in(path) == whole);
+                      });
+}
+
+TEST_CASE("program numbers survive a library that runs out of memory", "[state][json-text]") {
+    pulp::test::PresetTestSandbox folder("pulp-json-text");
+    const auto overlay = folder.root / "library" / "library.json";
+    state::StateStore values;
+    values.add_parameter({.id = 1, .name = "Level", .range = {0.0f, 1.0f, 0.5f}});
+    state::PresetManager presets(values, "Pulp Test", "JSON Text");
+    for (int i = 0; i < 4; ++i) {
+        values.set_value(1, 0.2f * static_cast<float>(i));
+        REQUIRE(presets.save("Preset " + std::to_string(i) + " " + kLong));
+    }
+    using Library = state::PresetLibrary;
+    std::unique_ptr<Library> library;
+    const auto key = [](int i) { return "user:Preset " + std::to_string(i) + " " + kLong; };
+    const state::BankProgram kept{1, 50}, moved{1, 60};
+    {
+        Library first(presets, overlay);
+        first.enable_program_map();
+        REQUIRE(first.assign_program(kept, key(3)));
+        REQUIRE(first.set_favourite(key(3), true));
+        REQUIRE(first.program_of(key(1)));
+    }
+    const auto good = read(overlay);
+    const auto number_in_file = [&](const std::string& of) {
+        Library fresh(presets, overlay);
+        return fresh.program_of(of);
+    };
+    const auto start = [&] {
+        write(overlay, good);
+        library = std::make_unique<Library>(presets, overlay);
+    };
+    // Runs it to the end or to where memory ran out.
+    const auto as_far_as_it_goes = [](auto&& run) {
+        return [&run] {
+            try {
+                run();
+                return true;
+            } catch (const std::bad_alloc&) {
+                return false;
+            }
+        };
+    };
+
+    SECTION("while it is opened") {
+        const auto open = [&] {
+            library = std::make_unique<Library>(presets, overlay);
+            library->enable_program_map();
+        };
+        fail_each_request(
+            [&] {
+                library.reset();
+                write(overlay, good);
+            },
+            as_far_as_it_goes(open),
+            [&](bool, bool) {
+                if (!library)
+                    return;
+                // A change with memory to spare finds the numbers, and keeps them.
+                CHECK(library->assign_program(moved, key(2)));
+                CHECK(library->program_of(key(3)) == kept);
+                CHECK(number_in_file(key(3)) == kept);
+                CHECK(number_in_file(key(2)) == moved);
+                CHECK(library->program_map_enabled());
+            });
+    }
+    SECTION("while it is looked through again") {
+        // Another instance has moved the preset since.
+        start();
+        REQUIRE(library->assign_program(moved, key(3)));
+        const auto newer = read(overlay);
+        const auto refresh = [&] { library->refresh(); };
+        fail_each_request(
+            [&] {
+                start();
+                library->enable_program_map();
+                write(overlay, newer);
+            },
+            as_far_as_it_goes(refresh),
+            [&](bool, bool) {
+                CHECK(library->set_bank_name(1, "Mine"));
+                CHECK(number_in_file(key(3)) == moved);
+                library->refresh();
+                CHECK(library->program_of(key(3)) == moved);
+            });
+    }
+    SECTION("while it is edited") {
+        const auto check_edit = [&](auto&& edit) {
+            start();
+            REQUIRE(edit(*library));
+            const auto changed = library->program_map().to_json();
+            start();
+            const auto unchanged = library->program_map().to_json();
+            REQUIRE(changed != unchanged);
+            fail_each_request(
+                start,
+                [&] {
+                    try {
+                        return edit(*library);
+                    } catch (const std::bad_alloc&) {
+                        return false;
+                    }
+                },
+                [&](bool done, bool failed) {
+                    CHECK((failed || done));
+                    const auto expected = done ? changed : unchanged;
+                    CHECK(library->program_map().to_json() == expected);
+                    CHECK(library->set_favourite(key(0), true));
+                    Library fresh(presets, overlay);
+                    CHECK(fresh.program_map().to_json() == expected);
+                });
+        };
+        check_edit([&](Library& l) { return l.assign_program(moved, key(3)); });
+        check_edit([&](Library& l) { return l.clear_program(kept); });
+        check_edit([&](Library& l) { return l.set_bank_name(1, kLong); });
+        check_edit([&](Library& l) { return l.renumber_bank(1, 7); });
+    }
+    SECTION("while a renamed preset is found again") {
+        const auto renamed = "user:" + kLong + " renamed";
+        fs::rename(presets.user_presets_dir() / ("Preset 3 " + kLong + ".json"),
+                   presets.user_presets_dir() / (kLong + " renamed.json"));
+        const auto open = [&] {
+            library = std::make_unique<Library>(presets, overlay);
+            library->enable_program_map();
+        };
+        fail_each_request(
+            [&] {
+                library.reset();
+                write(overlay, good);
+            },
+            as_far_as_it_goes(open),
+            [&](bool, bool) {
+                if (!library)
+                    library = std::make_unique<Library>(presets, overlay);
+                library->enable_program_map();
+                library->refresh();
+                CHECK(library->program_of(renamed) == kept);
+                const auto found = library->find(renamed);
+                REQUIRE(found);
+                CHECK(found->favourite);
+            });
+    }
+}
+
+TEST_CASE("a program map is whole or throws when memory runs out", "[state][json-text]") {
+    state::ProgramMap map;
+    REQUIRE(map.assign({0, 3}, kLong + "1"));
+    REQUIRE(map.assign({5, 90}, kLong + "2"));
+    REQUIRE(map.set_bank_name(5, kLong));
+    const auto whole = map.to_json();
+    const auto text_or_thrown = [](auto&& make) {
+        return [&make]() -> std::string {
+            try {
+                return make();
+            } catch (const std::bad_alloc&) {
+                return "thrown";
+            }
+        };
+    };
+    const auto check = [&](const std::string& got, bool failed) {
+        CHECK((got == whole || (failed && got == "thrown")));
+    };
+    const auto save = [&] { return map.to_json(); };
+    fail_each_request([] {}, text_or_thrown(save), check);
+    const auto load = [&]() -> std::string {
+        const auto got = state::ProgramMap::from_json(whole);
+        requests_until_failure = -1;
+        return got ? got->to_json() : "not a program map";
+    };
+    fail_each_request([] {}, text_or_thrown(load), check);
+}
+
+TEST_CASE("a sample bank says so when memory runs out", "[audio][json-text]") {
+    using audio::SampleBankStatus;
+    audio::SampleBankManifest bank;
+    bank.id = "org.pulp.a-bank-with-an-identifier-that-is-not-short";
+    bank.name = kLong;
+    bank.extensions_json = "{\"org.pulp.test\": \"" + kLong + "\"}";
+    const auto whole = audio::write_sample_bank_json(bank);
+    CAPTURE(whole.field_path);
+    REQUIRE(whole.status == SampleBankStatus::ok);
+    const auto check = [&](const auto& got, bool failed) {
+        CHECK((got.status == SampleBankStatus::ok ||
+               (failed && got.status == SampleBankStatus::resource_limit_exceeded)));
+    };
+    fail_each_request([] {}, [&] { return audio::write_sample_bank_json(bank); },
+                      [&](const audio::SampleBankWriteResult& got, bool failed) {
+                          check(got, failed);
+                          if (got.status == SampleBankStatus::ok)
+                              CHECK(got.json == whole.json);
+                      });
+    fail_each_request([] {},
+                      [&] {
+                          try {
+                              return audio::parse_sample_bank_json(whole.json);
+                          } catch (const std::bad_alloc&) {
+                              audio::SampleBankParseResult thrown;
+                              thrown.status = SampleBankStatus::resource_limit_exceeded;
+                              return thrown;
+                          }
+                      },
+                      [&](const audio::SampleBankParseResult& got, bool failed) {
+                          check(got, failed);
+                          if (got.status == SampleBankStatus::ok)
+                              CHECK(got.manifest.extensions_json ==
+                                    "{\"org.pulp.test\": \"" + kLong + "\"}");
                       });
 }

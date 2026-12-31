@@ -47,8 +47,15 @@ class PresetMetadataStore {
     explicit PresetMetadataStore(std::filesystem::path file = {});
 
     /// Read the file. A missing file is an empty store and succeeds; an
-    /// unreadable or corrupt one fails and leaves the store empty.
+    /// unreadable or corrupt one fails and leaves the store empty. When memory
+    /// runs out it fails and changes nothing (see unread()).
     bool load();
+
+    /// True when the file was last left unread for want of memory. It may hold
+    /// more than is here; the next reload_if_changed() or edit reads it again.
+    bool unread() const {
+        return unread_;
+    }
 
     /// Re-read the file if it changed on disk since the last load or commit.
     /// Returns true when the in-memory records changed.
@@ -79,7 +86,8 @@ class PresetMetadataStore {
 
     /// Create or update the record for `key`, stamp it, and write the file.
     /// `digest` is stored when non-empty. Returns false if the write failed
-    /// (the in-memory change is kept).
+    /// (the in-memory change is kept) or memory ran out (then, as for every edit
+    /// below, neither the file nor anything in memory has changed).
     bool set_favourite(const std::string& key, bool favourite, const std::string& digest);
     bool set_display_name(const std::string& key, const std::string& name,
                           const std::string& digest);
@@ -105,6 +113,7 @@ class PresetMetadataStore {
     template <typename Edit>
     bool edit(const std::string& key, const std::string& digest, Edit&& apply);
     template <typename Apply> bool commit(Apply&& apply);
+    template <typename Apply> bool merge_apply_write(Apply&& apply);
     std::int64_t clock_now() const;
     std::int64_t next_stamp(std::int64_t after) const;
     struct Disk {
@@ -126,6 +135,7 @@ class PresetMetadataStore {
     std::filesystem::file_time_type seen_mtime_{};
     std::uintmax_t seen_size_ = 0;
     bool seen_file_ = false;
+    bool unread_ = false;
 };
 
 } // namespace pulp::state

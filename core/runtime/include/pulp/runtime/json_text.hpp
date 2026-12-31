@@ -6,8 +6,10 @@
 /// choc::json::toString() and getEscapedQuotedString() write through a
 /// std::ostringstream. When memory runs out, the stream catches the error, and
 /// they return text with a piece missing as if nothing had happened. These write
-/// the same text, byte for byte, and throw std::bad_alloc instead. A caller that
-/// runs on a host's thread must catch it and keep what it saved before. Without
+/// the same text and throw std::bad_alloc instead; only, where the program has a
+/// global C++ locale that groups digits, CHOC writes 1,000 and these write 1000,
+/// which is JSON. A caller that runs on a host's thread must catch std::bad_alloc
+/// and keep what it saved before. Without
 /// exceptions (the web builds) running out of memory ends the program inside
 /// operator new, as it always did there.
 ///
@@ -16,6 +18,7 @@
 #include <choc/text/choc_JSON.h>
 
 #include <cstdint>
+#include <locale>
 #include <new>
 #include <sstream>
 #include <string>
@@ -24,10 +27,14 @@
 namespace pulp::runtime {
 
 /// A std::ostringstream whose str() throws std::bad_alloc when any text was
-/// lost on the way. Give it json_quoted(), never
-/// choc::json::getEscapedQuotedString(), which has a stream of its own.
+/// lost on the way. Its numbers are JSON whatever the global C++ locale. Give it
+/// json_quoted(), never choc::json::getEscapedQuotedString(), which has a stream
+/// of its own.
 class CheckedTextStream : public std::ostringstream {
   public:
+    CheckedTextStream() {
+        imbue(std::locale::classic());
+    }
     std::string str() const {
         if (!good()) // writing to memory fails only for want of memory
             throw std::bad_alloc();

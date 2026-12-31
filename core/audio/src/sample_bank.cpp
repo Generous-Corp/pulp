@@ -135,26 +135,29 @@ bool valid_hash(std::string_view value) {
            });
 }
 
-bool valid_extensions_json(std::string_view json) {
+/// ok, wrong_type, or resource_limit_exceeded when memory ran out.
+SampleBankStatus check_extensions_json(std::string_view json) {
     try {
         const auto owned = choc::json::parse(json);
         const Value object = owned;
         if (!object.isObject())
-            return false;
+            return SampleBankStatus::wrong_type;
         for (std::uint32_t i = 0; i < object.size(); ++i) {
             const auto member = object.getObjectMemberAt(i);
             const auto name = std::string_view(member.name);
             if (name.empty() || name.front() == '.' || name.back() == '.' ||
                 name.find('.') == name.npos || name.find("..") != name.npos)
-                return false;
+                return SampleBankStatus::wrong_type;
             for (std::uint32_t earlier = 0; earlier < i; ++earlier) {
                 if (object.getObjectMemberAt(earlier).name == member.name)
-                    return false;
+                    return SampleBankStatus::wrong_type;
             }
         }
-        return true;
+        return SampleBankStatus::ok;
+    } catch (const std::bad_alloc&) {
+        return SampleBankStatus::resource_limit_exceeded;
     } catch (...) {
-        return false;
+        return SampleBankStatus::wrong_type;
     }
 }
 
@@ -184,9 +187,10 @@ SampleBankStatus validate_manifest(const SampleBankManifest& manifest, std::stri
         field_path = "$.name";
         return SampleBankStatus::invalid_identifier;
     }
-    if (!valid_extensions_json(manifest.extensions_json)) {
+    if (const auto status = check_extensions_json(manifest.extensions_json);
+        status != SampleBankStatus::ok) {
         field_path = "$.extensions";
-        return SampleBankStatus::wrong_type;
+        return status;
     }
     std::unordered_set<std::uint32_t> ids;
     std::unordered_set<std::string> paths;
@@ -217,9 +221,10 @@ SampleBankStatus validate_manifest(const SampleBankManifest& manifest, std::stri
             field_path = base + ".sha256";
             return SampleBankStatus::invalid_hash;
         }
-        if (!valid_extensions_json(sample.extensions_json)) {
+        if (const auto status = check_extensions_json(sample.extensions_json);
+            status != SampleBankStatus::ok) {
             field_path = base + ".extensions";
-            return SampleBankStatus::wrong_type;
+            return status;
         }
     }
     for (std::size_t i = 0; i < manifest.zones.size(); ++i) {
@@ -270,9 +275,10 @@ SampleBankStatus validate_manifest(const SampleBankManifest& manifest, std::stri
             field_path = base + ".loop_playback";
             return SampleBankStatus::invalid_zone;
         }
-        if (!valid_extensions_json(bank_zone.extensions_json)) {
+        if (const auto status = check_extensions_json(bank_zone.extensions_json);
+            status != SampleBankStatus::ok) {
             field_path = base + ".extensions";
-            return SampleBankStatus::wrong_type;
+            return status;
         }
     }
     return SampleBankStatus::ok;
@@ -411,8 +417,7 @@ SampleBankParseResult parse_sample_bank_json(std::string_view json) {
                 parser.fail(SampleBankStatus::wrong_type, "$.extensions");
                 return std::move(parser.result);
             }
-            parser.result.manifest.extensions_json =
-                runtime::json_text(root["extensions"], false);
+            parser.result.manifest.extensions_json = runtime::json_text(root["extensions"], false);
         }
         if (!root["samples"].isArray()) {
             parser.fail(SampleBankStatus::wrong_type, "$.samples");
@@ -561,6 +566,9 @@ SampleBankParseResult parse_sample_bank_json(std::string_view json) {
                 bank_zone.extensions_json = runtime::json_text(value["extensions"], false);
             }
         }
+    } catch (const std::bad_alloc&) {
+        parser.fail(SampleBankStatus::resource_limit_exceeded, "$");
+        return std::move(parser.result);
     } catch (const std::exception& error) {
         const auto message = std::string_view(error.what());
         parser.fail(message.find("already contains a member") != message.npos
