@@ -1,7 +1,7 @@
 {
   "domain": "audio",
   "source": "core/audio/include/pulp/audio/audio_device_manager.hpp",
-  "fingerprint": "sha256:7be3b0829ed83e64c2c3719cab61ea253dd331b643158ebbcb700ae01455ef39",
+  "fingerprint": "sha256:affdc69a4cd096da5abe3cb8d74acc1f40b7cbcd65e2d6a9d0bc866821db36c1",
   "include": "pulp/audio/audio_device_manager.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],
