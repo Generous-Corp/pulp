@@ -112,7 +112,8 @@ the lock has no entry for the target, configure stops and names the platforms
 that are pinned; point `Vellum_DIR` at your own SDK or use `PULP_UI=none`.
 When the release cannot be downloaded, configure stops with one line naming the
 release and the fix. `PULP_VELLUM_SDK_CACHE` and `PULP_VELLUM_SDK_ROOT` move the
-archive cache and the staging root.
+archive cache and the staging root. Without them both are below your home
+directory: `HOME`, or `USERPROFILE` in a Windows shell that has no `HOME`.
 
 ## DSP only
 

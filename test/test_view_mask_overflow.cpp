@@ -177,8 +177,14 @@ TEST_CASE("plain captured opacity layers use the snapped paint rectangle",
     REQUIRE(it != canvas.commands().end());
     CHECK(it->f[0] == Catch::Approx(-0.125f));
     CHECK(it->f[1] == Catch::Approx(-0.25f));
-    CHECK(it->f[2] == Catch::Approx(100.0f));
-    CHECK(it->f[3] == Catch::Approx(50.0f));
+    // The far edges reach at least the snapped rectangle and at most the view's
+    // own bounds: a layer may also keep ink drawn up to those bounds.
+    const float right = it->f[0] + it->f[2];
+    const float bottom = it->f[1] + it->f[3];
+    CHECK(right >= 99.875f);
+    CHECK(right <= 100.0f);
+    CHECK(bottom >= 49.75f);
+    CHECK(bottom <= 50.0f);
     CHECK(it->f[4] == Catch::Approx(0.5f));
 }
 

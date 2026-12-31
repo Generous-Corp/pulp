@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "defaults": {
+    "rawBytes": 0,
+    "gzipBytes": 0
+  },
+  "artifacts": {}
+}

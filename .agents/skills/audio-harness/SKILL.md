@@ -1486,6 +1486,15 @@ true. Through the CLI a refusal is exit 2, distinct from a failed check.
 Every one of those paths previously returned a confident number that passed a
 gate. If a refusal surprises you, the input is usually wrong — not the tool.
 
+## A comparison must refuse non-finite samples
+
+A NaN difference never compares greater than anything, so a "largest difference"
+loop skips it: an output full of NaN used to pass `assert_null_near` as silence.
+`compare_null` now fails on the first NaN or infinite sample on either side, also
+when both sides hold the same one, and reports its channel and frame. The peak is
+then infinite, so do not write it into JSON; report the reading as unavailable.
+Give any new peak or worst-case loop the same check, with a NaN test.
+
 ## Comparing two FFT implementations
 
 To prove a new or ported FFT against another, compare the same frames under

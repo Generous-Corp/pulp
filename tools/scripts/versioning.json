@@ -230,7 +230,6 @@
     "build/**",
     "**/*.generated.*",
     "tools/cli/pulp_version_gen.h*",
-    "external/**",
     "node_modules/**",
     "*.lock",
     "*.lockb",
