@@ -203,7 +203,7 @@ if(APPLE AND NOT _auv3_runtime MATCHES "Plugin_AUv3Framework.framework/")
 endif()
 message(STATUS "macOS AUv3 stages UI package libraries beside its framework binary with @loader_path")
 
-# iOS AUv3 remains refused until its flat extension has dedicated staging.
+# iOS AUv3 refuses UI-package runtime libraries because the extension is flat.
 file(MAKE_DIRECTORY "${FIXTURE_DIR}/auv3-ios")
 file(WRITE "${FIXTURE_DIR}/auv3-ios/module.cpp" "int vellum_auv3_ios_fixture_module() { return 0; }\n")
 file(WRITE "${FIXTURE_DIR}/auv3-ios/root.hpp" "#pragma once\nnamespace test { struct RootView {}; }\n")
@@ -287,3 +287,24 @@ if(APPLE)
     endif()
     message(STATUS "macOS AUv3 wiring stages and signs UI package libraries inside the framework")
 endif()
+
+# The Skia Dawn provider is copied beside a binary only when it is a shared
+# library. The iOS SDKs export a static one, which has no install name to match.
+foreach(_type IN ITEMS SHARED STATIC)
+    file(MAKE_DIRECTORY "${FIXTURE_DIR}/provider-${_type}")
+    file(WRITE "${FIXTURE_DIR}/provider-${_type}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.24)\nproject(VellumProvider CXX)\nset(APPLE TRUE)\n"
+        "function(pulp_register_macho_linked_runtime_dependency_target target)\n"
+        " set_property(GLOBAL APPEND PROPERTY REGISTERED \"\${target}\")\nendfunction()\n"
+        "add_library(Vellum::SkiaDawnProvider ${_type} IMPORTED)\n"
+        "include(\"${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake\")\n"
+        "get_property(registered GLOBAL PROPERTY REGISTERED)\n"
+        "set(expected_SHARED Vellum::SkiaDawnProvider)\nset(expected_STATIC \"\")\n"
+        "if(NOT \"\${registered}\" STREQUAL \"\${expected_${_type}}\")\n"
+        " message(FATAL_ERROR \"${_type} provider: registered [\${registered}]\")\nendif()\n")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${FIXTURE_DIR}/provider-${_type}" -B "${FIXTURE_DIR}/provider-${_type}/build"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Skia Dawn provider case failed:\n${output}${error}")
+    endif()
+endforeach()
