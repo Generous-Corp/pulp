@@ -719,9 +719,9 @@ SignalGraph::SwapResult SignalGraph::prepare_swap(double sample_rate,
             const auto curve = n->live_swap_policy.curve == LiveSwapCurve::Smoothstep
                                    ? signal::TransitionCurve::Smoothstep
                                    : signal::TransitionCurve::EqualPower;
-            n->plugin = std::make_shared<CrossfadePluginSlot>(
-                staged.slot, old_slot, fade_samples, curve,
-                staged.info.num_outputs, max_block_size);
+            n->plugin =
+                std::make_shared<CrossfadePluginSlot>(staged.slot, old_slot, fade_samples, curve,
+                                                      staged.info.num_outputs, max_block_size);
         } else {
             n->plugin = staged.slot;
         }

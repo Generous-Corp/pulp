@@ -1803,7 +1803,3 @@ and Ogg playback paths require a usable declared frame count.
 loop wrap keeps it only if it starts in that bar. Without a host beat clock it
 is dropped, because the range's position then comes from the session tempo map. `MasterTransport` does not set
 it: `bar_start` there is a bar index, not a host-reported position.
-
-## Audit note
-
-Sampler and host-graph runtime tests may intentionally register a focused suite in `test/cmake/sampler_runtime_tests.cmake`. Keep the suite in the sampler host-graph group when it exercises callback partitioning, reset, or feedback recovery.
