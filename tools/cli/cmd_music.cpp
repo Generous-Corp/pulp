@@ -1,4 +1,4 @@
-// `pulp music`: data-only music rule validation and generation entry point.
+// `pulp music`: data-only music rule validation entry point.
 
 #include "cli_common.hpp"
 
@@ -11,9 +11,9 @@
 #include <initializer_list>
 #include <iostream>
 #include <set>
-#include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -247,18 +247,31 @@ int cmd_music_rules_check(const std::vector<std::string>& args) {
     }
     const std::string path = args[2];
     const bool json = args.size() == 4;
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
+    const auto file_error = [&](const char* code, const char* message) {
         if (json)
-            std::cout << "{\"valid\":false,\"code\":\"file_unreadable\"}\n";
+            std::cout << "{\"valid\":false,\"code\":\"" << code << "\"}\n";
         else
-            std::cerr << "pulp music: cannot read " << path << '\n';
+            std::cerr << "pulp music: " << message << ": " << path << '\n';
         return 1;
-    }
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
+    };
+    // Rule documents are regular files; opening a pipe can block before any read limit applies.
+    std::error_code error;
+    if (!fs::is_regular_file(path, error))
+        return file_error("file_unreadable", "cannot read rule file");
+    std::ifstream file(path, std::ios::binary);
+    if (!file)
+        return file_error("file_unreadable", "cannot read rule file");
+    constexpr std::size_t kMaxInputBytes = 1024 * 1024;
+    std::string input(kMaxInputBytes + 1, '\0');
+    file.read(input.data(), static_cast<std::streamsize>(input.size()));
+    if (file.bad())
+        return file_error("file_unreadable", "cannot read rule file");
+    const auto bytes = static_cast<std::size_t>(file.gcount());
+    if (bytes > kMaxInputBytes)
+        return file_error("file_too_large", "rule file exceeds 1 MiB");
+    input.resize(bytes);
     try {
-        const auto owned = choc::json::parse(buffer.str());
+        const auto owned = choc::json::parse(input);
         const auto findings = validate_rule(owned);
         if (json) {
             std::cout << "{\"valid\":" << (findings.empty() ? "true" : "false") << ",\"code\":\""

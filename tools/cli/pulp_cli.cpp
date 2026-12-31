@@ -44,7 +44,7 @@ static const Command commands[] = {
     {"ship", "Sign, package, and distribute", cmd_ship},
     {"bake", "Freeze a graph into a signed .pulpbake", cmd_bake},
     {"graph", "Inspect and validate .pulpgraph notation", cmd_graph},
-    {"music", "Generate and validate patterns, chords, and rule files", cmd_music},
+    {"music", "Validate deterministic music rule files", cmd_music},
     {"design", "Launch the AI design tool", cmd_design},
     {"docs", "Browse local documentation", cmd_docs},
     {"authority", "Find the native source of truth", cmd_authority},
