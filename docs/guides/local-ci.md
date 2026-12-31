@@ -4837,8 +4837,10 @@ or its own message), and the fix is to add it to `PULP_PR_FAST_NEEDS_BUILD`.
 The Linux job of `build.yml` has no display and no GPU. It installs `xvfb` for a
 virtual X server and Mesa's software Vulkan driver (`mesa-vulkan-drivers`,
 `libvulkan1`), which the scripted editors of `pulp-test-editor-formats-x11` draw
-on. That suite needs a Linux build with Vellum's UI, which `x11-editor-gate.yml`
-makes on x64 and ARM64, with the Vellum SDK that `pulp.lock` pins for each. If the
+on. Linux builds with Vellum's UI add this test when both CLAP and VST3
+are available and the Xtst library and headers are installed (`libxtst-dev` on
+Ubuntu). The dedicated `x11-editor-gate.yml` workflow requires the target on
+x64 and ARM64 with the Vellum SDK that `pulp.lock` pins for each. If the
 lock pins none for one of them, that leg fails at configure, on main too. The check
 is not required. On a pull request it passes without building when the change cannot
 reach the suite; otherwise it fails unless every case ran and passed. Each push

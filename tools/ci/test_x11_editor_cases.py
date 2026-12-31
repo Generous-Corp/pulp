@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -51,11 +53,58 @@ class Contract(unittest.TestCase):
         declared = re.findall(r"\b(?:TEST_CASE|SCENARIO|METHOD_AS_TEST_CASE)\w*\s*\(", source)
         self.assertEqual(len(declared), len(gate.CASES))
 
+    def test_editor_target_needs_both_formats_and_xtst(self) -> None:
+        # Configure the production registration without compiling or probing the
+        # host. OFF prevents find_library and find_path from searching locally.
+        module = "integrations/pulp-vellum/tests/x11_editor_tests.cmake"
+        registration = gate.REPO / "integrations/pulp-vellum/tests/CMakeLists.txt"
+        self.assertIn("/x11_editor_tests.cmake)", registration.read_text(encoding="utf-8"))
+        fixture = """
+cmake_minimum_required(VERSION 3.24)
+project(EditorRegistration NONE)
+# No toolchain is needed to check target registration. Never build this fixture.
+set(CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_COMMAND} -E false")
+list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}")
+foreach(dep IN ITEMS pulp-vellum-scripted Catch2::Catch2WithMain pulp::format-clap-core vst3-sdk)
+    if(NOT dep STREQUAL MISSING)
+        add_library(${dep} INTERFACE IMPORTED)
+    endif()
+endforeach()
+set(PULP_X11_XTEST_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+set(PULP_X11_XTEST_LIBRARY Xtst)
+if(MISSING MATCHES "^PULP_X11_")
+    set(${MISSING} OFF)
+endif()
+include("${MODULE}")
+if(TARGET pulp-test-editor-formats-x11)
+    if(MISSING)
+        message(FATAL_ERROR "Registered despite missing ${MISSING}")
+    endif()
+    set_property(TARGET pulp-test-editor-formats-x11 PROPERTY LINKER_LANGUAGE CXX)
+elseif(NOT MISSING)
+    message(FATAL_ERROR "No editor target with all dependencies present")
+endif()
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "CMakeLists.txt").write_text(fixture, encoding="utf-8")
+            (root / "Catch.cmake").write_text("function(catch_discover_tests)\nendfunction()\n", encoding="utf-8")
+            for i, missing in enumerate(("", "vst3-sdk", "pulp::format-clap-core", "PULP_X11_XTEST_LIBRARY",
+                                         "PULP_X11_XTEST_INCLUDE_DIR")):
+                with self.subTest(missing=missing):
+                    result = subprocess.run(
+                        ["cmake", "-S", tmp, "-B", str(root / str(i)), f"-DMODULE={gate.REPO / module}",
+                         f"-DPULP_ROOT_DIR={gate.REPO}", f"-DMISSING={missing}"],
+                        capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_paths(self) -> None:
         for path in ("pulp.lock", "core/format/src/clap_contract_gui.cpp", gate.TEST_SOURCE, WORKFLOW,
+                     "tools/ci/checkout_location_guard.py", "tools/ci/build_dir_lock.py",
                      "integrations/pulp-vellum/include/pulp/vellum/editor.hpp"):
-            self.assertTrue(gate.is_relevant([path]), path)
-            self.assertTrue((gate.REPO / path).exists(), path)
+            with self.subTest(path=path):
+                self.assertTrue(gate.is_relevant([path]), path)
+                self.assertTrue((gate.REPO / path).exists(), path)
         self.assertFalse(gate.is_relevant(["docs/guides/local-ci.md", "README.md", "test/test_view.cpp"]))
         self.assertFalse(gate.is_relevant([]))
 
@@ -75,6 +124,7 @@ class Contract(unittest.TestCase):
                          ["steps.scope.outputs.relevant == 'true'"] * steps.count("\n      - name: "))
         for leg in ("{arch: x64, runner: ubuntu-24.04}", "{arch: arm64, runner: ubuntu-24.04-arm}"):
             self.assertIn(f"- {leg}\n", text)
+        self.assertIn(f"--target {gate.TARGET}\n", text)
         self.assertIn("x11_editor_cases.py run", text)
 
     def test_a_red_main_run_is_reported(self) -> None:

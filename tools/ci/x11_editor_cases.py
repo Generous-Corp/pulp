@@ -36,7 +36,7 @@ RELEVANT = re.compile(
     r"|pulp\.lock$|setup\.sh$|tools/deps/|tools/scripts/bundle_vellum_sdk\.py$"
     r"|test/test_editor_formats_x11\.cpp$|test/support/|test/CMakeLists\.txt$|test/cmake/"
     r"|tools/ci/(x11_editor_cases\.py|governed-build\.sh|linux_build_deps\.json"
-    r"|install_linux_build_deps\.py)$"
+    r"|checkout_location_guard\.py|build_dir_lock\.py|install_linux_build_deps\.py)$"
     r"|\.github/actions/install-linux-build-deps/|\.github/workflows/x11-editor-gate\.yml$)"
 )
 

@@ -6,8 +6,12 @@
    ".github/workflows/x11-editor-gate.yml",
    "core/format/src/clap_contract_gui.cpp",
    "integrations/pulp-vellum/include/pulp/vellum/editor.hpp",
+   "integrations/pulp-vellum/tests/CMakeLists.txt",
+   "integrations/pulp-vellum/tests/x11_editor_tests.cmake",
    "test/test_editor_formats_x11.cpp",
    "test/test_view.cpp",
+   "tools/ci/build_dir_lock.py",
+   "tools/ci/checkout_location_guard.py",
    "tools/ci/test_x11_editor_cases.py",
    "tools/ci/x11_editor_cases.py"
   ],

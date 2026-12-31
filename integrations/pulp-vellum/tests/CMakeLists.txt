@@ -225,33 +225,7 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
                 LABELS pulp-vellum-editor TIMEOUT 60)
         endif()
         if(TARGET pulp-vellum-scripted AND UNIX AND NOT APPLE AND NOT ANDROID)
-            # One scripted editor per plug-in format in a real X11 window, from
-            # open to close. No X server is a failure, not a skip.
-            find_program(PULP_XVFB_RUN xvfb-run)
-            find_library(PULP_X11_XTEST_LIBRARY Xtst)
-            find_path(PULP_X11_XTEST_INCLUDE_DIR X11/extensions/XTest.h)
-            if(NOT PULP_X11_XTEST_LIBRARY OR NOT PULP_X11_XTEST_INCLUDE_DIR)
-                message(FATAL_ERROR "The X11 editor test needs the X test extension (libxtst-dev)")
-            endif()
-            # The VST3 adapter also names Pulp's own view; this mode answers with none.
-            add_executable(pulp-test-editor-formats-x11
-                "${PULP_ROOT_DIR}/test/test_editor_formats_x11.cpp"
-                "${PULP_ROOT_DIR}/core/format/src/vst3_no_editor.cpp")
-            target_include_directories(pulp-test-editor-formats-x11 PRIVATE
-                "${PULP_ROOT_DIR}/test" "${PULP_X11_XTEST_INCLUDE_DIR}")
-            target_link_libraries(pulp-test-editor-formats-x11 PRIVATE
-                pulp::format-clap-core clap pulp-vellum-scripted Catch2::Catch2WithMain
-                "${PULP_X11_XTEST_LIBRARY}" X11)
-            if(PULP_XVFB_RUN)
-                set_property(TARGET pulp-test-editor-formats-x11 PROPERTY
-                    CROSSCOMPILING_EMULATOR "${PULP_XVFB_RUN};-a")
-            endif()
-            include("${PULP_ROOT_DIR}/tools/cmake/PulpTestTimeout.cmake")
-            pulp_scaled_test_timeout(_pulp_formats_x11_timeout 180)
-            include(Catch)
-            # xvfb-run -a races when several start at once, hence the lock.
-            catch_discover_tests(pulp-test-editor-formats-x11
-                PROPERTIES TIMEOUT "${_pulp_formats_x11_timeout}" RESOURCE_LOCK pulp_xvfb)
+            include(${CMAKE_CURRENT_LIST_DIR}/x11_editor_tests.cmake)
         endif()
         if(TARGET pulp-vellum-scripted)
             add_executable(pulp-test-vellum-scripted-wiring test_scripted_editor_wiring.cpp)
