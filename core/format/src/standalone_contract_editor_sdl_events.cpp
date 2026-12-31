@@ -273,8 +273,7 @@ bool SDLCALL SdlLiveFrames::seen(void* self, SDL_Event* event) {
     return true;
 }
 
-bool sdl_child_key(ContractEditorSession& session, SdlAppKeys& keys, const EditorKeyEvent& event,
-                   char32_t base, bool alt_graph, bool& waiting) {
+void sdl_enter_editor(bool& waiting, const std::function<void()>& call) {
     struct RestoreWaiting {
         bool& waiting;
         bool previous;
@@ -283,21 +282,40 @@ bool sdl_child_key(ContractEditorSession& session, SdlAppKeys& keys, const Edito
         }
     };
     const RestoreWaiting restore{waiting, std::exchange(waiting, false)};
-    return keys.take(&session, event, base, alt_graph);
+    call();
+}
+
+void sdl_child_key(ContractEditorSession* session, SdlAppKeys& keys, const EditorKeyEvent& event,
+                   char32_t base, bool alt_graph, bool& waiting,
+                   const std::function<void()>& deliver) {
+    sdl_enter_editor(waiting, [&] {
+        if (!keys.take(session, event, base, alt_graph))
+            deliver();
+    });
 }
 
 #if defined(_WIN32)
 struct SdlChildKeyHook::Message {
-    // False drops the message.
+    // True leaves the message to SDL. An editor's own keys are delivered here
+    // instead, because SDL would deliver them while the app counts as waiting.
     static bool SDLCALL seen(void* self, MSG* msg) {
-        const bool down = msg->message == WM_KEYDOWN || msg->message == WM_SYSKEYDOWN;
-        if (!down && msg->message != WM_KEYUP && msg->message != WM_SYSKEYUP)
+        if (msg->message < WM_KEYFIRST || msg->message > WM_KEYLAST)
             return true;
         auto& hook = *static_cast<SdlChildKeyHook*>(self);
-        // An input method that is composing text owns the key.
-        const auto target = msg->wParam == VK_PROCESSKEY ? Target{} : hook.find_(msg->hwnd);
+        const auto target = hook.find_(msg->hwnd);
         if (target.session == nullptr)
             return true;
+        const auto deliver = [msg] {
+            TranslateMessage(msg);
+            DispatchMessageW(msg);
+        };
+        const bool down = msg->message == WM_KEYDOWN || msg->message == WM_SYSKEYDOWN;
+        const bool up = msg->message == WM_KEYUP || msg->message == WM_SYSKEYUP;
+        // Typed text is no key, and an input method that is composing owns its keys.
+        if ((!down && !up) || msg->wParam == VK_PROCESSKEY) {
+            sdl_enter_editor(hook.waiting_, deliver);
+            return false;
+        }
         const auto held = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
         EditorKeyEvent event;
         if (held(VK_SHIFT))
@@ -317,12 +335,11 @@ struct SdlChildKeyHook::Message {
         const auto base = static_cast<char32_t>(
             MapVirtualKeyW(static_cast<UINT>(msg->wParam), MAPVK_VK_TO_CHAR) & 0x7FFFFFFF);
         event.character = base;
-        // A Space is dropped even when the editor used it: it has had its one
-        // look, and the child would offer it again.
-        // A settings window's keys go to the menu only, so they enter no editor.
-        return !(target.main ? sdl_child_key(*target.session, hook.keys_, event, base,
-                                             held(VK_RMENU), hook.waiting_)
-                             : hook.keys_.take(nullptr, event, base, held(VK_RMENU)));
+        // A Space from the main window is not delivered even when the editor
+        // used it: it has had its one look, and the child would offer it again.
+        sdl_child_key(target.main ? target.session : nullptr, hook.keys_, event, base,
+                      held(VK_RMENU), hook.waiting_, deliver);
+        return false;
     }
 };
 

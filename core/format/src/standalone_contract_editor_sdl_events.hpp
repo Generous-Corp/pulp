@@ -116,8 +116,15 @@ class SdlLiveFrames {
     std::function<void(SDL_WindowID)> frame_;
 };
 
-bool sdl_child_key(ContractEditorSession& session, SdlAppKeys& keys, const EditorKeyEvent& event,
-                   char32_t base, bool alt_graph, bool& waiting);
+/// Call into an editor from inside SDL's event pump, with live frames held back:
+/// one would enter the editor a second time.
+void sdl_enter_editor(bool& waiting, const std::function<void()>& call);
+
+/// A key on its way to an editor's child window: the app's, or handed on with
+/// `deliver`. `session` is as for `SdlAppKeys::take()`.
+void sdl_child_key(ContractEditorSession* session, SdlAppKeys& keys, const EditorKeyEvent& event,
+                   char32_t base, bool alt_graph, bool& waiting,
+                   const std::function<void()>& deliver);
 
 #if defined(_WIN32)
 /// Takes the app's keys on their way to an editor's child window, which keeps

@@ -250,9 +250,15 @@ TEST_CASE("native child key callbacks defer SDL live frames",
     });
     auto space = press(U' ', 0);
     space.is_down = true;
+    int delivered = 0;
+    const auto deliver = [&] {
+        ++delivered;
+        expose();
+    };
     expose();
     REQUIRE(frames == 1);
-    CHECK(format::detail::sdl_child_key(*session, keys, space, U' ', false, waiting));
+    format::detail::sdl_child_key(session.get(), keys, space, U' ', false, waiting, deliver);
+    CHECK(delivered == 0);
     CHECK(transports == 1);
     CHECK(contract_log().calls.back() == "offer:space");
     CHECK(frames == 1);
@@ -260,9 +266,29 @@ TEST_CASE("native child key callbacks defer SDL live frames",
     expose();
     CHECK(frames == 2);
     waiting = false;
-    CHECK(format::detail::sdl_child_key(*session, keys, space, U' ', false, waiting));
+    format::detail::sdl_child_key(session.get(), keys, space, U' ', false, waiting, deliver);
+    CHECK(delivered == 0);
     CHECK_FALSE(waiting);
     CHECK(frames == 2);
+
+    // A key the app does not take reaches the child's own code, which may expose
+    // a window too. In a settings window that includes Space.
+    waiting = true;
+    const auto calls = contract_log().calls.size();
+    format::detail::sdl_child_key(session.get(), keys, press(U'q', 0), U'q', false, waiting,
+                                  deliver);
+    CHECK(delivered == 1);
+    format::detail::sdl_child_key(nullptr, keys, press(U'q', 0), U'q', false, waiting, deliver);
+    format::detail::sdl_child_key(nullptr, keys, space, U' ', false, waiting, deliver);
+    CHECK(delivered == 3);
+    format::detail::sdl_enter_editor(waiting, deliver);
+    CHECK(delivered == 4);
+    CHECK(contract_log().calls.size() == calls);
+    CHECK(transports == 2);
+    CHECK(frames == 2);
+    CHECK(waiting);
+    expose();
+    CHECK(frames == 3);
     test_support::contract_config().on_offer_key = {};
     session->detach();
 }
