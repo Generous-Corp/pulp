@@ -34,6 +34,9 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
         EXPORT_PROPERTIES PULP_VELLUM_SDK_VERSION)
 endif()
 include("${PULP_ROOT_DIR}/integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake")
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    _pulp_vellum_check_msvc_runtime(pulp-vellum)
+endif()
 
 # Vellum owns PluginViewHost::create(), its factory registry, and the GPU
 # editor host. Pulp must not provide a competing static definition: the linker
