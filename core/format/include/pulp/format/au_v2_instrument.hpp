@@ -21,6 +21,7 @@
 #include <pulp/runtime/trace_session.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -212,6 +213,12 @@ public:
 
     OSStatus SaveState(CFPropertyListRef* outData) override;
     OSStatus RestoreState(CFPropertyListRef plist) override;
+    /// Host SysEx messages refused so far, because they were longer than
+    /// `kMaxSysexInputBytes` or too many were waiting. Any thread.
+    std::uint32_t refused_sysex_count() const noexcept {
+        return refused_sysex_.load(std::memory_order_relaxed);
+    }
+
     /// One check of Processor::flag_state_dirty(), as the paced poll makes it.
     void publish_state_dirty() {
         state_dirty_.poll();
@@ -307,12 +314,13 @@ private:
     // MusicDeviceSysEx has no frame offset at the AU v2 callback boundary.
     // Keep the bounded copy shape identical to the other AU v2 adapters so a
     // host SysEx callback never allocates or blocks.
-    static constexpr std::size_t kMaxSysexPayloadBytes = 1024;
+    static constexpr std::size_t kMaxSysexPayloadBytes = kMaxSysexInputBytes;
     struct SysexChunk {
         std::array<uint8_t, kMaxSysexPayloadBytes> bytes{};
         uint16_t length = 0;
     };
     runtime::SpscQueue<SysexChunk, 32> sysex_in_queue_;
+    std::atomic<std::uint32_t> refused_sysex_{0};
 
     // Per-block buffers are members so their vectors and SysEx payload pool
     // can be reserved during Initialize(), never grown from Render().

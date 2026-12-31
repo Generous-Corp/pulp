@@ -1220,3 +1220,59 @@ TEST_CASE("Special functions wrap standard gamma and error functions",
     REQUIRE_THAT(erf_fn(0.0f), WithinAbs(0.0f, 1e-6f));
     REQUIRE_THAT(erfc_fn(0.0f), WithinAbs(1.0f, 1e-6f));
 }
+
+TEST_CASE("TPT outputs keep finite history", "[signal][tpt][finite-history]") {
+    const auto check = []<typename T>() {
+        for (T sr : {T{44100}, T{48000}, T{96000}, T{192000}}) {
+            for (int mode = 0; mode < 4; ++mode) {
+                for (T bad :
+                     {std::numeric_limits<T>::quiet_NaN(), std::numeric_limits<T>::infinity(),
+                      -std::numeric_limits<T>::infinity()}) {
+                    TptFilterT<T> actual, expected;
+                    actual.prepare(sr);
+                    expected.prepare(sr);
+                    const auto sample = [mode](auto& f, T x) {
+                        if (mode == 0)
+                            return f.process_lowpass(x);
+                        if (mode == 1)
+                            return f.process_highpass(x);
+                        if (mode == 2)
+                            return f.process_allpass(x);
+                        const auto out = f.process(x);
+                        CHECK(std::isfinite(out.lowpass));
+                        CHECK(std::isfinite(out.highpass));
+                        return out.allpass;
+                    };
+                    for (int i = 0; i < 256; ++i) {
+                        const T clean = i == 65 ? T{0} : T(0.1 * std::sin(i * 0.17));
+                        CHECK(sample(actual, i == 65 ? bad : clean) == sample(expected, clean));
+                    }
+                    if (mode == 3)
+                        continue;
+                    actual.reset();
+                    expected.reset();
+                    const auto block = [mode](auto& f, T* data, std::size_t n) {
+                        if (mode == 0)
+                            f.process_lowpass(data, n);
+                        if (mode == 1)
+                            f.process_highpass(data, n);
+                        if (mode == 2)
+                            f.process_allpass(data, n);
+                    };
+                    for (std::size_t n : {0u, 1u, 63u, 64u, 65u, 129u}) {
+                        std::vector<T> a(n, T{0.125}), b = a;
+                        if (n) {
+                            a[n / 2] = bad;
+                            b[n / 2] = T{0};
+                        }
+                        block(actual, a.data(), n);
+                        block(expected, b.data(), n);
+                        CHECK(a == b);
+                    }
+                }
+            }
+        }
+    };
+    check.template operator()<float>();
+    check.template operator()<double>();
+}

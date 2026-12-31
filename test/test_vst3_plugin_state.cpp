@@ -2,6 +2,7 @@
 #include <catch2/catch_approx.hpp>
 #include <pulp/runtime/plugin_instance_hooks.hpp>
 #include <pulp/format/editor_host.hpp>
+#include "support/state_keeper_scenarios.hpp"
 #include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/host_parameter_edit.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -722,13 +723,21 @@ public:
 class VectorStream final : public Steinberg::IBStream {
 public:
     VectorStream() = default;
-    explicit VectorStream(const std::vector<uint8_t>& src) : buf_(src) {}
+    explicit VectorStream(const std::vector<uint8_t>& src,
+                          Steinberg::tresult terminal_result = Steinberg::kResultOk)
+        : buf_(src), terminal_result_(terminal_result) {}
 
     std::vector<uint8_t> take() { return std::move(buf_); }
 
     Steinberg::tresult PLUGIN_API read(void* buffer, Steinberg::int32 num_bytes,
                                        Steinberg::int32* num_bytes_read) override {
         if (num_bytes < 0) return Steinberg::kInvalidArgument;
+        if (pos_ >= static_cast<Steinberg::int64>(buf_.size()) &&
+            terminal_result_ != Steinberg::kResultOk) {
+            if (num_bytes_read)
+                *num_bytes_read = 0;
+            return terminal_result_;
+        }
         const Steinberg::int64 remaining =
             static_cast<Steinberg::int64>(buf_.size()) - pos_;
         const Steinberg::int64 count = num_bytes < remaining ? num_bytes : remaining;
@@ -797,6 +806,7 @@ public:
 private:
     std::vector<uint8_t> buf_;
     Steinberg::int64 pos_ = 0;
+    Steinberg::tresult terminal_result_ = Steinberg::kResultOk;
 };
 
 } // namespace
@@ -7264,6 +7274,67 @@ Steinberg::ViewRect make_rect(int32_t w, int32_t h) {
     return Steinberg::ViewRect(0, 0, w, h);
 }
 
+#if defined(__linux__)
+class ScaledVst3PluginViewHost final : public pulp::view::PluginViewHost {
+  public:
+    pulp::view::NativeViewHandle native_handle() override {
+        return this;
+    }
+    void attach_to_parent(pulp::view::NativeViewHandle parent) override {
+        attached_ = parent != nullptr;
+    }
+    bool is_attached() const noexcept override {
+        return attached_;
+    }
+    void detach() override {
+        attached_ = false;
+    }
+    void repaint() override {}
+    bool present_first_frame() override {
+        return attached_;
+    }
+    void set_size(uint32_t width, uint32_t height) override {
+        size_ = {width, height};
+    }
+    Size get_size() const override {
+        return size_;
+    }
+    void set_scale_factor(float scale) override {
+        scale_ = scale;
+    }
+    float scale_factor() const override {
+        return scale_;
+    }
+
+    Size size_{400, 300};
+    float scale_ = 1.0f;
+    bool attached_ = false;
+};
+
+class ScaleResizeFrame final : public Steinberg::IPlugFrame {
+  public:
+    Steinberg::tresult PLUGIN_API resizeView(Steinberg::IPlugView*,
+                                             Steinberg::ViewRect* rect) override {
+        if (rect != nullptr)
+            seen = {rect->getWidth(), rect->getHeight()};
+        return Steinberg::kResultTrue;
+    }
+    Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID, void** object) override {
+        if (object != nullptr)
+            *object = nullptr;
+        return Steinberg::kNoInterface;
+    }
+    Steinberg::uint32 PLUGIN_API addRef() override {
+        return 1;
+    }
+    Steinberg::uint32 PLUGIN_API release() override {
+        return 1;
+    }
+
+    std::pair<int, int> seen{};
+};
+#endif
+
 }  // namespace
 
 #if defined(__APPLE__)
@@ -7383,6 +7454,49 @@ TEST_CASE("VST3 canResize is true when the plugin declares min bounds",
     pulp::format::vst3::PulpPlugView view(proc, store);
     REQUIRE(view.canResize() == Steinberg::kResultTrue);
 }
+
+#if defined(__linux__)
+TEST_CASE("VST3 legacy GUI converts Linux host pixels at scale 1, 1.5 and 2",
+          "[vst3][gui][scale][linux][issue-14502]") {
+    Vst3ResizeProcessor processor(ViewSize{400, 300, 200, 150, 800, 600, 4.0 / 3.0});
+    pulp::state::StateStore store;
+    pulp::format::vst3::PulpPlugView view(processor, store);
+    ScaleResizeFrame frame;
+    REQUIRE(view.setFrame(&frame) == Steinberg::kResultTrue);
+
+    Steinberg::FUnknownPtr<Steinberg::IPlugViewContentScaleSupport> scale_support(
+        static_cast<Steinberg::IPlugView*>(&view));
+    REQUIRE(scale_support);
+    for (const float scale : {1.0f, 1.5f, 2.0f}) {
+        REQUIRE(scale_support->setContentScaleFactor(scale) == Steinberg::kResultTrue);
+        Steinberg::ViewRect reported;
+        REQUIRE(view.getSize(&reported) == Steinberg::kResultTrue);
+        CHECK(reported.getWidth() == static_cast<int>(400.0f * scale + 0.5f));
+        CHECK(reported.getHeight() == static_cast<int>(300.0f * scale + 0.5f));
+        CHECK(frame.seen == std::pair{reported.getWidth(), reported.getHeight()});
+    }
+
+    struct FactoryReset {
+        ~FactoryReset() {
+            pulp::view::PluginViewHost::clear_factory();
+        }
+    } reset_factory;
+    pulp::view::PluginViewHost::set_factory(
+        [](pulp::view::View&, const pulp::view::PluginViewHost::Options&) {
+            return std::make_unique<ScaledVst3PluginViewHost>();
+        });
+
+    REQUIRE(view.attached(reinterpret_cast<void*>(1), Steinberg::kPlatformTypeX11EmbedWindowID) ==
+            Steinberg::kResultTrue);
+    Steinberg::ViewRect host_size(0, 0, 1600, 1200);
+    REQUIRE(view.onSize(&host_size) == Steinberg::kResultTrue);
+    Steinberg::ViewRect round_trip;
+    REQUIRE(view.getSize(&round_trip) == Steinberg::kResultTrue);
+    CHECK(round_trip.getWidth() == 1600);
+    CHECK(round_trip.getHeight() == 1200);
+    REQUIRE(view.removed() == Steinberg::kResultTrue);
+}
+#endif
 
 // The REAPER-spacebar fix at the VST3 key layer. REAPER (with "send all keyboard
 // input to plug-in" OFF — its default) offers keys through IPlugView::onKeyDown
@@ -7969,4 +8083,77 @@ TEST_CASE("VST3 adapter announces the plug-in's bundle once, before define_param
     CHECK(g_vst3_seen.announced_at_define_parameters == 1);
     CHECK(vst3_announcements_of("com.pulp.test.vst3-runtime-context") == 1);
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
+}
+
+TEST_CASE("VST3 state keeps saved work through a failed save and a refused load",
+          "[vst3][state][state-keeper]") {
+    struct Host {
+        HostApp app;
+        pulp::format::vst3::PulpVst3Processor unit{pulp::test::create_state_keeper_processor};
+        pulp::test::StateKeeperProcessor* processor = nullptr;
+        Host() {
+            REQUIRE(unit.initialize(&app) == Steinberg::kResultOk);
+            processor = pulp::test::StateKeeperProcessor::last;
+        }
+        ~Host() {
+            unit.terminate();
+        }
+        std::vector<uint8_t> save() {
+            VectorStream stream;
+            const bool saved = unit.getState(&stream) == Steinberg::kResultOk;
+            auto bytes = stream.take();
+            CHECK(saved != bytes.empty());
+            return bytes;
+        }
+        void load(const std::vector<uint8_t>& bytes) {
+            VectorStream stream(bytes);
+            unit.setState(&stream);
+        }
+        void tell_host() {
+            ScopedMainThreadBackend backend;
+            REQUIRE(unit.getLatencySamples() >= 0);
+            backend.run_immediate();
+        }
+        void play() {
+            Steinberg::Vst::ProcessSetup setup{};
+            setup.processMode = Steinberg::Vst::kRealtime;
+            setup.symbolicSampleSize = Steinberg::Vst::kSample32;
+            setup.maxSamplesPerBlock = 64;
+            setup.sampleRate = 48000.0;
+            REQUIRE(unit.setupProcessing(setup) == Steinberg::kResultOk);
+            REQUIRE(unit.setActive(true) == Steinberg::kResultOk);
+            process_automation_block(unit, pulp::test::StateKeeperProcessor::kAmount, {}, 0.0f, {},
+                                     nullptr, false);
+            REQUIRE(unit.setActive(false) == Steinberg::kResultOk);
+        }
+    };
+    pulp::test::check_state_keeper([] { return std::make_unique<Host>(); });
+}
+
+TEST_CASE("VST3 hard stream errors do not retain a partial refused state",
+          "[vst3][state][state-keeper]") {
+    reset_test_processor();
+    HostApp host_app;
+    pulp::format::vst3::PulpVst3Processor unit(create_test_processor);
+    REQUIRE(unit.initialize(&host_app) == Steinberg::kResultOk);
+    auto* processor = TestVst3Processor::g_last_processor;
+    REQUIRE(processor != nullptr);
+    processor->plugin_state = "current";
+
+    VectorStream complete;
+    REQUIRE(unit.getState(&complete) == Steinberg::kResultOk);
+    const auto state = complete.take();
+    REQUIRE(state.size() > 8);
+    processor->plugin_state = "before-error";
+    VectorStream expected_stream;
+    REQUIRE(unit.getState(&expected_stream) == Steinberg::kResultOk);
+    const auto expected = expected_stream.take();
+    VectorStream broken(state, Steinberg::kInternalError);
+    REQUIRE(unit.setState(&broken) == Steinberg::kResultFalse);
+    CHECK(processor->plugin_state == "before-error");
+
+    VectorStream resaved;
+    REQUIRE(unit.getState(&resaved) == Steinberg::kResultOk);
+    CHECK(resaved.take() == expected);
+    REQUIRE(unit.terminate() == Steinberg::kResultOk);
 }

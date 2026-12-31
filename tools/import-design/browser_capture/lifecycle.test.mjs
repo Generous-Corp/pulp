@@ -5,6 +5,8 @@ import test from "node:test";
 import {
   armCleanupDeadline,
   createCaptureProgress,
+  pageAnswerLimitMs,
+  pageLoss,
 } from "./lifecycle.mjs";
 
 test("capture progress names the stalled step and the last completed one",
@@ -171,4 +173,38 @@ test("completed capture cancels its cleanup deadline", async () => {
   assert.equal(cancel(), false);
   await new Promise((resolve) => setTimeout(resolve, 15));
   assert.equal(called, false);
+});
+
+test("a loaded page that answers is kept", async () => {
+  assert.equal(
+    await pageLoss(async () => ({}), new Promise(() => {}), 1000), "");
+});
+
+test("a loaded page that never answers is lost at the limit", async () => {
+  const never = new Promise(() => {});
+  assert.equal(
+    await pageLoss(() => never, never, 20), "it did not answer within 20ms");
+});
+
+test("a crashed renderer loses the page at once, with or without a limit",
+  async () => {
+    const never = new Promise(() => {});
+    assert.equal(
+      await pageLoss(() => never, Promise.resolve({}), 60000),
+      "its renderer crashed");
+    assert.equal(
+      await pageLoss(() => never, Promise.resolve({})), "its renderer crashed");
+  });
+
+test("a protocol error is an answer, not a lost page", async () => {
+  await assert.rejects(
+    pageLoss(async () => { throw new Error("CDP pipe closed"); },
+      new Promise(() => {}), 1000),
+    /CDP pipe closed/);
+});
+
+test("the answer limit leaves a second browser most of the deadline", () => {
+  assert.equal(pageAnswerLimitMs(90000), 10000);
+  assert.equal(pageAnswerLimitMs(30000), 10000);
+  assert.equal(pageAnswerLimitMs(12000), 4000);
 });

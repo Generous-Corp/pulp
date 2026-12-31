@@ -1600,6 +1600,11 @@ because the feed length and signature describe different bytes.
 - **Keys.** Pass `--sign-key-file`, never `--sign-key <key>`, so the private key
   stays off argv. Sparkle cannot rotate keys for copies already installed: back
   the private key up before the first release that embeds it.
+- **Trust profiles.** `PROFILE_ID` and `KEY_ID` are metadata recorded in the
+  app's `Info.plist`; they do not add a signature or make the current Ed25519
+  feed post-quantum. Refuse an unknown algorithm and wait for the Sparkle
+  hybrid ML-DSA verifier before adding a second key or changing the feed
+  format. Keep the existing feed available during a bridge release.
 
 ### Android package tests fail only on Windows
 
@@ -2588,6 +2593,12 @@ reports it unavailable against this SDK. A new optional package must be listed i
 flag array, in `release_product_matrix.json` (darwin-arm64 stems) and in the
 conditional `PULP_SDK_TARGETS` append in `PulpInstallRules.cmake`, or the SDK
 archive silently omits it.
+
+## Check a packaged SDK with a consumer of the same architecture
+
+The Intel macOS SDK is packaged on Apple Silicon. A test consumer that names no
+architecture is configured for arm64, and the Vellum package refuses it. Pass
+`-DCMAKE_OSX_ARCHITECTURES=x86_64` when checking `darwin-x64`.
 
 ## SDK archives are built by archive_sdk.py, never tar or Compress-Archive
 

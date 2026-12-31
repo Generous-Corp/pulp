@@ -89,6 +89,8 @@ if(PULP_BUILD_TESTS AND APPLE AND PULP_HAS_CLAP AND CMAKE_SYSTEM_PROCESSOR MATCH
     target_sources(pulp-test-isolated-clap-worker PRIVATE
         "${PULP_ROOT_DIR}/test/native_components/rt_intercept_test_support.cpp"
         "${PULP_ROOT_DIR}/test/fixtures/isolated_clap/callback_syscall_traps.cpp")
+    target_sources(pulp-test-isolated-clap-worker PRIVATE
+        "${PULP_ROOT_DIR}/test/native_components/rt_lock_interpose.cpp")
     target_compile_definitions(pulp-test-isolated-clap-worker PRIVATE
         PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1)
     catch_discover_tests(pulp-test-isolated-clap-worker PROPERTIES
