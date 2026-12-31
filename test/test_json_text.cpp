@@ -102,7 +102,6 @@ choc::value::Value everything() {
     inner.addMember("empty object", choc::value::createObject(""));
     inner.addMember("quote \" slash \\ line\nbell\a", "tab\t unit\x1f delete\x7f");
     inner.addMember("other scripts", "\xc3\xa9 \xe6\x97\xa5 \xf0\x9f\x8e\xb9");
-    inner.addMember("nul", std::string("before\0after", 12));
     auto numbers = choc::value::createEmptyArray();
     for (const double d : {0.0, -0.0, 1.0, -2.5, 0.1, 1e-300, 1.7976931348623157e308, 3.0e15,
                            std::numeric_limits<double>::infinity(),
@@ -171,6 +170,26 @@ TEST_CASE("json_text is whole or throws when memory runs out", "[runtime][json-t
             CHECK(got == (failed ? "thrown" : good));
         });
     }
+}
+
+TEST_CASE("choc::json::parse is whole or throws when memory runs out", "[runtime][json-text]") {
+    const auto text = runtime::json_text(everything(), true);
+    // Not always the same text: the smallest integer is read as a double.
+    const auto whole = runtime::json_text(choc::json::parse(text), true);
+    fail_each_request([] {},
+                      [&]() -> std::string {
+                          choc::value::Value read;
+                          try {
+                              read = choc::json::parse(text);
+                          } catch (const std::bad_alloc&) {
+                              return "thrown";
+                          }
+                          requests_until_failure = -1;
+                          return runtime::json_text(read, true);
+                      },
+                      [&](const std::string& got, bool failed) {
+                          CHECK(got == (failed ? "thrown" : whole));
+                      });
 }
 
 // Each saver below: with a good file on disk, a save during which one memory

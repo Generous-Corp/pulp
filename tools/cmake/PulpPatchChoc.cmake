@@ -310,6 +310,44 @@ function(pulp_patch_choc_json_bounded_input choc_source_dir)
     endif()
 endfunction()
 
+# parseString() collected characters in a std::ostringstream, which catches a
+# failed allocation and drops the rest of the text, so a string came back cut
+# short as if it had been read. A std::string throws std::bad_alloc instead.
+function(pulp_patch_choc_json_whole_strings choc_source_dir)
+    set(_pulp_choc_json_header "${choc_source_dir}/choc/text/choc_JSON.h")
+    if(NOT EXISTS "${_pulp_choc_json_header}")
+        message(FATAL_ERROR "Pulp: CHOC JSON header not found for the whole-strings patch")
+    endif()
+    _pulp_choc_read_header("${_pulp_choc_json_header}" _pulp_choc_json _pulp_choc_json_crlf)
+    set(_pulp_choc_json_before "${_pulp_choc_json}")
+
+    _pulp_choc_apply_patch(_pulp_choc_json "JSON string buffer"
+[==[            std::ostringstream s (std::ios::binary);
+
+            for (;;)
+            {
+                auto charStart = current;]==]
+[==[            std::string s;
+
+            for (;;)
+            {
+                auto charStart = current;]==])
+    _pulp_choc_apply_patch(_pulp_choc_json "JSON string append"
+[==[                    s << utf8Bytes[i];
+            }
+
+            return s.str();]==]
+[==[                    s.push_back (utf8Bytes[i]);
+            }
+
+            return s;]==])
+
+    if(_pulp_choc_json_crlf OR NOT _pulp_choc_json STREQUAL _pulp_choc_json_before)
+        _pulp_choc_write_header("${_pulp_choc_json_header}" "${_pulp_choc_json}")
+        message(STATUS "Pulp: applied CHOC JSON whole-strings patch")
+    endif()
+endfunction()
+
 # CHOC compiles QuickJS's stack check out under MSVC, so JS_SetMaxStackSize
 # does nothing there and unbounded JS recursion exhausts the C stack and kills
 # the process instead of throwing InternalError("stack overflow"). The check

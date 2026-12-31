@@ -16,20 +16,22 @@
 #include <choc/text/choc_JSON.h>
 
 #include <cstdint>
-#include <ios>
+#include <new>
 #include <sstream>
 #include <string>
 #include <string_view>
 
 namespace pulp::runtime {
 
-/// A std::ostringstream that throws instead of losing text. Give it
-/// json_quoted(), never choc::json::getEscapedQuotedString(), which has a
-/// stream of its own.
+/// A std::ostringstream whose str() throws std::bad_alloc when any text was
+/// lost on the way. Give it json_quoted(), never
+/// choc::json::getEscapedQuotedString(), which has a stream of its own.
 class CheckedTextStream : public std::ostringstream {
   public:
-    CheckedTextStream() {
-        exceptions(std::ios::badbit | std::ios::failbit);
+    std::string str() const {
+        if (!good()) // writing to memory fails only for want of memory
+            throw std::bad_alloc();
+        return std::ostringstream::str();
     }
 };
 
