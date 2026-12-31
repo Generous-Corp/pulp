@@ -852,13 +852,17 @@ TEST_CASE("AudioDeviceManager attach_audio_system bridges to device changes",
 TEST_CASE("AudioDeviceManager ignores a retained AudioSystem callback after destruction",
           "[audio][audio-device-manager][lifecycle][shutdown]") {
     class RetainingAudioSystem : public AudioSystem {
-    public:
+      public:
         std::vector<DeviceInfo> enumerate_devices() override { return {}; }
         std::unique_ptr<AudioDevice> create_device(const std::string&) override {
             return nullptr;
         }
-        DeviceInfo default_output_device() override { return {}; }
-        DeviceInfo default_input_device() override { return {}; }
+        DeviceInfo default_output_device() override {
+            return {};
+        }
+        DeviceInfo default_input_device() override {
+            return {};
+        }
 
         void set_device_change_callback(DeviceChangeCallback cb) override {
             if (cb)
@@ -871,7 +875,7 @@ TEST_CASE("AudioDeviceManager ignores a retained AudioSystem callback after dest
                 callback();
         }
 
-    private:
+      private:
         DeviceChangeCallback retained_;
     } system;
 
