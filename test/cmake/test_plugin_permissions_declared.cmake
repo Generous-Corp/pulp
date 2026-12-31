@@ -86,6 +86,12 @@ set(_appex AUv3/FixtureFx_AUv3.entitlements)
 set(_appex_info AUv3/FixtureFx_AUv3-Info.plist)
 set(_app Standalone/FixtureFx.entitlements)
 
+# The cases are split so each CTest stays short; PART names one group.
+if(NOT PART MATCHES "^(formats|variants|refusals|cleanup)$")
+    message(FATAL_ERROR "PART must be formats, variants, refusals or cleanup")
+endif()
+
+if(PART STREQUAL "formats")
 _configured(client macos "PERMISSIONS network-client")
 _expect(client "${_run_BUILD}/${_au}" "sandboxSafe" 0)
 _expect(client "${_run_BUILD}/${_au}" "<key>resourceUsage</key>" 1)
@@ -141,7 +147,10 @@ _perm_configure(jit-v8 macos "PERMISSIONS network-client" _run -DPULP_JS_ENGINE=
 _expect(jit "${_run_BUILD}/${_app}" "com.apple.security.cs.allow-jit" 1)
 _expect_manifest(jit "standalone_macos;runtime_entitlements;0" "com.apple.security.cs.allow-jit")
 _expect_manifest(jit "standalone_macos;entitlements" "[\"${_client}\"]")
+endif()
 
+if(PART STREQUAL "variants")
+set(_json FixtureFx.json)
 _configured(au-none macos "PERMISSIONS network-client AU_SANDBOX_DECLARATION none")
 _expect(au-none "${_run_BUILD}/${_au}" "sandboxSafe" 0)
 _expect(au-none "${_run_BUILD}/${_au}" "resourceUsage" 0)
@@ -164,6 +173,14 @@ if(_manifest MATCHES "auv3_macos|standalone")
     _fail("ios: the manifest lists a bundle iOS does not build")
 endif()
 
+set(_PERM_AU_PLIST "<plist version=\"1.0\"><dict/></plist>\n")
+# Nothing to write for AU v2, or an explicit `safe`: the project's plist stays.
+_configured(own-au-plist-mic macos "PERMISSIONS microphone MICROPHONE_USAGE x")
+_configured(own-au-plist-safe macos "PERMISSIONS network-client AU_SANDBOX_DECLARATION safe")
+unset(_PERM_AU_PLIST)
+endif()
+
+if(PART STREQUAL "refusals")
 _refused(unknown "PERMISSIONS internet" "unknown permission 'internet'")
 _refused(no-usage "PERMISSIONS microphone" "needs MICROPHONE_USAGE")
 _refused(auv3-files "PERMISSIONS files-unrestricted" "impossible for AUv3")
@@ -178,11 +195,10 @@ _refused(semicolon "PERMISSIONS microphone MICROPHONE_USAGE \"one;two\"" "unknow
 
 set(_PERM_AU_PLIST "<plist version=\"1.0\"><dict/></plist>\n")
 _refused(own-au-plist "PERMISSIONS network-client" "own Info.plist.au")
-# Nothing to write for AU v2, or an explicit `safe`: the project's plist stays.
-_configured(own-au-plist-mic macos "PERMISSIONS microphone MICROPHONE_USAGE x")
-_configured(own-au-plist-safe macos "PERMISSIONS network-client AU_SANDBOX_DECLARATION safe")
 unset(_PERM_AU_PLIST)
+endif()
 
+if(PART STREQUAL "cleanup")
 # Dropping PERMISSIONS must not leave the earlier declaration on disk: ship and
 # validate trust these files.
 set(_stale_files pulp-permissions/FixtureFx.json Standalone/FixtureFx.entitlements)
@@ -219,6 +235,7 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_installed}/check.cmake"
     RESULT_VARIABLE _installed_result ERROR_VARIABLE _installed_error)
 if(NOT _installed_result EQUAL 0)
     _fail("installed layout: ${_installed_error}")
+endif()
 endif()
 
 list(FILTER _failures EXCLUDE REGEX "^$")

@@ -242,12 +242,40 @@ if(APPLE)
     set_tests_properties(cmake-plugin-permissions-defaults PROPERTIES
         LABELS "cmake;auv3;entitlements;security"
         TIMEOUT 120)
-    add_test(NAME cmake-plugin-permissions-declared
+    add_test(NAME cmake-plugin-permissions-declared-formats
         COMMAND ${CMAKE_COMMAND}
             -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
-            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin-permissions-declared
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin-permissions-declared-formats
+            -DPART=formats
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_permissions_declared.cmake)
-    set_tests_properties(cmake-plugin-permissions-declared PROPERTIES
+    set_tests_properties(cmake-plugin-permissions-declared-formats PROPERTIES
+        LABELS "cmake;auv3;entitlements;security"
+        TIMEOUT 120)
+    add_test(NAME cmake-plugin-permissions-declared-variants
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin-permissions-declared-variants
+            -DPART=variants
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_permissions_declared.cmake)
+    set_tests_properties(cmake-plugin-permissions-declared-variants PROPERTIES
+        LABELS "cmake;auv3;entitlements;security"
+        TIMEOUT 120)
+    add_test(NAME cmake-plugin-permissions-declared-refusals
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin-permissions-declared-refusals
+            -DPART=refusals
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_permissions_declared.cmake)
+    set_tests_properties(cmake-plugin-permissions-declared-refusals PROPERTIES
+        LABELS "cmake;auv3;entitlements;security"
+        TIMEOUT 120)
+    add_test(NAME cmake-plugin-permissions-declared-cleanup
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin-permissions-declared-cleanup
+            -DPART=cleanup
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_permissions_declared.cmake)
+    set_tests_properties(cmake-plugin-permissions-declared-cleanup PROPERTIES
         LABELS "cmake;auv3;entitlements;security"
         TIMEOUT 120)
 endif()
