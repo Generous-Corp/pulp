@@ -16618,6 +16618,143 @@
             "enums": []
           }
         ],
+        "spatial/binaural_panner.hpp": [
+          {
+            "class": "BinauralPannerT",
+            "qualified_name": "pulp::signal::spatial::BinauralPannerT",
+            "template": "typename SampleType = float",
+            "methods": [
+              "prepare(double sample_rate, const HrtfSet& set, int max_block)",
+              "process(const SampleType* mono, SampleType* left, SampleType* right, int frames)",
+              "reset()",
+              "set_direction(float azimuth_rad, float elevation_rad)",
+              "cues_for_direction(float azimuth_rad, float elevation_rad)",
+              "latency_samples()"
+            ],
+            "enums": []
+          }
+        ],
+        "spatial/hrtf.hpp": [
+          {
+            "class": "HrtfSet",
+            "qualified_name": "pulp::signal::spatial::HrtfSet",
+            "template": null,
+            "methods": [
+              "computed_spherical_head(int sample_rate = 48000)",
+              "load(std::span<const std::byte> bytes)",
+              "kind()",
+              "sample_rate()",
+              "taps()",
+              "direction_count()",
+              "head_radius_metres()",
+              "speed_of_sound_metres_per_second()",
+              "maximum_itd_seconds()",
+              "direction(std::size_t index)"
+            ],
+            "enums": [
+              [
+                "Kind",
+                [
+                  "computed_spherical_head",
+                  "measured"
+                ]
+              ]
+            ]
+          },
+          {
+            "class": "HrtfSetLoadResult",
+            "qualified_name": "pulp::signal::spatial::HrtfSetLoadResult",
+            "template": null,
+            "methods": [
+              "computed_spherical_head(int sample_rate = 48000)",
+              "load(std::span<const std::byte> bytes)",
+              "kind()",
+              "sample_rate()",
+              "taps()",
+              "direction_count()",
+              "head_radius_metres()",
+              "speed_of_sound_metres_per_second()",
+              "maximum_itd_seconds()",
+              "direction(std::size_t index)"
+            ],
+            "enums": [
+              [
+                "Kind",
+                [
+                  "computed_spherical_head",
+                  "measured"
+                ]
+              ]
+            ]
+          }
+        ],
+        "spatial/spatial_models.hpp": [
+          {
+            "class": "DistanceModel",
+            "qualified_name": "pulp::signal::spatial::DistanceModel",
+            "template": null,
+            "methods": [
+              "gain(float distance)"
+            ],
+            "enums": [
+              [
+                "Curve",
+                [
+                  "inverse",
+                  "linear",
+                  "exponential"
+                ]
+              ]
+            ]
+          },
+          {
+            "class": "OcclusionFilter",
+            "qualified_name": "pulp::signal::spatial::OcclusionFilter",
+            "template": null,
+            "methods": [
+              "prepare(double sample_rate)",
+              "reset()",
+              "set_occlusion(float amount)",
+              "process_sample(float input)",
+              "occlusion()",
+              "gain()"
+            ],
+            "enums": []
+          },
+          {
+            "class": "DopplerLine",
+            "qualified_name": "pulp::signal::spatial::DopplerLine",
+            "template": null,
+            "methods": [
+              "prepare(double sample_rate, float initial_distance_metres = 1.0f)",
+              "reset()",
+              "set_radial_velocity_mps(float metres_per_second)",
+              "frequency_ratio()",
+              "shifted_frequency(float source_hz)",
+              "delay_samples()",
+              "advance()"
+            ],
+            "enums": []
+          },
+          {
+            "class": "BoxRoom",
+            "qualified_name": "pulp::signal::spatial::BoxRoom",
+            "template": null,
+            "methods": [
+              "valid()"
+            ],
+            "enums": []
+          },
+          {
+            "class": "BoxRoomReflections",
+            "qualified_name": "pulp::signal::spatial::BoxRoomReflections",
+            "template": null,
+            "methods": [
+              "first_order(const BoxRoom& room, const float listener[3], const float source[3], std::span<ReflectionTap> output)"
+            ],
+            "enums": []
+          }
+        ],
         "speaker_cabinet.hpp": [
           {
             "class": "DualTapResonatorT",

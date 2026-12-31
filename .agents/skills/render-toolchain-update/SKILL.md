@@ -896,6 +896,10 @@ when it is consumed. Gotchas:
   0.2 s for v0.2.4, still no network) before configure loads anything from it.
   A marker alone would let a changed `VellumConfig.cmake` be loaded long before
   the install-time check sees it.
+- Paths the resolver hands to CMake code have forward slashes, on Windows too:
+  `_pulp_vellum_use` is a macro, so the `\U` of `C:\Users` stops configure as an
+  invalid escape. Reuse compares file modes only where the system has them;
+  Windows shows every writable file as 0666.
 
 ### What the lock's digests enforce
 

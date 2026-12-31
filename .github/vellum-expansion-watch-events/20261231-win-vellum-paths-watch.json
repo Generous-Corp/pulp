@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261231-win-vellum-paths-watch",
+  "created_at": "2026-12-31T07:46:51Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "visual-proof-harness"
+  ],
+  "rationale": "One line in test/cmake/view_widget_bridge_tests.cmake: the MSVC stack size is set only when the view-widgets test group exists. It does not exist when Vellum serves the UI, and configure stopped there on Windows. The group, its members and its options are unchanged wherever it is defined. No design-import, Chromium, rendering, or packaging authority moves.",
+  "tests": [
+    "python3 tools/scripts/test_bundle_vellum_sdk.py",
+    "python3 tools/scripts/test_vellum_resolve.py",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
