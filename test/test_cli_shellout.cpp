@@ -1511,6 +1511,38 @@ TEST_CASE("pulp version outside a project reports SDK but check fails clearly",
     fs::remove_all(outside);
 }
 
+TEST_CASE("native version probes preserve a pending upgrade for the next command",
+          "[cli][shellout][version][passive]") {
+    if (!binary_exists()) {
+        SKIP("pulp not built");
+    }
+
+    const auto home = unique_temp_dir("pulp-passive-version");
+    fs::create_directories(home);
+    ScopedEnvVar pulp_home("PULP_HOME");
+    pulp_home.set(home.string());
+    ScopedEnvVar updates("PULP_UPDATE_CHECK_DISABLED");
+    updates.set("1");
+    const auto sdk = repo_project_version_for_shellout_tests();
+    const auto marker = home / "pending-upgrade";
+    const auto pending = "{\"version\":\"" + sdk + "\",\"staged_at\":1,\"binary\":\"\"}\n";
+    write_text(marker, pending);
+    const auto probe = run_pulp_in_directory(home, {"version"});
+    REQUIRE(probe.exit_code == 0);
+    CHECK(probe.stdout_output.find("Pulp SDK version: " + sdk) != std::string::npos);
+    CHECK(probe.stderr_output.empty());
+    CHECK(read_file(marker) == pending);
+
+    // A missing project is a real error. This explicit command must also
+    // recognize the same marker, or the preservation check is vacuous.
+    const auto check = run_pulp_in_directory(home, {"version", "check"});
+    CHECK(check.exit_code == 1);
+    CHECK(check.stderr_output.find("not in a Pulp project directory") != std::string::npos);
+    CHECK(check.stderr_output.find("upgraded to v" + sdk) != std::string::npos);
+    CHECK_FALSE(fs::exists(marker));
+    fs::remove_all(home);
+}
+
 TEST_CASE("pulp version check accepts a complete matching project fixture",
           "[cli][shellout][version]") {
     if (!binary_exists()) {

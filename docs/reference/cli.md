@@ -3836,6 +3836,13 @@ pulp version check            # Verify version consistency
 pulp version check --with-bump-check  # Also run the PR version-bump gate report
 ```
 
+To identify a native engine without consuming a pending upgrade, run
+`pulp-cpp version` from the intended installation by absolute path. The first
+line gives the SDK version compiled into that executable. A project version
+on a later line describes the project in the current directory. The plain
+native query skips update checks, completion notices and old binary cleanup.
+Explicit `version check` and `version bump` retain their usual behavior.
+
 The Rust user-facing CLI also supports `--json` on the default `version` view. The JSON object reports the running CLI version, Claude plugin version, plugin minimum CLI version, and discovered plugin manifest path using the same semver-compatible field shape as `pulp doctor --versions --json`.
 
 The `bump` subcommand updates `CMakeLists.txt project(VERSION)` and adds a CHANGELOG.md entry. The SDK version constant is derived from CMake via `configure_file`, so a rebuild picks up the change automatically. Use `--plugin` to bump the `pulp_add_plugin(... VERSION ...)` line instead.
