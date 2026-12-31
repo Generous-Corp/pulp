@@ -903,11 +903,22 @@ TEST_CASE("AudioDeviceManager invalidates retained callbacks on detach and repla
           "[audio][audio-device-manager][lifecycle]") {
     class CopyingAudioSystem : public AudioSystem {
       public:
-        std::vector<DeviceInfo> enumerate_devices() override { ++enumerations; return {}; }
-        std::unique_ptr<AudioDevice> create_device(const std::string&) override { return nullptr; }
-        DeviceInfo default_output_device() override { return {}; }
-        DeviceInfo default_input_device() override { return {}; }
-        void set_device_change_callback(DeviceChangeCallback cb) override { callback = std::move(cb); }
+        std::vector<DeviceInfo> enumerate_devices() override {
+            ++enumerations;
+            return {};
+        }
+        std::unique_ptr<AudioDevice> create_device(const std::string&) override {
+            return nullptr;
+        }
+        DeviceInfo default_output_device() override {
+            return {};
+        }
+        DeviceInfo default_input_device() override {
+            return {};
+        }
+        void set_device_change_callback(DeviceChangeCallback cb) override {
+            callback = std::move(cb);
+        }
         DeviceChangeCallback callback;
         int enumerations = 0;
     } first, second;
