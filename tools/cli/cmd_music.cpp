@@ -37,10 +37,8 @@ struct Finding {
 class Findings {
   public:
     void push_back(Finding finding) {
-        if (values_.size() >= kLimit)
-            return;
-        if (values_.size() == kLimit - 1) {
-            values_.push_back({"diagnostics_truncated", "$", "additional diagnostics omitted"});
+        if (values_.size() == kLimit) {
+            values_.back() = {"diagnostics_truncated", "$", "additional diagnostics omitted"};
             return;
         }
         // Omit an oversized path whole so a UTF-8 code point is never split.
