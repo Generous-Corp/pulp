@@ -2352,7 +2352,8 @@ private:
 
   socket_t create_client_socket(Error &error) const;
   bool read_response_line(Stream &strm, const Request &req, Response &res,
-                          bool skip_100_continue = true) const;
+                          bool skip_100_continue = true,
+                          bool *no_response_yet = nullptr) const;
   bool write_request(Stream &strm, Request &req, bool close_connection,
                      Error &error, bool skip_body = false);
   bool write_request_body(Stream &strm, Request &req, Error &error);
@@ -3257,7 +3258,8 @@ public:
   const char *ptr() const;
   size_t size() const;
   bool end_with_crlf() const;
-  bool getline();
+  // first_byte is the start of the line, if the caller has already read it
+  bool getline(const char *first_byte = nullptr);
 
 private:
   void append(char c);
@@ -5314,15 +5316,18 @@ inline bool stream_line_reader::end_with_crlf() const {
   return size() >= 2 && end[-2] == '\r' && end[-1] == '\n';
 }
 
-inline bool stream_line_reader::getline() {
+inline bool stream_line_reader::getline(const char *first_byte) {
   fixed_buffer_used_size_ = 0;
   growable_buffer_.clear();
+  if (first_byte) { append(*first_byte); }
 
-#ifndef CPPHTTPLIB_ALLOW_LF_AS_LINE_TERMINATOR
-  char prev_byte = 0;
+#ifdef CPPHTTPLIB_ALLOW_LF_AS_LINE_TERMINATOR
+  if (first_byte && *first_byte == '\n') { return true; }
+#else
+  char prev_byte = first_byte ? *first_byte : 0;
 #endif
 
-  for (size_t i = 0;; i++) {
+  while (true) {
     if (size() >= CPPHTTPLIB_MAX_LINE_LENGTH) {
       // Treat exceptionally long lines as an error to
       // prevent infinite loops/memory exhaustion
@@ -5334,7 +5339,7 @@ inline bool stream_line_reader::getline() {
     if (n < 0) {
       return false;
     } else if (n == 0) {
-      if (i == 0) {
+      if (size() == 0) {
         return false;
       } else {
         break;
@@ -10587,6 +10592,8 @@ inline bool SSLSocketStream::is_peer_alive() const {
 }
 
 inline ssize_t SSLSocketStream::read(char *ptr, size_t size) {
+  // Describe only this read
+  error_ = Error::Success;
   if (tls::pending(session_) > 0) {
     tls::TlsError err;
     auto ret = tls::read(session_, ptr, size, err);
@@ -10613,6 +10620,7 @@ inline ssize_t SSLSocketStream::read(char *ptr, size_t size) {
           ret = tls::read(session_, ptr, size, err);
           if (ret >= 0) { return ret; }
         } else {
+          error_ = Error::Timeout;
           break;
         }
       }
@@ -12455,12 +12463,48 @@ inline void ClientImpl::close_socket(Socket &socket) {
 
 inline bool ClientImpl::read_response_line(Stream &strm, const Request &req,
                                            Response &res,
-                                           bool skip_100_continue) const {
+                                           bool skip_100_continue,
+                                           bool *no_response_yet) const {
   std::array<char, 2048> buf{};
 
   detail::stream_line_reader line_reader(strm, buf.data(), buf.size());
 
-  if (!line_reader.getline()) { return false; }
+  // With no_response_yet, only the wait for the status line to begin is short.
+  // It reads a byte, as a TLS socket can be readable with no response in it.
+  auto first_line = [&] {
+    if (!no_response_yet) { return line_reader.getline(); }
+    // Not in upstream: one deadline for the whole wait, and never longer than
+    // the caller's read timeout. Each read only takes what has arrived, as
+    // Mbed TLS 3.6 otherwise waits for the next record after every ticket.
+    using namespace std::chrono;
+    microseconds limit = milliseconds(CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND);
+    if (read_timeout_sec_ <= duration_cast<seconds>(limit).count()) {
+      limit = (std::min)(limit, seconds(read_timeout_sec_) +
+                                    microseconds(read_timeout_usec_));
+    }
+    const auto deadline = steady_clock::now() + limit;
+    const auto wait = [&] {
+      const auto left =
+          duration_cast<microseconds>(deadline - steady_clock::now()).count();
+      return left > 0 &&
+             detail::select_read(strm.socket(),
+                                 static_cast<time_t>(left / 1000000),
+                                 static_cast<time_t>(left % 1000000)) > 0;
+    };
+    char first_byte;
+    ssize_t n;
+    detail::set_nonblocking(strm.socket(), true);
+    strm.set_read_timeout(0, 0);
+    do {
+      n = strm.read(&first_byte, 1);
+      *no_response_yet = n < 0 && strm.get_error() == Error::Timeout;
+    } while (*no_response_yet && wait());
+    detail::set_nonblocking(strm.socket(), false);
+    strm.set_read_timeout(read_timeout_sec_, read_timeout_usec_);
+    return n > 0 && line_reader.getline(&first_byte);
+  };
+
+  if (!first_line()) { return false; }
 
 #ifdef CPPHTTPLIB_ALLOW_LF_AS_LINE_TERMINATOR
   thread_local const std::regex re("(HTTP/1\\.[01]) (\\d{3})(?: (.*?))?\r?\n");
@@ -13620,13 +13664,29 @@ inline bool ClientImpl::process_request(Stream &strm, Request &req,
   }
 #endif
 
-  // Handle Expect: 100-continue with timeout
-  if (expect_100_continue && CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND > 0) {
-    time_t sec = CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND / 1000;
-    time_t usec = (CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND % 1000) * 1000;
-    auto ret = detail::select_read(strm.socket(), sec, usec);
-    if (ret <= 0) {
-      // Timeout or error: send body anyway (server didn't respond in time)
+  // Handle Expect: 100-continue.
+  //
+  // Local change, taken from upstream's fix for its issue 2458 and a later
+  // correction: wait for the status line itself. A readable TLS socket may hold
+  // only a TLS 1.3 session ticket, and taking that for a response withheld the
+  // body for good. If no status line begins in time, send the body anyway. One
+  // that begins but cannot be read is an error.
+  auto status_line_read = false;
+  if (expect_100_continue && write_request_success) {
+    if (CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND > 0) {
+      auto no_response_yet = false;
+      status_line_read =
+          read_response_line(strm, req, res, false, &no_response_yet);
+      if (!status_line_read && !no_response_yet) {
+        error = Error::Read;
+        output_error_log(error, &req);
+        return false;
+      }
+    }
+
+    if (!status_line_read) {
+      // No interim response within the timeout: send the body and handle the
+      // response as usual.
       if (!write_request_body(strm, req, error)) { return false; }
       expect_100_continue = false; // Switch to normal response handling
     }
@@ -13634,7 +13694,8 @@ inline bool ClientImpl::process_request(Stream &strm, Request &req,
 
   // Receive response and headers
   // When using Expect: 100-continue, don't auto-skip `100 Continue` response
-  if (!read_response_line(strm, req, res, !expect_100_continue) ||
+  if ((!status_line_read &&
+       !read_response_line(strm, req, res, !expect_100_continue)) ||
       !detail::read_headers(strm, res.headers)) {
     if (write_request_success) { error = Error::Read; }
     output_error_log(error, &req);
@@ -18358,6 +18419,11 @@ inline ssize_t read(session_t session, void *buf, size_t len, TlsError &err) {
   if (!session || !buf) {
     err.code = ErrorCode::Fatal;
     return -1;
+  }
+  // Local change: Mbed TLS would wait for a record even to read no bytes.
+  if (len == 0) {
+    err.code = ErrorCode::Success;
+    return 0;
   }
 
   auto msession = static_cast<impl::MbedTlsSession *>(session);
