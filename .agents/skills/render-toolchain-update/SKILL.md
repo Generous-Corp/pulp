@@ -831,6 +831,12 @@ out. A new platform whose verified SDK cannot be staged is logged as `WARNING`
 and gets no entry; read the log before publishing the pin. A target with no entry
 stops configure, including under `PULP_UI=vellum` alone.
 
+A phone entry's digest proves the bytes, not the platform. `pulp_lock.py` also
+reads the platform record inside an iOS or Android SDK and refuses an archive or
+a staged tree made for another device, simulator or Android ABI. A new phone
+platform needs its name in `PHONE_PLATFORMS` there, equal to the key that
+`PulpVellumLock.cmake` forms from the system and architecture.
+
 The standalone web SDK uses the release key `web-wasm32`. The renderer uses
 `wasm32`. Only the separate web archive can add a web SDK row. Its
 `manifest_digest` anchors the exact bytes of `web/manifest.json` in the archive,
