@@ -4173,6 +4173,22 @@ pulp audit --licenses     # verify license compatibility
 
 These flags are handled natively; without them, `pulp audit` delegates to the Python audit script as before.
 
+### music
+
+**Status**: experimental
+
+Validate a deterministic, data-only music rule file. The checker refuses unknown
+fields, missing required fields, invalid ranges, and chord/bar mismatches.
+It accepts one file and an optional `--json`; unsupported arguments return exit
+code 2. Inputs must be regular files of at most 1 MiB; larger inputs return
+`file_too_large` with exit code 1. JSON findings are capped at 64 entries, including an omission notice when
+needed. Field paths longer than 256 bytes are replaced with an omission message.
+
+```bash
+pulp music rules check path/to/rules.json
+pulp music rules check path/to/rules.json --json
+```
+
 ## Global Flags
 
 | Flag | Description |
