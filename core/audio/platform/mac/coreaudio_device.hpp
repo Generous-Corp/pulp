@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <mutex>
 #include <memory>
+#include <limits>
 #include <optional>
 
 #if defined(__APPLE__)
@@ -18,6 +19,19 @@
 #endif
 
 namespace pulp::audio::mac {
+
+/// Convert a CoreAudio host tick count without wrapping the signed nanosecond
+/// result. The timebase is captured before rendering starts.
+inline std::optional<std::int64_t> coreaudio_host_time_ns(
+    std::uint64_t ticks, std::uint32_t numer, std::uint32_t denom) noexcept {
+    if (denom == 0 || numer == 0)
+        return std::nullopt;
+    const auto scaled = static_cast<unsigned __int128>(ticks) * numer;
+    const auto nanoseconds = scaled / denom;
+    if (nanoseconds > static_cast<unsigned __int128>(std::numeric_limits<std::int64_t>::max()))
+        return std::nullopt;
+    return static_cast<std::int64_t>(nanoseconds);
+}
 
 #if defined(__APPLE__)
 /// A failed AudioOutputUnitStop does not prove that the old render callback has
@@ -223,6 +237,7 @@ private:
     std::atomic<bool> fallback_priority_configured_{false};
     std::atomic<std::uint64_t> xrun_counter_{0};
     bool overload_listener_installed_ = false;
+    mach_timebase_info_data_t host_timebase_{0, 0};
 
     // Default-output following: when the unit was opened against the system
     // default (no pinned device, output-only), track default-device changes and

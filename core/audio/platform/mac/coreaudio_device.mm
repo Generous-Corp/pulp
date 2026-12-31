@@ -249,6 +249,8 @@ bool CoreAudioDevice::open_locked(const DeviceConfig& config) {
     listener_context_ = std::make_unique<CoreAudioCallbackContext>(this);
     workgroup_changes_quiesced_ = false;
     config_ = config;
+    host_timebase_ = {};
+    (void)mach_timebase_info(&host_timebase_);
     // AUHAL bus 0 is output, bus 1 is input. An input-only open (input channels
     // requested, output channels zero) must disable output IO and drive the unit
     // from an input callback — a zero-channel output stream format is rejected by
@@ -1078,6 +1080,16 @@ OSStatus CoreAudioDevice::render_callback(
     ctx.sample_rate = self->config_.sample_rate;
     ctx.buffer_size = static_cast<int>(inNumberFrames);
     ctx.sample_position = self->sample_position_;
+    if (inTimeStamp &&
+        (inTimeStamp->mFlags & kAudioTimeStampHostTimeValid) != 0) {
+        if (const auto host_time = coreaudio_host_time_ns(
+                inTimeStamp->mHostTime,
+                self->host_timebase_.numer,
+                self->host_timebase_.denom)) {
+            ctx.host_time_ns = *host_time;
+            ctx.host_time_valid = true;
+        }
+    }
 
     self->callback_(input_view, output_view, ctx);
     self->sample_position_ += inNumberFrames;

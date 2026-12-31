@@ -105,6 +105,38 @@ public:
     }
 };
 
+class HostTimeProbeProcessor final : public format::Processor {
+public:
+    format::PluginDescriptor descriptor() const override {
+        return {.name = "HostTimeProbe", .manufacturer = "PulpTest",
+                .bundle_id = "com.pulp.test.host-time", .version = "1.0.0",
+                .category = format::PluginCategory::Effect,
+                .input_buses = {{"Input", 1}}, .output_buses = {{"Output", 1}}};
+    }
+    void define_parameters(state::StateStore&) override {}
+    void prepare(const format::PrepareContext&) override {}
+    void process(audio::BufferView<float>& output,
+                 const audio::BufferView<const float>& input,
+                 midi::MidiBuffer&, midi::MidiBuffer&,
+                 const format::ProcessContext& context) override {
+        last_host_time_ns = context.host_time_ns;
+        last_host_time_valid = context.has_transport(format::TransportField::HostTime);
+        last_num_samples = context.num_samples;
+        for (std::size_t n = 0; n < output.num_samples(); ++n)
+            output.channel_ptr(0)[n] = input.num_channels() ? input.channel_ptr(0)[n] : 0.0f;
+    }
+    std::int64_t last_host_time_ns = -1;
+    bool last_host_time_valid = true;
+    int last_num_samples = 0;
+};
+
+HostTimeProbeProcessor* host_time_probe = nullptr;
+std::unique_ptr<format::Processor> create_host_time_probe() {
+    auto result = std::make_unique<HostTimeProbeProcessor>();
+    host_time_probe = result.get();
+    return result;
+}
+
 std::unique_ptr<format::Processor> create_rt_effect() {
     return std::make_unique<RtEffectProcessor>();
 }
@@ -285,6 +317,40 @@ TEST_CASE("Standalone render_audio_block is allocation/lock-free",
     // Sanity: the effect actually produced output (gain default 1.0).
     REQUIRE(out_l[0] == 0.1f);
     REQUIRE(out_r[0] == -0.1f);
+}
+
+TEST_CASE("Standalone projects per-block host time into ProcessContext",
+          "[standalone][host-time]") {
+    using pulp::format::StandaloneRenderTestAccess;
+    format::StandaloneConfig cfg;
+    cfg.sample_rate = 48'000.0;
+    cfg.buffer_size = 256;
+    cfg.input_channels = 0;
+    cfg.output_channels = 1;
+    cfg.transport_playing = false;
+    cfg.persist_settings = false;
+    format::StandaloneApp app(create_host_time_probe);
+    app.set_config(cfg);
+    StandaloneRenderTestAccess::ensure_processor(app);
+    StandaloneRenderTestAccess::prepare(app);
+    std::array<float, 256> rendered{};
+    float* output_ptrs[] = {rendered.data()};
+    audio::BufferView<const float> input;
+    audio::BufferView<float> output(output_ptrs, 1, rendered.size());
+
+    audio::CallbackContext valid{.sample_rate = 48'000.0, .buffer_size = 256,
+                                 .host_time_ns = 123456789, .host_time_valid = true};
+    StandaloneRenderTestAccess::render(app, input, output, valid);
+    REQUIRE(host_time_probe->last_host_time_ns == 123456789);
+    REQUIRE(host_time_probe->last_host_time_valid);
+
+    audio::CallbackContext invalid{.sample_rate = 48'000.0, .buffer_size = 128,
+                                   .host_time_ns = 0, .host_time_valid = false};
+    output = audio::BufferView<float>(output_ptrs, 1, 128);
+    StandaloneRenderTestAccess::render(app, input, output, invalid);
+    REQUIRE(host_time_probe->last_host_time_ns == 0);
+    REQUIRE_FALSE(host_time_probe->last_host_time_valid);
+    REQUIRE(host_time_probe->last_num_samples == 128);
 }
 
 TEST_CASE("Standalone inspector synth note is audible and release-bounded",

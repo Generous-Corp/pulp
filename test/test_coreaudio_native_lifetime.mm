@@ -118,6 +118,11 @@ struct CoreAudioLifecycleTestAccess {
     static CoreAudioCallbackContext* events(CoreAudioDevice& device) {
         return device.listener_context_.get();
     }
+    static void set_timebase(CoreAudioDevice& device, std::uint32_t numer,
+                             std::uint32_t denom) {
+        device.host_timebase_.numer = numer;
+        device.host_timebase_.denom = denom;
+    }
     static void default_event(void* context) {
         CoreAudioDevice::default_output_changed_listener(0, 0, nullptr, context);
     }
@@ -171,6 +176,49 @@ struct CoreAudioLifecycleTestAccess {
     }
 };
 } // namespace pulp::audio::mac
+
+TEST_CASE("CoreAudio host ticks convert exactly and fail closed", "[coreaudio][host-time]") {
+    constexpr std::uint32_t numer = 125;
+    constexpr std::uint32_t denom = 3;
+    REQUIRE(coreaudio_host_time_ns(24, numer, denom) == 1000);
+    REQUIRE(coreaudio_host_time_ns(std::numeric_limits<std::uint64_t>::max(), 1, 1)
+            == std::nullopt);
+    REQUIRE(coreaudio_host_time_ns(1, 0, denom) == std::nullopt);
+    REQUIRE(coreaudio_host_time_ns(1, numer, 0) == std::nullopt);
+}
+
+TEST_CASE("CoreAudio render callback clears invalid host timestamps", "[coreaudio][host-time]") {
+    Native native;
+    std::int64_t observed = -1;
+    bool valid = true;
+    auto device = CoreAudioLifecycleTestAccess::create(
+        native, [&](const BufferView<const float>&, BufferView<float>&,
+                    const CallbackContext& context) {
+            observed = context.host_time_ns;
+            valid = context.host_time_valid;
+        });
+    REQUIRE(device);
+    CoreAudioLifecycleTestAccess::set_timebase(*device, 125, 3);
+    AudioTimeStamp timestamp{};
+    timestamp.mFlags = kAudioTimeStampHostTimeValid;
+    timestamp.mHostTime = 24;
+    AudioUnitRenderActionFlags flags = 0;
+    AudioBufferList output{};
+    float sample = 0.0f;
+    output.mNumberBuffers = 1;
+    output.mBuffers[0] = {1, sizeof(sample), &sample};
+    REQUIRE(native.render.inputProc(native.render.inputProcRefCon, &flags,
+                                    &timestamp, 0, 1, &output) == noErr);
+    REQUIRE(observed == 1000);
+    REQUIRE(valid);
+    timestamp.mFlags = 0;
+    timestamp.mHostTime = 999;
+    REQUIRE(native.render.inputProc(native.render.inputProcRefCon, &flags,
+                                    &timestamp, 0, 1, &output) == noErr);
+    REQUIRE(observed == 0);
+    REQUIRE_FALSE(valid);
+}
+
 
 TEST_CASE("CoreAudio output callbacks use prepared pointer storage",
           "[audio][coreaudio][lifetime]") {

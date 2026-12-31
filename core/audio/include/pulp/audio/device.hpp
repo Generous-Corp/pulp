@@ -56,6 +56,8 @@ struct CallbackContext {
     double sample_rate = 0;
     int buffer_size = 0;
     uint64_t sample_position = 0;  // Running sample count
+    int64_t host_time_ns = 0;
+    bool host_time_valid = false;
 };
 
 // The audio callback: receives input, fills output
