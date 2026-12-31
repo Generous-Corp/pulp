@@ -496,6 +496,21 @@ commands:
           - name: --trust
             required: false
             description: A trusted signer public-key file (repeatable). No trusted key that matches the signer => REJECTED.
+  - name: music
+    status: experimental
+    summary: Validate deterministic, data-only music rule files.
+    subcommands:
+      - name: rules check
+        summary: Validate a music rule JSON document and report bounded diagnostics.
+        args:
+          - name: file
+            kind: positional
+            required: true
+          - name: --json
+            kind: flag
+            required: false
+    docs: reference/cli.md#music
+
   - name: pr
     status: usable
     summary: Compatibility wrapper for the Shipyard-managed PR flow. Defaults to `shipyard pr`, with explicit `github` and `manual` workflows for users who opt out of Shipyard tracking.

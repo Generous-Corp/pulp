@@ -30,11 +30,12 @@
 #include <pulp/format/detail/host_sample_position.hpp>
 #include <pulp/format/host_type.hpp>
 
-#include <pulp/format/processor.hpp>
-#include <pulp/format/state_restore_gate.hpp>
 #include <pulp/format/detail/midi_out_offset.hpp>
 #include <pulp/format/detail/playhead_diff.hpp>
+#include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/process_timing.hpp>
+#include <pulp/format/processor.hpp>
+#include <pulp/format/state_restore_gate.hpp>
 #include <pulp/midi/buffer.hpp>
 #include <pulp/midi/message.hpp>
 #include <pulp/state/listener_token.hpp>
@@ -79,6 +80,8 @@ struct PulpEditorContext {
     /// Contract editors register here (contract_editor_session.hpp) so the AU
     /// instance invalidates them before its processor goes.
     pulp::format::ContractSessionRegistry* contract_sessions = nullptr;
+    /// Told by the view factory when an editor really opened.
+    pulp::format::plugin_state_io::StateKeeper* state_keeper = nullptr;
 };
 
 /// Cross-TU Cocoa-view hook. The AU adapter classes are compiled into the
@@ -914,6 +917,13 @@ OSStatus save_pulp_state(state::StateStore& store,
                          Processor& processor,
                          CFPropertyListRef* out_data);
 
+/// save_pulp_state() with @p keeper's rules (see plugin_state_io::StateKeeper).
+/// A refused state goes back under the key it came from. A processor that opted
+/// into `class_info_owns_plugin_state()` keeps its bytes under a key the keeper
+/// cannot see, so for it this is the plain save.
+OSStatus save_pulp_state(state::StateStore& store, Processor& processor,
+                         plugin_state_io::StateKeeper& keeper, CFPropertyListRef* out_data);
+
 /// Read Pulp's state blob back out of an AU class-info dictionary: the compact
 /// blob when present, else the legacy `pulp-state` envelope written by earlier
 /// versions. A dictionary with neither key restores nothing and succeeds (an AU
@@ -929,6 +939,13 @@ OSStatus save_pulp_state(state::StateStore& store,
 OSStatus restore_pulp_state(state::StateStore& store,
                             Processor& processor,
                             StateRestoreGate& gate,
+                            CFPropertyListRef plist);
+
+/// restore_pulp_state() with @p keeper's rules. @p loading was begun before
+/// `AUBase::RestoreState` ran, which already writes to the instance.
+OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
+                            plugin_state_io::StateKeeper& keeper,
+                            const plugin_state_io::StateKeeper::Loading& loading,
                             CFPropertyListRef plist);
 
 // ── MIDI output callback publishing ──────────────────────────────────────

@@ -831,6 +831,12 @@ out. A new platform whose verified SDK cannot be staged is logged as `WARNING`
 and gets no entry; read the log before publishing the pin. A target with no entry
 stops configure, including under `PULP_UI=vellum` alone.
 
+A phone entry's digest proves the bytes, not the platform. `pulp_lock.py` also
+reads the platform record inside an iOS or Android SDK and refuses an archive or
+a staged tree made for another device, simulator or Android ABI. A new phone
+platform needs its name in `PHONE_PLATFORMS` there, equal to the key that
+`PulpVellumLock.cmake` forms from the system and architecture.
+
 The standalone web SDK uses the release key `web-wasm32`. The renderer uses
 `wasm32`. Only the separate web archive can add a web SDK row. Its
 `manifest_digest` anchors the exact bytes of `web/manifest.json` in the archive,
@@ -896,6 +902,10 @@ when it is consumed. Gotchas:
   0.2 s for v0.2.4, still no network) before configure loads anything from it.
   A marker alone would let a changed `VellumConfig.cmake` be loaded long before
   the install-time check sees it.
+- Paths the resolver hands to CMake code have forward slashes, on Windows too:
+  `_pulp_vellum_use` is a macro, so the `\U` of `C:\Users` stops configure as an
+  invalid escape. Reuse compares file modes only where the system has them;
+  Windows shows every writable file as 0666.
 
 ### What the lock's digests enforce
 

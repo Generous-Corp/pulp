@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a command at low priority under a wall-time cap that survives this wrapper's own death.
 
-    run_capped.py --seconds 600 --nice 19 [--background] -- python3 suite.py
+    run_capped.py --seconds 600 --nice 19 -- python3 suite.py
 
 The command runs in its own session so the whole group can be signalled. Exit
 status is the command's, or 124 when the cap expired. A cap that fires means the
@@ -9,12 +9,14 @@ command did not finish, so a caller must treat 124 as "not checked", never as a
 pass. The group is always stopped the same way, whatever ended the run (the cap,
 SIGTERM, SIGHUP, SIGINT): TERM to the group, a short grace, then KILL to the
 whole group whether or not the leader has exited, so a descendant that ignores
-TERM cannot outlive the cap. --background also clamps the command's CPU QoS to
-utility (macOS ``taskpolicy -c utility``), beyond nice. It deliberately does not
-use ``taskpolicy -b``: that also moves disk I/O to the throttled tier, where a
-suite that reads many files waits minutes on I/O behind other work on the
-volume and times out while using almost no CPU. The fairness this wrapper is for
-is CPU on a shared host.
+TERM cannot outlive the cap.
+
+Priority is lowered with nice alone, which acts on CPU, the resource this
+wrapper shares fairly. It must not go through ``taskpolicy``: on macOS both
+``-b`` and ``-c utility`` also slow the command's disk reads. On a busy gate
+host a scan of the tree from a cold cache took 2 s under nice and had not
+finished after 90 s under ``-c utility``, so suites timed out having used
+almost no CPU.
 Used by gates.sh on gate hosts, where build-free Python suites may run but must
 not starve the gate VMs.
 """
@@ -24,7 +26,6 @@ from __future__ import annotations
 import argparse
 import math
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -134,36 +135,10 @@ def valid_seconds(value: float) -> bool:
     return math.isfinite(value) and value > 0
 
 
-def clamp_available(taskpolicy: str, lower_priority, deadline: float) -> bool:
-    """True when `taskpolicy -c utility` can run a command in the real launch context.
-
-    A sandbox that denies setpriority makes taskpolicy exit non-zero without
-    running the command, which would turn a courtesy into a failed gate. The
-    probe is launched the way the suite is (new session, requested niceness),
-    runs inside the wrapper's wall-time deadline, and a probe still running at
-    the deadline is stopped with its whole group.
-    """
-    try:
-        probe, mask = spawn([taskpolicy, "-c", "utility", sys.executable, "-c", "pass"], lower_priority,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError:
-        return False
-    try:
-        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-        return probe.wait(timeout=max(0.0, min(30.0, deadline - time.monotonic()))) == 0
-    except subprocess.TimeoutExpired:
-        stop_group(probe)
-        return False
-    except BaseException:
-        stop_group(probe)
-        raise
-
-
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--seconds", type=float, required=True)
     ap.add_argument("--nice", type=int, default=0)
-    ap.add_argument("--background", action="store_true")
     ap.add_argument("command", nargs=argparse.REMAINDER)
     args = ap.parse_args(argv[1:])
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
@@ -179,26 +154,11 @@ def main(argv: list[str]) -> int:
     def on_signal(signum: int, _frame: object) -> None:
         raise SystemExit(128 + signum)
 
-    # Handlers go in before anything is launched, so a TERM during the clamp
-    # probe stops the probe's group instead of leaving it behind.
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, on_signal)
 
     def lower_priority() -> None:
         apply_niceness(args.nice)
-
-    taskpolicy = shutil.which("taskpolicy") if args.background else None
-    if taskpolicy and not clamp_available(taskpolicy, lower_priority, deadline):
-        note("taskpolicy is denied here; running without the utility clamp")
-        taskpolicy = None
-    if taskpolicy:
-        command = [taskpolicy, "-c", "utility", *command]
-
-    # One absolute deadline covers the probe, the launch and the run. A cap
-    # that is already spent must not start the command.
-    if time.monotonic() >= deadline:
-        note(f"wall-time cap of {args.seconds:g}s expired before {shown} started", label="")
-        return TIMED_OUT
 
     try:
         proc, mask = spawn(command, lower_priority)
