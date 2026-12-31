@@ -8,6 +8,7 @@
 #include <httplib.h>
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -22,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -33,6 +35,9 @@ using TlsSession = std::unique_ptr<void, decltype(&tls::free_session)>;
 // the body until its own read timeout fails.
 constexpr int kServerPatienceSeconds = 6;
 constexpr int kClientReadTimeoutSeconds = 20;
+
+constexpr std::size_t kTickets = 8;
+constexpr std::chrono::milliseconds kTicketGap{600};
 
 class Socket {
   public:
@@ -74,7 +79,7 @@ TlsContext server_context() {
     return context;
 }
 
-enum class Reply { ignores_expect, accepts, refuses, refuses_in_parts, malformed };
+enum class Reply { ignores_expect, accepts, refuses, refuses_in_parts, malformed, impatient };
 
 // Longer than the client waits for a reply before it sends the body.
 constexpr auto kPause = std::chrono::milliseconds(CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND + 500);
@@ -87,7 +92,8 @@ class UploadServer {
         std::string headers;
         std::string body;
         std::size_t body_before_reply = 0;
-        std::size_t ticket_bytes = 0;
+        std::size_t tickets = 0;
+        std::size_t tickets_before_body = 0;
     };
 
     UploadServer(Reply reply, bool tickets, std::size_t body_size)
@@ -101,13 +107,16 @@ class UploadServer {
         REQUIRE(::listen(listener_.get(), 1) == 0);
         REQUIRE(::getsockname(listener_.get(), reinterpret_cast<sockaddr*>(&address), &size) == 0);
         port_ = ntohs(address.sin_port);
-        if (tickets)
+        if (tickets) {
+            auto* conf = &static_cast<tls::impl::MbedTlsContext*>(context_.get())->conf;
+            mbedtls_ssl_conf_new_session_tickets(conf, kTickets);
             mbedtls_ssl_conf_session_tickets_cb(
-                &static_cast<tls::impl::MbedTlsContext*>(context_.get())->conf, &write_ticket,
+                conf, &write_ticket,
                 [](void*, mbedtls_ssl_session*, unsigned char*, std::size_t) {
                     return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
                 },
                 this);
+        }
         served_ = std::async(std::launch::async, [this] { return serve(); });
     }
     int port() const {
@@ -134,12 +143,17 @@ class UploadServer {
         auto& server = *static_cast<UploadServer*>(self);
         if (!server.holding_)
             return tls::impl::mbedtls_net_send_cb(&server.client_, data, size);
-        server.held_.append(reinterpret_cast<const char*>(data), size);
+        server.held_.emplace_back(reinterpret_cast<const char*>(data), size);
         return static_cast<int>(size);
     }
     static int receive(void* self, unsigned char* data, std::size_t size) {
         return tls::impl::mbedtls_net_recv_cb(&static_cast<UploadServer*>(self)->client_, data,
                                               size);
+    }
+
+    bool body_arrives_within(std::chrono::milliseconds wait) const {
+        pollfd waiting{client_, POLLIN, 0};
+        return ::poll(&waiting, 1, static_cast<int>(wait.count())) == 1;
     }
 
     Seen serve() {
@@ -180,9 +194,15 @@ class UploadServer {
         seen.body_before_reply = request.size() - body;
 
         holding_ = false;
-        seen.ticket_bytes = held_.size();
-        if (!held_.empty())
-            send(this, reinterpret_cast<const unsigned char*>(held_.data()), held_.size());
+        // Spread out, so that waiting anew after each one would take longer than
+        // all of them. The body must come before the last.
+        bool waiting_for_body = reply_ == Reply::ignores_expect;
+        for (const auto& ticket : held_) {
+            waiting_for_body = waiting_for_body && !body_arrives_within(kTicketGap);
+            seen.tickets_before_body += waiting_for_body;
+            send(this, reinterpret_cast<const unsigned char*>(ticket.data()), ticket.size());
+        }
+        seen.tickets = held_.size();
 
         constexpr std::string_view refusal =
             "HTTP/1.1 413 Too Large\r\nContent-Length: 2\r\n\r\nno";
@@ -197,6 +217,9 @@ class UploadServer {
                 say("garbage\r\n");
             if (reply_ == Reply::accepts)
                 say("HTTP/1.1 100 Continue\r\n\r\n");
+            // Ends before the usual wait does.
+            if (reply_ == Reply::impatient && !body_arrives_within(kPause / 2))
+                return seen;
             bool open = true;
             while (open && request.size() < body + body_size_)
                 open = read_more();
@@ -220,17 +243,18 @@ class UploadServer {
     // Used only by the serving thread.
     socket_t client_ = INVALID_SOCKET;
     bool holding_ = false;
-    std::string held_;
+    std::vector<std::string> held_;
     std::future<Seen> served_;
 };
 
 struct Outcome {
     httplib::Result result;
     UploadServer::Seen seen;
-    timeval read_limit; // the socket's, when the final response arrived
+    bool blocking; // the socket, when the final response arrived
 };
 
-Outcome upload(Reply reply, bool tickets, const std::string& body) {
+Outcome upload(Reply reply, bool tickets, const std::string& body,
+               std::chrono::milliseconds limit = std::chrono::seconds(kClientReadTimeoutSeconds)) {
     UploadServer server(reply, tickets, body.size());
     httplib::SSLClient client("localhost", server.port());
     client.load_ca_cert_store(certificate().cert_pem.data(), certificate().cert_pem.size());
@@ -239,19 +263,19 @@ Outcome upload(Reply reply, bool tickets, const std::string& body) {
         prepare(fd, 0);
         socket = fd;
     });
-    client.set_read_timeout(kClientReadTimeoutSeconds);
-    timeval read_limit{};
+    client.set_read_timeout(limit);
+    bool blocking = false;
     httplib::Request request;
     request.method = "POST";
     request.path = "/";
     request.body = body;
     request.response_handler = [&](const httplib::Response&) {
-        socklen_t size = sizeof read_limit;
-        return ::getsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &read_limit, &size) == 0;
+        blocking = (::fcntl(socket, F_GETFL) & O_NONBLOCK) == 0;
+        return true;
     };
     auto result = client.send(request);
     client.stop();
-    return {std::move(result), server.seen(), read_limit};
+    return {std::move(result), server.seen(), blocking};
 }
 
 } // namespace
@@ -264,9 +288,11 @@ TEST_CASE("A large TLS upload reaches the server whatever it says to Expect",
     CAPTURE(tickets, static_cast<int>(reply));
 
     const std::string body(CPPHTTPLIB_EXPECT_100_THRESHOLD, 'u');
-    const auto [result, seen, read_limit] = upload(reply, tickets, body);
+    const auto [result, seen, blocking] = upload(reply, tickets, body);
     CAPTURE(httplib::to_string(result.error()));
-    REQUIRE((seen.ticket_bytes > 0) == tickets);
+    REQUIRE(seen.tickets == (tickets ? kTickets : 0));
+    REQUIRE(seen.tickets_before_body < kTickets);
+    REQUIRE((seen.tickets_before_body > 0) == (tickets && reply == Reply::ignores_expect));
     REQUIRE(seen.headers.find("Expect: 100-continue\r\n") != std::string::npos);
     REQUIRE(seen.body_before_reply == 0);
     if (reply == Reply::malformed) {
@@ -275,7 +301,7 @@ TEST_CASE("A large TLS upload reaches the server whatever it says to Expect",
         return;
     }
     REQUIRE(result);
-    REQUIRE(read_limit.tv_sec == kClientReadTimeoutSeconds);
+    REQUIRE(blocking);
     if (reply != Reply::ignores_expect && reply != Reply::accepts) {
         REQUIRE(result->status == 413);
         REQUIRE(result->body == "no");
@@ -287,14 +313,21 @@ TEST_CASE("A large TLS upload reaches the server whatever it says to Expect",
     }
 }
 
+TEST_CASE("The wait before a TLS upload keeps to a shorter read timeout",
+          "[runtime][http][tls][expect]") {
+    const std::string body(CPPHTTPLIB_EXPECT_100_THRESHOLD, 'u');
+    const auto seen = upload(Reply::impatient, false, body, std::chrono::milliseconds(100)).seen;
+    REQUIRE(seen.body == body);
+}
+
 TEST_CASE("A small TLS upload is sent without asking", "[runtime][http][tls][expect]") {
     const bool tickets = GENERATE(false, true);
     CAPTURE(tickets);
 
     const std::string body(CPPHTTPLIB_EXPECT_100_THRESHOLD - 1, 'u');
-    const auto [result, seen, read_limit] = upload(Reply::ignores_expect, tickets, body);
+    const auto [result, seen, blocking] = upload(Reply::ignores_expect, tickets, body);
     CAPTURE(httplib::to_string(result.error()));
-    REQUIRE((seen.ticket_bytes > 0) == tickets);
+    REQUIRE(seen.tickets == (tickets ? kTickets : 0));
     REQUIRE(seen.headers.find("Expect") == std::string::npos);
     REQUIRE(seen.body == body);
     REQUIRE(result);

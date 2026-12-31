@@ -10592,6 +10592,8 @@ inline bool SSLSocketStream::is_peer_alive() const {
 }
 
 inline ssize_t SSLSocketStream::read(char *ptr, size_t size) {
+  // Describe only this read
+  error_ = Error::Success;
   if (tls::pending(session_) > 0) {
     tls::TlsError err;
     auto ret = tls::read(session_, ptr, size, err);
@@ -12471,19 +12473,34 @@ inline bool ClientImpl::read_response_line(Stream &strm, const Request &req,
   // It reads a byte, as a TLS socket can be readable with no response in it.
   auto first_line = [&] {
     if (!no_response_yet) { return line_reader.getline(); }
-    // Not in upstream: after a ticket, Mbed TLS 3.6 waits for the next record
-    // inside its read, which only the socket's own timeout ends.
-    auto set_read_timeout = [&](time_t sec, time_t usec) {
-      strm.set_read_timeout(sec, usec);
-      detail::set_socket_opt_time(strm.socket(), SOL_SOCKET, SO_RCVTIMEO, sec,
-                                  usec);
+    // Not in upstream: one deadline for the whole wait, and never longer than
+    // the caller's read timeout. Each read only takes what has arrived, as
+    // Mbed TLS 3.6 otherwise waits for the next record after every ticket.
+    using namespace std::chrono;
+    microseconds limit = milliseconds(CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND);
+    if (read_timeout_sec_ <= duration_cast<seconds>(limit).count()) {
+      limit = (std::min)(limit, seconds(read_timeout_sec_) +
+                                    microseconds(read_timeout_usec_));
+    }
+    const auto deadline = steady_clock::now() + limit;
+    const auto wait = [&] {
+      const auto left =
+          duration_cast<microseconds>(deadline - steady_clock::now()).count();
+      return left > 0 &&
+             detail::select_read(strm.socket(),
+                                 static_cast<time_t>(left / 1000000),
+                                 static_cast<time_t>(left % 1000000)) > 0;
     };
     char first_byte;
-    set_read_timeout(CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND / 1000,
-                     (CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND % 1000) * 1000);
-    auto n = strm.read(&first_byte, 1);
-    set_read_timeout(read_timeout_sec_, read_timeout_usec_);
-    *no_response_yet = n < 0 && strm.get_error() == Error::Timeout;
+    ssize_t n;
+    detail::set_nonblocking(strm.socket(), true);
+    strm.set_read_timeout(0, 0);
+    do {
+      n = strm.read(&first_byte, 1);
+      *no_response_yet = n < 0 && strm.get_error() == Error::Timeout;
+    } while (*no_response_yet && wait());
+    detail::set_nonblocking(strm.socket(), false);
+    strm.set_read_timeout(read_timeout_sec_, read_timeout_usec_);
     return n > 0 && line_reader.getline(&first_byte);
   };
 
