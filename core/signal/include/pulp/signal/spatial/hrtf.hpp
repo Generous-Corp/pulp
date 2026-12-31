@@ -49,6 +49,7 @@ class HrtfSet {
     static constexpr float kDefaultHeadRadiusMetres = 0.0875f;
     static constexpr float kDefaultSpeedOfSoundMetresPerSecond = 343.0f;
     static constexpr float kDefaultMaximumItdSeconds = 0.00063f;
+    static constexpr float kHalfPi = 1.57079632679489661923f;
 
     enum class Kind : std::uint8_t { computed_spherical_head, measured };
 
@@ -175,7 +176,9 @@ inline HrtfSetLoadResult HrtfSet::load(std::span<const std::byte> bytes) noexcep
             !std::isfinite(direction.left_delay_samples) ||
             !std::isfinite(direction.right_delay_samples) ||
             direction.left_delay_samples < 0.0f || direction.left_delay_samples > max_delay ||
-            direction.right_delay_samples < 0.0f || direction.right_delay_samples > max_delay)
+            direction.right_delay_samples < 0.0f || direction.right_delay_samples > max_delay ||
+            std::abs(direction.azimuth_rad) > kHalfPi ||
+            std::abs(direction.elevation_rad) > kHalfPi)
             return {{}, HrtfLoadError::invalid_measurement};
         for (std::size_t tap = 0; tap < taps; ++tap) {
             if (!std::isfinite(direction.left[tap]) || !std::isfinite(direction.right[tap]))

@@ -186,6 +186,12 @@ TEST_CASE("HRTF loader reports each malformed header and measurement error",
     CHECK(HrtfSet::load(make_hrtf(std::numeric_limits<float>::infinity())).error ==
           HrtfLoadError::invalid_measurement);
     CHECK(HrtfSet::load(make_hrtf(256.0f)).error == HrtfLoadError::invalid_measurement);
+
+    auto bad_angle = valid;
+    const auto angle_bits = std::bit_cast<std::uint32_t>(2.0f);
+    for (unsigned shift = 0; shift < 32; shift += 8)
+        bad_angle[18u + shift / 8u] = static_cast<std::byte>((angle_bits >> shift) & 0xffu);
+    CHECK(HrtfSet::load(bad_angle).error == HrtfLoadError::invalid_measurement);
 }
 
 TEST_CASE("inverse distance follows the six-decibel doubling law", "[signal][spatial][distance]") {
