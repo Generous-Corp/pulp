@@ -367,13 +367,10 @@ TEST_CASE("HostType process detection delegates through the classifier",
     REQUIRE_FALSE(host_type_name(detect_host_type()).empty());
 }
 
-TEST_CASE("HostType ignores the folders above the application",
-          "[format][host-type][host-path]") {
+TEST_CASE("HostType ignores the folders above the application", "[format][host-type][host-path]") {
     // A neutral host in places whose folder names contain a DAW's name.
-    for (const char* path : {"/Users/delivery/bin/plugin-host",
-                             "/Users/dev/live-tools/plugin-host",
-                             "/Users/logic/plugin-host",
-                             "/srv/reaper/cubase/ableton/plugin-host",
+    for (const char* path : {"/Users/delivery/bin/plugin-host", "/Users/dev/live-tools/plugin-host",
+                             "/Users/logic/plugin-host", "/srv/reaper/cubase/ableton/plugin-host",
                              "C:\\Users\\delivery\\AppData\\Local\\plugin-host.exe",
                              "/Users/delivery/Applications/Host.app/Contents/MacOS/Host",
                              // "live" inside another word is not Ableton Live.
@@ -388,8 +385,7 @@ TEST_CASE("HostType ignores the folders above the application",
     }
 }
 
-TEST_CASE("HostType still recognises each DAW by its own name",
-          "[format][host-type][host-path]") {
+TEST_CASE("HostType still recognises each DAW by its own name", "[format][host-type][host-path]") {
     const std::pair<const char*, HostType> hosts[] = {
         {"/Applications/Logic Pro.app/Contents/MacOS/Logic Pro", HostType::LogicPro},
         {"com.apple.logic10", HostType::LogicPro},
