@@ -77,7 +77,9 @@ double playback_step_for(const LoopRegion& region,
             : 1.0;
     const double step = playback_rate * rate_ratio;
     return (region.playback_mode == LoopPlaybackMode::Reverse ||
-            region.playback_mode == LoopPlaybackMode::ReverseOnce) ? -step : step;
+            region.playback_mode == LoopPlaybackMode::ReverseOnce)
+               ? -step
+               : step;
 }
 
 std::uint32_t source_channel_for(std::uint32_t source_channels,

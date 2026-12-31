@@ -1177,29 +1177,30 @@ TEST_CASE("SampleVoiceRenderer block kernel matches the scalar path and is faste
 
 TEST_CASE("SampleVoiceRenderer reverse once follows source time and stops",
           "[audio][sampler][voice-render][reverse-once]") {
-    const std::array<float, 8> samples{0.0f, 0.125f, 0.25f, 0.375f,
-                                       0.5f, 0.625f, 0.75f, 0.875f};
+    const std::array<float, 8> samples{0.0f, 0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f};
     PublishedSampleStore store;
     prepare_store(store, samples);
     const auto sample = resolve_sample(store);
     constexpr std::array<std::size_t, 5> blocks{1, 7, 3, 11, 2};
     for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
-        for (const auto interpolation : {LoopInterpolationMode::None,
-                                         LoopInterpolationMode::Linear,
+        for (const auto interpolation : {LoopInterpolationMode::None, LoopInterpolationMode::Linear,
                                          LoopInterpolationMode::Cubic}) {
             for (const bool with_envelope : {false, true}) {
                 CAPTURE(rate, interpolation, with_envelope);
-                const auto region = playback_region(
-                    1, 7, LoopPlaybackMode::ReverseOnce, interpolation);
+                const auto region =
+                    playback_region(1, 7, LoopPlaybackMode::ReverseOnce, interpolation);
                 Buffer<float> reference(1, 64);
                 const float* input[] = {samples.data()};
                 double position = 6.0;
                 std::uint64_t expected_frames = 0;
                 for (std::size_t frame = 0; frame < 64; ++frame) {
-                    if (position < 1.0) break;
-                    reference.channel(0)[frame] = LoopReader::read_validated(
-                        BufferView<const float>(input, 1, samples.size()),
-                        region, 0, position) * 0.5f;
+                    if (position < 1.0)
+                        break;
+                    reference.channel(0)[frame] =
+                        LoopReader::read_validated(
+                            BufferView<const float>(input, 1, samples.size()), region, 0,
+                            position) *
+                        0.5f;
                     position -= 48000.0 / rate;
                     ++expected_frames;
                 }
@@ -1231,8 +1232,9 @@ TEST_CASE("SampleVoiceRenderer reverse once follows source time and stops",
                         };
                         Buffer<float> output(1, 64);
                         std::array<const float*, 1> scratch{};
-                        REQUIRE(SampleVoiceRenderer::render(
-                            state, output.view(), 0, scratch, options).rendered_frames == 0);
+                        REQUIRE(
+                            SampleVoiceRenderer::render(state, output.view(), 0, scratch, options)
+                                .rendered_frames == 0);
                         REQUIRE(state.position_frames == 6.0);
                         std::uint64_t rendered = 0;
                         std::uint64_t silent = 0;
