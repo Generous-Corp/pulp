@@ -1,0 +1,34 @@
+version: 1
+codes:
+  - code: broker-unavailable
+    sentence: The local control broker is unavailable.
+    retryable: true
+    next_action: Run `pulp doctor --only "Control broker"`, then retry against the same instance ID.
+  - code: instance-not-found
+    sentence: The exact broker-issued instance was not found.
+    retryable: false
+    next_action: Refresh `pulp control instances --json` and use the intended live instance ID.
+  - code: permission-denied
+    sentence: The requested operation is not permitted for this grant.
+    retryable: false
+    next_action: Request the narrowest grant that declares this operation, or keep the operation read-only.
+  - code: unknown-needs-refresh
+    sentence: The request outcome is unknown after its deadline.
+    retryable: true
+    next_action: Refresh the exact instance state and receipt before deciding whether to retry.
+  - code: no-such-file
+    sentence: The requested input file does not exist.
+    retryable: false
+    next_action: Check the path and provide an existing readable file.
+  - code: unreadable-audio
+    sentence: The input exists but is not readable audio.
+    retryable: false
+    next_action: Provide a supported audio file and verify its permissions.
+  - code: invalid-artifact
+    sentence: The artifact does not contain a valid Pulp control manifest.
+    retryable: false
+    next_action: Rebuild the artifact with an explicit supported control profile, then run the audit again.
+  - code: invalid-argument
+    sentence: One or more arguments do not satisfy the command contract.
+    retryable: false
+    next_action: Read the command help and provide values that match the declared argument types.

@@ -23,6 +23,12 @@
 /// draws only 2D content (paths, text, images, SVG); a root that hosts GPU
 /// content (a WebGPU or 3D view) keeps the GPU host.
 
+// Set on Windows, where Vellum's libraries exist in Release only
+// (_pulp_vellum_check_msvc_runtime in PulpVellumEditorPackage.cmake).
+#ifdef PULP_VELLUM_NO_DEBUG_LIBRARIES
+#error "This Vellum package has no debug libraries. Build Release or RelWithDebInfo."
+#endif
+
 #include <pulp/format/editor_automation_requests.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/editor_package.hpp>

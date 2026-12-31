@@ -925,19 +925,23 @@ class ProbeJobsTests(unittest.TestCase):
 class HeldLeaseTests(unittest.TestCase):
     """--held-lease-jobs asks tartci for the lease that an ancestor of this process holds."""
 
-    def ask(self, failures: int, lease: str = "mine") -> tuple[subprocess.CompletedProcess, int]:
+    def ask(self, failures: int, lease: str = "mine", *, problems: list[str] | None = None,
+            status_rc: int = 0, broken_json: bool = False) -> tuple[subprocess.CompletedProcess, int]:
         start = subprocess.check_output(["ps", "-p", str(os.getpid()), "-o", "lstart="],
                                         text=True, encoding="utf-8").strip()
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             row = {"id": lease, "lease_size_cores": 5, "pid": os.getpid(), "process_start_time": start}
-            (tmp / "status.json").write_text(json.dumps({"leases": [row]}), encoding="utf-8")
+            status = {"leases": [row], "problems": problems or []}
+            (tmp / "status.json").write_text(
+                "broken" if broken_json else json.dumps(status), encoding="utf-8")
             stub = tmp / "tartci"
             stub.write_text(f"""#!/bin/bash
 [ "$1" = host-profile ] && exit 0
 echo x >> "{tmp}/asked"
 if [ "$(wc -l < "{tmp}/asked")" -le {failures} ]; then echo "store is locked" >&2; exit 1; fi
 cat "{tmp}/status.json"
+exit {status_rc}
 """, encoding="utf-8")
             stub.chmod(0o755)
             got = subprocess.run(["bash", str(SCRIPT), "--held-lease-jobs"], capture_output=True, text=True, check=False,
@@ -959,6 +963,27 @@ cat "{tmp}/status.json"
         got, asked = self.ask(0, lease="another")
         self.assertEqual((got.returncode, asked), (75, 1))
         self.assertIn("lease absent or ambiguous", got.stderr)
+
+    def test_foreign_stale_heartbeat_with_json_exit_one_is_accepted(self) -> None:
+        got, asked = self.ask(0, problems=["stale_heartbeat_live_owner:foreign"], status_rc=1)
+        self.assertEqual((got.returncode, got.stdout.strip(), asked), (0, "5", 1), got.stderr)
+
+    def test_our_named_problem_is_refused_with_its_text(self) -> None:
+        problem = "stale_heartbeat_live_owner:mine"
+        got, asked = self.ask(0, problems=[problem], status_rc=1)
+        self.assertEqual((got.returncode, asked), (75, 1))
+        self.assertIn(problem, got.stderr)
+
+    def test_store_wide_problem_is_refused(self) -> None:
+        problem = "released_tombstones_unreadable"
+        got, asked = self.ask(0, problems=[problem], status_rc=1)
+        self.assertEqual((got.returncode, asked), (75, 1))
+        self.assertIn(problem, got.stderr)
+
+    def test_broken_json_with_exit_one_retries_three_times(self) -> None:
+        got, asked = self.ask(3, broken_json=True, status_rc=1)
+        self.assertEqual((got.returncode, asked), (75, 3))
+        self.assertIn("exited 1 three times", got.stderr)
 
 
 class BuildDirLockTests(unittest.TestCase):
