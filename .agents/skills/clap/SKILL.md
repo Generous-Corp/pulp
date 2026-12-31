@@ -186,6 +186,13 @@ and enumerated to the host by the `params` extension in
 `clap_entry.hpp`:
 
 - `params_count` → `store.param_count()`.
+- A generated panel can relabel a fixed automation slot with
+  `store.set_parameter_display_name(id, label)` off the audio thread.
+  `get_info` reads the overlay. A successful restore combines
+  `CLAP_PARAM_RESCAN_VALUES` with `CLAP_PARAM_RESCAN_INFO` when labels
+  changed. During processing the revision requests a main-thread callback,
+  which coalesces pending labels into one information rescan. Keep the
+  registered ID, scripting key, range and automation value stable.
 - `params_get_info` → builds a `clap_param_info_t` from the stored
   `ParamInfo`. A valid `StateStore` group supplies its full root-to-leaf path
   in `module`, using `/` as CLAP's hierarchy separator; invalid, unknown, and
@@ -441,6 +448,16 @@ Serialisation goes through the single `StateStore::serialize()` /
 the Pulp binary blob — identical bytes across CLAP / VST3 / AU, so
 round-trip parity is trivial to test.
 
+`Processor::flag_state_dirty()` becomes `clap_host_state::mark_dirty`. The flag
+can be raised with no `process()` running and no editor, so
+`detail::StateDirtyWatch` (`main_thread_timer.hpp`) polls it on the main thread
+and calls `request_callback`; `clap_on_main_thread` consumes it and marks.
+`state_load` leaves the flag alone: `process()` may be raising it for a real
+edit at that moment. `clap_destroy` stops the watch first. The posted block
+cannot be withdrawn; it is safe after unload only because dyld keeps a binary with thread
+locals mapped (`test_clap_unload.cpp`). Without a main-thread dispatcher
+backend (non-mac today) delivery depends on `process()` asking for the callback.
+
 ### Transport context
 
 `clap_process()` maps `process->transport` into `ProcessContext` when
@@ -648,8 +665,9 @@ plugin-declared `"Bypass"` parameter as the on/off lane. The adapter
 auto-detects that parameter at `clap_init` and short-circuits
 `clap_process` to pass-through (in→out for effects, zero-fill for
 instruments) when the cached parameter's current value is `>= 0.5`,
-without invoking `Processor::process`. MIDI output stays empty so
-bypassed MIDI FX don't leak notes — same contract the VST3 and AU v3
+without invoking `Processor::process`. The only MIDI output is releases
+(`PanicState::release_held`: the notes and sustain/sostenuto pedals the
+plug-in left held), so bypassed MIDI FX don't leak notes, the same contract the VST3 and AU v3
 adapters honour.
 
 **Param designation (declared bypass) + trigger params.** The bypass
@@ -792,6 +810,17 @@ a null array with a non-zero count, a wrong channel count and a null
 channel pointer are still refused by `clap_phase_validate_layout` (outputs
 zeroed, Processor not called). The padding is logged once per instance,
 from `clap_on_main_thread`, never from `process`.
+
+### A plugin with no output bus still needs an active main output
+
+`Processor::process(ProcessBuffers&)` returns early when `main_output()` is null,
+and `main_output()` is null for a bus that is inactive or absent. A MIDI effect
+declares `output_buses = {}`, so the host passes no output and a test of the
+adapter helper with an ordinary stereo plugin never sees that `process()` is not
+called at all: no MIDI, no error. The CLAP, VST3 and LV2 adapters therefore hand
+such a processor one active main output with zero channels, as the AU v2 MIDI
+processor does. Keep that when touching the bus wiring; `[clap]` and LV2/VST3
+tests named "declares no output bus" hold it.
 
 ### Sidechain `data32` can be null — guard before routing
 
@@ -954,6 +983,9 @@ advisory lane. Integer `from_chars` is fine everywhere. For the float value,
 parse through `pulp::format::detail::parse_double_c_locale`
 (`core/format/include/pulp/format/detail/locale_independent_float.hpp`), a
 C-locale `strtod` wrapper shared with the `.pulpset` parser.
+On Apple it includes `<xlocale.h>` as well as `<locale.h>`: the macOS 15.0
+SDK declares `locale_t`, `newlocale` and `uselocale` only there, and newer SDKs
+hide a missing include.
 
 ### GUI layout must match across CLAP TUs
 
@@ -1365,6 +1397,14 @@ The rule is `free = (min>0 && aspect_ratio==0)`. VST3's `PulpPlugView` mirrors i
 directly from a controlled `view_size()` (the `ViewBridge` ctor copies `view_size()` into
 `size_hints_`, so no `gui_create`/attach is needed to exercise the negotiation math).
 
+## `set_size` and the host's own view resize must not add up (macOS)
+
+A CLAP host calls `gui.set_size` and also resizes its parent view, in either
+order. An autoresizing editor view took the last step twice and ended up larger
+than its window. Both GUI paths fill the parent instead: the contract path sets
+`HostHooks::host_states_every_size`, and the legacy path holds a
+`platform::SuperviewFill`. A new GUI path needs one of them.
+
 ## Editor-INITIATED resize (`request_editor_resize` → `gui.request_resize`)
 
 The resize contract above is HOST→plugin (the DAW dragged the window). The
@@ -1554,7 +1594,7 @@ in `docs/status/tools.yaml`) runs four host-visible checks with numbers: scan co
 (dlopen + init + descriptor reads, no plug-in created), automation echo (host
 param events must not come back as out-events or gestures), missing input ports,
 and a save/load/save state round trip. Each check has a fixture that breaks it
-(`conformance_fixture_clap.cpp`, `BREAK_*`). Every check runs in a forked child with a deadline (a crash or hang fails that check by name). Plug-in stdout is moved to stderr so `--json` stays parseable. A macOS `.clap` bundle path is resolved to `Contents/MacOS/<exe>`. The scan-cost instruction budget is measured on macOS only; elsewhere the check reports "instructions n/a". Echo turns the main run loop between blocks after a 2 s warm-up, because main-thread publishes are invisible otherwise (`BREAK_ECHO_MAIN` fixture). `--expect-fail CHECK` turns the run
+(`conformance_fixture_clap.cpp`, `BREAK_*`). Every check runs in a forked child with a deadline (a crash or hang fails that check by name). Plug-in stdout is moved to stderr so `--json` stays parseable. A macOS `.clap` bundle path is resolved to `Contents/MacOS/<exe>`. The scan-cost instruction budget is measured on macOS only; elsewhere the check reports "instructions n/a". A virtual Mac (a hosted runner) has no counter either: `clap-conformance-checker` then asserts every other check, prints NOT MEASURED and reports Skipped. A physical Mac with no count fails it. Echo turns the main run loop between blocks after a 2 s warm-up, because main-thread publishes are invisible otherwise (`BREAK_ECHO_MAIN` fixture). `--expect-fail CHECK` turns the run
 into a negative control; `test_clap_conformance.py` is the ctest.
 
 ## State: a processor that carries its own parameters can skip the store
@@ -1605,3 +1645,20 @@ In a Vellum-UI tree the GPU device layer's hook registers Dawn's native bootstra
 bundle; a refusal is logged, never fatal. A test that drives the adapter through
 `PulpClapPlugin` directly must set `descriptor_snapshot.bundle_id` itself, as
 `create_plugin()` would.
+
+### Failed saves and refused states
+
+Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
+never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
+the last good payload when `serialize_plugin_state()` throws, and gives a state a
+new instance refused back unchanged until something changes. Call
+`do_not_keep()` on the load when the host's stream reported a read error.
+`test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
+"When a save or a load fails" in `docs/guides/formats.md`.
+
+## Bar start
+
+`clap_event_transport::bar_start` has no flag of its own, and a host without a
+meter leaves it zero. It becomes `bar_start_beats` only with both the beats
+timeline and a time signature, and only when `song_pos_beats` lies inside that
+bar.

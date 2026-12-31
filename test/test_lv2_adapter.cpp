@@ -309,8 +309,8 @@ struct Lv2ProbeCapture {
 
 Lv2ProbeCapture g_lv2_probe;
 
-class Lv2EntryProbeProcessor final : public Processor {
-public:
+class Lv2EntryProbeProcessor : public Processor {
+  public:
     PluginDescriptor descriptor() const override {
         PluginDescriptor desc;
         desc.name = "Lv2EntryProbe";
@@ -405,6 +405,21 @@ public:
 
 std::unique_ptr<Processor> make_lv2_entry_probe() {
     return std::make_unique<Lv2EntryProbeProcessor>();
+}
+
+// The entry probe with no audio port at all, the usual shape of a MIDI effect.
+class Lv2NoAudioProbeProcessor final : public Lv2EntryProbeProcessor {
+  public:
+    PluginDescriptor descriptor() const override {
+        auto desc = Lv2EntryProbeProcessor::descriptor();
+        desc.input_buses = {};
+        desc.output_buses = {};
+        return desc;
+    }
+};
+
+std::unique_ptr<Processor> make_lv2_no_audio_probe() {
+    return std::make_unique<Lv2NoAudioProbeProcessor>();
 }
 
 struct Lv2FactoryGuard {
@@ -564,6 +579,44 @@ TEST_CASE("LV2 generic entry refuses instantiation without URID map",
                                      48000.0,
                                      "",
                                      empty_features) == nullptr);
+}
+
+TEST_CASE("LV2 runs a processor that declares no output bus", "[format][lv2]") {
+    Lv2FactoryGuard factory(&make_lv2_no_audio_probe);
+    Lv2FeatureBundle features;
+    Lv2HandleGuard handle{
+        lv2_generic::instantiate(&lv2_generic::g_lv2_descriptor, 48000.0, "", features.features)};
+    REQUIRE(handle.handle != nullptr);
+    auto* inst = static_cast<PulpLv2Instance*>(handle.handle);
+    REQUIRE(inst->num_audio_inputs == 0);
+    REQUIRE(inst->num_audio_outputs == 0);
+
+    float gain = 1.0f;
+    LV2SequenceBuffer midi_in;
+    const uint32_t capacity = prepare_sequence(midi_in, inst->urid_atom_sequence);
+    append_midi_event(midi_in.as_seq(), capacity, inst->urid_midi_event, 3, 0x90, 60, 100);
+    LV2SequenceBuffer midi_out;
+    midi_out.prepare_as_output_port();
+
+    // No audio ports, so the control port is first.
+    lv2_generic::connect_port(handle.handle, 0, &gain);
+    lv2_generic::connect_port(handle.handle, 1, midi_in.as_seq());
+    lv2_generic::connect_port(handle.handle, 2, midi_out.as_seq());
+    lv2_generic::activate(handle.handle);
+    lv2_generic::run(handle.handle, 8);
+    lv2_generic::deactivate(handle.handle);
+
+    REQUIRE(g_lv2_probe.process_calls == 1);
+    REQUIRE(g_lv2_probe.last_midi_count == 1);
+    REQUIRE(g_lv2_probe.process_buffer_active_outputs == 1);
+    REQUIRE(g_lv2_probe.process_buffer_layouts_match);
+    REQUIRE(g_lv2_probe.process_buffer_storage_valid);
+    std::size_t sent = 0;
+    LV2_ATOM_SEQUENCE_FOREACH(midi_out.as_seq(), ev) {
+        REQUIRE(ev->time.frames == 7);
+        ++sent;
+    }
+    REQUIRE(sent == 1);
 }
 
 TEST_CASE("LV2 generic entry wires ports, audio, control values, and MIDI",
@@ -1699,6 +1752,64 @@ TEST_CASE("LV2 speed changes inside a block apply from their own frame",
         REQUIRE(h.run(32, {mid}).timing.transport_sample == 1000);
         REQUIRE(h.run(32).timing.transport_sample == 1016);
     }
+}
+
+TEST_CASE("LV2 bar start comes from one Position's beat and barBeat",
+          "[format][lv2][transport][bar-start]") {
+    Lv2TransportHarness h;
+    const auto& u = h.urids();
+    const auto bar_beat_urid = u.time_bar_beat;
+    REQUIRE(bar_beat_urid != 0);
+
+    // 3/8 after a longer meter: eighth-note beat 10, one beat into its bar, so
+    // the bar starts at eighth 9, quarter 4.5.
+    const auto position = [&](double beat, std::optional<double> bar_beat) {
+        auto event = h.position(0);
+        event.add<float>(u.time_speed, u.atom_float, 1.0f);
+        event.add<double>(u.time_beat, u.atom_double, beat);
+        if (bar_beat)
+            event.add<float>(bar_beat_urid, u.atom_float, static_cast<float>(*bar_beat));
+        event.add<float>(u.time_beats_per_bar, u.atom_float, 3.0f);
+        event.add<int32_t>(u.time_beat_unit, u.atom_int, 8);
+        event.add<float>(u.time_beats_per_minute, u.atom_float, 120.0f);
+        return event;
+    };
+
+    const auto supplied = h.run(32, {position(10.0, 1.0)});
+    REQUIRE(supplied.has_transport(TransportField::BarStart));
+    REQUIRE(supplied.bar_start_beats == 4.5);
+
+    // Retained while the advanced position stays in the bar, dropped once it
+    // has moved past the next bar line.
+    REQUIRE(h.run(32).has_transport(TransportField::BarStart));
+    (void)h.run(32, {position(11.999, 2.999)});
+    const auto crossed = h.run(256);
+    REQUIRE_FALSE(crossed.has_transport(TransportField::BarStart));
+    REQUIRE(crossed.bar_start_beats == 0.0);
+
+    // A later Position without barBeat does not inherit the old bar line.
+    (void)h.run(32, {position(10.0, 1.0)});
+    REQUIRE_FALSE(
+        h.run(32, {position(10.5, std::nullopt)}).has_transport(TransportField::BarStart));
+    (void)h.run(32, {position(10.0, 1.0)});
+    REQUIRE_FALSE(
+        h.run(32, {position(30.0, std::nullopt)}).has_transport(TransportField::BarStart));
+
+    // If beat, barBeat, and meter validity all disappear, the remaining
+    // Position fields still clear the receiver's retained host bar line.
+    (void)h.run(32, {position(10.0, 1.0)});
+    auto unavailable = h.position(0);
+    unavailable.add<float>(u.time_speed, u.atom_float, 1.0f);
+    unavailable.add<int64_t>(u.time_frame, u.atom_long, 0);
+    REQUIRE_FALSE(h.run(32, {unavailable}).has_transport(TransportField::BarStart));
+
+    // Even a Position containing no recognized transport properties is a
+    // clearing update; the host may have emitted only unknown LV2 properties.
+    (void)h.run(32, {position(10.0, 1.0)});
+    REQUIRE_FALSE(h.run(32, {h.position(0)}).has_transport(TransportField::BarStart));
+
+    REQUIRE_FALSE(h.run(32, {position(10.0, std::numeric_limits<double>::quiet_NaN())})
+                      .has_transport(TransportField::BarStart));
 }
 
 TEST_CASE("LV2 transport arithmetic refuses values it cannot represent",

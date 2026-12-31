@@ -53,6 +53,32 @@ fn expected_installed_banner() -> String {
 }
 
 #[test]
+fn audio_measurements_are_visible_from_both_help_routes() {
+    for flag in ["--help", "help"] {
+        let output = Command::cargo_bin("pulp")
+            .expect("binary")
+            .arg(flag)
+            .output()
+            .expect("run top-level help");
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).expect("utf8");
+        assert!(
+            text.lines().any(|line| {
+                let line = line.trim_start();
+                line.starts_with("audio ")
+                    && line.contains("phase")
+                    && line.contains("latency")
+                    && line.contains("loudness")
+                    && line.contains("aliasing")
+                    && line.contains("sidebands")
+                    && line.contains("spectral")
+            }),
+            "{flag} hid the audio measurements: {text}"
+        );
+    }
+}
+
+#[test]
 fn help_banner_matches_cpp_output() {
     let expected = expected_installed_banner();
     let output = Command::cargo_bin("pulp")

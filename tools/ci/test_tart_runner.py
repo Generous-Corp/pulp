@@ -287,6 +287,9 @@ class SupervisorSurvivesTransientFailureTests(unittest.TestCase):
                 **os.environ,
                 "PATH": f"{td}:{os.environ['PATH']}",
                 "PULP_VM_POLL": "1",         # keep the test fast...
+                # A declared VM store is a supervisor precondition, and a
+                # hosted runner declares none. The stubbed tart never reads it.
+                "TART_HOME": str(Path(td, "vm-store")),
                 "PULP_VM_BACKOFF_MAX": "1",  # ...and pin the backoff to 1s
                 # Windows supervisor preconditions (fatal, checked before the
                 # loop) — satisfy them so the loop itself is what's under test.

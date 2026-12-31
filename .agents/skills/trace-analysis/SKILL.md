@@ -133,6 +133,8 @@ captured trace yet. For zero-install, run
 `pulp trace fetch` once — it downloads the pinned `trace_processor_shell`
 (Perfetto v57.2), SHA-256-verified, into `$PULP_HOME`. (`pulp tool install
 trace-processor` fetches the same pinned artifact via the tool registry.)
+If the fetch reports a mismatch with a hash that starts with `e3b0c44298fc`, the
+downloaded file was empty; check the network or proxy, not the pin.
 
 The `pulp-rust-gpu-trace-analysis-integration` CTest is always registered. At
 test time its wrapper accepts an explicit executable
@@ -518,6 +520,8 @@ not just the view-creation call:
 3. **Capture** with a traced SDK (`PULP_TRACING=ON`, kept under
    `~/.pulp/sdk-trace/`), `PULP_TRACE_PATH=… PULP_TRACE_RING_KB=524288
    PULP_TRACE_SECONDS=60`.
+   The first `PULP_TRACING=ON` configure downloads the Perfetto SDK; a
+   connection that is silent for 60 seconds is dropped and retried.
 4. **Rank the phases** of the Nth open (OFFSET picks the open):
 
 ```sql

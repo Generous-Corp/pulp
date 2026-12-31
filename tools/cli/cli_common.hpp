@@ -121,7 +121,7 @@ fs::path find_build_binary(const fs::path& relative_binary);
 struct VellumCli {
     fs::path program;
     // Set for the bundled Vellum: `program` is its vellum_cli.py, run by
-    // python3 with VELLUM_SDK_ROOT set to this directory.
+    // python3. Unpacked project imports use its archive dispatcher.
     fs::path sdk_root;
     // Found on PATH, so it may be any version: forward_to_vellum() runs it only
     // when it reports pinned_vellum_version().

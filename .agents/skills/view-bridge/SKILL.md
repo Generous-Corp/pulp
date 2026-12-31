@@ -19,6 +19,8 @@ A/B-against-Pulp-UI measurement discipline, live in the
 
 On macOS, closing the native Audio/MIDI Settings window can leave an active standalone without a key window. The host returns focus to the previously focused window if it is still visible and no other window has taken focus.
 
+That window closes itself on Command-W in `performKeyEquivalent:`, because the standalone menu has no Close item. A new native window in a standalone needs the same handling.
+
 ## Windows editor client pixels
 
 `PluginViewHost::set_size()` and `get_size()` use logical units. HWND client
@@ -170,6 +172,17 @@ it and its tests, and both look like bugs until you know them:
   holds the controller's view, never the window: AppKit pins an AU view
   controller's window to its `preferredContentSize`, so a `setContentSize:` is
   ignored, and a root view resized behind the container's back snaps back.
+- **A VST3 or CLAP editor view must not autoresize with its parent (macOS).**
+  The host states each size (`onSize`, `set_size`) and also resizes its own
+  view, in either order. A view that autoresizes takes the delta on top of the
+  stated size, so it ends up larger than its window by the last step (seen in
+  REAPER). `pulp::platform::fill_superview_on_resize` sets the view to the
+  parent's bounds instead. An editor behind the contract session gets this
+  through `EditorNativeView`; a wrapper editor must forward it. Test both orders
+  (`test_editor_view_fills_host.mm`). Where a size is clamped up to the
+  editor's smallest, the view is larger than the host's; AppKit anchors it
+  bottom left, which cuts off the top, so the session hangs it from the top
+  (`set_larger_than_host`), in AU v2 too.
 - **A headless Mac has no display link.** `CVDisplayLinkCreateWithActiveCGDisplays`
   fails on a host with no active display (m1, CI VMs), so a pump that relied
   on it would skip every test on exactly the hosts that run them.
@@ -855,6 +868,26 @@ recreates its editor gets a fresh session from its next `create_view()`.
 Gate: `[lifetime]` in `test/test_view_bridge.cpp`; under ASan its failure
 without the fix is the use-after-free itself.
 
+### A host may close the editor from inside one of the editor's own calls
+
+It does so in the callback of a parameter the script just set, for example.
+Every call from a native host into the editor therefore opens a
+`view::EditorCallScope`, and every step after a call that can reach the host
+checks that the editor is still there (`ViewBridge`'s alive flag, a
+`HostFrameTick`'s `closed`, `ScriptEngine::closed()`).
+`ViewBridge::close()` cuts the editor off at once and hands the session and the
+views to the scope, which frees them when the outermost call has returned. An
+adapter ends its bridge with the static `ViewBridge::close(std::move(bridge))`
+as its last step: ending an open gesture calls the host, which may close again
+or destroy the instance there. A close inside a frame ends that frame
+(`set_frame_clock(nullptr)` on the root), so no later animation runs. A released
+view keeps its clock, because its new window drives it. If the plug-in ends
+after the close but before the call returns, the kept views hear
+`on_owner_released()` then, and never while the plug-in stays alive. The rules
+are in `docs/reference/view-lifecycle.md`; the test is
+`pulp-test-editor-close-inside-call`, which needs AddressSanitizer or Guard
+Malloc to be conclusive.
+
 ## Lifecycle protocol — adapter author side
 
 - **A hidden editor's GPU memory: `PluginViewHost::release_gpu_caches()`.**
@@ -936,7 +969,10 @@ lifting the mouse off a knob) leaves a `begin_gesture` with no matching
 (VST3 `beginEdit` with no `endEdit`, and the equivalent for AU/CLAP). The
 adapter's editor-teardown path (VST3 `IPlugView::removed()`, an AU view
 controller's teardown) must call `StateStore::release_open_gestures()`
-**before** it tears the view down, so every host begin-edit is balanced.
+**before** it tears the view down, so every host begin-edit is balanced. Only
+VST3 does so today. In an AU editor do not make that call while holding the
+owner's teardown lease: a host that disposes of the unit from the callback
+would wait on the lease forever.
 The store tracks open gestures itself and keeps begin/end 1:1 (a duplicate
 begin is suppressed, a stray end is a no-op); it also resets that tracking
 whenever `set_gesture_callbacks()` is reinstalled, so an editor that clears
@@ -1454,11 +1490,9 @@ closing a project the host believed was clean.
 `Processor::flag_state_dirty()` raises that edge. It is an atomic with the same
 shape as `flag_latency_changed()` / `flag_note_names_changed()` — safe to call
 from `process()`, though an editor or a file load on the main thread is the
-usual caller. The adapter republishes it by whatever route the format
-sanctions; the VST3 adapter is wired (`IComponentHandler2::setDirty(true)`,
-delivered on its main-thread drain), CLAP's equivalent is
-`clap_host_state::mark_dirty`, and the other adapters do not consume the flag
-today — raising it there is harmless but inert.
+usual caller. VST3, CLAP, AU v2, AU v3 and the standalone app deliver it; AAX
+and LV2 do not consume it. `docs/guides/formats.md`, "Marking unsaved state",
+lists what each host is told and when a flag is dropped.
 
 The habit worth forming: whenever an editor writes something that only exists
 in the plugin's own state payload, raise the flag in the same code path. It is
@@ -1477,6 +1511,15 @@ ViewRole    ViewBridge::role_at(size_t index)       const;  // Editor, Inspector
 Roles are opaque — the bridge only uses them for introspection.
 Parameter bindings propagate automatically because every attached view
 polls the same `StateStore`; there is no explicit broadcast step.
+
+## Retargeting a fixed macro in an editor
+
+Keep the registered parameter name as the scripting key. Update the
+host-facing label through `StateStore::set_parameter_display_name` on a
+control thread. For CLAP, verify that `get_info` shows the label after
+state restore and that a running host receives `CLAP_PARAM_RESCAN_INFO`
+on the main thread. Changing the label alone should emit no automation
+gesture or parameter value.
 
 ## Parameter type-in round-trips through `ParamInfo` (shared with the editor)
 
@@ -2727,6 +2770,12 @@ is `docs/guides/editor-host-contract.md`. Things that are easy to get wrong:
 - **`detach()` and `invalidate()` differ.** `detach()` runs while the parent is
   valid; `invalidate()` means the host already destroyed (or is destroying) the
   window, so the editor must not touch it or call the host again.
+- **A host may destroy an editor from inside one of its calls.** In
+  `pulp::vellum::Editor`, open an `EditorCallScope` first in every function that
+  runs the root's code, and after that code returns check a copy of `alive_`
+  before using `this`. `~Editor()` cuts the model, the feed and the session off
+  and hands the tree over; the case is `[close-in-call]` in
+  `integrations/pulp-vellum/tests/test_scripted_editor_wiring.cpp`.
 - **`Editor` and `EditorContext` are implemented across a binary boundary.**
   Appending a virtual later is not free for a prebuilt editor or host. A new
   host capability goes through `EditorContext::query_extension(id)` (a stable,
@@ -3062,6 +3111,15 @@ Rule of thumb for any RT host you write: prepare for the worst-case block the
 backend may hand you, then assert/guard against anything larger. Nominal buffer
 size is a hint, not a ceiling.
 
+## Standalone test-signal routing
+
+Direct test output copies the block already generated for processor input.
+Generating again advances the source twice and makes its waveform depend on
+callback size. Keep processor execution before the copy so MIDI and transport
+still arrive. `test_standalone_rt.cpp` checks the real callback against a sine
+reference, uneven blocks and generator reset at four sample rates without
+opening an editor or audio device.
+
 ## Standalone audio-callback probe tap (Phase 5 observability harness)
 
 `StandaloneApp`'s audio callback carries an optional realtime output-boundary
@@ -3170,7 +3228,10 @@ changes so every accepted note-on can still receive its note-off.
 `ViewBridge::Options::hosted_editor()`. Never assemble the struct by hand.**
 That factory sets `enable_hot_reload` from `dev_editor_hot_reload_enabled()` — a
 header-inline helper in `view_bridge.hpp` that returns true only when the host's
-environment sets `PULP_DEV_HOT_RELOAD=1` (or `t`/`T`/`y`/`Y`) — and sets the role
+environment sets `PULP_DEV_HOT_RELOAD=1` (or `t`/`T`/`y`/`Y`) and the plug-in is
+a dev build (the generated asset source calls `register_dev_hot_reload_env()`
+under `PULP_DEV_BUILD`; never spell the name in a Pulp library, because
+`pulp ship` refuses a binary that carries it). The factory also sets the role
 to `Editor`. Default is OFF: a shipping plugin must never watch and reload
 scripted UI / `theme.json` from disk inside a host. To use the in-DAW
 edit→see-it loop, export `PULP_DEV_HOT_RELOAD=1` in the DAW's environment before
@@ -4476,10 +4537,11 @@ than cache them. Replace the default window with
 
 ## Tests render offscreen by default; a visible window is opt-in
 
-ctest runs every test with `PULP_TEST_OFFSCREEN=1` (set from the root
-`CMakeLists.txt` through a `TEST_INCLUDE_FILES` script, honoring a value the
-caller already exported). Under it the window hosts, popup panels and test
-fixtures order their window in through `pulp::platform::order_in_window`
+ctest runs every test with `PULP_TEST_OFFSCREEN=1` (set by
+`tools/cmake/PulpTestOffscreen.cmake`, honoring a value the caller already
+exported). CTest forwards the settings under Vellum's names for Vellum
+popup panels and test fixtures that read them. Pulp window hosts, popup panels
+and test fixtures order their windows in through `pulp::platform::order_in_window`
 (`core/platform/include/pulp/platform/test_visibility.hpp`): the window is
 fully transparent, click-through, ordered back and never activates the app, so
 compositing, occlusion and drawable acquisition stay real but nothing reaches
@@ -4553,3 +4615,12 @@ so an editor opened afterwards finds Dawn already bootstrapped.
 ## Commit IDs are 40 or 64 hex
 
 The GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+### Opening an editor and refused states
+
+A plug-in instance that refused its saved state gives those bytes back until
+something changes (`plugin_state_io::StateKeeper`). A user can change anything
+through a window, so every VST3 or CLAP path that opens an editor calls
+`window_probing()` first, then `window_opened()` once the editor exists or
+`window_probe_cancel()` when it could not be made: VST3 `createView()` and both
+CLAP `gui_create()` functions. A new path must do the same.

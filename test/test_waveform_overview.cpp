@@ -68,6 +68,15 @@ TEST_CASE("WaveformOverview empty buffer returns empty thumbnail", "[audio][thum
     REQUIRE(t.num_levels() == 0);
 }
 
+TEST_CASE("WaveformOverview rejects a view with a null channel pointer",
+          "[audio][thumbnail][edge]") {
+    const float* channels[] = {nullptr};
+    BufferView<const float> source(channels, 1, 8);
+
+    const auto overview = WaveformOverview::build_from_buffer_view(source, 48000, 4);
+    REQUIRE(overview.empty());
+}
+
 TEST_CASE("WaveformOverview clamps ragged channel buffers to the shortest channel",
           "[audio][thumbnail][edge]") {
     auto data = make_sine(48000, 8, 2, 100.0);

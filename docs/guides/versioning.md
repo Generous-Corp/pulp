@@ -4,7 +4,8 @@ Pulp versions three surfaces independently:
 
 - **SDK / CLI** — `CMakeLists.txt` `project(... VERSION x.y.z)`.
   Cascades to `PULP_SDK_VERSION` in generated headers and to the
-  CLI binary's `pulp --version`. The source-only combined-installer recipe is
+  CLI binary's `pulp --version`. The MCP server, `pulp-mcp`, ships in the SDK
+  beside the CLI, so its sources in `tools/mcp/` count here too. The source-only combined-installer recipe is
   also mapped to this surface: SDK consumers execute it from a detached Pulp
   checkout at the SDK provenance SHA, so a recipe fix needs a new SDK tag even
   though the script is not installed in the SDK prefix yet. The provenance
@@ -63,6 +64,13 @@ Layer 3 (PR gate, authoritative)
 ```
 
 Every layer calls into the same two Python scripts — `tools/scripts/version_bump_check.py` and `tools/scripts/skill_sync_check.py`. Heuristics live in the scripts; layer differences are only about where and how the exit code is enforced.
+
+The [SDK public surface check](../reference/sdk-public-surface.md) is a local
+policy gate in this stage. Replay the committed change with
+`python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`.
+It covers public header sources. Test package contents separately. A protected
+publisher or independent required status for this checker is tracked as a
+separate change and is not claimed by the version and skill sync workflow here.
 
 ---
 
@@ -216,7 +224,7 @@ PR, or dequeue it through the guarded `ghapp` path with a stated reason
 
 The `Version & skill sync checks` job exports `PULP_VERIFIED_PR_AUTHOR` from `github.event.pull_request.user.login`. The Dependabot uses-only exemption in `gate_common.py` applies only when that value is `dependabot[bot]`; commit author and committer fields are not evidence, because any committer can set them. Outside CI the variable is unset and the exemption never applies. The exempt range must also be a content-only modification of regular workflow files, checked per path from `git diff --raw`.
 
-`.github/workflows/version-skill-check.yml` runs on every PR to `main` or `develop`. It fetches full history (so `origin/base_ref` is reachable) and invokes the two scripts in `report` mode. Failure blocks merge. Its `concurrency` uses **`cancel-in-progress: false`** (2026-07-21): because it posts the *required* `Enforce version & skill sync` check, cancelling an in-flight run under a churning main would leave that required check stuck at `cancelled` (never `success`), silently blocking merge. Do not flip a required-check gate back to `cancel-in-progress: true`.
+`.github/workflows/version-skill-check.yml` runs on every PR to `main` or `develop`. It fetches full history (so `origin/base_ref` is reachable) and invokes the two scripts in `report` mode. Failure blocks merge. Its `concurrency` uses **`cancel-in-progress: false`** (2026-07-21): because it posts the *required* `Enforce version & skill sync` check, cancelling an in-flight run under a churning main would leave that required check stuck at `cancelled` (never `success`), silently blocking merge. Do not flip a required-check gate back to `cancel-in-progress: true`. An edit of a pull request's title, base branch or description runs the checks again. Do not skip any of them: the merge queue looks for the required check in the newest run at the head, and a skipped run hides the earlier success.
 
 Same-repository PR and merge-group runs select the restricted organization
 Linux pool through `PULP_AUTO_LINUX_RUNS_ON_JSON`; fork PRs and an unset selector
@@ -349,7 +357,8 @@ unchanged.
 
 Windows coverage is opt-in: `coverage.yml` skips it unless a dispatch passes a
 Windows `runs-on` selector, and then that leg is required for the run. Pushes and
-schedules need only the Linux and macOS reports.
+schedules need only the Linux and macOS reports. The scheduled refresh runs once
+a day, and the upload watchdog flags a gap of more than 34 hours.
 
 ### Action-major pins in the gate workflows
 
@@ -800,6 +809,20 @@ ones it replaced, so nothing unverified is left on `PATH`. The upstream
 wrapper downloads it from the pinned repository's tag, refuses it if its sha256
 differs, and runs only the verified copy. `SHIPYARD_SKIP_DOWNLOAD=1` reuses an
 installed binary and prints that the binary was not verified.
+
+Asset downloads retry curl exits 5, 6, 7, 16, 18, 28, 52, 55, 56, and 92
+(proxy or host resolution, connection, HTTP/2, partial transfer, timeout, empty
+reply, send, receive, or HTTP/2 stream failures). Curl exit 22 retries only HTTP
+429 and 5xx. HTTP 000 alone, TLS errors (including 35, 60, and 77), other HTTP
+errors, and digest mismatches do not qualify. There are at most five attempts,
+with delays of 1, 2, 4, and 8 seconds. Each attempt has a ten-minute limit and
+stops after 15 seconds below 1024 bytes/second. A stall after a slow transfer
+can retry while attempts remain. The total transfer and backoff budget is 3015
+seconds per asset; each attempt is capped at the remaining budget, and no retry
+starts if its delay would exhaust that budget.
+The budget uses the wall clock, so a clock step during a download changes what is left. Every attempt starts with a
+clean temporary file. Only a completed download is published for digest checking,
+and both pinned digest checks still precede installer execution.
 
 Pulp tracks the latest verified public Shipyard release by default while still
 recording an immutable exact tag. Automation should propose the newest release;

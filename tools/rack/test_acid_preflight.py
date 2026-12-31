@@ -11,6 +11,7 @@ import math
 import os
 import re
 import sys
+import tempfile
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -172,6 +173,57 @@ def test_missing_fit_fails_before_model() -> int:
                  "an installed tag without the required jacks is a pre-call gap")
 
 
+def _generate(*args, **kwargs):
+    # Even a preflight refusal reserves evidence before checking the prompt.
+    # Keep that evidence out of the user's library and work in read-only homes.
+    with tempfile.TemporaryDirectory() as root, mock.patch.dict(
+            os.environ, {"FORGE_ATTEMPT_DIR": root}):
+        return P.generate(*args, **kwargs)
+
+
+def test_generation_fixture_isolates_writable_outer_attempt_dir() -> int:
+    with tempfile.TemporaryDirectory() as outer:
+        sentinel = os.path.join(outer, "caller-sentinel.txt")
+        with open(sentinel, "w", encoding="utf-8") as handle:
+            handle.write("leave me alone\n")
+        previous = os.environ.get("FORGE_ATTEMPT_DIR")
+        os.environ["FORGE_ATTEMPT_DIR"] = outer
+        observed = {}
+        old_generate = P._generate
+
+        def reject(*args, **kwargs):
+            observed["dir"] = P.attempts_dir()
+            observed["env"] = os.environ.get("FORGE_ATTEMPT_DIR")
+            raise RuntimeError("fixture rejection")
+
+        P._generate = reject
+        rejected = False
+        try:
+            try:
+                _generate("acid bassline", inventory(), None, retries=0)
+            except RuntimeError as exc:
+                rejected = str(exc) == "fixture rejection"
+        finally:
+            P._generate = old_generate
+            restored = os.environ.get("FORGE_ATTEMPT_DIR")
+            if previous is None:
+                os.environ.pop("FORGE_ATTEMPT_DIR", None)
+            else:
+                os.environ["FORGE_ATTEMPT_DIR"] = previous
+        with open(sentinel, encoding="utf-8") as handle:
+            contents = handle.read()
+        untouched = (os.listdir(outer) == ["caller-sentinel.txt"]
+                     and contents == "leave me alone\n")
+    bad = check(rejected, "the isolation regression reaches the rejection")
+    bad += check(observed.get("dir") and observed["dir"] != outer
+                 and observed.get("env") == observed["dir"],
+                 "fixture generation uses a distinct temporary attempt directory")
+    bad += check(untouched, "the caller's writable attempt directory stays untouched")
+    bad += check(restored == outer,
+                 "the caller's FORGE_ATTEMPT_DIR is restored after rejection")
+    return bad
+
+
 def test_generation_stops_before_quota() -> int:
     inv = inventory()
     del inv["Fixture"]["modules"]["Process"]
@@ -181,7 +233,7 @@ def test_generation_stops_before_quota() -> int:
     P.ask_model = lambda *args, **kwargs: calls.append(args) or (0, "", "")
     message = ""
     try:
-        P.generate("acid bassline", inv, None, retries=0)
+        _generate("acid bassline", inv, None, retries=0)
     except SystemExit as exc:
         message = str(exc)
     finally:
@@ -217,8 +269,8 @@ def test_malformed_refinement_base_stops_before_model() -> int:
             if data is not None:
                 base["modules"][0]["data"] = data
             try:
-                P.generate("adjust @TwinSlide settings", inv, None, retries=0,
-                           base_patch=base)
+                _generate("adjust @TwinSlide settings", inv, None, retries=0,
+                          base_patch=base)
             except RuntimeError:
                 rejected += 1
     finally:
@@ -245,7 +297,6 @@ def test_build_help_spends_zero_calls() -> int:
 
 def test_raw_response_retention_is_exact_and_fail_closed() -> int:
     import pathlib
-    import tempfile
     with tempfile.TemporaryDirectory() as root:
         old = os.environ.get("FORGE_ATTEMPT_DIR")
         os.environ["FORGE_ATTEMPT_DIR"] = root
@@ -705,7 +756,7 @@ def test_twinslide_authoring_contract_reaches_model() -> int:
         with mock.patch.object(P, "find_claude", return_value="/model"), \
                 mock.patch.object(P, "ask_model",
                                   side_effect=lambda *_: calls.append(1)):
-            P.generate(future_prompt, future_inv, None, retries=0)
+            _generate(future_prompt, future_inv, None, retries=0)
     except RuntimeError:
         pass
     bad += check(calls == [],
@@ -1104,6 +1155,59 @@ def test_named_sparse_module_contract_is_small_and_exact() -> int:
     bad += check(closed == selected,
                  "explicit exactly/only wording closes the named module set")
 
+    repeated_instance_prompt = (
+        "Use this exact instance plan and do not reuse a modulation source: "
+        "create one Fundamental/VCO, two Fundamental/VCA-1 instances, and "
+        "two separate Fundamental/LFO instances. Use exactly these "
+        "owner-qualified model slugs: Fundamental/VCO, Fundamental/VCF, "
+        "Fundamental/VCA-1, Fundamental/LFO, Core/AudioInterface2.")
+    repeated_named = {
+        ("Fundamental", "VCO"), ("Fundamental", "VCF"),
+        ("Fundamental", "VCA-1"), ("Fundamental", "LFO"),
+        ("Core", "AudioInterface2"),
+    }
+    bad += check(P.closed_named_module_selection(
+        repeated_instance_prompt, repeated_named) == set(),
+        "exact instance and owner-qualified slug wording does not close the "
+        "module set")
+    limited = P.closed_model_types(repeated_instance_prompt, repeated_named)
+    repeated_patch = {"modules": [
+        {"plugin": p, "model": m} for p, m in sorted(repeated_named)] +
+        [{"plugin": "Fundamental", "model": "VCA-1"}]}
+    bad += check(limited == repeated_named and not P.closed_named_module_errors(
+        repeated_patch, limited, allow_repeats=True),
+        "a closed list of model slugs permits a second requested VCA")
+    repeated_patch["modules"].append({"plugin": "Other", "model": "Mixer"})
+    bad += check(any("forbids unrequested Other/Mixer" in e
+                     for e in P.closed_named_module_errors(
+                         repeated_patch, limited, allow_repeats=True)),
+                 "a closed list of model slugs still excludes an unlisted mixer")
+    bad += check(not P.closed_model_types(
+        "Use exact model slugs for the carrier.", repeated_named),
+        "asking for exact spelling alone does not restrict the list of models")
+    for prefix in ("Use only ", "Use exactly ", "Only "):
+        direct = prefix + "@TwinSlide/TwinSlide, ForgeModular/LFO and Core/AudioInterface2"
+        bad += check(P.closed_named_module_selection(direct, selected) == selected,
+                     f"an explicit named list remains closed: {prefix.strip()}")
+    for instruction in ("Hold the pitch for exactly 60 seconds.",
+                        "Use only the highpass output.",
+                        "Use only installed modules.",
+                        "Use exactly Fundamental/VCO for the carrier, then add a mixer.",
+                        "Use only @Fundamental/VCO as the carrier.",
+                        "Use only @Fundamental for oscillators.",
+                        "Modulate only Fundamental/VCF cutoff.",
+                        "Use only Fundamental/VCO, then add the other voices.",
+                        "Only the filter should move."):
+        bad += check(not P.closed_named_module_selection(
+            "Include Fundamental/VCO. " + instruction, repeated_named),
+            f"unrelated restrictions do not close the module list: {instruction}")
+    bad += check(P.closed_named_module_selection(
+        "Use exactly these modules: TwinSlide/TwinSlide, ForgeModular/LFO, Core/AudioInterface2.",
+        selected) == selected, "a specifically closed module list stays closed")
+    bad += check(P.closed_named_module_selection(
+        "Use only @TwinSlide/TwinSlide.", {("TwinSlide", "TwinSlide")})
+        == {("TwinSlide", "TwinSlide")}, "a direct, unqualified single-item list stays closed")
+
     wrong_set = {"modules": [
         {"plugin": "TwinSlide", "model": "TwinSlide"},
         {"plugin": "TwinSlide", "model": "TwinSlide"},
@@ -1297,7 +1401,6 @@ def test_cartog_parameter_contract_fails_closed() -> int:
 
 
 def test_broken_override_registry_fails_closed() -> int:
-    import tempfile
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as handle:
         handle.write("{")
         handle.flush()
@@ -1369,6 +1472,33 @@ def test_rack_integer_identity_types_fail_closed() -> int:
         closed = False
     bad += check(closed,
                  "programmatic refinement rejects an ambiguous baseline")
+    return bad
+
+
+def test_literal_repeated_wire() -> int:
+    wire = dict(id=1, outputModuleId=1, outputId=3,
+                inputModuleId=2, inputId=3, color="#f3374b")
+    repeat = dict(wire, id=2)
+    fanout = dict(wire, id=3, inputModuleId=4)
+    doc = {"cables": [wire, fanout, repeat]}
+    bad = check(P.remove_repeated_wires(doc) == 1 and
+                doc["cables"] == [fanout, repeat],
+                "a fresh repeated connection keeps the final cable and independent fan-out")
+    bad += check(P.remove_repeated_wires(doc) == 0,
+                 "repeated-wire recovery is idempotent")
+    for other in (dict(repeat, outputId=2), dict(repeat, outputModuleId=7),
+                  dict(repeat, color="#00b56e"), dict(repeat, label="custom"),
+                  wire):
+        doc = {"cables": [wire, other]}
+        before = copy.deepcopy(doc)
+        bad += check(P.remove_repeated_wires(doc) == 0 and doc == before,
+                     "different sources, metadata, or duplicate ids remain for validation")
+    doc = {"cables": [dict(wire, custom=True), dict(repeat, custom=1)]}
+    bad += check(P.remove_repeated_wires(doc) == 0,
+                 "boolean and numeric metadata are not identical JSON")
+    doc = {"cables": [wire, repeat, dict(wire, id=4, outputId=1)]}
+    bad += check(P.remove_repeated_wires(doc) == 0 and len(doc["cables"]) == 3,
+                 "a contested input retains all evidence for the correction")
     return bad
 
 
@@ -1542,6 +1672,7 @@ def main() -> int:
         test_acid_witness_is_materialized_before_rack,
         test_acid_owns_slide_semantics_but_keeps_independent_sounds,
         test_missing_fit_fails_before_model,
+        test_generation_fixture_isolates_writable_outer_attempt_dir,
         test_generation_stops_before_quota,
         test_malformed_refinement_base_stops_before_model,
         test_build_help_spends_zero_calls,
@@ -1561,6 +1692,7 @@ def main() -> int:
         test_stereo_runtime_correlates_exact_report_lanes,
         test_broken_override_registry_fails_closed,
         test_rack_integer_identity_types_fail_closed,
+        test_literal_repeated_wire,
     ))
     print(f"\n{ASSERTIONS - bad}/{ASSERTIONS} acid and state preflight "
           "assertions passed")

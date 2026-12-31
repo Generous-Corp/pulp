@@ -263,6 +263,42 @@
       "pulp/events/timer.hpp",
       "pulp/events/volume_detector.hpp"
     ],
+    "core/format/../playback/include": [
+      "pulp/playback/audio_renderer.hpp",
+      "pulp/playback/audio_renderer_limits.hpp",
+      "pulp/playback/automation_cursor.hpp",
+      "pulp/playback/automation_limits.hpp",
+      "pulp/playback/automation_program.hpp",
+      "pulp/playback/automation_recording.hpp",
+      "pulp/playback/buffered_content_source.hpp",
+      "pulp/playback/capture_engine.hpp",
+      "pulp/playback/chord_pattern_renderer.hpp",
+      "pulp/playback/clip_launch.hpp",
+      "pulp/playback/compile_context_registry.hpp",
+      "pulp/playback/compile_executor.hpp",
+      "pulp/playback/dirty_track_resolver.hpp",
+      "pulp/playback/event_compensation.hpp",
+      "pulp/playback/external_sync.hpp",
+      "pulp/playback/generated_event_source.hpp",
+      "pulp/playback/midi_capture_materializer.hpp",
+      "pulp/playback/note_renderer.hpp",
+      "pulp/playback/offline_stretch_artifact.hpp",
+      "pulp/playback/production_class.hpp",
+      "pulp/playback/program.hpp",
+      "pulp/playback/program_compiler.hpp",
+      "pulp/playback/program_identity.hpp",
+      "pulp/playback/program_wire.hpp",
+      "pulp/playback/realtime_stretch_renderer.hpp",
+      "pulp/playback/realtime_stretch_state_bank.hpp",
+      "pulp/playback/recording_commit.hpp",
+      "pulp/playback/recording_coordinator.hpp",
+      "pulp/playback/stable_renderer_shell.hpp",
+      "pulp/playback/tempo_sync.hpp",
+      "pulp/playback/track_automation_program.hpp",
+      "pulp/playback/track_automation_renderer.hpp",
+      "pulp/playback/track_mixer_program.hpp",
+      "pulp/playback/transport.hpp"
+    ],
     "core/format/include": [
       "pulp/format/aax_editor.hpp",
       "pulp/format/aax_effect_gui.hpp",
@@ -470,6 +506,7 @@
     "core/gpu_audio/include": [
       "pulp/gpu_audio/detail/gpu_ola.hpp",
       "pulp/gpu_audio/flow_pans.hpp",
+      "pulp/gpu_audio/gpu_a2.hpp",
       "pulp/gpu_audio/gpu_audio_availability.hpp",
       "pulp/gpu_audio/gpu_audio_capability.hpp",
       "pulp/gpu_audio/gpu_audio_node.hpp",
@@ -477,6 +514,7 @@
       "pulp/gpu_audio/gpu_audio_provider_pool.hpp",
       "pulp/gpu_audio/gpu_audio_status.hpp",
       "pulp/gpu_audio/gpu_audio_transport.hpp",
+      "pulp/gpu_audio/gpu_audio_types.hpp",
       "pulp/gpu_audio/gpu_audio_unavailable_reason.hpp",
       "pulp/gpu_audio/gpu_convolution_reverb.hpp",
       "pulp/gpu_audio/gpu_convolver.hpp",
@@ -531,6 +569,7 @@
       "pulp/host/detail/forge_lofi_catalog_descriptor.hpp",
       "pulp/host/detail/forge_realization_identity.hpp",
       "pulp/host/detail/forge_space_catalog_descriptor.hpp",
+      "pulp/host/detail/plugin_path.hpp",
       "pulp/host/detail/prepared_lifecycle_ownership.hpp",
       "pulp/host/detail/vst3_connection.hpp",
       "pulp/host/detail/vst3_editor.hpp",
@@ -746,6 +785,7 @@
       "pulp/platform/reveal_in_file_manager.hpp",
       "pulp/platform/special_dir.hpp",
       "pulp/platform/test_visibility.hpp",
+      "pulp/platform/view_fill.hpp",
       "pulp/platform/win/registry.hpp",
       "pulp/platform/win/text_convert.hpp",
       "pulp/platform/win32_sane.hpp"
@@ -1782,10 +1822,12 @@
       "pulp/native/surface.hpp"
     ],
     "tools/audio/analysis/include": [
+      "pulp/audio/analysis/audio_aliasing_artifacts.hpp",
       "pulp/audio/analysis/audio_artifacts.hpp",
       "pulp/audio/analysis/audio_assertions.hpp",
       "pulp/audio/analysis/audio_doctor_artifacts.hpp",
       "pulp/audio/analysis/audio_metrics.hpp",
+      "pulp/audio/analysis/audio_signal_generators.hpp",
       "pulp/audio/analysis/audio_spectrum.hpp",
       "pulp/audio/analysis/latency_evidence.hpp",
       "pulp/audio/analysis/modal_extraction.hpp",
@@ -3748,6 +3790,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -3927,6 +3970,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -4094,6 +4138,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -4247,6 +4292,7 @@
             "framework:CoreFoundation",
             "framework:IOKit",
             "framework:Metal",
+            "framework:QuartzCore",
             "gpu-runtime-device",
             "pulp-audio",
             "pulp-gpu-device",
@@ -12210,6 +12256,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -12385,6 +12432,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -12520,6 +12568,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -18778,6 +18827,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -18945,6 +18995,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -19074,6 +19125,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -25428,6 +25480,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -25599,6 +25652,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -25760,6 +25814,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -25913,6 +25968,7 @@
             "framework:CoreFoundation",
             "framework:IOKit",
             "framework:Metal",
+            "framework:QuartzCore",
             "gpu-runtime-device",
             "pulp-audio",
             "pulp-gpu-device",

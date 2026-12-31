@@ -241,6 +241,16 @@ Do the decode into LV2's own units first and project onto the shared
 `adapter_boundary.hpp` owns bar derivation and the change flags, and a decoder
 that computes those itself will disagree with every other format.
 
+### Bar start needs `time:beat` and `time:barBeat` together
+
+LV2 has no bar-start property. `bar_start_beats` is `beat - barBeat` from a
+single `time:Position`; mixing values from two Positions can name a bar line
+that never existed. The latch drops it at every later Position that does not
+restate both, even one with no property Pulp reads; a block with no Position
+keeps it. The adapter publishes it only while the advanced beat is still inside
+that bar. A host that sends
+`bar` and `barBeat` but no `time:beat` yields no bar start.
+
 ## Block size: LV2 tells you nothing, and then tells you a hint
 
 `instantiate()` receives a sample rate and no block size. The only way to learn
@@ -438,3 +448,9 @@ false and asserts in debug. It lives in a side table keyed by `this`, because
 `Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
 `test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
 data member for it. Reference: `docs/reference/runtime-environment.md`.
+
+### A processor with no output bus must still be processed
+
+`main_output_active` stays true when the processor declares no output, with zero
+channels; otherwise the default `process(ProcessBuffers&)` returns before the
+plugin runs and a MIDI effect emits nothing. See the `clap` skill.

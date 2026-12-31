@@ -88,6 +88,7 @@ struct Rig {
     std::uint64_t shadow_pushed = 0; // realtime blocks handed to the Worker
     std::array<std::vector<float>, kChannels> output;
     std::size_t callback_allocations = 0;
+    std::uint64_t double_misses_in_callback = 0;
 
     explicit Rig(Options o, GpuNeuralModelHandle shadow_model = {})
         : options(o), fixture(o.family, kChannels, kBlock) {
@@ -181,6 +182,7 @@ struct Rig {
             pulp::test::RtAllocationProbe probe;
             t_in_callback = true;
             transport.process(input, result, kBlock);
+            double_misses_in_callback = node->shadow_double_miss_blocks();
             t_in_callback = false;
             allocations = probe.allocation_count();
         }
@@ -428,6 +430,24 @@ TEST_CASE("a starved Worker shadow drops late blocks and stays silent on a doubl
     CHECK(block_error(rig, ref, 10, 14, 0.0f) == 0.0f); // the declared silence
     CHECK(block_error(rig, ref, 14, 23, 1.0f) == 0.0f); // aligned again
     CHECK(rig.callback_allocations == 0);
+}
+
+TEST_CASE("the callback reads its own double misses, and prepare resets the count",
+          "[gpu_audio][neural][shadow-policy]") {
+    Rig rig({.policy = Policy::Worker});
+    REQUIRE(rig.prepare());
+    // The GPU and the shadow both stop after callback 7. Slots 6 and 7 are
+    // ready by then; callbacks 10 to 12 find neither result.
+    rig.render(8);
+    CHECK(rig.double_misses_in_callback == 0);
+    for (const std::uint64_t expected : {0, 0, 1, 2, 3}) {
+        rig.block(false, false);
+        CHECK(rig.double_misses_in_callback == expected);
+    }
+    CHECK(rig.callback_allocations == 0);
+    rig.transport.release();
+    REQUIRE(rig.prepare());
+    CHECK(rig.node->shadow_double_miss_blocks() == 0);
 }
 
 TEST_CASE("an offline render moves a Worker shadow inline on the same timeline",

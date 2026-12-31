@@ -671,7 +671,7 @@ class MachOBindingCensus(unittest.TestCase):
         return {"__ZN4pulp5slice3runEv": "pulp::slice::run()"}
 
     def demangle(self, args, *, input, **kwargs):
-        self.assertEqual(args, ["c++filt"])
+        self.assertEqual(args, ["c++filt", "--strip-underscore"])
         return cs.subprocess.CompletedProcess(args, 0,
                                               "\n".join(self.NAMES[raw] for raw in input.splitlines()))
 
@@ -1160,8 +1160,13 @@ class MachOBindingCensus(unittest.TestCase):
             correct = self.IMPORT.replace("6vellum", encoded)
             for special in ("TW", "TH", "GR"):
                 raw = f"__Z{special}N{encoded}4view5valueE" + ("_" if special == "GR" else "")
-                name = cs.demangle([raw])[raw]
-                self.assertNotEqual(name, raw)
+                # GNU c++filt cannot read a reference temporary, so that name is
+                # planted; ownership is read from the raw name either way.
+                if special == "GR":
+                    name = f"reference temporary for {spelling}::view::value"
+                else:
+                    name = cs.demangle([raw])[raw]
+                    self.assertNotEqual(name, raw)
                 self.NAMES = {**self.NAMES, raw: name, correct: f"{spelling}::view::View::View()"}
                 with self.subTest(raw=raw):
                     self.imports = {correct: 1, raw: 1}
@@ -1174,7 +1179,7 @@ class MachOBindingCensus(unittest.TestCase):
                     self.assert_census_fails("exports no mirrored UI symbol")
                     del self.ui_exports[raw]
                     other = f"__Z{special}N5other5valueE" + ("_" if special == "GR" else "")
-                    self.assertIsNone(cs.ui_namespace(other, cs.demangle([other])[other]))
+                    self.assertIsNone(cs.ui_namespace(other, "other::value"))
 
     def test_chain_only_import_satisfies_the_top_level_receipt(self):
         for spelling, encoded in (("vellum", "6vellum"), ("pulp", "4pulp")):

@@ -735,6 +735,11 @@ export function createBrowserCustody() {
     get child() {
       return adopted;
     },
+    // Ends the adopted browser so that a fresh one can take its place. A
+    // release that comes meanwhile still ends whichever is adopted then.
+    async discard() {
+      await terminateBrowser(adopted);
+    },
     async release() {
       released = true;
       await terminateBrowser(adopted);

@@ -9,6 +9,7 @@
    "inspect/include",
    "inspect/include/pulp",
    "inspect/include/pulp/inspect",
+   "integrations/legacy-platform-hosts",
    "integrations/pulp-native/include",
    "integrations/pulp-vellum-audio/include",
    "integrations/pulp-vellum-components/include",

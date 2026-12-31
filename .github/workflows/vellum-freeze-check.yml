@@ -34,8 +34,15 @@ jobs:
         (vars.PULP_AUTO_LINUX_RUNS_ON_JSON && !contains(vars.PULP_AUTO_LINUX_RUNS_ON_JSON, 'pulp-host-macpro') && vars.PULP_AUTO_LINUX_RUNS_ON_JSON || '"ubuntu-latest"') ||
         '"ubuntu-latest"'
       ) }}
+    timeout-minutes: 25
     steps:
+      # A hosted checkout can hang without a word. Stop it and check out once
+      # more: a job that ends without success costs the pull request its place
+      # in the merge queue.
       - name: Check out the proposed merge tree
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 5
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           # merge_group: the default checkout IS the exact queued candidate.
@@ -43,6 +50,13 @@ jobs:
           # may already be behind main; the next step replaces it with a merge
           # against live protected main. Manual recovery re-runs this
           # restricted event context from a separate checkout-free workflow.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out once more
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
           fetch-depth: 0
           persist-credentials: false
 

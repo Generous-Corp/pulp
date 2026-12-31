@@ -17,6 +17,10 @@ namespace pulp::test::audio {
 
 namespace {
 
+bool same_shape(const pulp::audio::Buffer<float>& a, const pulp::audio::Buffer<float>& b) {
+    return a.num_channels() == b.num_channels() && a.num_samples() == b.num_samples();
+}
+
 // Shortest common shape of two buffers — the region where a comparison is
 // meaningful at all.
 struct CommonShape {
@@ -33,19 +37,25 @@ CommonShape common_shape(const pulp::audio::Buffer<float>& a,
     return s;
 }
 
-// RMS across all channels of `buffer` over [0, frames).
-double buffer_rms(const pulp::audio::Buffer<float>& buffer,
-                  std::size_t channels, std::int64_t frames) {
+// L2 norm across all channels over [start, start + frames).
+double buffer_norm(const pulp::audio::Buffer<float>& buffer, std::size_t channels,
+                   std::int64_t frames, std::int64_t start = 0) {
     if (channels == 0 || frames <= 0) return 0.0;
     double acc = 0.0;
     for (std::size_t ch = 0; ch < channels; ++ch) {
         const auto samples = buffer.channel(ch);
         for (std::int64_t n = 0; n < frames; ++n) {
-            const double v = static_cast<double>(samples[static_cast<std::size_t>(n)]);
+            const double v = static_cast<double>(samples[static_cast<std::size_t>(start + n)]);
             acc += v * v;
         }
     }
-    return std::sqrt(acc / (static_cast<double>(frames) * static_cast<double>(channels)));
+    return std::sqrt(acc);
+}
+
+double buffer_rms(const pulp::audio::Buffer<float>& buffer, std::size_t channels,
+                  std::int64_t frames, std::int64_t start = 0) {
+    return buffer_norm(buffer, channels, frames, start) /
+           std::sqrt(static_cast<double>(frames) * static_cast<double>(channels));
 }
 
 // Any NaN/Inf makes every downstream number meaningless.
@@ -116,12 +126,18 @@ LatencyEvidence measure_delayed_passthrough(const pulp::audio::Buffer<float>& in
                                             std::optional<int> reported_samples,
                                             const DelayedNullOptions& options) {
     constexpr auto kPolicy = LatencyPolicy::delayed_passthrough_null;
+    if (options.require_full_capture && !same_shape(input, output))
+        return not_measurable(kPolicy, "a full capture requires matching frame and channel counts",
+                              reported_samples);
     const auto shape = common_shape(input, output);
 
     if (shape.channels == 0 || shape.frames <= 0)
         return not_measurable(kPolicy, "input or output buffer is empty",
                               reported_samples);
 
+    if (has_non_finite(input, shape.channels, shape.frames))
+        return not_measurable(kPolicy, "input contains NaN or Inf. Use finite samples.",
+                              reported_samples);
     if (has_non_finite(output, shape.channels, shape.frames))
         return not_measurable(kPolicy,
                               "output contains NaN or Inf; no delay can be "
@@ -157,37 +173,56 @@ LatencyEvidence measure_delayed_passthrough(const pulp::audio::Buffer<float>& in
                               "reveal a delay",
                               reported_samples);
 
-    // Residual of output against input delayed by D, relative to the input level.
-    // Lower is a better explanation of the output.
-    const auto residual_db_at = [&](std::int64_t delay) {
+    // A transient outside the scoring interval can make a silent window
+    // null perfectly at one delay. No output in the interval means no proof.
+    if (to_dbfs(buffer_rms(output, shape.channels, window_frames, window_start)) <= -90.0)
+        return not_measurable(kPolicy,
+                              "the output comparison window is silent. Use broadband "
+                              "noise, a shorter search or the marker policy.",
+                              reported_samples);
+
+    // Compare unscaled errors over the same interval for every candidate.
+    const auto residual_norm_at = [&](std::int64_t delay, std::int64_t start) {
         double acc = 0.0;
         for (std::size_t ch = 0; ch < shape.channels; ++ch) {
             const auto in_ch = input.channel(ch);
             const auto out_ch = output.channel(ch);
-            for (std::int64_t n = window_start; n < shape.frames; ++n) {
+            // A complete capture starts from rest. Only the final verification
+            // reaches the D samples before the delayed input starts.
+            for (std::int64_t n = start; n < delay; ++n) {
+                const double value = out_ch[static_cast<std::size_t>(n)];
+                acc += value * value;
+            }
+            for (std::int64_t n = std::max(start, delay); n < shape.frames; ++n) {
                 const double d =
                     static_cast<double>(out_ch[static_cast<std::size_t>(n)]) -
                     static_cast<double>(in_ch[static_cast<std::size_t>(n - delay)]);
                 acc += d * d;
             }
         }
-        const double residual_rms = std::sqrt(
-            acc / (static_cast<double>(window_frames) *
-                   static_cast<double>(shape.channels)));
-        return to_dbfs(residual_rms / input_rms);
+        return std::sqrt(acc);
     };
 
     std::int64_t best_delay = 0;
-    double best_db = std::numeric_limits<double>::infinity();
+    double best = std::numeric_limits<double>::infinity();
     std::vector<double> residuals(static_cast<std::size_t>(max_delay) + 1);
     for (std::int64_t d = 0; d <= max_delay; ++d) {
-        const double db = residual_db_at(d);
-        residuals[static_cast<std::size_t>(d)] = db;
-        if (db < best_db) {
-            best_db = db;
+        const double error = residual_norm_at(d, window_start);
+        residuals[static_cast<std::size_t>(d)] = error;
+        if (error < best) {
+            best = error;
             best_delay = d;
         }
     }
+
+    // A loud tail beyond the capture cannot mask a bad match. Scale every
+    // candidate by the same input segment aligned to the winning delay.
+    const double reference =
+        buffer_norm(input, shape.channels, window_frames, window_start - best_delay);
+    if (!(reference > 0.0))
+        return not_measurable(kPolicy, "no input energy aligned with the comparison window",
+                              reported_samples);
+    const double best_db = to_dbfs(best / reference);
 
     // Is the output a delayed copy of the input AT ALL? If the best delay still
     // leaves a large residual, this processor is not passing audio through and
@@ -208,25 +243,26 @@ LatencyEvidence measure_delayed_passthrough(const pulp::audio::Buffer<float>& in
     // Could a DIFFERENT delay explain the output just as well? A periodic
     // stimulus (a pure sine nulls just as cleanly one period late) makes the
     // delay genuinely unknowable, and a confident wrong answer here is worse
-    // than no answer. Ignore the immediate neighbours of the winner — those are
-    // the same peak, not a competing one.
+    // than no answer. Include adjacent delays. Even a one-sample tie
+    // can make the search certify the wrong integer report.
     double competitor_db = std::numeric_limits<double>::infinity();
     std::int64_t competitor_delay = -1;
     for (std::int64_t d = 0; d <= max_delay; ++d) {
-        if (std::llabs(static_cast<long long>(d - best_delay)) <= 1) continue;
-        if (residuals[static_cast<std::size_t>(d)] < competitor_db) {
-            competitor_db = residuals[static_cast<std::size_t>(d)];
+        if (d == best_delay)
+            continue;
+        const double db = to_dbfs(residuals[static_cast<std::size_t>(d)] / reference);
+        if (db < competitor_db) {
+            competitor_db = db;
             competitor_delay = d;
         }
     }
     if (competitor_delay >= 0 &&
         competitor_db - best_db < options.ambiguity_margin_db) {
         std::ostringstream why;
-        why << "delay is ambiguous: " << best_delay << " nulls to " << best_db
-            << " dB but " << competitor_delay << " nulls to " << competitor_db
-            << " dB, within the " << options.ambiguity_margin_db
-            << " dB margin. A periodic stimulus cannot pin a delay down — use a "
-               "broadband, aperiodic one (an impulse or noise).";
+        why << "delay is ambiguous: " << best_delay << " nulls to " << best_db << " dB but "
+            << competitor_delay << " nulls to " << competitor_db << " dB, within the "
+            << options.ambiguity_margin_db
+            << " dB margin. Use broadband noise throughout the comparison window.";
         auto e = not_measurable(kPolicy, why.str(), reported_samples);
         e.null_depth_db = best_db;
         e.ambiguity_margin_db = competitor_db - best_db;
@@ -236,7 +272,27 @@ LatencyEvidence measure_delayed_passthrough(const pulp::audio::Buffer<float>& in
     LatencyEvidence e;
     e.policy = kPolicy;
     e.null_depth_db = best_db;
-    if (competitor_delay >= 0) e.ambiguity_margin_db = competitor_db - best_db;
+    // This margin describes the common window even if startup fails the
+    // independent whole-capture check.
+    if (competitor_delay >= 0)
+        e.ambiguity_margin_db = competitor_db - best_db;
+    // An independent capture can hide a shifted attack before the scoring
+    // window. A controlled passband probe can legitimately need filter settling.
+    if (options.require_full_capture) {
+        const double full_db =
+            to_dbfs(residual_norm_at(best_delay, 0) /
+                    buffer_norm(input, shape.channels, shape.frames - best_delay));
+        if (full_db > options.null_floor_db) {
+            auto failure = not_measurable(kPolicy,
+                                          "the winning delay does not explain the full "
+                                          "capture. Check the leading audio.",
+                                          reported_samples);
+            failure.null_depth_db = full_db;
+            failure.ambiguity_margin_db = e.ambiguity_margin_db;
+            return failure;
+        }
+        e.null_depth_db = std::max(best_db, full_db);
+    }
     settle_verdict(e, best_delay, reported_samples, options.tolerance_samples);
     return e;
 }
@@ -246,12 +302,18 @@ LatencyEvidence measure_marker_offset(const pulp::audio::Buffer<float>& input,
                                       std::optional<int> reported_samples,
                                       const MarkerOffsetOptions& options) {
     constexpr auto kPolicy = LatencyPolicy::marker_offset;
+    if (options.require_unique_output_onset && !same_shape(input, output))
+        return not_measurable(kPolicy, "a unique marker requires matching frame and channel counts",
+                              reported_samples);
     const auto shape = common_shape(input, output);
 
     if (shape.channels == 0 || shape.frames <= 0)
         return not_measurable(kPolicy, "input or output buffer is empty",
                               reported_samples);
 
+    if (has_non_finite(input, shape.channels, shape.frames))
+        return not_measurable(kPolicy, "input contains NaN or Inf. Use finite samples.",
+                              reported_samples);
     if (has_non_finite(output, shape.channels, shape.frames))
         return not_measurable(kPolicy,
                               "output contains NaN or Inf; no onset can be "
@@ -307,12 +369,23 @@ LatencyEvidence measure_marker_offset(const pulp::audio::Buffer<float>& input,
         return not_measurable(kPolicy, why.str(), reported_samples);
     }
 
+    // A click followed by the real response can agree with a false report.
+    // A saved pair has no independent way to identify which onset was intended.
     std::int64_t output_onset = -1;
+    above = false;
     for (std::int64_t n = 0; n < shape.frames; ++n) {
-        if (peak_at(output, n) >= threshold) {
+        const bool now_above = peak_at(output, n) >= threshold;
+        if (now_above && !above) {
+            if (output_onset >= 0)
+                return not_measurable(kPolicy,
+                                      "output onset is not unique. Use a single response or "
+                                      "a unity-gain noise capture with delayed-null.",
+                                      reported_samples);
             output_onset = n;
-            break;
+            if (!options.require_unique_output_onset)
+                break;
         }
+        above = now_above;
     }
     if (output_onset < 0)
         return not_measurable(kPolicy,

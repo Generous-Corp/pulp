@@ -3800,6 +3800,13 @@ TEST_CASE("generic browser HTML supplies the reference for --fail-below",
                                      120000);
     REQUIRE_FALSE(r.timed_out);
     INFO(r.stdout_output << "\n" << r.stderr_output);
+    // `tmp` deletes the captured reference and the render. Keep them after a
+    // failure; CI uploads this directory with the ctest logs.
+    if (r.exit_code != 0) {
+        std::error_code ignored;
+        fs::copy(tmp.path, "fail-below-artifacts",
+                 fs::copy_options::recursive | fs::copy_options::overwrite_existing, ignored);
+    }
     CHECK(r.exit_code == 0);
     CHECK(fs::exists(output));
     CHECK(r.stderr_output.find("--fail-below requires --reference") ==

@@ -69,11 +69,23 @@ GOVERNED_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Read-only verification shared with local gates. The wrapper owns the lease.
 held_lease_jobs() {
   python3 - "${PULP_TARTCI_BIN:-$(command -v tartci)}" <<'PYTHON'
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 try:
     def call(*args):
         return subprocess.check_output(args, text=True, timeout=10).strip()
-    data = json.loads(call(sys.argv[1], "leases", "status", "--json"))
+    def status():
+        # On a busy host this read failed once for a build that did hold its lease, and
+        # the build was refused for it. Ask three times, and show what tartci said.
+        for again in (True, True, False):
+            got = subprocess.run([sys.argv[1], "leases", "status", "--json"],
+                                 capture_output=True, text=True, timeout=10)
+            if got.returncode == 0:
+                return got.stdout
+            said = (got.stderr.strip().splitlines() or ["no message"])[-1]
+            if again:
+                time.sleep(float(os.environ.get("PULP_LEASE_STATUS_RETRY_S", "2")))
+        raise ValueError(f"tartci leases status exited {got.returncode} three times: {said}")
+    data = json.loads(status())
     rows = [r for r in data["leases"] if r.get("id") == os.environ["LEASED_BUILD_ID"]]
     if len(rows) != 1:
         raise ValueError("lease absent or ambiguous")
@@ -876,6 +888,16 @@ if [ -n "$requested_jobs" ] && [ "$requested_jobs" -ge 1 ] 2>/dev/null \
   log "applying requested lower parallelism cap -j$jobs"
 fi
 
+# A denied background build ran below a granted floor lease: `taskpolicy -b`
+# also throttles disk reads, and on a host that is never idle such a run hardly
+# moves (one list generator got 16 s of CPU in 17 minutes). The host names the
+# QoS a floor build may have, so use it with and without a lease.
+if [ "$qos" = "background" ] && [ -z "$LEASE_ID" ] \
+    && [ "$(profile_value "$profile" TARTCI_AGENT_FLOOR_QOS)" = "utility" ]; then
+  qos=utility
+  log "leaseless floor runs at the host's floor QoS (utility)"
+fi
+
 export CMAKE_BUILD_PARALLEL_LEVEL="$jobs"
 
 # Rewrite the command's own -j/--parallel value to the governed share, so the
@@ -1008,6 +1030,9 @@ elif [ "$FLOOR_GRANTED" = "1" ] && command -v taskpolicy >/dev/null 2>&1; then
 elif [ "$qos" = "background" ] && command -v taskpolicy >/dev/null 2>&1 \
     && [ "${PULP_TARTCI_TASKPOLICY:-}" != "0" ]; then
   taskpolicy -b "$@" || rc=$?
+elif [ "$qos" = "utility" ] && command -v taskpolicy >/dev/null 2>&1 \
+    && [ "${PULP_TARTCI_TASKPOLICY:-}" != "0" ]; then
+  taskpolicy -c utility "$@" || rc=$?
 else
   "$@" || rc=$?
 fi

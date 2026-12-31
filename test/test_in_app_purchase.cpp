@@ -304,3 +304,40 @@ TEST_CASE("IapClient nullptr install restores stub", "[in-app-purchase]") {
     // stub fallback is exercised because we cleared the slot).
     REQUIRE(IapClient::instance().backend_id() == "none");
 }
+
+TEST_CASE("IapClient replacement keeps existing instance references valid",
+          "[in-app-purchase][lifetime]") {
+    struct LifetimeBackend final : IapClient {
+        explicit LifetimeBackend(int& destroyed) : destroyed_(destroyed) {}
+        ~LifetimeBackend() override {
+            ++destroyed_;
+        }
+        bool is_available() const override {
+            return true;
+        }
+        std::string backend_id() const override {
+            return "lifetime-test";
+        }
+        void request_products(const std::vector<std::string>&, ProductLookupCallback) override {}
+        void purchase(const std::string&, PurchaseCallback) override {}
+        void restore(RestoreCallback) override {}
+        void set_observer(PurchaseObserver) override {}
+        bool finish_transaction(const std::string&) override {
+            return true;
+        }
+        int& destroyed_;
+    };
+
+    int destroyed = 0;
+    auto first = std::make_unique<LifetimeBackend>(destroyed);
+    IapClient* first_ptr = first.get();
+    install_iap_backend(std::move(first));
+    IapClient& retained = IapClient::instance();
+    REQUIRE(&retained == first_ptr);
+
+    install_iap_backend(std::make_unique<LifetimeBackend>(destroyed));
+    REQUIRE(destroyed == 0);
+    REQUIRE(retained.backend_id() == "lifetime-test");
+
+    install_iap_backend(nullptr);
+}

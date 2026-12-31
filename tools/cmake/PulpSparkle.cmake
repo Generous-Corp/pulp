@@ -9,6 +9,9 @@
 #       [CHECK_INTERVAL <seconds>]     # SUScheduledCheckInterval
 #       [RELEASES_URL <url>]           # https page listing releases; shown, linked,
 #                                      # in the Settings "Updates" note
+#       [PROFILE_ID <id> KEY_ID <id>] # explicit updater trust profile metadata;
+#                                      # the current supported algorithm is Ed25519
+#       [ALGORITHM ed25519]            # verifier algorithm named by the profile
 #       [INSTALLER package|app]        # what an update installs: a signed .pkg
 #                                      # (quits the app, asks for an admin
 #                                      # password) or a replacement .app
@@ -127,6 +130,7 @@ function(pulp_resolve_sparkle_distribution out_dir)
                 "${_archive}"
                 EXPECTED_HASH SHA256=${_sha256}
                 TLS_VERIFY ON
+                INACTIVITY_TIMEOUT 60
                 STATUS _status)
             list(GET _status 0 _code)
             if(NOT _code EQUAL 0)
@@ -199,7 +203,7 @@ endfunction()
 
 function(pulp_add_sparkle target)
     cmake_parse_arguments(ARG "KEEP_XPC_SERVICES"
-        "FEED_URL;PUBLIC_ED_KEY;AUTOMATIC_CHECKS;CHECK_INTERVAL;RELEASES_URL;INSTALLER;AUTOMATIC_INSTALL;VERSION;SHA256;DIST_DIR"
+        "FEED_URL;PUBLIC_ED_KEY;PROFILE_ID;KEY_ID;ALGORITHM;AUTOMATIC_CHECKS;CHECK_INTERVAL;RELEASES_URL;INSTALLER;AUTOMATIC_INSTALL;VERSION;SHA256;DIST_DIR"
         "" ${ARGN})
     if(NOT APPLE OR IOS OR PULP_IOS)
         message(STATUS "Pulp: pulp_add_sparkle(${target}) ignored: Sparkle is macOS-only")
@@ -233,6 +237,27 @@ function(pulp_add_sparkle target)
         message(FATAL_ERROR
             "pulp_add_sparkle: PUBLIC_ED_KEY must be the 44-character base64 Ed25519 "
             "public key (generate_keys -p). Never pass the private key here.")
+    endif()
+    if(ARG_PROFILE_ID OR ARG_KEY_ID OR ARG_ALGORITHM)
+        if(NOT ARG_PROFILE_ID OR NOT ARG_KEY_ID)
+            message(FATAL_ERROR
+                "pulp_add_sparkle: PROFILE_ID and KEY_ID must be supplied together")
+        endif()
+        if(NOT ARG_PROFILE_ID MATCHES "^[A-Za-z0-9._-]+$")
+            message(FATAL_ERROR
+                "pulp_add_sparkle: PROFILE_ID may contain only letters, digits, '.', '_' or '-'")
+        endif()
+        if(NOT ARG_KEY_ID MATCHES "^[A-Za-z0-9._-]+$")
+            message(FATAL_ERROR
+                "pulp_add_sparkle: KEY_ID may contain only letters, digits, '.', '_' or '-'")
+        endif()
+        if(NOT ARG_ALGORITHM)
+            set(ARG_ALGORITHM "ed25519")
+        endif()
+        if(NOT ARG_ALGORITHM STREQUAL "ed25519")
+            message(FATAL_ERROR
+                "pulp_add_sparkle: unsupported ALGORITHM '${ARG_ALGORITHM}'; Sparkle's verified profile is ed25519")
+        endif()
     endif()
     if(DEFINED ARG_AUTOMATIC_CHECKS AND NOT ARG_AUTOMATIC_CHECKS STREQUAL "")
         if(ARG_AUTOMATIC_CHECKS)
@@ -286,6 +311,15 @@ function(pulp_add_sparkle target)
     _pulp_sparkle_plist_escape(_key_xml "${ARG_PUBLIC_ED_KEY}")
     set(_keys "\t<key>SUFeedURL</key>\n\t<string>${_feed_xml}</string>\n")
     string(APPEND _keys "\t<key>SUPublicEDKey</key>\n\t<string>${_key_xml}</string>\n")
+    if(ARG_PROFILE_ID)
+        _pulp_sparkle_plist_escape(_profile_xml "${ARG_PROFILE_ID}")
+        _pulp_sparkle_plist_escape(_algorithm_xml "${ARG_ALGORITHM}")
+        _pulp_sparkle_plist_escape(_key_id_xml "${ARG_KEY_ID}")
+        string(APPEND _keys
+            "\t<key>PulpSparkleProfile</key>\n\t<string>${_profile_xml}</string>\n"
+            "\t<key>PulpSparkleAlgorithm</key>\n\t<string>${_algorithm_xml}</string>\n"
+            "\t<key>PulpSparkleKeyID</key>\n\t<string>${_key_id_xml}</string>\n")
+    endif()
     if(DEFINED _auto)
         if(_auto STREQUAL "YES")
             string(APPEND _keys "\t<key>SUEnableAutomaticChecks</key>\n\t<true/>\n")
@@ -317,6 +351,9 @@ function(pulp_add_sparkle target)
     set_target_properties(${target} PROPERTIES
         PULP_SPARKLE_FEED_URL "${ARG_FEED_URL}"
         PULP_SPARKLE_DIST_DIR "${_dist}"
+        PULP_SPARKLE_PROFILE_ID "${ARG_PROFILE_ID}"
+        PULP_SPARKLE_KEY_ID "${ARG_KEY_ID}"
+        PULP_SPARKLE_ALGORITHM "${ARG_ALGORITHM}"
         PULP_SPARKLE_PLIST_XML "${_keys}")
     if(NOT _already)
         # A deferred call expands its arguments when it RUNS, by which time

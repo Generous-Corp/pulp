@@ -185,6 +185,10 @@ struct X11Window final : GlSurface::Impl {
     unsigned pixel_h = 0;
     double detected_scale = 1.0;
     bool parent_gone = false;
+    // The child is on screen only while both are mapped. Unmapping the host's
+    // window leaves the child mapped and sends it no UnmapNotify.
+    bool parent_mapped = false;
+    bool child_mapped = false;
     OnScreenState visibility;
     // Keyboard.
     Window previous_focus = 0;
@@ -419,8 +423,16 @@ struct X11Window final : GlSurface::Impl {
             detach_window();
             return false;
         }
+        // Read after selecting on the parent, so a later change arrives as an
+        // event. An unmapped ancestor (IsUnviewable) sends none, so only the
+        // parent's own unmapped state counts.
+        XWindowAttributes followed{};
+        parent_mapped =
+            XGetWindowAttributes(ui, parent, &followed) == 0 || followed.map_state != IsUnmapped;
+        child_mapped = true;
         visibility.in_window = true;
-        visibility.window_visible = true;
+        visibility.window_visible = parent_mapped;
+        visibility.minimized = !parent_mapped;
         update_geometry();
         apply_keyboard_focus();
         apply_cursor();
@@ -730,12 +742,10 @@ struct X11Window final : GlSurface::Impl {
                 on_visibility(event.xvisibility.state);
             break;
         case MapNotify:
-            if (event.xmap.window == child)
-                on_map(true);
+            on_map(event.xmap.window, true);
             break;
         case UnmapNotify:
-            if (event.xunmap.window == child)
-                on_map(false);
+            on_map(event.xunmap.window, false);
             break;
         case ButtonPress:
         case ButtonRelease:
@@ -818,11 +828,17 @@ struct X11Window final : GlSurface::Impl {
         emit(SurfaceEventKind::visibility_changed);
     }
 
-    void on_map(bool mapped) {
+    void on_map(Window window, bool mapped) {
+        if (window == child)
+            child_mapped = mapped;
+        else if (window == parent)
+            parent_mapped = mapped;
+        else
+            return;
         OnScreenState next = visibility;
         next.in_window = !parent_gone;
-        next.window_visible = mapped;
-        next.minimized = !mapped;
+        next.window_visible = child_mapped && parent_mapped;
+        next.minimized = !next.window_visible;
         if (next == visibility)
             return;
         visibility = next;

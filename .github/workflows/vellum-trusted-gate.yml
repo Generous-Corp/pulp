@@ -35,6 +35,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'pull_request_target' && github.event.pull_request.state == 'open')
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.PULP_VELLUM_TRUSTED_RUNS_ON_JSON || '"ubuntu-latest"') }}
+    timeout-minutes: 25
     steps:
       # Resolve before checkout: queued pull_request_target payloads can outlive
       # the PR they describe, so live API state is authoritative for both event
@@ -277,8 +278,23 @@ jobs:
     name: Vellum trusted freeze
     if: github.event_name == 'merge_group'
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.PULP_VELLUM_TRUSTED_RUNS_ON_JSON || '"ubuntu-latest"') }}
+    timeout-minutes: 25
     steps:
+      # A hosted checkout can hang without a word. Stop it and check out once
+      # more: a job that ends without success costs the pull request its place
+      # in the merge queue.
       - name: Check out trusted base controls
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.merge_group.base_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out once more
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 5
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.merge_group.base_sha }}

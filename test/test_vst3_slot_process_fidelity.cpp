@@ -433,6 +433,23 @@ TEST_CASE("VST3 plug-in receives the host transport", "[host][vst3][transport]")
     CHECK(c.frameRate.flags == (Vst::FrameRate::kPullDownRate | Vst::FrameRate::kDropRate));
 }
 
+TEST_CASE("VST3 slot forwards the host bar start instead of rebuilding it",
+          "[host][vst3][transport][bar-start]") {
+    fmt::ProcessContext ctx;
+    ctx.position_beats = 5.0;
+    ctx.time_sig_numerator = 3;
+    ctx.time_sig_denominator = 4;
+    ctx.bar = 1;
+    ctx.bar_start_beats = 4.0;
+    using F = fmt::TransportField;
+    for (auto field : {F::BeatPosition, F::TimeSignature, F::Bar, F::BarStart})
+        ctx.transport_validity.set(field);
+    Vst::ProcessContext out{};
+    pulp::host::vst3_process_context_from(ctx, 48000.0, out);
+    CHECK((out.state & Vst::ProcessContext::kBarPositionValid) != 0);
+    CHECK(out.barPositionMusic == 4.0);
+}
+
 TEST_CASE("VST3 sidechain bus receives the host sidechain and aux outputs reach the host",
           "[host][vst3][buses]") {
     Rig rig;

@@ -5,6 +5,7 @@
 #include <pulp/format/native_surface_host.hpp>
 
 #include <pulp/format/processor.hpp>
+#include <pulp/platform/view_fill.hpp>
 #include <pulp/format/value_channel_visual_port.hpp>
 #include <pulp/runtime/log.hpp>
 #include <pulp/runtime/trace.hpp>
@@ -178,7 +179,13 @@ class ContractEditorSession::Context final : public EditorContext {
         const auto request_id = ++resize_request_id_;
         pending_resize_ = size;
         session_.cancel_snap_request();
-        const bool accepted = hooks_.request_resize(size);
+        // The host may close the editor in the hook, and this context goes with
+        // it, also when the session stays.
+        const std::weak_ptr<const bool> alive = alive_;
+        const auto request = hooks_.request_resize;
+        const bool accepted = request(size);
+        if (alive.expired())
+            return false;
         if (!accepted && resize_request_id_ == request_id)
             pending_resize_ = previous_request;
         return accepted;
@@ -204,12 +211,14 @@ class ContractEditorSession::Context final : public EditorContext {
     bool request_correction(const EditorSize& size) {
         // The editor already took this size. A correction is not a new
         // editor-origin request and must not grant a future resize exemption.
-        return !owner_gone_.load() && hooks_.request_resize && hooks_.request_resize(size);
+        const auto request = hooks_.request_resize;
+        return !owner_gone_.load() && request && request(size);
     }
     bool host_action(const HostActionRequest& request) override {
         if (owner_gone_.load())
             return false;
-        return hooks_.host_action ? hooks_.host_action(request) : false;
+        const auto act = hooks_.host_action;
+        return act ? act(request) : false;
     }
     void owner_gone() {
         owner_gone_.store(true);
@@ -244,6 +253,7 @@ class ContractEditorSession::Context final : public EditorContext {
     NativeSurfaceHostState native_surface_;
     std::unique_ptr<SessionVisualPort> visuals_;
     std::atomic<bool> owner_gone_{false};
+    std::shared_ptr<const bool> alive_ = std::make_shared<const bool>(true);
 };
 
 ContractSessionRegistry::~ContractSessionRegistry() {
@@ -343,13 +353,16 @@ ContractEditorSession::create(Processor& processor, state::StateStore& store,
 
 ContractEditorSession::ContractEditorSession(Processor& processor, state::StateStore& store,
                                              HostHooks hooks, IdleSource idle)
-    : idle_source_(idle), store_(store), port_(std::make_unique<StateStoreParamPort>(store)),
+    : idle_source_(idle), store_(store), host_states_every_size_(hooks.host_states_every_size),
+      host_sizes_parent_view_(hooks.host_sizes_parent_view),
+      port_(std::make_unique<StateStoreParamPort>(store)),
       context_(std::make_unique<Context>(*this, *port_, processor.editor_host_kind(),
                                          std::move(hooks), make_visual_port(processor))),
       snap_timer_(snap_timer_factory() ? snap_timer_factory()()
                                        : std::make_unique<MainThreadSnapTimer>()) {}
 
 ContractEditorSession::~ContractEditorSession() {
+    unfill_parent();
     stop_idle();
     cancel_snap_request();
     // Destroyed while attached: the host tore its window down without an
@@ -384,6 +397,8 @@ bool ContractEditorSession::attach(const NativeParent& parent) {
         return false;
     if (parent.handle == nullptr && parent.window_id == 0)
         return false;
+    if (port_)
+        port_->refuse_edits(false);
     if (!editor_->attach(parent)) {
         runtime::log_error("editor host: the editor did not attach to the host window");
         return false;
@@ -392,11 +407,53 @@ bool ContractEditorSession::attach(const NativeParent& parent) {
     // and a host that attaches a hidden editor says so with visibility_changed.
     visible_ = true;
     attached_ = true;
+    // Placing the view lays the editor out, and the host may close it there.
+    const std::weak_ptr<const bool> alive = alive_;
+    fill_parent();
+    if (alive.expired() || !editor_)
+        return false;
     start_idle();
     return true;
 }
 
+// The frame follows the editor's size as it is now, never the size that was
+// asked of it: an editor may clamp a request or refuse it.
+void ContractEditorSession::place_in_parent() {
+    if (!fill_ || !has_host_size_)
+        return;
+    const auto editor = size();
+    if (editor.width == 0 || editor.height == 0)
+        return;
+    fill_->set_larger_than_host(editor.width > host_width_ + 1 || editor.height > host_height_ + 1);
+    fill_->set_host_size(host_width_, host_height_, editor.width, editor.height);
+}
+
+// The editor's view can be replaced under the session (a logic reload), so
+// this also runs on every tick.
+void ContractEditorSession::fill_parent() {
+    if (!attached_ || !(host_states_every_size_ || host_sizes_parent_view_))
+        return;
+    const auto* native = dynamic_cast<const EditorNativeView*>(editor_.get());
+    void* const view = native != nullptr ? native->native_view() : nullptr;
+    if (view == filled_view_)
+        return;
+    unfill_parent();
+    // A host that states every size has the view filling its own; elsewhere
+    // the view sizes as it did and this only keeps its top in place.
+    fill_ = platform::fill_superview_on_resize(view, host_states_every_size_);
+    if (fill_) {
+        filled_view_ = view;
+        place_in_parent();
+    }
+}
+
+void ContractEditorSession::unfill_parent() {
+    fill_.reset();
+    filled_view_ = nullptr;
+}
+
 void ContractEditorSession::detach() {
+    unfill_parent();
     if (context_)
         context_->cancel_resize_request();
     stop_idle();
@@ -410,6 +467,12 @@ void ContractEditorSession::detach() {
         return;
     if (editor_ && attached_)
         editor_->detach();
+    if (alive.expired())
+        return;
+    // The editor may write while it detaches, as a control does whose press is
+    // cancelled. Input that was already queued comes later and edits nothing.
+    if (port_ && attached_)
+        port_->refuse_edits(true);
     visible_ = true;
     attached_ = false;
 }
@@ -425,6 +488,7 @@ void ContractEditorSession::close_for_owner() {
 }
 
 void ContractEditorSession::invalidate() {
+    unfill_parent();
     stop_idle();
     cancel_snap_request();
     // As in detach(): every gesture ends first, while the session is whole.
@@ -435,12 +499,15 @@ void ContractEditorSession::invalidate() {
         return;
     if (editor_)
         editor_->invalidate();
+    if (alive.expired())
+        return;
     visible_ = true;
     attached_ = false;
     destroy_editor();
 }
 
 void ContractEditorSession::destroy_editor() {
+    unfill_parent();
     cancel_snap_request();
     editor_.reset();
     context_.reset();
@@ -454,9 +521,12 @@ void ContractEditorSession::tick() {
     const auto open = [this] { return editor_ && attached_ && !owner_gone_.load(); };
     if (!open())
         return;
-    // A listener below can end in a host callback that closes this editor, or
-    // destroys the plug-in with its store.
+    // Placing the view, or a listener below, can end in a host callback that
+    // closes this editor, or destroys the plug-in with its store.
     const std::weak_ptr<const bool> alive = alive_;
+    fill_parent();
+    if (alive.expired() || !open())
+        return;
     // Audio-thread writes and state restores reach the port's listeners only
     // when the main thread drains them.
     {
@@ -471,8 +541,19 @@ void ContractEditorSession::tick() {
     // A hidden editor draws nothing: the queue above still drains (the audio
     // thread keeps writing and the queue is bounded), but the editor's own
     // tick is skipped until the host shows it again.
-    if (visible_)
-        editor_->idle();
+    if (!visible_)
+        return;
+    const auto before = size();
+    editor_->idle();
+    // A reload happens inside idle(): place what it left before the next
+    // frame, also when it kept the view and only its size changed.
+    if (alive.expired() || !open())
+        return;
+    fill_parent();
+    if (alive.expired() || !open())
+        return;
+    if (const auto after = size(); after.width != before.width || after.height != before.height)
+        place_in_parent();
 }
 
 EditorSize ContractEditorSession::size() const {
@@ -562,11 +643,38 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
     snapped = false;
     if (!editor_ || width == 0 || height == 0)
         return false;
+    // The host may close the editor, or destroy this session, while the editor
+    // takes a size.
+    const std::weak_ptr<const bool> alive = alive_;
+    // The parent rectangle is the host's, whatever the editor makes of it.
+    has_host_size_ = true;
+    host_width_ = width;
+    host_height_ = height;
     // User resizing and acknowledgment of an editor's request are distinct.
     // In particular, fixed user sizing still permits editor-driven layout changes.
     if (context_->acknowledge_resize(width, height)) {
         cancel_snap_request();
-        return set_size(width, height);
+        if (fill_)
+            fill_->set_larger_than_host(false);
+        const bool accepted = set_size(width, height);
+        if (alive.expired() || !editor_)
+            return false;
+        place_in_parent();
+        if (alive.expired() || !editor_ || !accepted)
+            return false;
+        // The editor may have clamped its own request: report what it is, and
+        // ask the host to take its window back to that.
+        if (const auto applied = size(); applied.width != 0 && applied.height != 0) {
+            const auto off = [](std::uint32_t a, std::uint32_t b) {
+                return (a > b ? a - b : b - a) > 1;
+            };
+            snapped = off(applied.width, width) || off(applied.height, height);
+            width = applied.width;
+            height = applied.height;
+            if (snapped)
+                schedule_snap_request(width, height);
+        }
+        return true;
     }
     // One pixel is rounding, not a different size: it is never snapped.
     auto differs = [](std::uint32_t a, std::uint32_t b) { return (a > b ? a - b : b - a) > 1; };
@@ -583,20 +691,31 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
             schedule_snap_request(width, height);
         else
             cancel_snap_request();
-        return true;
+        place_in_parent();
+        return !alive.expired() && editor_ != nullptr;
     }
     // The editor always gets the constrained size, even a pixel outside its
     // limits; the tolerance only decides whether the host is asked for it back.
     std::uint32_t w = width;
     std::uint32_t h = height;
-    if (constrain(w, h))
-        snapped = differs(w, width) || differs(h, height);
-    else {
+    if (!constrain(w, h)) {
         w = width;
         h = height;
     }
-    if (!set_size(w, h))
+    // Before the size is applied, so the view lands in the right place.
+    if (fill_)
+        fill_->set_larger_than_host(w > width + 1 || h > height + 1);
+    const bool accepted = set_size(w, h);
+    if (alive.expired() || !editor_)
         return false;
+    place_in_parent();
+    if (alive.expired() || !editor_ || !accepted)
+        return false;
+    if (const auto applied = size(); applied.width != 0 && applied.height != 0) {
+        w = applied.width;
+        h = applied.height;
+    }
+    snapped = differs(w, width) || differs(h, height);
     width = w;
     height = h;
     if (snapped)
@@ -647,8 +766,11 @@ void ContractEditorSession::visibility_changed(bool visible) {
     // last, so the tick that follows finds the editor ready.
     if (!visible)
         visible_ = false;
+    const std::weak_ptr<const bool> alive = alive_;
     if (editor_)
         editor_->visibility_changed(visible);
+    if (alive.expired())
+        return;
     if (visible)
         visible_ = true;
     // Showing ticks at once: whatever changed while hidden (parameters, size,

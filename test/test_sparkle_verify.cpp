@@ -69,6 +69,31 @@ struct TempFile {
 
 } // namespace
 
+TEST_CASE("Sparkle signing profiles are explicit and fail closed", "[ship][sparkle][profile]") {
+    auto kp = ed25519_keypair_generate();
+    REQUIRE(kp.has_value());
+
+    SparkleSigningProfile profile{
+        "sparkle-ed25519-v1",
+        "ed25519",
+        "maestro-current",
+        base64_encode(kp->public_key.data(), kp->public_key.size()),
+    };
+    REQUIRE_FALSE(validate_sparkle_signing_profile(profile).has_value());
+
+    auto unknown_algorithm = profile;
+    unknown_algorithm.algorithm = "ml-dsa-65";
+    REQUIRE(validate_sparkle_signing_profile(unknown_algorithm).has_value());
+
+    auto malformed_key_id = profile;
+    malformed_key_id.key_id = "maestro/current";
+    REQUIRE(validate_sparkle_signing_profile(malformed_key_id).has_value());
+
+    auto malformed_public_key = profile;
+    malformed_public_key.public_key_b64 = "not-a-key";
+    REQUIRE(validate_sparkle_signing_profile(malformed_public_key).has_value());
+}
+
 TEST_CASE("Sparkle sign_file_ed25519 round-trips with verify_file_ed25519",
           "[ship][sparkle][ed25519]") {
     // Fresh keypair, fresh artifact.

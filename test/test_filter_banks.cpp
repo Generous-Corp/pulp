@@ -309,7 +309,7 @@ TEST_CASE("SvfBank voices are bit-identical to independent Svfs in every mode",
     SvfBank<kVoices> bank;
     std::array<Svf, kVoices> scalar;
     for (std::size_t v = 0; v < kVoices; ++v) {
-        const auto mode = static_cast<Svf::Mode>(v % 4);
+        const auto mode = static_cast<Svf::Mode>(v % 8);
         const float f = 200.0f + 300.0f * static_cast<float>(v);
         const float q = 0.5f + 0.3f * static_cast<float>(v % 5);
         scalar[v].configure(mode, 48000.0f, f, q);
@@ -347,4 +347,20 @@ TEST_CASE("SvfBank voices are bit-identical to independent Svfs in every mode",
     const auto c = bank.coefficients(5);
     const auto d = Svf::design(design_fs, design_hz, design_q);
     CHECK(c.g == d.g);
+}
+
+TEST_CASE("LadderFilter recomputes its coefficient when sample rate changes",
+          "[signal][ladder][sample-rate]") {
+    LadderFilter filter;
+    filter.set_frequency(1000.0f);
+    filter.set_sample_rate(96000.0f);
+
+    LadderFilter reference;
+    reference.set_sample_rate(96000.0f);
+    reference.set_frequency(1000.0f);
+
+    for (int i = 0; i < 128; ++i) {
+        const float input = std::sin(0.017f * static_cast<float>(i));
+        REQUIRE(filter.process(input) == reference.process(input));
+    }
 }

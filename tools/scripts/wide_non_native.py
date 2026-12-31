@@ -129,7 +129,10 @@ INERT_EXACT = frozenset(
 # reason about cheaply: native.
 DEFAULT_GREP_BUDGET = 12
 MAX_DEPTH = 4
+# Longest list of names worth a git grep; see _files_to_read.
+GREP_STEMS = 100
 
+_WORD = re.compile(rb"[A-Za-z0-9_]+")
 _ADD_TEST = re.compile(r"add_test\s*\(\s*NAME\s+([^\s)]+)")
 
 
@@ -182,8 +185,43 @@ def _is_inert(path: str) -> bool:
     return False
 
 
+def _files_to_read(repo: Path, stems: list[str]) -> list[str] | None:
+    """Tracked files that may name one of ``stems``; None on error.
+
+    ``git grep`` tries every string at every position: 1.6 s for 63 of them on
+    Pulp, 15 s for 617. Reading the whole tree takes about a second, so a long
+    list skips the search and gets every regular file.
+    """
+    if len(stems) <= GREP_STEMS:
+        proc = subprocess.run(
+            ["git", "grep", "-l", "-F", "-f", "-"],
+            cwd=repo,
+            input="\n".join(stems) + "\n",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        # git grep exits 1 when nothing matches; anything else is an error.
+        return proc.stdout.splitlines() if proc.returncode in (0, 1) else None
+    proc = subprocess.run(
+        ["git", "ls-files", "-s", "-z"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    # As git grep does: no symlinks, no submodules, no deleted files.
+    rows = (row.split("\t", 1) for row in proc.stdout.split("\0") if row)
+    return [rel for mode, rel in rows
+            if mode.startswith("100") and (repo / rel).exists()]
+
+
 def _prefetch(ctx: _Context, stems: set[str]) -> bool:
-    """Fill the referrer cache for ``stems`` with ONE git grep; False on error.
+    """Fill the referrer cache for ``stems`` in ONE pass; False on error.
 
     ``git grep -l -F -f`` finds every tracked file containing any of the stems
     in a single pass; the per-stem attribution then reads only those files and
@@ -200,34 +238,35 @@ def _prefetch(ctx: _Context, stems: set[str]) -> bool:
     if ctx.grep_calls >= ctx.budget:
         return False
     ctx.grep_calls += 1
-    proc = subprocess.run(
-        ["git", "grep", "-l", "-F", "-f", "-"],
-        cwd=ctx.repo,
-        input="\n".join(pending) + "\n",
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    # git grep exits 1 when nothing matches; anything else is an error.
-    if proc.returncode not in (0, 1):
+    files = _files_to_read(ctx.repo, pending)
+    if files is None:
         return False
-    # One bounded pattern per stem, tried only on files that contain the stem
-    # at all: a substring test is a fast scan, while a single alternation of
-    # every stem with look-arounds re-tests each stem at every position.
+    # A bounded match of a stem needs each word of the stem to stand in the file
+    # as a whole word. So collect the words of a file once and ask only for the
+    # stems whose words are all there. Trying every stem on every file took a
+    # minute for the replay test, and minutes on a busy host.
+    words = {s: _WORD.findall(s.encode()) for s in pending}
+    by_word: dict[bytes, list[str]] = {}
+    for s in pending:
+        # The longest word is the rarest. A stem without one is tried everywhere.
+        by_word.setdefault(max(words[s], key=len, default=b""), []).append(s)
     bounded = {
         s: re.compile(rb"(?<![A-Za-z0-9_])" + re.escape(s.encode())
                       + rb"(?![A-Za-z0-9_])")
         for s in pending
+        if words[s] != [s.encode()]
     }
     found: dict[str, list[str]] = {s: [] for s in pending}
-    for rel in proc.stdout.splitlines():
+    for rel in files:
         try:
             data = (ctx.repo / rel).read_bytes()
         except OSError:
             return False
-        for stem, pattern in bounded.items():
-            if stem.encode() in data and pattern.search(data):
-                found[stem].append(rel)
+        present = set(_WORD.findall(data))
+        for word in (present & by_word.keys()) | ({b""} & by_word.keys()):
+            for stem in by_word[word]:
+                if stem not in bounded or bounded[stem].search(data):
+                    found[stem].append(rel)
     ctx.referrer_cache.update(found)
     return True
 

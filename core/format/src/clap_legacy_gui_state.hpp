@@ -15,6 +15,8 @@
 #include <cstdint>
 #include <memory>
 
+#include <pulp/platform/view_fill.hpp>
+
 namespace pulp::format::clap_adapter {
 
 /// The create_view() editor of one plug-in instance. Members are destroyed in
@@ -26,6 +28,8 @@ struct LegacyClapGui {
     // platform-native window surface that hosts bridge->view().
     std::unique_ptr<ViewBridge> bridge;
     std::unique_ptr<view::PluginViewHost> editor_host;
+    /// Declared after editor_host, so it goes first.
+    std::unique_ptr<platform::SuperviewFill> fill;
     // Forwards editor_host's GPU-surface transitions into bridge's scripted UI
     // session. Reset in gui_destroy() before either of them dies.
     view::PluginViewHost::GpuSurfaceSubscription gpu_surface_binding;
@@ -37,6 +41,11 @@ struct LegacyClapGui {
     clap_id editor_timer_id = CLAP_INVALID_ID;
     bool editor_parent_attached = false;
     bool editor_visible = false;
+    // CLAP states GUI sizes in physical pixels on Linux. ViewBridge and the
+    // native host use logical view units, so keep the host's scale here even
+    // when it arrives before gui_create().
+    double scale_factor = 1.0;
+    bool scale_stated = false;
 };
 
 /// The instance's create_view() editor state, created on first use.

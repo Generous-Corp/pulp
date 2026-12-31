@@ -9,6 +9,11 @@ if(TARGET Pulp::vellum AND NOT TARGET pulp::vellum)
     add_library(pulp::vellum ALIAS Pulp::vellum)
 endif()
 
+# Stage the Skia Dawn dylib only in binaries that load it.
+if(APPLE AND TARGET Vellum::SkiaDawnProvider)
+    pulp_register_macho_linked_runtime_dependency_target(Vellum::SkiaDawnProvider)
+endif()
+
 # The shared libraries in `root`'s link closure: the Vellum dylibs an editor
 # loads at run time. Static and interface targets are walked, not listed.
 function(_pulp_vellum_runtime_libraries out_var root)

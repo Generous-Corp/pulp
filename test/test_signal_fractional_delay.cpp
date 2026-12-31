@@ -711,3 +711,32 @@ TEST_CASE("shared Lagrange magnitude and phase match an independent fractional o
         }
     }
 }
+
+TEST_CASE("Fractional delay line moves preserve the stream and clear source readiness",
+          "[signal][fractional-delay][move]") {
+    for (const auto method : {FractionalDelayMethod::thiran1, FractionalDelayMethod::lagrange3,
+                              FractionalDelayMethod::lagrange5}) {
+        FractionalDelayLineT<double> source;
+        REQUIRE(source.prepare(16, method));
+        const double delay = method == FractionalDelayMethod::thiran1 ? 1.5 : 5.5;
+        for (int i = 0; i < 32; ++i)
+            REQUIRE(source.process(std::sin(0.2 * i), delay));
+        auto reference = source;
+        FractionalDelayLineT<double> moved(std::move(source));
+        REQUIRE_FALSE(source.prepared());
+        CHECK(source.retained_samples() == 0);
+        CHECK(source.process(0.25, delay).status == FractionalDelayStatus::not_prepared);
+        source.reset();
+        FractionalDelayLineT<double> assigned;
+        REQUIRE(assigned.prepare(4, method));
+        assigned = std::move(moved);
+        REQUIRE_FALSE(moved.prepared());
+        CHECK(moved.process(0.25, delay).status == FractionalDelayStatus::not_prepared);
+        for (int i = 0; i < 64; ++i) {
+            const double input = std::sin(0.13 * i);
+            CHECK(assigned.process(input, delay).sample == reference.process(input, delay).sample);
+        }
+        REQUIRE(source.prepare(16, method));
+        CHECK(source.process(0.0, delay).sample == 0.0);
+    }
+}

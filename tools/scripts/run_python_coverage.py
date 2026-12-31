@@ -373,6 +373,25 @@ def _write_coveragerc(surfaces: list[CoverageSurface]) -> None:
 # The skip status CTest is told about with SKIP_RETURN_CODE across this tree.
 SKIP_EXIT = 77
 
+# Test files that fail on purpose anywhere but macOS, and why. This pass skips
+# them elsewhere. coverage.yml runs the pass on Linux only; on macOS CTest runs
+# them, registered under if(APPLE) in test/cmake/quality_tests.cmake.
+MACOS_ONLY_TESTS: dict[str, str] = {
+    "tools/scripts/test_gpu_fault_hooks_release_gate_macos.py":
+        "opens .pkg and .dmg files with Apple tools, and refuses to skip",
+}
+
+
+def _runnable_here(tests: list[Path], platform: str) -> list[Path]:
+    if platform == "darwin":
+        return tests
+    left_out = [t for t in tests if t.relative_to(REPO_ROOT).as_posix() in MACOS_ONLY_TESTS]
+    for test in left_out:
+        rel = test.relative_to(REPO_ROOT).as_posix()
+        print(f"=== Not run on {platform}: {rel} ({MACOS_ONLY_TESTS[rel]}) ===")
+    return [t for t in tests if t not in left_out]
+
+
 # Test files this pass may report as skipped, and why. A skip by any other file
 # fails the run, so a test that starts skipping cannot vanish into this list
 # silently; an entry whose file ran its checks is reported as stale.
@@ -483,6 +502,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     surfaces = _selected_surfaces(tests)
+    tests = _runnable_here(tests, sys.platform)
 
     shutil.rmtree(OUTPUT_DIR, ignore_errors=True)
     _write_coveragerc(surfaces)

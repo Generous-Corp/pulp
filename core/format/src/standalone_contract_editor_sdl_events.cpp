@@ -255,6 +255,37 @@ void sdl_window_key(ContractEditorSession& session, bool main, SdlAppKeys& keys,
         session.offer_key(event);
 }
 
+SdlLiveFrames::SdlLiveFrames(const bool& waiting, std::function<void(SDL_WindowID)> frame)
+    : waiting_(waiting), frame_(std::move(frame)) {
+    SDL_AddEventWatch(&SdlLiveFrames::seen, this);
+}
+
+SdlLiveFrames::~SdlLiveFrames() {
+    SDL_RemoveEventWatch(&SdlLiveFrames::seen, this);
+}
+
+bool SDLCALL SdlLiveFrames::seen(void* self, SDL_Event* event) {
+    const auto& live = *static_cast<SdlLiveFrames*>(self);
+    // SDL sets data1 to 1 for an expose from its native modal loop.
+    if (event->type == SDL_EVENT_WINDOW_EXPOSED && event->window.data1 == 1 && SDL_IsMainThread() &&
+        live.waiting_)
+        live.frame_(event->window.windowID);
+    return true;
+}
+
+bool sdl_child_key(ContractEditorSession& session, SdlAppKeys& keys, const EditorKeyEvent& event,
+                   char32_t base, bool alt_graph, bool& waiting) {
+    struct RestoreWaiting {
+        bool& waiting;
+        bool previous;
+        ~RestoreWaiting() {
+            waiting = previous;
+        }
+    };
+    const RestoreWaiting restore{waiting, std::exchange(waiting, false)};
+    return keys.take(&session, event, base, alt_graph);
+}
+
 #if defined(_WIN32)
 struct SdlChildKeyHook::Message {
     // False drops the message.
@@ -288,13 +319,15 @@ struct SdlChildKeyHook::Message {
         event.character = base;
         // A Space is dropped even when the editor used it: it has had its one
         // look, and the child would offer it again.
-        return !hook.keys_.take(target.main ? target.session : nullptr, event, base,
-                                held(VK_RMENU));
+        // A settings window's keys go to the menu only, so they enter no editor.
+        return !(target.main ? sdl_child_key(*target.session, hook.keys_, event, base,
+                                             held(VK_RMENU), hook.waiting_)
+                             : hook.keys_.take(nullptr, event, base, held(VK_RMENU)));
     }
 };
 
-SdlChildKeyHook::SdlChildKeyHook(Find find, SdlAppKeys& keys)
-    : find_(std::move(find)), keys_(keys) {
+SdlChildKeyHook::SdlChildKeyHook(Find find, SdlAppKeys& keys, bool& waiting)
+    : find_(std::move(find)), keys_(keys), waiting_(waiting) {
     SDL_SetWindowsMessageHook(&Message::seen, this);
 }
 

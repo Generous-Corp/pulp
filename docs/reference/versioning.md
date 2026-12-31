@@ -32,7 +32,7 @@ tool installed explicitly with `./tools/install-shipyard.sh`.
 ### From a shell
 ```bash
 pulp version       # prints the SDK / CLI version
-pulp --version     # same, POSIX-shortcut form
+pulp --version     # only the number, for scripts
 ```
 
 ### From CMake in a downstream project

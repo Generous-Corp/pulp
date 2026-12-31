@@ -48,6 +48,16 @@ if(_pulp_inspector_cache MATCHES "=ON$")
 else()
     set(_pulp_inspector_mode off)
 endif()
+# The Vellum integrations exist only in a build configured with the Vellum SDK.
+# An undefined flag keeps the headers required.
+set(_pulp_absent_integrations "")
+foreach(_integration IN ITEMS vellum vellum-audio vellum-components)
+    string(TOUPPER "PULP_HAS_${_integration}" _flag)
+    string(REPLACE "-" "_" _flag "${_flag}")
+    if(DEFINED ${_flag} AND NOT ${_flag})
+        list(APPEND _pulp_absent_integrations --absent-integration "pulp-${_integration}")
+    endif()
+endforeach()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 execute_process(
     COMMAND "${CMAKE_COMMAND}"
@@ -69,6 +79,7 @@ execute_process(
             --repo-root "${CMAKE_CURRENT_LIST_DIR}/../.."
             --installed-prefix "${_prefix}"
             --inspector-mode "${_pulp_inspector_mode}"
+            ${_pulp_absent_integrations}
     RESULT_VARIABLE _header_parity_rc
     OUTPUT_VARIABLE _header_parity_stdout
     ERROR_VARIABLE _header_parity_stderr)

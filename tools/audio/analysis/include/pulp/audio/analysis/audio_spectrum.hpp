@@ -18,7 +18,7 @@
 /// they delegate to the buffer-level functions here so there is a single
 /// analysis implementation.
 ///
-/// ── Analyzer Determinism Contract (shared by both analyzers) ───────────────
+/// ── Determinism contract for magnitude response and THD ───────────────
 /// Every spectral fact below is deterministic for identical input on a given
 /// platform. The per-analyzer specifics (window, length, stimulus, coherence)
 /// are stated on each entry point and echoed verbatim into the curve artifact.
@@ -42,6 +42,7 @@
 
 #include <pulp/audio/buffer.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -273,6 +274,43 @@ ResponseCurve response_relative_to_input(
 ResponseCurve magnitude_spectrum_curve(
     const pulp::audio::BufferView<const float>& signal, double sample_rate,
     std::span<const double> checkpoints_hz, const ResponseOptions& options = {});
+
+// ── Spectral comparison ──────────────────────────────────────────────────
+
+inline constexpr std::size_t kMaxSpectralComparisonFrames = 1u << 22;
+
+struct SpectralChannelComparison {
+    bool available = false;
+    double magnitude_difference_dbfs = kSilenceFloorDb;
+    std::string reason;
+};
+
+struct SpectralComparisonResult {
+    bool available = false;
+    bool passed = false;
+    std::size_t fft_length = 0;
+    std::size_t worst_channel = 0;
+    double worst_difference_dbfs = kSilenceFloorDb;
+    std::vector<SpectralChannelComparison> channels;
+    std::string reason;
+};
+
+/// Compare whole-record magnitudes with no taper or gain matching. For each
+/// channel the RMS distance is sqrt(sum_k (|A[k]| - |B[k]|)^2 / (N * L)),
+/// over all N bins of the next-power-of-two FFT of L samples. Phase changes
+/// can leave magnitudes unchanged. Truncating a shifted waveform may change them.
+///
+/// Ignore pairs with both RMS levels at or below -200 dBFS. If none remain,
+/// the comparison is unavailable. The worst available channel must be strictly
+/// below the tolerance (equality fails). Unavailable readings have no value.
+/// Throws std::invalid_argument for unequal shapes or rates, nonpositive rates,
+/// empty inputs, more than 2^22 frames, non-finite values or a tolerance
+/// outside (-200, 0] dBFS.
+SpectralComparisonResult
+compare_magnitude_spectra(const pulp::audio::BufferView<const float>& reference,
+                          const pulp::audio::BufferView<const float>& candidate,
+                          double reference_sample_rate, double candidate_sample_rate,
+                          double tolerance_dbfs = -60.0);
 
 // ── Phase / group delay ───────────────────────────────────────────────────
 

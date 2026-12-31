@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -99,6 +100,22 @@ class TraceGpuAnalysisCtestTests(unittest.TestCase):
                 machine="arm64",
             )
             self.assertEqual(resolved, explicit)
+
+
+class CargoTestLimitTests(unittest.TestCase):
+    def test_every_cargo_driven_test_sets_its_own_timeout(self) -> None:
+        # The first one to run also compiles the crate, which does not fit in
+        # the default limit a caller passes with `ctest --timeout`.
+        cmake = (Path(__file__).parents[1] / "CMakeLists.txt").read_text(encoding="utf-8")
+        locked = [
+            block
+            for block in re.findall(r"set_tests_properties\(([^)]*)\)", cmake)
+            if "RESOURCE_LOCK pulp-rs-cargo-test" in block
+        ]
+        self.assertGreaterEqual(len(locked), 4)
+        for block in locked:
+            with self.subTest(test=block.split()[0]):
+                self.assertRegex(block, r"\bTIMEOUT \d{3,}\b")
 
 
 if __name__ == "__main__":

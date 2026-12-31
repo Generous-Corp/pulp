@@ -15,15 +15,15 @@
   "pulp-canvas-native-no-ganesh": {
    "disposition": "triage-pending"
   },
+  "pulp-editor-first-frame-ab-pulp": {
+   "disposition": "covered-elsewhere",
+   "note": "the Vellum-side counterpart remains pulp-editor-first-frame-ab-vellum; the Pulp editor stack is absent from the Vellum SDK"
+  },
   "pulp-motion-frame-stamp-decode-cpp-frames": {
    "disposition": "triage-pending"
   },
   "pulp-motion-frame-stamp-emit": {
    "disposition": "triage-pending"
-  },
-  "pulp-editor-first-frame-ab-pulp": {
-   "disposition": "covered-elsewhere",
-   "note": "the Vellum-side counterpart remains pulp-editor-first-frame-ab-vellum; the Pulp editor stack is absent from the Vellum SDK"
   },
   "pulp-test-ab-compare": {
    "disposition": "covered-elsewhere",
@@ -378,6 +378,10 @@
   },
   "pulp-test-document-window": {
    "disposition": "lane"
+  },
+  "pulp-test-editor-close-inside-call": {
+   "disposition": "split-pending",
+   "note": "mixes ViewBridge (Pulp's own editor bridge, not in Vellum) with view and script code that Vellum serves"
   },
   "pulp-test-face-identity-full": {
    "disposition": "triage-pending"
@@ -1249,6 +1253,10 @@
   "pulp-test-visualization": {
    "disposition": "split-pending",
    "note": "not in Vellum: pulp/view/visualization_bridge.hpp, pulp/view/visualizers.hpp"
+  },
+  "pulp-test-vst3-plug-view-header": {
+   "disposition": "not-shipping",
+   "note": "checks vst3_plug_view.hpp, the VST3 editor of Pulp's own UI; with Vellum's UI the contract editor takes its place"
   },
   "pulp-test-w3c-tokens": {
    "disposition": "lane"

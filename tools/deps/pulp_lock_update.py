@@ -4,9 +4,10 @@
     python3 tools/deps/pulp_lock_update.py --latest
     python3 tools/deps/pulp_lock_update.py --tag v0.2.4 [--dry-run]
     python3 tools/deps/pulp_lock_update.py --anchor-only [--dry-run]
+    python3 tools/deps/pulp_lock_update.py --check
 
 The lock gains an entry for every platform the release publishes that Pulp can
-name (vellum_release.PLATFORMS). A platform already in the lock must be in the
+name (vellum_release.published_platforms). A platform already in the lock must be in the
 release, so an entry is never dropped. Naming the pinned tag again adds the
 platforms a pin made without them left out. A new platform whose verified SDK
 archive cannot be staged is reported and gets no entry.
@@ -14,6 +15,10 @@ archive cannot be staged is reported and gets no entry.
 ``--anchor-only`` keeps the pinned release and recomputes the manifest anchor
 for each SDK archive. Every other pin must already match the release.
 Successful writes use pulp.lock.v2, including updates from the v1 Darwin pin.
+
+``--check`` writes nothing and exits 1 unless every pin, manifest anchors
+included, matches the published release. tools/ci/vellum_pin_check.py runs it on
+pull requests that change pulp.lock. It reads only pulp.lock under ``--root``.
 
 Given a Vellum release tag the updater reads the release (read-only), requires
 its published SHA256SUMS, downloads the SDK and gpu-runtime archives into a
@@ -161,7 +166,7 @@ def verify_release(fetcher: Fetcher, tag: str, workdir: Path, vellum: dict, *,
             archive = release.fetch(fetcher, name, workdir / name)
             digest = release.digests[name]
             try:
-                manifest = archive_manifest_digest(archive, digest)
+                manifest = archive_manifest_digest(archive, digest, platform=platform, source_commit=sha)
             except (OSError, ValueError, tarfile.TarError) as error:
                 if platform not in vellum["sdk"]:
                     # Its bytes match the release, but Pulp could not stage it. That
@@ -316,11 +321,15 @@ def write_all(files: dict[Path, str]) -> None:
         raise Refusal(f"could not write {error.filename}: {error}") from error
 
 
-def anchor_only(root: Path, fetcher: Fetcher, *, dry_run: bool = False,
+def anchor_only(root: Path, fetcher: Fetcher, *, dry_run: bool = False, check: bool = False,
                 log: Callable[[str], None] = print) -> str:
-    """Recompute the pinned SDK manifest anchors; writes only pulp.lock."""
+    """Recompute the pinned SDK manifest anchors; writes only pulp.lock.
+
+    With <check> it writes nothing and refuses anchors that are not current.
+    """
     lock_path = root / "pulp.lock"
-    lock_text = lock_path.read_text(encoding="utf-8")
+    # Bytes, because text mode would hide a CRLF from the formatting check below.
+    lock_text = lock_path.read_bytes().decode("utf-8")
     original = pulp_lock.load(lock_path)
     old = lock_v2(original, repair_anchor=True)
     # Every field but the anchors must already be valid.
@@ -350,6 +359,17 @@ def anchor_only(root: Path, fetcher: Fetcher, *, dry_run: bool = False,
         raise Refusal(f"{tag}'s renderer lock hashes to {renderer}, not pulp.lock's "
                       f"render_toolchain.lock_digest {old['render_toolchain']['lock_digest']}")
     new = {**old, "vellum": {**vellum, "sdk": verified.sdk}}
+    if check:
+        wrong = sorted(platform for platform, entry in verified.sdk.items()
+                       if old["vellum"]["sdk"][platform].get("manifest_digest") != entry["manifest_digest"])
+        if wrong:
+            raise Refusal(f"{tag}'s staging manifest does not match pulp.lock for {', '.join(wrong)}")
+        log(f"pulp.lock matches the immutable release {tag} at {verified.sha}: renderer lock {renderer}")
+        for platform, entry in sorted(verified.sdk.items()):
+            log(f"  sdk {platform}: archive {entry['digest']}, staging manifest {entry['manifest_digest']}")
+        for platform, entry in sorted(verified.gpu_runtime.items()):
+            log(f"  gpu-runtime {platform}: archive {entry['digest']}")
+        return tag
     if new == original:
         log(f"pulp.lock's manifest anchor for {tag} is current")
         return tag
@@ -443,15 +463,19 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument("--latest", action="store_true", help="the highest published non-prerelease tag")
     which.add_argument("--anchor-only", action="store_true",
                        help="keep the pin and recompute the SDK manifest anchors")
+    which.add_argument("--check", action="store_true",
+                       help="write nothing; exit 1 unless every pin matches the published release")
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--ghread", action="store_true", help="read the API through the ghread wrapper")
     parser.add_argument("--allow-downgrade", action="store_true")
     parser.add_argument("--dry-run", action="store_true", help="verify everything, write nothing")
     parser.add_argument("--github-output", type=Path, help="append tag=<pinned tag> for a workflow step")
     args = parser.parse_args(argv)
+    if args.check and args.github_output:
+        parser.error("--check writes nothing, so it takes no --github-output")
     try:
-        if args.anchor_only:
-            pinned = anchor_only(args.root, Fetcher(args.ghread), dry_run=args.dry_run)
+        if args.anchor_only or args.check:
+            pinned = anchor_only(args.root, Fetcher(args.ghread), dry_run=args.dry_run, check=args.check)
         else:
             pinned = update(args.root, Fetcher(args.ghread), tag=args.tag, latest=args.latest,
                             allow_downgrade=args.allow_downgrade, dry_run=args.dry_run)

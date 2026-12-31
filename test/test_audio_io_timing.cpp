@@ -202,6 +202,22 @@ TEST_CASE("latency composition rejects unspecified timing authority") {
     CHECK(make_latency_snapshot(timing, 4, 48000.0).has_value());
 }
 
+TEST_CASE("WASAPI render interleave silences undisclosed engine channels",
+          "[audio][timing][wasapi][render]") {
+    const float left[] = {1.0f, 2.0f};
+    const float* channels[] = {left};
+    float destination[] = {-9.0f, -9.0f, -9.0f, -9.0f, -9.0f, -9.0f};
+
+    pulp::audio::win::interleave_render_buffer(destination, 2, 3, channels, 1);
+
+    CHECK(destination[0] == 1.0f);
+    CHECK(destination[1] == 0.0f);
+    CHECK(destination[2] == 0.0f);
+    CHECK(destination[3] == 2.0f);
+    CHECK(destination[4] == 0.0f);
+    CHECK(destination[5] == 0.0f);
+}
+
 TEST_CASE("WASAPI timing reconstructs the reported render maximum exactly",
           "[audio][timing][wasapi]") {
     win::WasapiTimingValues values{};
@@ -436,16 +452,18 @@ TEST_CASE("Linux dispatch publishes connected JACK timing and invalidates it",
         SKIP("Pulp did not select a running compiled JACK backend");
 
 #if defined(PULP_HAS_JACK)
+    // pulp::audio loads libjack itself, so this program does not link it.
+    const linux_platform::JackApi* jack = linux_platform::jack_api();
+    REQUIRE(jack);
     jack_status_t probe_status{};
-    auto* probe = jack_client_open(
-        "pulp_timing_test_probe", JackNoStartServer, &probe_status);
+    auto* probe = jack->client_open("pulp_timing_test_probe", JackNoStartServer, &probe_status);
     REQUIRE(probe);
-    const char** playback_ports = jack_get_ports(
-        probe, nullptr, nullptr, JackPortIsPhysical | JackPortIsInput);
+    const char** playback_ports =
+        jack->get_ports(probe, nullptr, nullptr, JackPortIsPhysical | JackPortIsInput);
     const bool has_physical_playback = playback_ports && playback_ports[0];
     if (playback_ports)
-        jack_free(playback_ports);
-    jack_client_close(probe);
+        jack->free(playback_ports);
+    jack->client_close(probe);
     if (!has_physical_playback)
         SKIP("JACK server exposes no physical playback ports");
 #endif

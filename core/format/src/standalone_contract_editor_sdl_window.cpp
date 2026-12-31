@@ -68,7 +68,7 @@ class SdlEditorWindow {
         SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
         // The editor may look the window up over a display connection of its own,
         // so the display must have it, at its size, by now.
-        SDL_SyncWindow(window_);
+        seams_.sync_window(window_);
         parent_ = seams_.native_parent ? seams_.native_parent(window_) : sdl_native_parent(window_);
         if (!session_->attach(parent_)) {
             runtime::log_error("Standalone: the editor did not attach to its window");
@@ -165,21 +165,26 @@ class SdlEditorWindow {
             return;
         switch (event.type) {
         case SDL_EVENT_DROP_BEGIN:
-            // Nothing of an earlier drag whose end never came.
-            drop_ = {};
+            end_drag();
             break;
         case SDL_EVENT_DROP_POSITION:
             dragging_ = true;
             target->drag_moved(event.x, event.y);
             break;
         case SDL_EVENT_DROP_FILE:
-            if (event.data != nullptr)
+            if (event.data != nullptr) {
+                // If a backend mixes kinds, the most recent kind owns the drop.
+                drop_.text.clear();
                 drop_.files.emplace_back(event.data);
+            }
             break;
         case SDL_EVENT_DROP_TEXT:
             // SDL sends dropped text one line at a time.
-            if (event.data != nullptr)
+            if (event.data != nullptr) {
+                // If a backend mixes kinds, the most recent kind owns the drop.
+                drop_.files.clear();
                 drop_.text += (drop_.text.empty() ? "" : "\n") + std::string(event.data);
+            }
             break;
         case SDL_EVENT_DROP_COMPLETE: {
             const auto drop = std::exchange(drop_, {});
@@ -212,9 +217,9 @@ class SdlEditorWindow {
             return;
         // Raising alone leaves a minimized window where it is. Restoring any
         // other would undo a maximized one.
-        if ((SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) != 0)
-            SDL_RestoreWindow(window_);
-        SDL_RaiseWindow(window_);
+        if ((seams_.window_flags(window_) & SDL_WINDOW_MINIMIZED) != 0)
+            seams_.restore_window(window_);
+        seams_.raise_window(window_);
     }
 
     /// The editor's session, or null while there is none to call.
@@ -435,37 +440,6 @@ class SdlSettingsWindow {
     SdlEditorWindow window_;
 };
 
-/// Runs frames while the user holds a window's edge or title bar on Windows.
-/// The system then keeps the thread in a loop of its own and SDL returns no
-/// events, but it tells event watches, at timer rate, that the window wants
-/// drawing. Without this the editor stands still until the button is let go.
-/// SDL does the same while a popup menu owned by the window is open, so an
-/// editor that shows one is ticked from inside its own menu call, as a plug-in
-/// host's timer does too.
-class SdlLiveFrames {
-  public:
-    explicit SdlLiveFrames(std::function<void(SDL_WindowID)> frame) : frame_(std::move(frame)) {
-        SDL_AddEventWatch(&SdlLiveFrames::seen, this);
-    }
-    ~SdlLiveFrames() {
-        SDL_RemoveEventWatch(&SdlLiveFrames::seen, this);
-    }
-    SdlLiveFrames(const SdlLiveFrames&) = delete;
-    SdlLiveFrames& operator=(const SdlLiveFrames&) = delete;
-
-  private:
-    static bool SDLCALL seen(void* self, SDL_Event* event) {
-        const auto& live = *static_cast<SdlLiveFrames*>(self);
-        // `data1` is 1 only inside that loop. A watch runs on whichever thread
-        // sends the event.
-        if (event->type == SDL_EVENT_WINDOW_EXPOSED && event->window.data1 == 1 &&
-            SDL_IsMainThread())
-            live.frame_(event->window.windowID);
-        return true;
-    }
-    std::function<void(SDL_WindowID)> frame_;
-};
-
 } // namespace
 
 bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, EditorFactory& factory,
@@ -580,6 +554,19 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
                      options.screen_visible_height))
         return false;
     auto* editor = window.session();
+    for (auto* panel : options.panels)
+        panel->set_primary_window(sdl_panel_window(window.parent()));
+    if (options.on_window_ready)
+        options.on_window_ready(window.window());
+    if (!options.headless && !closed)
+        window.show();
+
+    using Clock = SdlMainThreadTasks::Clock;
+    constexpr auto kFrame = std::chrono::microseconds(16667);
+    auto frame_end = Clock::now() + kFrame;
+    // True only while the loop waits for events: a frame run from inside one of
+    // the editor's own calls would enter the editor twice.
+    bool waiting = false;
 #if defined(_WIN32)
     SdlChildKeyHook key_hook(
         [&](void* child) {
@@ -596,21 +583,8 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
             });
             return target;
         },
-        keys);
+        keys, waiting);
 #endif
-    for (auto* panel : options.panels)
-        panel->set_primary_window(sdl_panel_window(window.parent()));
-    if (options.on_window_ready)
-        options.on_window_ready(window.window());
-    if (!options.headless && !closed)
-        window.show();
-
-    using Clock = SdlMainThreadTasks::Clock;
-    constexpr auto kFrame = std::chrono::microseconds(16667);
-    auto frame_end = Clock::now() + kFrame;
-    // True only while the loop waits for events: a frame run from inside one of
-    // the editor's own calls would enter the editor twice.
-    bool waiting = false;
     // The open settings window with this id, or null.
     const auto settings_window = [&](SDL_WindowID id) {
         SdlSettingsWindow* found = nullptr;
@@ -621,9 +595,9 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
         });
         return found;
     };
-    const SdlLiveFrames live_frames([&](SDL_WindowID moved) {
+    const SdlLiveFrames live_frames(waiting, [&](SDL_WindowID moved) {
         const auto now = Clock::now();
-        if (!waiting || closed || options.headless || now < frame_end || moved == 0 ||
+        if (closed || options.headless || now < frame_end || moved == 0 ||
             (moved != SDL_GetWindowID(window.window()) && settings_window(moved) == nullptr))
             return;
         waiting = false;

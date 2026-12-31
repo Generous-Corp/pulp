@@ -1,5 +1,6 @@
 #pragma once
 
+#include <pulp/format/detail/main_thread_timer.hpp>
 #include <pulp/runtime/alive_token.hpp>
 
 // The AU v2 MIDI-processor adapter wraps Apple's AudioUnitSDK (Apple-only,
@@ -19,6 +20,7 @@
 #include <pulp/state/parameter_event_queue.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 
@@ -96,6 +98,10 @@ public:
 
     OSStatus Initialize() override;
     void Cleanup() override;
+    /// The last call before a host disposes of the unit, on whichever thread
+    /// it uses: the unsaved-state check on the main thread ends here, before
+    /// Cleanup() and the destructors take the unit apart under it.
+    void PreDestructor() override;
 
     /// A host reset breaks the timeline the Processor last saw, so the next
     /// observed block reports `ProcessContext::timing.discontinuity`.
@@ -139,6 +145,16 @@ public:
 
     OSStatus SaveState(CFPropertyListRef* outData) override;
     OSStatus RestoreState(CFPropertyListRef plist) override;
+    /// Host SysEx messages refused so far, because they were longer than
+    /// `kMaxSysexInputBytes` or too many were waiting. Any thread.
+    std::uint32_t refused_sysex_count() const noexcept {
+        return refused_sysex_.load(std::memory_order_relaxed);
+    }
+
+    /// One check of Processor::flag_state_dirty(), as the paced poll makes it.
+    void publish_state_dirty() {
+        state_dirty_.poll();
+    }
 
     Float64 GetLatency() override;
 
@@ -215,6 +231,7 @@ private:
     // the render thread.
     state::ListenerToken ui_push_listener_;
     ParameterDisplayNamePublisher parameter_display_names_;
+    detail::StateDirtyWatch state_dirty_;
 
     // Parameter-event sidecar, set on the Processor each block so the
     // param-events contract is uniform across formats. AU v2 has no scheduled /
@@ -228,7 +245,7 @@ private:
     // effect adapter so behavior is uniform across formats.
     static constexpr std::size_t kMaxEventsPerBlock = kMaxMidiEventsPerBlock;
     static constexpr std::size_t kMaxSysexPerBlock = 64;
-    static constexpr std::size_t kMaxSysexPayloadBytes = 512;
+    static constexpr std::size_t kMaxSysexPayloadBytes = kMaxSysexInputBytes;
     midi::MidiBuffer midi_in_;
     midi::MidiBuffer midi_out_;
 
@@ -242,6 +259,7 @@ private:
         uint16_t length = 0;
     };
     runtime::SpscQueue<SysexChunk, 32> sysex_in_queue_;
+    std::atomic<std::uint32_t> refused_sysex_{0};
 
     // MIDI output: the host installs a callback via
     // kAudioUnitProperty_MIDIOutputCallback (main thread) that the render path

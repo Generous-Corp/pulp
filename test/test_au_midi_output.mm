@@ -151,3 +151,87 @@ TEST_CASE("AU v3 delivers processor MIDI output through the host's output block"
         [unit release];
     }
 }
+
+namespace {
+
+// Puts down a note and both pedals on the first block it runs, and no more.
+class HoldingProcessor : public MidiOutProcessor {
+  public:
+    void define_parameters(pulp::state::StateStore&) override {}
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer& midi_out,
+                 const pulp::format::ProcessContext&) override {
+        if (held)
+            return;
+        held = true;
+        midi_out.add(pulp::midi::MidiEvent::note_on(2, 60, 100));
+        midi_out.add(pulp::midi::MidiEvent::cc(2, 64, 127));
+        midi_out.add(pulp::midi::MidiEvent::cc(3, 66, 127));
+    }
+    bool held = false;
+};
+
+std::unique_ptr<pulp::format::Processor> create_holding() {
+    return std::make_unique<HoldingProcessor>();
+}
+
+} // namespace
+
+TEST_CASE("AU v3 bypass releases the notes and pedals the processor left held",
+          "[au][auv3][midi][bypass]") {
+    @autoreleasepool {
+        ScopedFactoryRegistration registration(create_holding);
+        MidiOutProcessor::produces = true;
+        PulpAudioUnit* unit = make_unit('TstO');
+
+        std::vector<std::array<uint8_t, 3>> received;
+        std::vector<AUEventSampleTime> received_times;
+        auto* got = &received;
+        auto* got_times = &received_times;
+        unit.MIDIOutputEventBlock = ^AUAudioUnitStatus(AUEventSampleTime time, uint8_t,
+                                                       NSInteger length, const uint8_t* bytes) {
+          REQUIRE(length == 3);
+          got->push_back({bytes[0], bytes[1], bytes[2]});
+          got_times->push_back(time);
+          return noErr;
+        };
+
+        NSError* error = nil;
+        REQUIRE([unit allocateRenderResourcesAndReturnError:&error]);
+        OutputList out(2);
+        AudioUnitRenderActionFlags flags = 0;
+        AudioTimeStamp timestamp{};
+        timestamp.mSampleTime = 4096;
+        SECTION("valid sample time") {
+            timestamp.mFlags = kAudioTimeStampSampleTimeValid;
+        }
+        SECTION("unavailable sample time") {
+            timestamp.mFlags = 0;
+        }
+        AUInternalRenderBlock block = [unit internalRenderBlock];
+        const auto render = [&] {
+            const auto expected_time =
+                timestamp.mFlags & kAudioTimeStampSampleTimeValid
+                    ? static_cast<AUEventSampleTime>(timestamp.mSampleTime)
+                    : static_cast<AUEventSampleTime>(AUEventSampleTimeImmediate);
+            received.clear();
+            received_times.clear();
+            REQUIRE(block(&flags, &timestamp, kFrames, 0, out.list(), nullptr, nil) == noErr);
+            CHECK(received_times == std::vector<AUEventSampleTime>(received.size(), expected_time));
+            timestamp.mSampleTime += kFrames;
+        };
+
+        render();
+        REQUIRE(received.size() == 3);
+
+        unit.shouldBypassEffect = YES;
+        render();
+        using Message = std::array<uint8_t, 3>;
+        REQUIRE(received == std::vector<Message>{{0x82, 60, 0}, {0xB2, 64, 0}, {0xB3, 66, 0}});
+        render();
+        REQUIRE(received.empty());
+
+        [unit deallocateRenderResources];
+        [unit release];
+    }
+}

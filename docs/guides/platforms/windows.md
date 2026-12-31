@@ -184,8 +184,9 @@ pulp ship package --version 1.0.0
 ```
 
 The installer:
-- Installs VST3 to `%COMMONFILES%\VST3\`
-- Installs CLAP to `%COMMONFILES%\CLAP\`
+- Installs VST3 to `%COMMONPROGRAMW6432%\VST3\` (`C:\Program Files\Common Files\VST3`)
+- Installs CLAP to `%COMMONPROGRAMW6432%\CLAP\`
+- Removes a copy that an older Pulp installer put under `C:\Program Files (x86)`
 - Creates an uninstaller; plugin-only installers do not create Start Menu shortcuts
 - Registers with Windows Add/Remove Programs
 
@@ -197,7 +198,7 @@ For installs that don't require administrator privileges:
 pulp ship package --version 1.0.0 --per-user
 ```
 
-This installs to `%LOCALAPPDATA%\Programs\Common\` instead of `%COMMONFILES%\`.
+This installs to `%LOCALAPPDATA%\Programs\Common\` instead of `%COMMONPROGRAMW6432%\`.
 
 ## CI/CD (GitHub Actions)
 

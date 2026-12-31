@@ -4,8 +4,6 @@
 
 #include <pulp/ship/codesign.hpp>
 
-#include <array>
-#include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <system_error>
@@ -21,26 +19,6 @@ std::string trim_line_end(std::string s) {
 }
 
 } // namespace
-
-bool is_macho_file(const fs::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    std::array<unsigned char, 4> b{};
-    if (!in.read(reinterpret_cast<char*>(b.data()), b.size()))
-        return false;
-    const std::uint32_t big = (std::uint32_t{b[0]} << 24) | (std::uint32_t{b[1]} << 16) |
-                              (std::uint32_t{b[2]} << 8) | std::uint32_t{b[3]};
-    switch (big) {
-    case 0xfeedfaceu:
-    case 0xfeedfacfu: // big-endian thin
-    case 0xcefaedfeu:
-    case 0xcffaedfeu: // little-endian thin, as read big-endian
-    case 0xcafebabeu:
-    case 0xcafebabfu: // universal
-        return true;
-    default:
-        return false;
-    }
-}
 
 std::string bundle_executable_name(const fs::path& bundle) {
     const auto plist = bundle / "Contents" / "Info.plist";

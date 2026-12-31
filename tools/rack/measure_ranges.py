@@ -13,6 +13,7 @@ measure and CARTOG, open it headless, and read the map back.
 
     measure_ranges.py CVfunk                  # every module of one plugin
     measure_ranges.py CVfunk Ouros Node       # only these
+    measure_ranges.py CVfunk CVfunk/Ouros    # qualified form, same pack only
     measure_ranges.py --all                   # every installed plugin
 
 CARTOG GOES LAST. `onAdd` fires per module as RackWidget takes it, in the order
@@ -34,6 +35,8 @@ sprung. Rack is stopped as soon as the scan lands rather than left to idle.
 
 from __future__ import annotations
 
+import ctypes as c
+from contextlib import contextmanager
 import json
 import os
 import shutil
@@ -45,6 +48,93 @@ from typing import NamedTuple
 
 import crash_watch
 import param_units
+
+
+_COREMIDI_ATTEMPTS = 3
+
+
+class CoreMidiUnavailable(RuntimeError):
+    """CoreMIDI could not be acquired before launching Rack."""
+
+
+def _coremidi_supported() -> bool:
+    return sys.platform == "darwin"
+
+
+def _load_coremidi_frameworks():
+    if not _coremidi_supported():
+        return None, None
+    return (c.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"),
+            c.CDLL("/System/Library/Frameworks/CoreMIDI.framework/CoreMIDI"))
+
+
+def _create_coremidi_client():
+    try:
+        cf, midi = _load_coremidi_frameworks()
+    except Exception as exc:  # noqa: BLE001 - third-party platform boundary
+        raise CoreMidiUnavailable(f"CoreMIDI framework load failed: {exc}") from exc
+    if cf is None or midi is None:
+        return None, None
+    cf.CFStringCreateWithCString.argtypes = [c.c_void_p, c.c_char_p, c.c_uint32]
+    cf.CFStringCreateWithCString.restype = c.c_void_p
+    cf.CFRelease.argtypes = [c.c_void_p]
+    cf.CFRelease.restype = None
+    midi.MIDIClientCreate.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p,
+                                      c.POINTER(c.c_uint32)]
+    midi.MIDIClientCreate.restype = c.c_int32
+    midi.MIDIClientDispose.argtypes = [c.c_uint32]
+    midi.MIDIClientDispose.restype = c.c_int32
+    try:
+        name = cf.CFStringCreateWithCString(
+            None, b"Pulp headless Rack readiness", 0x08000100)
+    except Exception as exc:  # noqa: BLE001 - third-party platform boundary
+        raise CoreMidiUnavailable(f"CoreMIDI client name failed: {exc}") from exc
+    if not name:
+        raise CoreMidiUnavailable("CoreMIDI client name could not be created")
+    try:
+        for attempt in range(1, _COREMIDI_ATTEMPTS + 1):
+            ref = c.c_uint32(0)
+            try:
+                result = midi.MIDIClientCreate(name, None, None, c.byref(ref))
+            except Exception as exc:  # noqa: BLE001 - third-party platform boundary
+                raise CoreMidiUnavailable(
+                    f"CoreMIDI client creation raised on attempt {attempt}: {exc}") from exc
+            if result == 0 and ref.value != 0:
+                break
+            if attempt < _COREMIDI_ATTEMPTS:
+                time.sleep(0.5 * attempt)
+    finally:
+        try:
+            cf.CFRelease(name)
+        except Exception as exc:  # noqa: BLE001 - third-party platform boundary
+            raise CoreMidiUnavailable(f"CoreMIDI client name cleanup failed: {exc}") from exc
+    if result != 0 or ref.value == 0:
+        raise CoreMidiUnavailable(
+            f"CoreMIDI client creation failed after {attempt} attempts "
+            f"({result}, client={ref.value})")
+    if attempt > 1:
+        print(f"CoreMIDI client acquired after {attempt} attempts", file=sys.stderr)
+    return midi, ref.value
+
+
+@contextmanager
+def coremidi_hold():
+    """Hold one no-port CoreMIDI client for the caller's complete run."""
+    if not _coremidi_supported():
+        yield
+        return
+    midi, client = _create_coremidi_client()
+    try:
+        yield
+    finally:
+        try:
+            result = midi.MIDIClientDispose(client)
+        except Exception as exc:  # noqa: BLE001 - third-party platform boundary
+            print(f"CoreMIDI client cleanup raised: {exc}", file=sys.stderr)
+        else:
+            if result != 0:
+                print(f"CoreMIDI client cleanup failed ({result}, client={client})",
+                      file=sys.stderr)
 
 # Pro before Free, because a machine with both is a machine where Pro is the
 # one being used. Overridable, because neither is guaranteed to be the build
@@ -108,6 +198,60 @@ def installed_modules(plugin: str) -> list[str]:
                 doc = json.load(f)
             return [m["slug"] for m in doc.get("modules", []) if m.get("slug")]
     return []
+
+
+def validate_requested_models(plugin: str, selectors: list[str],
+                              available: list[str] | None = None) -> list[str]:
+    """Normalize explicit model selectors and refuse cross-pack identities.
+
+    The command's first argument names one installed pack.  Older callers then
+    supplied bare model slugs, which made a typo or a model copied from another
+    pack look like a valid request until Rack opened the patch.  Rack is the
+    wrong place to discover that error: it can show a missing-module dialog,
+    write a misleading scan log, and leave an operator thinking their install
+    is incomplete.
+
+    Qualified ``Pack/Model`` selectors are accepted as a convenience, but the
+    pack must agree with the command's pack and every model must be present in
+    that pack's installed manifest.  Validation is deliberately independent of
+    Rack so callers can prove that no launch happened on invalid input.
+    """
+    if (not plugin or plugin in (".", "..") or plugin.startswith("-")
+            or "/" in plugin or "\\" in plugin):
+        raise ValueError("refusing Rack launch: expected one pack name")
+    if available is None:
+        available = installed_modules(plugin)
+    if not available and not selectors:
+        raise ValueError(f"refusing Rack launch: no models in the installed manifest for '{plugin}'")
+    known = set(available)
+    normalized: list[str] = []
+    errors: list[str] = []
+    seen: set[str] = set()
+    for selector in selectors:
+        owner, sep, model = selector.partition("/")
+        if sep:
+            if not owner or not model or "/" in model:
+                errors.append(f"malformed qualified module '{selector}'")
+                continue
+            if owner != plugin:
+                errors.append(
+                    f"mixed-pack module '{selector}' (command pack is '{plugin}')")
+                continue
+        else:
+            model = selector
+        if model not in known:
+            errors.append(f"'{plugin}/{model}' is not in the installed manifest")
+            continue
+        if model in seen:
+            errors.append(f"duplicate module '{plugin}/{model}'")
+            continue
+        seen.add(model)
+        normalized.append(model)
+    if errors:
+        raise ValueError(
+            "refusing Rack launch: explicit module selection is invalid\n  "
+            + "\n  ".join(errors))
+    return normalized or list(available)
 
 
 def write_patch(path: str, plugin: str, models: list[str]) -> int:
@@ -658,7 +802,7 @@ def launch_once(rack: str, patch: str, scan_window: float) -> Launch:
     return Launch(log, why, crashes, died)
 
 
-def run_rack(rack: str, patch: str, scan_window: float,
+def _run_rack_attempts(rack: str, patch: str, scan_window: float,
              attempts: int = ATTEMPTS) -> tuple[str, str]:
     """Launch until one launch measures, or the attempts run out.
 
@@ -700,6 +844,13 @@ def run_rack(rack: str, patch: str, scan_window: float,
             print(f"    launch {attempt}: {why} — retrying", flush=True)
             time.sleep(2.0)
     return log, f"{attempts} launches, last: {why}"
+
+
+def run_rack(rack: str, patch: str, scan_window: float,
+             attempts: int = ATTEMPTS) -> tuple[str, str]:
+    """Run Rack with a CoreMIDI client, or raise CoreMidiUnavailable before launch."""
+    with coremidi_hold():
+        return _run_rack_attempts(rack, patch, scan_window, attempts)
 
 
 def round_trip_faults(portmap: dict, tolerance: float = 1e-4) -> list[str]:
@@ -775,16 +926,25 @@ def main(argv: list[str]) -> int:
         print("every recorded conversion round-trips")
         return 0
 
+    if args[0] == "--all":
+        if len(args) > 1:
+            print("refusing Rack launch: --all does not accept model selectors",
+                  file=sys.stderr)
+            return 2
+        plugins = installed_plugins()
+        only: list[str] = []
+    else:
+        plugins = [args[0]]
+        try:
+            only = validate_requested_models(args[0], args[1:])
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
     rack = rack_binary()
     if not rack:
         print("no Rack found; set FORGE_RACK_BIN", file=sys.stderr)
         return 2
-
-    if args[0] == "--all":
-        plugins = installed_plugins()
-    else:
-        plugins = [args[0]]
-    only = args[1:] if len(args) > 1 and args[0] != "--all" else []
 
     # How long a launch that HAS loaded the patch gets to finish scanning. A
     # big library is a lot of widgets to build; a wedged launch is caught by
@@ -815,7 +975,12 @@ def main(argv: list[str]) -> int:
         before = measured(read_portmap(), plugin)
         print(f"{plugin}: placing {len(models)} modules and the scanner "
               f"— headless Rack opens an audio device briefly", flush=True)
-        batch = measure_batch(rack, plugin, models, scan_window)
+        try:
+            batch = measure_batch(rack, plugin, models, scan_window)
+        except CoreMidiUnavailable as exc:
+            print(f"{plugin}: CoreMIDI preflight failed before Rack launch: {exc}",
+                  file=sys.stderr)
+            return 2
 
         if batch.skipped:
             failures.append(f"{plugin}: crashed Rack and were written to the "

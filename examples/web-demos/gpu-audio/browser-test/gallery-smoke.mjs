@@ -34,7 +34,7 @@ const CLOUDFLARE = resolve(REPO, "examples/web-demos/wclap-build/cloudflare");
 const ASSEMBLE = join(CLOUDFLARE, "assemble-gallery.mjs");
 const UI_SRC = resolve(REPO, "examples/web-demos/super-convolver-ui");
 const BRIDGE_SRC = resolve(REPO, "examples/web-demos/gpu-audio/js");
-const BRIDGE_FILES = ["gpu-bridge.mjs", "gpu-worker.mjs", "gpu-ring.mjs"];
+const BRIDGE_FILES = ["gpu-bridge.mjs", "gpu-worker.mjs", "gpu-ring.mjs", "adaptive-depth.mjs", "self-test.mjs"];
 const DSP_FILES = ["pulp-gpu-dsp.js", "pulp-gpu-dsp.wasm"];
 
 // The 23 gallery targets + both SuperConvolver modules. Kept in step with
@@ -93,7 +93,7 @@ try {
   for (const t of TARGETS) await writeFile(join(build, `${t}.wasm`), `stub:${t}`);
   await writeFile(join(wamBuild, "SuperConvolverWorklet.js"), "// stub");
   for (const f of ["PulpSuperConvolverUi.js", "PulpSuperConvolverUi.wasm", "PulpSuperConvolverUi.data"])
-    await writeFile(join(uiBuild, f), "// stub");
+    await writeFile(join(uiBuild, f), "// stub that loads PulpSuperConvolverUi.data");
   for (const f of DSP_FILES) await writeFile(join(gpuBuild, f), "// stub");
 
   const bridgePresent = BRIDGE_FILES.every((f) => existsSync(join(BRIDGE_SRC, f)));
@@ -202,6 +202,23 @@ try {
     check(`${rel} carries no GPU/Engine surface`, clean,
           clean ? "no gpu/engine token" : "the shipped page mentions gpu/engine");
   }
+  // 4: a module built on a Vellum SDK has no .data file. One that names the file
+  //     and lacks it is a broken build, and its pages use the generated grid.
+  const pages = ["super-convolver/wam", "super-convolver/wclap", ...(existsSync(gpuDir) ? ["super-convolver-gpu"] : [])];
+  for (const [what, script, mounted] of [
+    ["without a .data file", "// stub", true],
+    ["missing its .data file", "// stub that loads PulpSuperConvolverUi.data", false],
+  ]) {
+    const ui = await mkdtemp(join(work, "ui-"));
+    const site = await mkdtemp(join(work, "public-"));
+    await writeFile(join(ui, "PulpSuperConvolverUi.js"), script);
+    await writeFile(join(ui, "PulpSuperConvolverUi.wasm"), "// stub");
+    const args = galleryArgs.map((a) => (a === uiBuild ? ui : a));
+    await run(process.execPath, [...args, "--out", site], { cwd: CLOUDFLARE });
+    const wrong = pages.filter((p) => existsSync(join(site, p, "PulpSuperConvolverUi.js")) !== mounted);
+    check(`an editor ${what} is ${mounted ? "on" : "left off"} every page`, wrong.length === 0, wrong.join(", "));
+  }
+
   const gridOut = join(work, "public-ui-off");
   await run(process.execPath, [...galleryArgs, "--out", gridOut, "--ui-off"], { cwd: CLOUDFLARE });
   for (const [abi, adapter, dsp] of [

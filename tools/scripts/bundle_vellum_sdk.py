@@ -123,12 +123,24 @@ def _canonical(name: str) -> Path:
     return Path(*[part for part in PurePosixPath(name).parts if part not in (".", "/")])
 
 
-def _safe_extract(archive: Path, destination: Path) -> None:
+def _safe_extract(archive: Path, destination: Path, *, regular_only: bool = False) -> None:
     with tarfile.open(archive, "r:gz") as bundle:
         root = destination.resolve()
         members = bundle.getmembers()
         symlinks: set[Path] = set()
+        names: set[str] = set()
         for member in members:
+            if regular_only:
+                name = member.name
+                # Tar directory members commonly carry a trailing slash.  It
+                # is metadata for extraction, not part of the canonical path
+                # we compare or use for collision detection.
+                canonical_name = name.rstrip("/") if member.isdir() else name
+                if (not (member.isreg() or member.isdir()) or not canonical_name
+                        or canonical_name != _canonical(canonical_name).as_posix()
+                        or "\\" in name or canonical_name.casefold() in names):
+                    raise ValueError(f"invalid or repeated web SDK member: {name!r}")
+                names.add(canonical_name.casefold())
             target = (destination / member.name).resolve()
             if target != root and root not in target.parents:
                 raise ValueError(f"archive member escapes destination: {member.name}")
@@ -523,6 +535,21 @@ def staged_tree_error(sdk_root: Path, digest: str, expected_manifest: str) -> st
     return None
 
 
+def installed_reference_entries(unpacked: Path) -> dict[str, tuple[str, str, int]]:
+    """Apply CMake's DIRECTORY_PERMISSIONS only to the comparison reference.
+
+    Python's tar data filter creates directories using the caller's umask.
+    Both Vellum install rules specify 0755. Keep file modes and link targets
+    from the verified archive, and always read the installed tree as-is.
+    """
+    entries = tree_entries(unpacked)
+    if os.name == "posix":
+        for name, entry in entries.items():
+            if entry[0] == "dir":
+                entries[name] = ("dir", "", 0o755)
+    return entries
+
+
 def installed_tree_error(sdk_root: Path, archive: Path, digest: str) -> str | None:
     """Why an installed Vellum at <sdk_root> differs from the pinned <archive>, or None.
 
@@ -540,7 +567,7 @@ def installed_tree_error(sdk_root: Path, archive: Path, digest: str) -> str | No
         problem = staging_layout_error(unpacked)
         if problem:
             return problem
-        expected = tree_entries(unpacked)
+        expected = installed_reference_entries(unpacked)
     try:
         present = tree_entries(sdk_root)
     except OSError as error:
@@ -552,16 +579,23 @@ def installed_tree_error(sdk_root: Path, archive: Path, digest: str) -> str | No
     return None
 
 
-def archive_manifest_digest(archive: Path, digest: str) -> str:
-    """The sha256 of the manifest a staging of <archive> writes; what pulp.lock pins.
+def archive_manifest_digest(archive: Path, digest: str, *, platform: str = "",
+                            source_commit: str = "") -> str:
+    """Hash the manifest of the files consumers load from the pinned SDK.
 
     The archive is hashed against <digest> and extracted the way staging does,
-    so the value matches what bundle_vellum_sdk.py writes on any host.
+    so the value matches what staging checks on any host. A standalone web SDK
+    carries its own manifest for the web/ tree. It has no native installation.
     """
     with tempfile.TemporaryDirectory(prefix="pulp-vellum-manifest-") as raw:
         unpacked = Path(raw) / "vellum"
         unpacked.mkdir()
-        _safe_extract(_private_copy(archive, Path(raw) / "archive.tar.gz", digest), unpacked)
+        web = platform == vellum_release.WEB_SDK
+        _safe_extract(_private_copy(archive, Path(raw) / "archive.tar.gz", digest),
+                      unpacked, regular_only=web)
+        if web:
+            from vellum_web_sdk import web_manifest_digest
+            return web_manifest_digest(unpacked / "web", source_commit)
         problem = staging_layout_error(unpacked)
         if problem:
             raise ValueError(problem)

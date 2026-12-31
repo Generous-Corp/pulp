@@ -368,7 +368,7 @@ bool WasapiDevice::start(AudioCallback callback) {
         }
         if (SUCCEEDED(hr)) {
             std::memset(data, 0,
-                buffer_frames_ * actual_channels_ * sizeof(float));
+                        buffer_frames_ * static_cast<UINT32>(engine_channels_) * sizeof(float));
             hr = render_client_->ReleaseBuffer(buffer_frames_, 0);
             if (handle_route_invalidation_(hr)) {
                 callback_ = nullptr;
@@ -505,15 +505,13 @@ void WasapiDevice::render_thread_func() {
 
             callback_(input_view, output_view, ctx);
 
-            // Interleave the output into WASAPI's buffer
-            for (UINT32 frame = 0; frame < available; ++frame) {
-                for (int ch = 0; ch < actual_channels_; ++ch) {
-                    interleaved[frame * actual_channels_ + ch] = channel_ptrs_[ch][frame];
-                }
-            }
+            // Interleave with the device's stride and silence channels that
+            // were not exposed to the callback.
+            interleave_render_buffer(interleaved, available, engine_channels_, channel_ptrs_.data(),
+                                     actual_channels_);
         } else {
             // Silence
-            std::memset(data, 0, available * actual_channels_ * sizeof(float));
+            std::memset(data, 0, available * static_cast<UINT32>(engine_channels_) * sizeof(float));
         }
 
         hr = render_client_->ReleaseBuffer(available, 0);

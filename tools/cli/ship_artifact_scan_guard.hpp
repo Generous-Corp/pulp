@@ -245,6 +245,10 @@ inline std::optional<std::filesystem::path> sdk_prefix_from_cache(std::string_vi
 inline std::vector<std::string>
 release_scan_gates(std::string_view cache, const std::optional<std::string>& sdk_provenance) {
     auto gates = release_scan_gates_from_cache(cache);
+    // A development SDK can keep its watcher when environment hooks are
+    // disabled. A distribution scan must still reject that watcher.
+    if (std::find(gates.begin(), gates.end(), kGateDevEnvOff) != gates.end())
+        detail::add_gate(gates, kGateReloadShip);
     if (sdk_provenance)
         for (const auto& gate : release_scan_gates_from_provenance(*sdk_provenance))
             detail::add_gate(gates, gate);

@@ -380,6 +380,10 @@ std::vector<std::string> configure_arguments(const fs::path& source, const fs::p
         // pulp.lock's release, never latest or a tag from the environment or
         // a pulp.toml; the identity records that release.
         args.push_back("-DPULP_VELLUM=pinned");
+    } else {
+        // Named rather than left to the source default, which can differ per
+        // platform: validate_staged_install refuses the mode in these profiles.
+        args.push_back("-DPULP_UI_FROM_VELLUM_IN_TREE=OFF");
     }
     if (node_runtime)
         args.push_back("-DPULP_NODE_RUNTIME_EXECUTABLE=" + node_runtime->string());

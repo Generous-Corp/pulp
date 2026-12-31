@@ -411,6 +411,11 @@ Three things that are easy to get wrong:
   restart pending would never reach delivery through a host entrypoint if that
   check did not also test `state_dirty_pending()`.
 
+`setState` neither clears nor ignores the flag. Do not add code that tells a
+load's own flags from the user's: a load can run beside `process()`, and every
+version of that lost an edit in some order. The processor must not flag state it
+was just given.
+
 Regression: `[vst3][state][dirty]`, which covers both the v2 host and the
 v1-only host that drops the edge.
 
@@ -722,13 +727,16 @@ passes, because nothing in the build can see it.
 `kProcessContextRequirements` (declared in `vst3_adapter.hpp`), covering exactly
 the bits the decoder reads: `kNeedTempo`, `kNeedTimeSignature`,
 `kNeedTransportState`, `kNeedProjectTimeMusic`, `kNeedCycleMusic`,
-`kNeedSystemTime`, `kNeedFrameRate`, `kNeedContinousTimeSamples`. It is assigned in the constructor rather
+`kNeedSystemTime`, `kNeedFrameRate`, `kNeedContinousTimeSamples`,
+`kNeedBarPositionMusic`. It is assigned in the constructor rather
 than `initialize()` because the host latches the answer once before
 `setActive()` and, per the SDK, it "cannot be changed afterwards".
 
+`barPositionMusic` feeds `bar_start_beats` (a position in quarter notes);
+`ProcessContext::bar` is still derived from beats and meter.
+
 Fields the decoder ignores stay unrequested on purpose (`kNeedChord`,
-`kNeedSamplesToNextClock`, and `kNeedBarPositionMusic`, since the bar is
-derived), because the point of the mask is to let the host skip work nobody
+`kNeedSamplesToNextClock`), because the point of the mask is to let the host skip work nobody
 consumes.
 
 `continousTimeSamples` is not a `TransportField`: it feeds
@@ -843,6 +851,20 @@ that check runs before `has_editor()`. Things to keep straight:
   the scale it accepted. macOS hosts normally never call it.
 
 ## Gotchas
+
+### A bypassed block must still end what the plug-in left held
+
+The bypass short-circuit never calls the Processor, so it calls
+`PanicState::release_held` and writes the result to the output events: the
+note-offs and sustain/sostenuto pedal-ups for what the plug-in itself put
+down. Not channel-wide messages, which would cut other sources downstream.
+
+### A processor with no output bus must still be processed
+
+`main_output_active` stays true when the processor declares no output, with zero
+channels; otherwise the default `process(ProcessBuffers&)` returns before the
+plugin runs and a MIDI effect emits nothing. See the `clap` skill.
+
 
 ### Linux: the VST3 is a bundle, not a bare `.so`
 
@@ -1063,6 +1085,9 @@ proves they are still there:
   plug-in for as long as it runs.
 - `HostParameterEditBridge` checks `lifetime_` between its own callbacks, and
   `StateStoreParamPort` checks `Link::connected()` between its store calls.
+- `terminate_contract_views()` holds a reference to every contract view while it
+  closes their editors: closing ends a gesture, and a host may release a view in
+  that `endEdit`.
 - Code that calls a `StateStore` and may reach the host keeps
   `StateStore::lifetime()` and checks it before the next use of the store.
 
@@ -1453,6 +1478,15 @@ Things that fixture learned the hard way, if you extend it:
   controller-read case; without that case a refactor that drops it ships green while the
   host UI and host-side automation reads show a stale value.
 
+## `onSize` and the host's own view resize must not add up (macOS)
+
+A VST3 host calls `onSize` and also resizes its parent view, in either order.
+An autoresizing editor view took the last step twice and ended up larger than
+its window, so `PulpPlugView` and `ContractPlugView` fill the parent instead
+(`platform::fill_superview_on_resize`, `HostHooks::host_states_every_size`).
+The last size given to `onSize` is kept on the `PulpVst3Processor`
+(`remembered_editor_size()`), because a reopened editor is a new `IPlugView`.
+
 ## Editor parameter edits need `performEdit`
 
 The adapter's `process()` snapshot-diff reports parameter changes to the host,
@@ -1751,3 +1785,15 @@ bundle id before the Processor exists, so the announcement follows construction.
 That is safe because no GPU-audio work happens in a constructor: devices are
 created in `prepare()`. In a Vellum-UI tree the GPU device layer's hook registers Dawn's
 native bootstrap with that bundle.
+
+### Failed saves and refused states
+
+Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
+never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
+the last good payload when `serialize_plugin_state()` throws, and gives a state a
+new instance refused back unchanged until something changes. `process()` calls
+`rendering()`; `createView()` calls `window_probing()`, then `window_opened()` or,
+when no view could be made, `window_probe_cancel()`. So it knows when an instance
+is no longer new.
+`test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
+"When a save or a load fails" in `docs/guides/formats.md`.

@@ -27,6 +27,10 @@ and WebCLAP steps run from nested working directories, so those two calls must
 use `bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh"`; a relative
 `tools/ci/` path resolves inside the demo tree and fails before compilation.
 
+The workflow's two root configures pass `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`.
+The standalone Emscripten editor selects its own SDK with
+`PULP_WEB_UI_FROM_VELLUM`. The DSP modules do not link this package.
+
 ## Browser editor build option
 
 Standalone web builds default to `PULP_WEB_UI=OFF`. WAM and WebCLAP build
@@ -39,6 +43,17 @@ for the HostAdapter parameter bridge and module exports. The Web Plugins
 workflow runs the format fixtures in both modes and checks the UI-off
 compile databases for editor sources. The Cloudflare deploy passes `--ui-off`
 on both gallery assembly passes so both SuperConvolver pages use the grid.
+
+## Testing an editor with real worklets
+
+Use the [lifecycle test](../../../examples/web-demos/super-convolver-ui/README.md#check-both-formats-with-real-audio-worklets)
+to check the assembled editor on both formats. For an amplitude comparison,
+feed both inputs explicitly. A mono oscillator alone reaches one WAM channel
+(the second is zero-filled), while WebCLAP copies it to both. A downmixed
+analyser then reports a 6 dB difference even when the DSP is identical.
+Measure upstream of the muted destination and wait on the audio clock.
+A parameter read alone can report the adapter's cached value before the
+worklet has processed a block.
 
 ## WebCLAP adapter dependencies are separate from native linking
 
@@ -177,6 +192,14 @@ pass falsely when nothing ever dispatched. Two assertions carry real weight, and
 measures **0 ns**. A zero there is not evidence the GPU idled, and asserting either
 way manufactures false evidence. Report it; never gate on it.
 
+**A timed compute pass must name both timestamp slots in the browser.** The
+emdawnwebgpu binding passes `wgpu::kQuerySetIndexUndefined` to the browser as
+4294967295, the browser rejects the pass, and the whole command buffer is dropped:
+every sample reads back as zero and no call fails. Use `kUnusedBeginSlot` and
+`kUnusedEndSlot` in `gpu_compute.cpp`. When bring-up fails, `js/self-test.mjs` puts
+WebGPU's own message in the reason: `gpu-validation:` means a command was rejected,
+`selftest-mismatch:` means it ran and the samples are wrong.
+
 **Proving the ENGINE is not proving the PAGE.** The engine fixture is allowed to
 cheat — `validate-gpu.mjs` measures the impulse response on the CPU engine in one
 run and hands it to the worker in the next. A visitor gets no such favour, so
@@ -188,6 +211,13 @@ that a control exists (it can be inert), not that there are no errors (a silent
 fallback is errorless by design), and not a cumulative `produced > 0` (that latches
 on the first block ever made and then reads "GPU" forever, including while a lost
 device misses every deadline).
+
+The GPU audio worker and its ring belong to one audio session. The first
+start uses the page's preflight result. Reopening needs a new handshake,
+including the choice of WebCLAP module. The player's `onReady` handle releases
+the worker on stop. Check that the new counters start at zero and advance
+after the engine switch, and that a refused worker leaves CPU audio available
+with a reason.
 
 ### Getting the plugin's data OUT to the page (and the trap in it)
 
@@ -633,6 +663,15 @@ specific test when a fixture needs semantics beyond those shared invariants.
   root-owned slot (`View::interaction().active_overlay`), never the mirror: the
   mirror names the most recent claim anywhere in the process.
 
+### Keyboard layout on browser startup
+
+Measure the player keyboard's `clientWidth` in an animation frame after
+`ResizeObserver` delivery. A synchronous read while styles load can cause
+WebKit to report undelivered notifications. Coalesce updates and let a
+hidden keyboard wait for the next resize. The keyboard cases in
+`packages/pulp-web-player/test/custom-ui.test.mjs` cover the width change,
+held notes and hidden state.
+
 ### Web-player metadata is text, and links are web-only
 
 `@danielraffel/web-player` is a library boundary: demo titles, subtitles,
@@ -650,6 +689,18 @@ also receives library strings. Keep its HTML/selector scanners linear and cover
 long repeated whitespace/bracket inputs in `test/dom-security.test.mjs`; a test
 helper must not turn an adversarial label into a regular-expression denial of
 service.
+
+## Landmine: a WebCLAP host must pass the plugin's own port counts
+
+`process()` takes exactly the audio ports `clap.audio-ports` declares, each at its
+declared channel width: none in for an instrument, none at all for a MIDI effect.
+Pulp's CLAP adapter answers any other count or width with a silent block and
+`CLAP_PROCESS_CONTINUE`, so nothing errors. A host that always passes one stereo
+port in and out plays every effect and leaves every instrument silent, and the
+PulpGain proofs stay green. Prove a host with an instrument:
+`packages/pulp-web-player/test/wclap-processor-sound.mjs` for the worklet and
+`cloudflare/validate-pages.mjs` for the assembled pages. Pulp's only in-repo
+instrument module is the unpublished `TestTone` fixture.
 
 ## Landmine: CLAP has no parameter `unit` — only `value_to_text`
 
@@ -1277,6 +1328,16 @@ it.** Where to look:
   `EMSCRIPTEN_KEEPALIVE` seam), `super_convolver_web_host.hpp` (a browser shim
   implementing the editor's host interface), `pulp-ui.js` (`mountPulpUi`), `CMakeLists.txt`.
 - `tools/cmake/PulpWebUi.cmake` — builds the editor + Pulp's view/canvas/Skia stack to wasm.
+- `integrations/pulp-vellum/cmake/PulpWebUiVellum.cmake`: the same `pulp_add_web_ui()` with
+  `-DPULP_WEB_UI_FROM_VELLUM=ON`: views, canvas and browser host come from a Vellum SDK's
+  `web/view/` package. The editor uses Pulp's parameter store. With a
+  `vellum.sdk.web-wasm32` pin, configure resolves and verifies the web package
+  before it reads CMake code. `PULP_VELLUM_SDK_ARCHIVE` selects a local copy
+  of the pinned archive. A cached CMake package directory cannot select a
+  different SDK. With no web pin, name a local build with `VellumWebView_ROOT`.
+  An editor includes
+  its view layer through a spelling header (`examples/super-convolver/ui_spelling.hpp`), so
+  name `vw::` and `cv::` in editor code, never `pulp::view::` or `pulp::canvas::`.
 - The GPU page in `examples/web-demos/wclap-build/cloudflare/assemble-gallery.mjs`
   (`customUi` + the CSS that widens `#panel.pulp` and pins the canvas height).
 - Docs: `docs/guides/web-plugins.md` ("Native Editors on the Web"), and the size/tier

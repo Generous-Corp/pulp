@@ -126,7 +126,7 @@ clients) can drive them in one turn instead of multiple shell calls.
 | UI rendering + interaction | `pulp_screenshot` (render demo/script UI fixtures to PNG), `pulp_simulate_click`, `pulp_get_view_tree` |
 | Development Inspector | `pulp_control_profiles` provides static in-process profile metadata. `pulp_inspect_profiles` is a deprecated alias for it. `pulp_trace_start` and `pulp_trace_stop` use canonical capability control. Legacy discovery/capability/doctor, raw inspect, and Motion wrappers are not exposed. |
 | Capability control | Generated `pulp_control_*` tools provide typed exact-instance operations, broker-owned grants/consent, progress, cancellation, subscriptions, resources, and ACL-checked artifact reads. See [Capability control over MCP](capability-control-mcp.md). |
-| Audio model / WAV-first excerpt-find / live probe/scope JSON / display-only spectrogram + waveform PNGs / byte-layout file inspection / third-party plugin inspection + offline render / advisory before-after compare | `pulp_audio_model_list`, `pulp_audio_model_status`, `pulp_audio_model_activate`, `pulp_audio_excerpt_find`, `pulp_audio_read_bundle`, `pulp_audio_probe_json`, `pulp_audio_scope`, `pulp_audio_spectrogram`, `pulp_audio_waveform`, `pulp_audio_file_inspect`, `pulp_audio_plugin_inspect`, `pulp_audio_render`, `pulp_audio_compare` |
+| Audio model / WAV-first excerpt-find / live probe/scope JSON / display-only spectrogram + waveform PNGs / byte-layout file inspection / third-party plugin inspection + offline render / advisory before-after compare | `pulp_audio_model_list`, `pulp_audio_model_status`, `pulp_audio_model_activate`, `pulp_audio_excerpt_find`, `pulp_audio_read_bundle`, `pulp_audio_probe_json`, `pulp_audio_scope`, `pulp_audio_spectrogram`, `pulp_audio_waveform`, `pulp_audio_file_inspect`, `pulp_audio_plugin_inspect`, `pulp_audio_render`, `pulp_audio_validate`, `pulp_audio_compare` |
 | Timeline project editing, history, rendering + interchange | `pulp_timeline_project_open`, `pulp_timeline_command_apply`, `pulp_timeline_diff`, `pulp_timeline_undo`, `pulp_timeline_redo`, `pulp_timeline_validate`, `pulp_timeline_explain`, `pulp_timeline_render`, `pulp_timeline_export`, `pulp_timeline_import` |
 | Timeline views + devices | `pulp_timeline_view_outline`, `pulp_timeline_view_region`, `pulp_timeline_view_diff`, `pulp_timeline_device_catalog` |
 | Kit manifests | `pulp_kit`, `pulp_kit_search`, `pulp_kit_validate`, `pulp_kit_inspect`, `pulp_kit_plan`, `pulp_kit_verify`, `pulp_kit_apply`, `pulp_kit_remove`, `pulp_kit_pack`, `pulp_kit_publish_check`, `pulp_kit_init` |
@@ -200,8 +200,48 @@ and tail. Feed those IDs to `pulp_audio_render`, which performs a second isolate
 offline run (no DAW or audio device) and returns audio-analysis metrics. It can
 warm up asynchronous plugins, apply one initial parameter and settle before
 capture, drive one sample-timed `param`/`midi` event, append a tail, and retain a
-high-resolution WAV. Use the CLI when a scenario needs repeatable parameters or
+high-resolution WAV. Set `input_signal` to any `pulp audio render --help`
+stimulus, including `stepped-levels:1000,-36,-6,-36` or `pink-noise:42`.
+Use the CLI when a scenario needs repeatable parameters or
 MIDI events.
+
+Call `pulp_audio_validate` with `operation: "phase"`, the captured `file`,
+a matched dry `reference` and `frequencies_hz` such as `[750,6000]`.
+For each checkpoint, read `availability` before using `phase_rad` or
+`group_delay_samples`. Use `group_delay_expect` for a delay assertion.
+Read `structuredContent.exit_code` even when `isError` is true. A failed
+assertion (1) keeps its evidence. Unavailable readings (2) carry a reason.
+
+To check a reported delay, call `pulp_audio_validate` with
+`{"operation":"latency","file":"wet.wav","reference":"dry.wav","reported_samples":13}`.
+Use a unity-gain path with broadband noise, or set `latency_policy` to
+`"marker"` for a single pulse. Read `measured_samples` and `delta_samples`
+only when their availability flags are true. Omitting the report can still
+yield a measured delay, but the comparison remains unavailable (exit 2).
+
+For a comparison gate call `pulp_audio_validate` with
+`{"operation":"compare","reference":"reference.wav","file":"candidate.wav","mode":"spectral","tolerance":-60}`.
+Match the rates, channels and lengths. Spectral checks the worst whole-record
+magnitude difference in dBFS RMS and preserves gain. Use `mode: "null"` to
+check peak sample error instead. A silent spectral pair needs an active
+capture before it can yield a verdict.
+
+For programme loudness, call the same tool with `operation: "loudness"` and
+the captured `file`. The report includes integrated LUFS, LRA, sample peak and
+oversampled true peak, with an `availability` entry for each reading. Optional
+limits are `integrated_lufs_min`, `integrated_lufs_max`, `lra_max` and
+`true_peak_max`. For example, `{"operation":"loudness","file":"levels.wav","lra_max":15}`
+checks a 15 LU maximum. LRA uses separately gated three-second windows.
+A measured 21 LU range returns exit 1 and preserves the number in
+`structuredContent.lra_lu`. A partial final hop may be zero-padded for measurement, while
+eligibility always uses the real frame count. Incomplete windows, unsupported
+rates, malformed or truncated WAVs, non-finite samples and over-limit finite
+samples return exit 2 with a reason. The structured report carries the shared
+Doctor `schema_version`, `analyzer: "loudness"`, and basename `scenario`.
+Absolute local paths are omitted from JSON reasons by default. The default
+channel order is L/R/C/LFE/Ls/Rs/Lrs/Rrs for supported layouts, with LFE
+excluded from BS.1770 loudness. Empty or underflowing numeric limits are
+refused instead of being converted to zero.
 
 Use `pulp_audio_compare` to get an advisory before/after **judgment** between two
 WAVs (measure → compare → judge) through `pulp audio compare`. It delegates to the

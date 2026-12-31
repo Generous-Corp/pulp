@@ -46,6 +46,135 @@ def workflow_named_step(path: Path, job: str, name: str) -> dict[str, object]:
     )
 
 
+UI_MODE_OPTION = "-DPULP_UI_FROM_VELLUM_IN_TREE="
+
+
+def script_lines(script: str) -> list[str]:
+    """The script's lines, with continuations (`\` in sh, a backtick in pwsh)
+    joined."""
+    return re.sub(r"[\\`][ \t]*\n[ \t]*", " ", script).splitlines()
+
+
+def pulp_configures(script: str) -> list[str]:
+    """Each command in a step's script that configures the Pulp checkout."""
+    source = r'-S\s+(?:\.|"?\$\{?PULP_UNTRUSTED_SOURCE\}?"?|"?\$PWD"?)(?=\s|$)'
+    return [
+        line.strip()
+        for line in script_lines(script)
+        if not line.lstrip().startswith("#")
+        and re.search(r"\bcmake\b.*\s" + source, line)
+    ]
+
+
+def names_ui_mode(command: str, script: str) -> bool:
+    """Whether `command` passes the Vellum UI mode, itself or through an array
+    the same script fills on every path that reaches it.
+
+    An array filled inside a block the script leaves before `command` does not
+    count: `if [ "$mode" = ON ]; then args+=(...ON); fi` names nothing when the
+    mode is OFF. Indentation marks the blocks. A later `args=(...)` without the
+    mode, in any block, drops it again.
+    """
+    if UI_MODE_OPTION in command:
+        return True
+    lines = script_lines(script)
+    before = "\n".join(lines[: [line.strip() for line in lines].index(command)])
+    for name in re.findall(r"\$\{(\w+)\[@\]", command):
+        fills = list(re.finditer(
+            rf"^([ \t]*){name}(\+?)=\((.*?)\)[ \t]*$", before, re.M | re.S
+        ))
+        for position, filled in enumerate(fills):
+            indent = len(filled.group(1))
+            left_block = any(
+                len(line) - len(line.lstrip()) < indent
+                for line in before[filled.end():].splitlines()
+                if line.strip() and not line.lstrip().startswith("#")
+            )
+            dropped = any(
+                not later.group(2) and UI_MODE_OPTION not in later.group(3)
+                for later in fills[position + 1:]
+            )
+            if UI_MODE_OPTION in filled.group(3) and not left_block and not dropped:
+                return True
+    return False
+
+
+class WorkflowUiModeTests(unittest.TestCase):
+    """Every workflow that configures Pulp says which UI it builds.
+
+    A configure that leaves PULP_UI_FROM_VELLUM_IN_TREE out takes the source
+    default, so changing that default for one platform would silently change
+    what the workflow builds and tests.
+    """
+
+    def test_every_pulp_configure_names_the_ui_mode(self) -> None:
+        try:
+            import yaml
+        except ImportError:  # pragma: no cover - workflow-lint installs PyYAML
+            raise unittest.SkipTest("PyYAML not installed")
+        found, unnamed = 0, []
+        for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.y*ml")):
+            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+            for job, body in (document.get("jobs") or {}).items():
+                for step in body.get("steps") or []:
+                    script = step.get("run") or ""
+                    for command in pulp_configures(script):
+                        found += 1
+                        if not names_ui_mode(command, script):
+                            unnamed.append(f"{path.name} job {job}: {command[:120]}")
+        # A search that finds nothing would pass for the wrong reason.
+        self.assertGreater(found, 50)
+        self.assertEqual(
+            unnamed, [], f"pass {UI_MODE_OPTION}ON or OFF in each of these configures"
+        )
+
+    def test_detector_sees_each_spelling(self) -> None:
+        named = "cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF"
+        array = 'args=(-G Ninja\n  -DPULP_UI_FROM_VELLUM_IN_TREE=ON)\ncmake -S . -B b "${args[@]}"'
+        other = 'args=(-G Ninja)\n# -DPULP_UI_FROM_VELLUM_IN_TREE=ON\ncmake -S . -B b "${args[@]}"'
+        only_on = (
+            'args=(-G Ninja)\nif [ "$mode" = ON ]; then\n'
+            '  args+=(-DPULP_UI_FROM_VELLUM_IN_TREE=ON)\nfi\ncmake -S . -B b "${args[@]}"'
+        )
+        only_off = only_on.replace("ON", "OFF")
+        same_block = (
+            'if [ "$x" = 1 ]; then\n  args=(-DPULP_UI_FROM_VELLUM_IN_TREE=ON)\n'
+            '  cmake -S . -B b "${args[@]}"\nfi'
+        )
+        replaced = (
+            'args=(-DPULP_UI_FROM_VELLUM_IN_TREE=OFF)\nif [ "$old" = 1 ]; then\n'
+            '  args=(-G Ninja)\nfi\ncmake -S . -B b "${args[@]}"'
+        )
+        later = (
+            'args=(-G Ninja)\ncmake -S . -B b "${args[@]}"\n'
+            'args+=(-DPULP_UI_FROM_VELLUM_IN_TREE=ON)'
+        )
+        cases = {
+            named: [True],
+            "cmake -S . -B build \\\n  -DPULP_UI_FROM_VELLUM_IN_TREE=OFF": [True],
+            "cmake -S . -B build `\n  -DPULP_BUILD_TESTS=OFF": [False],
+            '"$RUN" cmake \\\n -S "$PULP_UNTRUSTED_SOURCE" -B "$D"': [False],
+            "emcmake cmake -S . -B build": [False],
+            array: [True],
+            other: [False],
+            only_on: [False],
+            only_off: [False],
+            same_block: [True],
+            later: [False],
+            replaced: [False],
+            replaced.replace("args=(-G", "args+=(-G"): [True],
+            replaced.replace("-G Ninja", "-DPULP_UI_FROM_VELLUM_IN_TREE=ON"): [True],
+            "# cmake -S . -B build": [],
+            "cmake -S consumer -B build": [],
+            f"{named}\ncmake -S . -B second": [True, False],
+        }
+        for script, expected in cases.items():
+            with self.subTest(script=script):
+                self.assertEqual(
+                    [names_ui_mode(c, script) for c in pulp_configures(script)], expected
+                )
+
+
 class WorkflowBuildDirTests(unittest.TestCase):
     def test_build_matrix_uses_matrix_scoped_build_dir(self) -> None:
         text = BUILD_WORKFLOW.read_text(encoding="utf-8")
@@ -159,8 +288,11 @@ class WorkflowBuildDirTests(unittest.TestCase):
         # pulp.lock), so the gate deletes no SDK root and stages none afresh.
         self.assertNotIn('pulp-vellum-root', text)
         self.assertIn(runner_gated, text)
-        self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON)", text)
-        self.assertEqual(text.count("cmake_args+="), 1)
+        # The mode itself is passed on every runner, before the ON-only options.
+        mode = '          cmake_args+=("-DPULP_UI_FROM_VELLUM_IN_TREE=$ui_mode")\n'
+        self.assertIn(mode, text)
+        self.assertLess(text.index(mode), text.index(runner_gated))
+        self.assertEqual(text.count("cmake_args+="), 2)
 
     def _gate_snippet(self) -> str:
         text = BUILD_WORKFLOW.read_text(encoding="utf-8")

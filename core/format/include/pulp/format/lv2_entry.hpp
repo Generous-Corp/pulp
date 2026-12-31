@@ -175,6 +175,11 @@ inline bool decode_time_position(const LV2_Atom_Object* obj, const lv2_adapter::
                 out.beat = numeric;
                 out.has_beat = true;
             }
+        } else if (urids.time_bar_beat != 0 && key == urids.time_bar_beat) {
+            if (std::isfinite(numeric)) {
+                out.bar_beat = numeric;
+                out.has_bar_beat = true;
+            }
         } else if (urids.time_beats_per_bar != 0 && key == urids.time_beats_per_bar) {
             if (lv2_float_representable(numeric)) {
                 out.beats_per_bar = static_cast<float>(numeric);
@@ -209,8 +214,10 @@ inline bool decode_time_position(const LV2_Atom_Object* obj, const lv2_adapter::
 /// `block_start()` is what the block publishes: positions (`time:frame`,
 /// `time:beat`) supplied mid-block are moved back to the first frame along
 /// that piecewise path, and the speed is the one in effect at the first frame.
-/// Fields a Position omits keep their retained, advanced values. Tempo, bar and
-/// time signature are not positions and take the last value delivered.
+/// Fields a Position omits keep their retained, advanced values, except the bar
+/// start: a Position without both `time:beat` and `time:barBeat` drops it, while
+/// a block without a Position keeps it. Tempo, bar and time signature are not
+/// positions and take the last value delivered.
 /// `next_block_start()` is the latch for the following block, advanced over
 /// the whole host block.
 ///
@@ -267,6 +274,21 @@ class Lv2BlockTransport {
             const auto frame = moved ? lv2_checked_sub(fresh.frame, *moved) : std::nullopt;
             start_.has_frame = frame.has_value();
             start_.frame = frame.value_or(0);
+        }
+        // LV2 has no bar-start property. The bar line is `beat - barBeat` only
+        // when one Position states both; any other Position drops the retained
+        // one.
+        if (fresh.has_beat && fresh.has_bar_beat) {
+            const double bar_start = fresh.beat - fresh.bar_beat;
+            start_.has_bar_start = std::isfinite(bar_start);
+            start_.bar_start_beat = start_.has_bar_start ? bar_start : 0.0;
+        } else {
+            // A Position with no recognized transport properties is still an
+            // explicit update from the host. Treat it like every other
+            // incomplete musical update so a previously supplied bar line
+            // cannot remain latched indefinitely.
+            start_.has_bar_start = false;
+            start_.bar_start_beat = 0.0;
         }
         if (fresh.has_beat) {
             const double beat = fresh.beat - elapsed_beats_;
@@ -389,6 +411,13 @@ inline boundary::HostTransport to_host_transport(const lv2_adapter::Lv2TimePosit
                                                   : 1.0;
         transport.position_beats = pos.beat * quarter_notes_per_beat;
         transport.validity.set(TransportField::BeatPosition);
+        // The retained position advances between Positions; once it leaves the
+        // bar the host described, the shared mapper refuses that bar start.
+        // Without a meter there is nothing to check it against.
+        if (pos.has_bar_start && time_sig) {
+            transport.bar_start_beats = pos.bar_start_beat * quarter_notes_per_beat;
+            transport.validity.set(TransportField::BarStart);
+        }
     }
     if (pos.has_bar) {
         transport.host_bar = pos.bar;
@@ -443,6 +472,7 @@ inline LV2_Handle instantiate(
     time_urids.time_beats_per_minute = urid_map->map(urid_map->handle, LV2_TIME__beatsPerMinute);
     time_urids.time_frame = urid_map->map(urid_map->handle, LV2_TIME__frame);
     time_urids.time_speed = urid_map->map(urid_map->handle, LV2_TIME__speed);
+    time_urids.time_bar_beat = urid_map->map(urid_map->handle, LV2_TIME__barBeat);
 
     // Block ceiling. LV2 has no argument for it; a host that supports
     // bufsz:boundedBlockLength publishes bufsz:maxBlockLength through the
@@ -729,7 +759,9 @@ inline void run(LV2_Handle handle, uint32_t n_samples) {
     std::array<ProcessBusBufferView<float>, 1> output_buses{{
         {
             .info = {"Main Out", 0, BusDirection::Output, BusRole::Main,
-                     inst->num_audio_outputs, false, inst->num_audio_outputs > 0},
+                     // Active even with no channels (a MIDI effect), or the
+                     // default ProcessBuffers process() never runs it.
+                     inst->num_audio_outputs, false, true},
             .buffer = output,
         },
     }};

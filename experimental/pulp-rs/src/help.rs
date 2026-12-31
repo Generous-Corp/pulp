@@ -125,7 +125,7 @@ pub const COMMANDS: &[Entry] = &[
     },
     Entry {
         name: "audio",
-        summary: "Repo-level audio model and bundle tooling",
+        summary: "Render offline audio and validate phase, group delay, latency, loudness, aliasing, sidebands and spectral differences",
     },
     Entry {
         name: "sdk",

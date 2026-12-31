@@ -167,7 +167,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_core_vellum_direction.py")
     set_tests_properties(core-vellum-direction core-vellum-direction-negative-contract
-        PROPERTIES LABELS "pr" TIMEOUT 60)
+        PROPERTIES LABELS "pr" TIMEOUT 60 RESOURCE_LOCK pulp_python_heavy_selftests)
 
     # Nothing outside integrations/legacy-platform-hosts/ includes, names or
     # links the quarantined Windows, Linux, iOS, Android or web UI hosts.
@@ -183,10 +183,17 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(legacy-platform-hosts-guard legacy-platform-hosts-guard-negative-contract
         PROPERTIES LABELS "pr" TIMEOUT 120)
 
+    # pulp_add_web_ui() on a Vellum SDK, configured against a stand-in package.
+    add_test(NAME pulp-web-ui-vellum
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_web_ui_vellum.py")
+    set_tests_properties(pulp-web-ui-vellum PROPERTIES TIMEOUT 120)
+
     add_test(NAME pulp-ui-deletion-inventory-selftest
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_ui_deletion_inventory.py")
-    set_tests_properties(pulp-ui-deletion-inventory-selftest PROPERTIES TIMEOUT 120)
+    set_tests_properties(pulp-ui-deletion-inventory-selftest PROPERTIES
+        TIMEOUT 120 RESOURCE_LOCK pulp_python_heavy_selftests)
 
     # Every file under core/view, core/canvas and core/render has one owner for
     # the Vellum cutover. The self-test checks this checkout and plants each
@@ -461,7 +468,7 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(agent-capability-installed-sdk PROPERTIES
         LABELS "slow-affected;agent-capability-installed-sdk"
         PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
-        RESOURCE_LOCK agent-capability-manifest-source
+        RESOURCE_LOCK "agent-capability-manifest-source;pulp_sdk_install"
         COST 200
         PROCESSORS 2)
     unset(_pulp_agent_capability_installed_args)
@@ -509,6 +516,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME auval-helper-worker-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/ci/test_run_auval_component.py")
     if(UNIX)
+        # Runs on the macOS gate, not in the build-free source lane: its zombie
+        # process-group case needs a real macOS process group.
         add_test(NAME process-deadline-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_run_with_deadline.py")
         # Wall-clock deadlines: its outcome follows host load, not its inputs.
@@ -1466,10 +1475,9 @@ if(Python3_Interpreter_FOUND)
     if(APPLE)
         add_test(NAME combined-installer-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_build_combined_installer.py")
-        # Three idle runs measured 22.56-22.94s after the heartbeat helper
-        # stopped waiting on its cancelled sleep. Keep more than 2x headroom
-        # for ordinary host load.
-        set_tests_properties(combined-installer-selftest PROPERTIES TIMEOUT 90 COST 45)
+        # The harness launches four independent packaging workers. Reserve
+        # their CTest slots so other process-heavy tests have room to start.
+        set_tests_properties(combined-installer-selftest PROPERTIES PROCESSORS 4 TIMEOUT 90 COST 45)
         # Product projection over the shared recipe: a current exact Forge
         # build contributes only Modular AU/VST3/CLAP/Standalone, and the
         # expanded-package check rejects sibling Forge product bundles.
@@ -1541,6 +1549,13 @@ if(Python3_Interpreter_FOUND)
     # observer; the shell half runs auto-release.yml's own step body.
     add_test(NAME release-trailer-guard-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_release_trailer_guard.py")
+
+    # Runner-selector resolution for build.yml, including the workflow lines
+    # the script reads back.
+    add_test(NAME resolve-runs-on-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_resolve_runs_on.py")
+    add_test(NAME resolve-runs-on-extra-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_resolve_runs_on_extra.py")
 
     # Runner-topology guard: pure reconciliation logic (label matching, the
     # black-hole / offline / ephemeral-idle distinction, contract drift) plus a
@@ -1629,6 +1644,8 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_audio_p2_host_preflight.py")
     add_test(NAME gpu-audio-comparator-v2-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_audio_comparator_v2.py")
+    # Runs on the macOS gate, not in the build-free source lane: it covers
+    # platform-specific process-group handling.
     add_test(NAME gpu-provenance-hydration-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_hydrate_gpu_provenance_commits.py")
 
@@ -1697,10 +1714,9 @@ if(Python3_Interpreter_FOUND)
         PROCESSORS 8)
     add_test(NAME gpu-first-visible-role-producers-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_first_visible_a3_role_producers.py")
-    # Five positive roles plus thirty-nine planted negatives, each a sealed
-    # build driving its own subprocess tree, run one after another: user+sys
-    # time tracks wall time, so the work occupies about one core. Two slots
-    # declare that cost with room for the child tree, without holding every
+    # Fifty-one producer runs, each a sealed build driving its own subprocess
+    # tree, three at a time. One run mostly waits on its children, so the three
+    # together use about 1.6 cores. Two slots declare that, without holding every
     # slot: a full-width reservation cannot start until the rest of the suite
     # drains, which made this test run alone at the end of the gate. COST
     # starts it early. A clean run took 256s at background priority on a busy
@@ -1941,8 +1957,12 @@ if(Python3_Interpreter_FOUND)
     # otherwise inherit. 3x the worst run observed on 2026-09-13, rounded up.
     # On m1 (quiet host, load 6-23) the same test measured 121.6-123.0s alone,
     # so 250s keeps a 2x margin there.
+    # Those are times for one process; the file now splits itself in four
+    # (parallel_unittest.py) and takes about a third of them.
     set_tests_properties(version-at-land-selftest PROPERTIES
         TIMEOUT 250)
+    add_test(NAME parallel-unittest-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_parallel_unittest.py")
 
     # The release bot's bump: build.yml's classify step reports whether the
     # exact-generated-bump fast path was taken (run in Bash with a fake
@@ -2116,8 +2136,8 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(clean-lane-builds-selftest PROPERTIES TIMEOUT 120)
 
         add_test(NAME clean-worktree-builds-selftest
-            COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_worktree_builds
-            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_SOURCE_DIR}/tools/scripts/test_clean_worktree_builds.py")
         set_tests_properties(clean-worktree-builds-selftest PROPERTIES TIMEOUT 600)
         # Stages live processes and worktrees on the host it runs on.
         set_property(TEST clean-worktree-builds-selftest APPEND PROPERTY LABELS environment-bound)

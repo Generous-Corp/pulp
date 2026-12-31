@@ -52,6 +52,10 @@ namespace pulp::state {
 class StateStore;
 }
 
+namespace pulp::platform {
+class SuperviewFill;
+}
+
 namespace pulp::format {
 
 class ContractEditorSession;
@@ -119,6 +123,14 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
         /// Answers `query_extension()` ids the session itself does not. Null
         /// answers null. Not asked once the owner is gone.
         std::function<void*(std::string_view)> extension;
+        /// The format tells the editor every size (VST3 onSize, CLAP
+        /// set_size), so the editor's native view must not also autoresize by
+        /// its parent's change: it is kept filling the parent instead. macOS.
+        bool host_states_every_size = false;
+        /// The host sizes the editor's parent view itself and can force it
+        /// below the editor's smallest (AU v2), so the top is kept in place
+        /// then. macOS. Implied by host_states_every_size.
+        bool host_sizes_parent_view = false;
     };
 
     /// Who calls `tick()` while attached.
@@ -154,7 +166,8 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
     /// editor refuses it.
     bool attach(const NativeParent& parent);
     /// Stop the tick, release every gesture this session holds, then detach
-    /// the editor. A no-op when not attached.
+    /// the editor. A no-op when not attached. Until the next attach() the
+    /// session's port refuses the editor's edits.
     void detach();
     /// The processor is going away while the host's window still exists:
     /// stop the tick, release every gesture, detach the editor if attached,
@@ -264,9 +277,19 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
     // Declared in dependency order so the editor is destroyed first, then the
     // context it was created with, then the port the context hands out.
     state::StateStore& store_;
+    bool host_states_every_size_ = false;
+    bool host_sizes_parent_view_ = false;
     std::unique_ptr<StateStoreParamPort> port_;
     std::unique_ptr<Context> context_;
     std::unique_ptr<Editor> editor_;
+    std::unique_ptr<platform::SuperviewFill> fill_;
+    void* filled_view_ = nullptr;
+    bool has_host_size_ = false;
+    std::uint32_t host_width_ = 0;
+    std::uint32_t host_height_ = 0;
+    void place_in_parent();
+    void fill_parent();
+    void unfill_parent();
     bool attached_ = false;
     detail::MainThreadTimer idle_timer_;
     // False while the host has the editor hidden: the editor gets no idle().

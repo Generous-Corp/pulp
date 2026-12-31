@@ -102,6 +102,23 @@ class SdlAppKeys {
 void sdl_window_key(ContractEditorSession& session, bool main, SdlAppKeys& keys,
                     const SDL_KeyboardEvent& key);
 
+/// Watch exposes sent while SDL is inside a native resize or menu loop.
+class SdlLiveFrames {
+  public:
+    SdlLiveFrames(const bool& waiting, std::function<void(SDL_WindowID)> frame);
+    ~SdlLiveFrames();
+    SdlLiveFrames(const SdlLiveFrames&) = delete;
+    SdlLiveFrames& operator=(const SdlLiveFrames&) = delete;
+
+  private:
+    static bool SDLCALL seen(void* self, SDL_Event* event);
+    const bool& waiting_;
+    std::function<void(SDL_WindowID)> frame_;
+};
+
+bool sdl_child_key(ContractEditorSession& session, SdlAppKeys& keys, const EditorKeyEvent& event,
+                   char32_t base, bool alt_graph, bool& waiting);
+
 #if defined(_WIN32)
 /// Takes the app's keys on their way to an editor's child window, which keeps
 /// the ones it does not use. It sees each message of this thread before it is
@@ -117,7 +134,7 @@ class SdlChildKeyHook {
     };
     using Find = std::function<Target(void* child)>;
 
-    SdlChildKeyHook(Find find, SdlAppKeys& keys);
+    SdlChildKeyHook(Find find, SdlAppKeys& keys, bool& waiting);
     ~SdlChildKeyHook();
     SdlChildKeyHook(const SdlChildKeyHook&) = delete;
     SdlChildKeyHook& operator=(const SdlChildKeyHook&) = delete;
@@ -126,6 +143,7 @@ class SdlChildKeyHook {
     struct Message;
     Find find_;
     SdlAppKeys& keys_;
+    bool& waiting_;
 };
 #endif
 

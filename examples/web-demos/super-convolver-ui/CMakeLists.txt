@@ -44,6 +44,8 @@ pulp_add_web_ui(PulpSuperConvolverUi
              ${PULP_ROOT}/examples/super-convolver)
 
 option(PULP_WEBUI_GANESH_TEST "Build the Ganesh recovery browser test" OFF)
-if(PULP_WEBUI_GANESH_TEST)
+if(PULP_WEBUI_GANESH_TEST AND PULP_WEB_UI_FROM_VELLUM)
+    message(FATAL_ERROR "PULP_WEBUI_GANESH_TEST tests Pulp's own WebGL surface, which this build does not use.")
+elseif(PULP_WEBUI_GANESH_TEST)
     target_compile_definitions(PulpSuperConvolverUi PRIVATE PULP_WEBUI_GANESH_TEST=1)
 endif()

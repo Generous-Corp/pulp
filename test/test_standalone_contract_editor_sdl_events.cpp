@@ -222,6 +222,51 @@ TEST_CASE("the SDL standalone takes Space and the menu shortcuts and leaves ever
     session->detach();
 }
 
+TEST_CASE("native child key callbacks defer SDL live frames",
+          "[standalone][standalone-sdl-events]") {
+    format::detail::SdlVideo video("dummy");
+    REQUIRE(video.ok());
+    test_support::reset_contract_recording();
+    test_support::PlainContractProcessor processor;
+    state::StateStore store;
+    test_support::RecordingContractFactory factory;
+    auto session = format::ContractEditorSession::create(
+        processor, store, factory, {}, format::ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    REQUIRE(session->attach({.kind = format::NativeParentKind::x11_window, .window_id = 1}));
+    int frames = 0;
+    bool waiting = true;
+    const format::detail::SdlLiveFrames live(waiting, [&](SDL_WindowID) { ++frames; });
+    const auto expose = [&] {
+        SDL_Event event{.type = SDL_EVENT_WINDOW_EXPOSED};
+        event.window.data1 = 1;
+        REQUIRE(SDL_PushEvent(&event));
+    };
+    test_support::contract_config().on_offer_key = expose;
+    int transports = 0;
+    SdlAppKeys keys({}, [&] {
+        ++transports;
+        expose();
+    });
+    auto space = press(U' ', 0);
+    space.is_down = true;
+    expose();
+    REQUIRE(frames == 1);
+    CHECK(format::detail::sdl_child_key(*session, keys, space, U' ', false, waiting));
+    CHECK(transports == 1);
+    CHECK(contract_log().calls.back() == "offer:space");
+    CHECK(frames == 1);
+    CHECK(waiting);
+    expose();
+    CHECK(frames == 2);
+    waiting = false;
+    CHECK(format::detail::sdl_child_key(*session, keys, space, U' ', false, waiting));
+    CHECK_FALSE(waiting);
+    CHECK(frames == 2);
+    test_support::contract_config().on_offer_key = {};
+    session->detach();
+}
+
 TEST_CASE("the SDL standalone leaves the editing shortcuts to the editor",
           "[standalone][standalone-sdl-events]") {
     test_support::reset_contract_recording();
@@ -249,8 +294,10 @@ TEST_CASE("the SDL standalone leaves the editing shortcuts to the editor",
     keys.run_pending(closed);
     CHECK(ran == 2);
     // The menu model says so too.
-    CHECK(keys.items()[0].key.empty());
+    for (std::size_t i = 0; i < 6; ++i)
+        CHECK(keys.items()[i].key.empty());
     CHECK(keys.items()[6].key == "k");
+    CHECK(keys.items()[7].key == "c");
 }
 
 TEST_CASE("the SDL standalone opens only the display it needs and gives back only its own use",

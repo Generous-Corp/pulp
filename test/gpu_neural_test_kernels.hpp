@@ -429,6 +429,7 @@ struct ChannelPlan {
     float gain = 1.0f;
     std::uint64_t submissions = 0;
     std::uint32_t releases = 0;
+    detail::SharedIoProviderIdentity identity{};
 };
 
 class FirChannel final : public detail::WaveNetRealtimeChannel {
@@ -487,10 +488,14 @@ class FirChannel final : public detail::WaveNetRealtimeChannel {
     bool lost() const noexcept override {
         return plan_.lost;
     }
+    detail::SharedIoProviderIdentity provider_identity() const noexcept override {
+        return lost() || released_ ? detail::SharedIoProviderIdentity{} : plan_.identity;
+    }
     bool release() noexcept override {
         ++plan_.releases;
         if (!plan_.release_ok)
             return false;
+        released_ = true;
         for (auto& slot : slots_)
             slot.active = false;
         return true;
@@ -504,6 +509,7 @@ class FirChannel final : public detail::WaveNetRealtimeChannel {
         bool active = false;
     };
     ChannelPlan& plan_;
+    bool released_ = false;
     FirKernel fir_;
     std::array<Slot, 8> slots_{};
     std::uint64_t expected_ = 0, next_order_ = 0;
@@ -660,7 +666,7 @@ struct FamilyFixture {
 };
 
 /// WaveNet backend over fake FIR channels sharing one plan.
-inline std::unique_ptr<detail::StreamingBackend>
+inline std::unique_ptr<detail::WaveNetStreamingBackend>
 make_fake_wavenet_backend(ChannelPlan& plan, const WaveNetShape& shape, std::uint32_t channels,
                           std::uint32_t block, std::uint32_t max_inflight = 1,
                           bool fail_factory = false, std::uint32_t sample_rate = 48000) {

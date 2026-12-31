@@ -1463,7 +1463,8 @@ class GateHostSkipTests(unittest.TestCase):
             scripts.mkdir(parents=True)
             (hooks / "lib").mkdir(parents=True)
             shutil.copy2(PRE_PUSH, hooks / PRE_PUSH.name)
-            for lib in HOOK_LIB.iterdir():
+            # Files only: a run that imported a helper leaves __pycache__ here.
+            for lib in (p for p in HOOK_LIB.iterdir() if p.is_file()):
                 shutil.copy2(lib, hooks / "lib" / lib.name)
             shutil.copy2(GATE_HOST_POLICY, scripts / GATE_HOST_POLICY.name)
             ci = root / "tools" / "ci"
@@ -1801,6 +1802,17 @@ class BuildCovLockTests(unittest.TestCase):
         r = _lib_eval(self.root, 'acquire_build_cov_lock; echo ACQUIRED', timeout=30)
         self.assertIn("ACQUIRED", r.stdout, r.stderr)
         self.assertIn("reclaiming stale lock", r.stderr)
+
+    @unittest.skipIf(os.geteuid() == 0, "root may signal every process")
+    def test_a_live_owner_that_refuses_signals_is_not_reclaimed(self) -> None:
+        # Process 1 is alive and belongs to root, so `kill -0 1` is refused.
+        refused = subprocess.run(["kill", "-0", "1"], capture_output=True, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.lock.mkdir(parents=True)
+        (self.lock / "pid").write_text("1", encoding="utf-8")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            _lib_eval(self.root, 'acquire_build_cov_lock; echo STOLE', timeout=6)
+        self.assertEqual((self.lock / "pid").read_text(encoding="utf-8"), "1")
 
     def test_live_lock_is_not_reclaimed(self) -> None:
         # Reclaim must prove the owner is dead. This test process is alive, so

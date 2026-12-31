@@ -139,6 +139,7 @@ add_executable(pulp-cli
     cmd_audio_inspect.cpp
     cmd_audio_plugin_inspect.cpp
     cmd_audio_validate.cpp
+    audio_loudness.cpp
     cmd_audio_compare.cpp
     cmd_version.cpp
     cmd_dev.cpp
@@ -415,7 +416,7 @@ install(TARGETS pulp-cli RUNTIME DESTINATION "${_pulp_cli_install_bindir}")
 # so a CLI-only prefix launches too.
 if(APPLE AND PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
     include(GNUInstallDirs)
-    include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliVellumRuntime.cmake)
+    include(${PULP_ROOT_DIR}/tools/cmake/PulpVellumRuntime.cmake)
     pulp_cli_stage_vellum_provider(pulp-cli "${_pulp_cli_install_bindir}")
 endif()
 
@@ -545,9 +546,17 @@ if(PULP_BUILD_TESTS)
             ENVIRONMENT "PULP_UPDATE_CHECK_DISABLED=1"
             PASS_REGULAR_EXPRESSION "PASS: pulp ui forwards to vellum")
         if(PULP_UI_FROM_VELLUM_IN_TREE)
+            # Source-only Vellum builds do not stage an SDK archive. With
+            # a pinned stage, also run a real import through this build's CLI.
+            set(_import_archive "")
+            get_filename_component(_archive_version "${_pulp_cli_vellum_sdk_root}" NAME)
+            if(_pulp_cli_vellum_sdk_root MATCHES "/share/pulp/vellum-sdk/[^/]+$" AND
+               _archive_version STREQUAL _pulp_cli_vellum_version)
+                set(_import_archive "${_pulp_cli_vellum_sdk_root}")
+            endif()
             add_test(NAME cli-vellum-design-forward
                 COMMAND sh "${CMAKE_SOURCE_DIR}/test/cli_vellum_design_forward_test.sh"
-                    "$<TARGET_FILE:pulp-cli>")
+                    "$<TARGET_FILE:pulp-cli>" ${_import_archive})
             set_tests_properties(cli-vellum-design-forward PROPERTIES
                 LABELS "cli"
                 PULP_SELECT_WITH_TARGETS "pulp-cli"
@@ -795,6 +804,20 @@ if(PULP_BUILD_TESTS)
         COMMAND pulp-cli audio formats --json)
     set_tests_properties(cli-audio-formats-json PROPERTIES
         PASS_REGULAR_EXPRESSION "\"name\": \"AIFF\"")
+
+    if(TARGET pulp-test-fixture-clap-identity)
+        add_test(NAME cli-audio-render-clap-no-input
+            COMMAND "${CMAKE_COMMAND}"
+                "-DCLI=$<TARGET_FILE:pulp-cli>"
+                "-DFIXTURE=$<TARGET_FILE:pulp-test-fixture-clap-identity>"
+                "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/audio-render-clap-no-input"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/check_audio_render_clap_no_input.cmake")
+        set_tests_properties(cli-audio-render-clap-no-input PROPERTIES
+            LABELS "cli;clap;gui"
+            PULP_SELECT_WITH_TARGETS "pulp-cli;pulp-test-fixture-clap-identity"
+            REQUIRED_FILES "$<TARGET_FILE:pulp-cli>;$<TARGET_FILE:pulp-test-fixture-clap-identity>"
+            TIMEOUT 60)
+    endif()
 
     add_test(NAME cli-audio-sampler-mip-help
         COMMAND pulp-cli audio sampler-mip --help)

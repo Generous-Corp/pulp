@@ -169,6 +169,16 @@ PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci, std::unique_ptr<Pr
             // notification, wired once through the shared AU v2 bridge.
             wire_host_parameter_bridge(store_, GetComponentInstance(),
                                                ui_push_listener_);
+            state_dirty_.start(*processor_, [this] {
+                // A PresentPreset notice during a gesture can end the host's
+                // automation write, so take() waits a while for it to close.
+                if (!state_dirty_.take(store_.open_gesture_count() != 0))
+                    return;
+                // Apple documents no "state changed" notice. ClassInfo is the saved
+                // state; some hosts act only on PresentPreset.
+                PropertyChanged(kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0);
+                PropertyChanged(kAudioUnitProperty_PresentPreset, kAudioUnitScope_Global, 0);
+            });
             parameter_display_names_.start(
                 store_, [this](state::ParamID id) {
                     PropertyChanged(
@@ -531,6 +541,11 @@ OSStatus PulpAUInstrument::Reset(AudioUnitScope inScope, AudioUnitElement inElem
     return result;
 }
 
+void PulpAUInstrument::PreDestructor() {
+    state_dirty_.stop();
+    MusicDeviceBase::PreDestructor();
+}
+
 void PulpAUInstrument::Cleanup()
 {
     // Leave the host's borrowed workgroup before the processor releases the
@@ -590,13 +605,14 @@ OSStatus PulpAUInstrument::HandleSysEx(const UInt8* inData, UInt32 inLength) {
     // oversized message instead of silently truncating a program/performance
     // dump into a different SysEx message. Nodal program/performance dumps
     // have 139-byte program and about 715-byte performance shapes.
-    if (inLength > chunk.bytes.size())
-        return kAudio_ParamError;
-    chunk.length = static_cast<uint16_t>(inLength);
-    std::memcpy(chunk.bytes.data(), inData, chunk.length);
-    if (!sysex_in_queue_.try_push(chunk))
-        return kAudio_ParamError;
-    return noErr;
+    if (inLength <= chunk.bytes.size()) {
+        chunk.length = static_cast<uint16_t>(inLength);
+        std::memcpy(chunk.bytes.data(), inData, chunk.length);
+        if (sysex_in_queue_.try_push(chunk))
+            return noErr;
+    }
+    refused_sysex_.fetch_add(1, std::memory_order_relaxed);
+    return kAudio_ParamError;
 }
 
 OSStatus PulpAUInstrument::Render(AudioUnitRenderActionFlags& ioActionFlags,
@@ -673,7 +689,8 @@ OSStatus PulpAUInstrument::Render(AudioUnitRenderActionFlags& ioActionFlags,
         GetOutput(0)->GetStreamFormat().mSampleRate,
         static_cast<int>(inNumberFrames), offline_render_.offline());
 
-    apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_);
+    apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_,
+                                            processor_->runtime_context().host.type);
     block_timing_.publish(ctx, &inTimeStamp, 0);
 
     // Input bus views from the cached descriptor: the main input (index 0)

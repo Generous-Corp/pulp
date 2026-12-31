@@ -162,7 +162,8 @@ jobs:
     # The resolver rejects pulp-build* and pulp-preamble* labels, so this
     # advisory lane never takes a runner the required macos gate needs.
     runs-on: ${{ fromJSON(needs.resolve-advisory-macos.outputs.selector_json) }}
-    timeout-minutes: 90
+    # A green run takes 75 to 80 minutes; a slow runner needs about 100.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -231,7 +232,7 @@ jobs:
           set -euo pipefail
           python3 -I tools/ci/vellum_sdk_consumer.py labelled-targets \
             --build-dir build-vellum-bridge --prepare
-          cmake -S . -B build-vellum-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B build-vellum-bridge -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPULP_BUILD_EXAMPLES=OFF -DPULP_BUILD_TESTS=ON \
             -DPULP_ENABLE_PULP_VELLUM=ON \
             -DPULP_ENABLE_SCENE3D=ON \
@@ -265,7 +266,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -B build-vellum-install -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B build-vellum-install -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPULP_PROFILE=release \
             -DPULP_ENABLE_PULP_VELLUM=ON \
             -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON \

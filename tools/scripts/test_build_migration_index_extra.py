@@ -7,6 +7,7 @@ import contextlib
 import importlib.util
 import io
 import pathlib
+import re
 import runpy
 import sys
 import tempfile
@@ -21,6 +22,10 @@ assert _SPEC and _SPEC.loader
 _bmi = importlib.util.module_from_spec(_SPEC)
 sys.modules["bmi_extra"] = _bmi
 _SPEC.loader.exec_module(_bmi)
+
+# The documented MSVC limit for one literal before adjacent ones are joined
+# (C2026), as in tools/scripts/msvc_string_literal_guard.py.
+MSVC_LITERAL_CAP_BYTES = 16380
 
 
 def _write_doc(
@@ -161,6 +166,41 @@ class CodegenAndMainExtra(unittest.TestCase):
         self.assertIn("false", generated)
         self.assertIn("const MigrationEntry* const kMigrationIndex = kTable;", generated)
         self.assertIn("sizeof(kTable) / sizeof(kTable[0])", generated)
+
+    def _assert_portable_and_identical(self, text):
+        # What a C++ compiler reads: each quoted line, unescaped, then joined.
+        literals = re.findall(r'"((?:[^"\\\n]|\\.)*)"', _bmi._cpp_literal(text, "  "))
+        for literal in literals:
+            self.assertLessEqual(len(literal.encode("utf-8")), MSVC_LITERAL_CAP_BYTES)
+        plain = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
+        joined = "".join(
+            re.sub(
+                r"\\(?:x([0-9a-f]{2})|(.))",
+                lambda m: chr(int(m[1], 16)) if m[1] else plain[m[2]],
+                literal,
+            )
+            for literal in literals
+        )
+        self.assertEqual(joined.encode("utf-8"), text.encode("utf-8"))
+        return literals
+
+    def test_long_texts_become_several_portable_literals(self):
+        self.assertEqual(self._assert_portable_and_identical(""), [""])
+        self.assertEqual(len(self._assert_portable_and_identical("x" * 4096)), 1)
+        self.assertEqual(len(self._assert_portable_and_identical("x" * 4097)), 2)
+        # An escape or a multi-byte character never lies across two literals.
+        for unit in ('\\', '"', "\n", "\x01", "\u00e9", "\U0001f3b9"):
+            for shift in range(4):
+                with self.subTest(unit=unit, shift=shift):
+                    self._assert_portable_and_identical("x" * shift + unit * 9000)
+
+    def test_every_shipped_note_is_portable(self):
+        notes = sorted((REPO_ROOT / "docs" / "migrations").glob("v*.md"))
+        self.assertTrue(notes)
+        for note in notes:
+            entry = _bmi.load_entry(note)
+            self._assert_portable_and_identical(entry.summary)
+            self._assert_portable_and_identical(entry.body)
 
     def test_main_success_sorts_skips_readme_escapes_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as td:
