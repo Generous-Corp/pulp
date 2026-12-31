@@ -3,9 +3,9 @@
 /// @file problem.hpp
 /// Structured, actionable failures shared by CLI, MCP, and runtime jobs.
 
+#include <optional>
 #include <string>
 #include <string_view>
-#include <optional>
 
 namespace pulp::runtime {
 
@@ -47,4 +47,4 @@ struct ProblemCode {
 /// caller cannot accidentally emit an unregistered diagnostic.
 [[nodiscard]] std::optional<ProblemCode> lookup_problem_code(std::string_view code) noexcept;
 
-}  // namespace pulp::runtime
+} // namespace pulp::runtime

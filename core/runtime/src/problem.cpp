@@ -24,7 +24,7 @@ constexpr std::array<ProblemCode, 8> kProblemCodes{{
      "Read the command help and provide values that match the declared argument types."},
 }};
 
-}  // namespace
+} // namespace
 
 bool is_registered_problem_code(std::string_view code) noexcept {
     return lookup_problem_code(code).has_value();
@@ -32,9 +32,10 @@ bool is_registered_problem_code(std::string_view code) noexcept {
 
 std::optional<ProblemCode> lookup_problem_code(std::string_view code) noexcept {
     for (const auto& entry : kProblemCodes) {
-        if (entry.code == code) return entry;
+        if (entry.code == code)
+            return entry;
     }
     return std::nullopt;
 }
 
-}  // namespace pulp::runtime
+} // namespace pulp::runtime
