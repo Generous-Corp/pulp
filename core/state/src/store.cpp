@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -38,6 +39,21 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
     // change for an absent parameter is skipped rather than delivering a
     // bogus default.
     std::function<std::optional<float>(ParamID)> value_getter;
+
+    // The getter reads the store's own memory, and a host may destroy the store
+    // on another thread while a posted delivery is running. Held for each read
+    // through the getter, never across a callback.
+    std::mutex value_mutex;
+
+    std::optional<float> live_value(ParamID id) {
+        std::lock_guard lock(value_mutex);
+        return value_getter ? value_getter(id) : std::nullopt;
+    }
+
+    void detach_store() {
+        std::lock_guard lock(value_mutex);
+        value_getter = nullptr;
+    }
 
     // Expires with the owning store. A callback may destroy the store, while
     // the loop that called it still holds this registry.
@@ -195,19 +211,150 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
         return now && now->find(id) != nullptr;
     }
 
-    void notify(ParamID param_id, float value) {
+    // Changes made off the main thread that Main listeners have not heard of.
+    // One mark per parameter, so a program that never pumps cannot grow it and
+    // nothing overflows. The mark is the order of the first unheard change; 0
+    // means none. A deque, because marks must not move when one is added.
+    struct Unheard {
+        explicit Unheard(ParamID param) : id(param) {}
+        const ParamID id;
+        std::atomic<std::uint64_t> order{0};
+    };
+    std::deque<Unheard> unheard;
+    std::atomic<std::uint64_t> next_order{0};
+    std::atomic<bool> any_unheard{false};
+    std::atomic<bool> delivery_posted{false};
+
+    // Marks `index` and posts one delivery to the main thread. The caller has
+    // already written the value.
+    void tell_main_later(std::size_t index) {
+        auto& order = unheard[index].order;
+        const auto mine = next_order.fetch_add(1, std::memory_order_relaxed) + 1;
+        // Written even when a mark is already there. Either the delivery clears
+        // this write and so sees the new value, or it cleared the mark before,
+        // and this one stands and brings another delivery.
+        auto seen = order.load(std::memory_order_relaxed);
+        while (!order.compare_exchange_weak(seen, seen ? seen : mine, std::memory_order_acq_rel,
+                                            std::memory_order_relaxed)) {
+        }
+        any_unheard.exchange(true, std::memory_order_acq_rel);
+        post_delivery();
+    }
+
+    void post_delivery() {
+        if (delivery_posted.exchange(true, std::memory_order_acq_rel))
+            return;
+        const bool posted =
+            pulp::events::MainThreadDispatcher::call_async([weak = weak_from_this()] {
+                if (const auto self = weak.lock())
+                    self->deliver_unheard();
+            });
+        // Nobody took it. The marks stay for the next change or pump.
+        if (!posted)
+            delivery_posted.store(false, std::memory_order_release);
+    }
+
+    // Main thread. Calls the Main listeners once for each marked parameter, in
+    // the order the parameters first changed, with the value it has now.
+    std::size_t deliver_unheard() {
+        // Both flags before the marks: a change marked too late to be seen here
+        // finds them down and posts another delivery.
+        delivery_posted.exchange(false, std::memory_order_acq_rel);
+        if (!any_unheard.exchange(false, std::memory_order_acq_rel))
+            return 0;
+        std::vector<std::pair<std::uint64_t, Unheard*>> due;
+        for (auto& mark : unheard) {
+            if (const auto order = mark.order.load(std::memory_order_acquire))
+                due.emplace_back(order, &mark);
+        }
+        std::sort(due.begin(), due.end());
+
+        // If a listener throws, its change is spent and the others are not.
+        struct Rest {
+            ListenerRegistry& registry;
+            bool finished = false;
+            ~Rest() {
+                if (finished)
+                    return;
+                registry.any_unheard.store(true, std::memory_order_release);
+                registry.post_delivery();
+            }
+        };
+        const auto self = shared_from_this();
+        Rest rest{*self};
+        std::size_t delivered = 0;
+        for (const auto& [order, mark] : due) {
+            if (store.expired())
+                break;
+            // Cleared before the value is read, so a write that arrives during
+            // the calls below marks the parameter again.
+            if (mark->order.exchange(0, std::memory_order_acq_rel) == 0)
+                continue; // a listener's own write has delivered it meanwhile
+            const auto current = live_value(mark->id);
+            const auto snap = load_snapshot();
+            if (!current || !snap)
+                continue;
+            ++delivered;
+            for (const auto& entry : *snap) {
+                if (!entry.callback || entry.thread != ListenerThread::Main)
+                    continue;
+                if (store.expired())
+                    break;
+                // Removed listeners are not called. What this cannot rule out is
+                // a listener removed on another thread while it is being called
+                // here: removal does not wait, because the remover may hold a
+                // lock the listener needs. Remove Main listeners on the main
+                // thread.
+                if (still_registered(*snap, entry.id))
+                    entry.callback(mark->id, *current);
+            }
+        }
+        rest.finished = true;
+        return delivered;
+    }
+
+    // Whether Main listeners must wait for the main thread. False where nothing
+    // can identify it (no backend: headless programs, most tests).
+    static bool off_main_thread() {
+        return pulp::events::MainThreadDispatcher::has_backend() &&
+               !pulp::events::MainThreadDispatcher::is_main_thread();
+    }
+
+    // Audio listeners run inline. Main listeners go through the installed
+    // EventLoop, or without one run inline on the main thread and are posted to
+    // it from any other.
+    void notify(ParamID param_id, std::size_t index, float value) {
         auto snap = load_snapshot();
         if (!snap || snap->empty()) return;
         // A callback may destroy the store that owns this registry.
         const auto self = shared_from_this();
         auto* loop = main_loop.load(std::memory_order_acquire);
+        bool asked = false;
+        bool later = false;
         for (const auto& entry : *snap) {
             if (!entry.callback) continue;
             if (store.expired())
                 return;
             if (!still_registered(*snap, entry.id))
                 continue;
-            if (entry.thread == ListenerThread::Audio || loop == nullptr) {
+            if (entry.thread == ListenerThread::Main && loop == nullptr) {
+                if (!asked) {
+                    asked = true;
+                    later = off_main_thread();
+                    if (later) {
+                        tell_main_later(index);
+                    } else {
+                        // Earlier changes from other threads are heard first.
+                        deliver_unheard();
+                        if (store.expired())
+                            return;
+                        if (!still_registered(*snap, entry.id))
+                            continue;
+                    }
+                }
+                if (!later)
+                    entry.callback(param_id, value);
+            } else if (entry.thread == ListenerThread::Audio) {
                 entry.callback(param_id, value);
             } else {
                 // Capture weak_ptr + entry id. At drain time we re-look-up
@@ -324,8 +471,7 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
             // Read the live value once per changed param. If the param is
             // absent (not / no longer registered), skip it rather than
             // delivering a bogus value.
-            std::optional<float> current =
-                value_getter ? value_getter(id) : std::nullopt;
+            const std::optional<float> current = live_value(id);
             if (!current) continue;
             for (const auto& entry : *snap) {
                 if (!entry.callback || entry.thread != ListenerThread::Main)
@@ -362,7 +508,7 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
         for (const ParamID id : ids) {
             if (store.expired())
                 return invoked;
-            const auto current = value_getter ? value_getter(id) : std::nullopt;
+            const auto current = live_value(id);
             if (!current) continue;
             for (const auto listener_id : listener_ids) {
                 if (store.expired())
@@ -429,6 +575,7 @@ StateStore::StateStore()
 
 StateStore::~StateStore() {
     lifetime_.reset();
+    registry_->detach_store();
     // Drop permanent tokens BEFORE the registry shared_ptr goes away so
     // their reset() can lock the weak_ptr cleanly. (Member destruction
     // order would handle this anyway, but being explicit makes the
@@ -476,6 +623,7 @@ bool StateStore::add_parameter(const ParamInfo& info) {
     }
     params_.push_back(clamped);
     values_.emplace_back(clamped.range.default_value);
+    registry_->unheard.emplace_back(info.id);
     id_to_index_[info.id] = index;
     if (info.id < kDenseIndexLimit) {
         if (dense_index_.size() <= info.id)
@@ -589,9 +737,9 @@ void StateStore::set_value(ParamID id, float value) {
 
     // Wait-free fan-out: notify() does a single atomic pointer load and
     // iterates the const snapshot. Audio listeners run inline; Main
-    // listeners route through the installed EventLoop (which allocates;
-    // audio-thread callers must use set_value_rt() instead).
-    if (applied && registry_) registry_->notify(id, clamped);
+    // listeners run on the main thread, which allocates when it is not this
+    // one (audio-thread callers must use set_value_rt() instead).
+    if (applied && registry_) registry_->notify(id, index, clamped);
 }
 
 void StateStore::set_values_rt(std::span<const ParamWrite> writes) {
@@ -674,7 +822,9 @@ StateStore::set_value_rt_if_baseline(const ParameterFeedbackBaseline& baseline, 
 
 std::size_t StateStore::pump_listeners() {
     const auto alive = lifetime();
-    const std::size_t drained = registry_ ? registry_->drain_main_listeners() : 0;
+    std::size_t drained = registry_ ? registry_->deliver_unheard() : 0;
+    if (!alive.expired() && registry_)
+        drained += registry_->drain_main_listeners();
     if (!alive.expired())
         service_modulation_watchers();
     return drained;
@@ -817,7 +967,7 @@ ParameterGestureApplyResult StateStore::apply_normalized_gesture_if_generation(
         if (state_generation() == reserved) {
             value_written =
                 values_[index].compare_exchange_packed(expected_value, desired, reserved);
-            if (value_written && registry_) registry_->notify(id, desired);
+            if (value_written && registry_) registry_->notify(id, index, desired);
         }
         release_gesture(id);
         gesture_acquired = false;
@@ -857,7 +1007,7 @@ ParameterGestureApplyResult StateStore::apply_normalized_gesture_if_generation(
         }
         if (rolled_back) {
             PULP_TRY {
-                if (registry_) registry_->notify(id, previous);
+                if (registry_) registry_->notify(id, index, previous);
             } PULP_CATCH_ALL {
                 callback_failed = true;
             }
