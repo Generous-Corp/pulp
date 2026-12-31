@@ -107,6 +107,10 @@ updated to the directories.
   `agent_capability_registry.py` still carry their own `fingerprint` literal.
   A comment-only or formatting edit changes it too, so format the header first,
   update the literal, and then run `agent_capability_rederive.py`.
+- **A changed header can still be in the frozen legacy baseline.** Then
+  `--accept-fingerprint` answers that no capability binding names it. Review the
+  header, add a `REVIEWED_HEADERS` row with the new digest and run `--write`.
+  Leave its entry in `legacy-unreviewed-baseline.json` as it is.
 - **Reviewed infrastructure headers carry a literal fingerprint.**
   When reviewing a change to an infrastructure header, update that literal and
   regenerate its header record. Cite the stable include path in exposure rows
