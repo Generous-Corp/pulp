@@ -899,6 +899,7 @@
       "pulp/runtime/node_abi.hpp",
       "pulp/runtime/plugin_instance_hooks.hpp",
       "pulp/runtime/primes.hpp",
+      "pulp/runtime/problem.hpp",
       "pulp/runtime/range.hpp",
       "pulp/runtime/reload_autocaps.hpp",
       "pulp/runtime/reload_capabilities.hpp",
