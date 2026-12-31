@@ -9,6 +9,33 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13310"></a>
+## [1.331.0] - 2026-12-30
+
+- release/version bump ([#14586](https://github.com/Generous-Corp/pulp/pull/14586))
+- lane/pulp installed ui suites ([#14583](https://github.com/Generous-Corp/pulp/pull/14583))
+- lane/pulp web keyboard resize ([#14582](https://github.com/Generous-Corp/pulp/pull/14582))
+- feature/ui import receiver ([#14570](https://github.com/Generous-Corp/pulp/pull/14570))
+- lane/dsp audit stretch 2 ([#14554](https://github.com/Generous-Corp/pulp/pull/14554))
+- lane/pulp debug suite latency ([#14581](https://github.com/Generous-Corp/pulp/pull/14581))
+- lane/dsp audit core 5 ([#14580](https://github.com/Generous-Corp/pulp/pull/14580))
+- lane/pulp release spacing failed ([#14545](https://github.com/Generous-Corp/pulp/pull/14545))
+- lane/dsp audit params 5 ([#14576](https://github.com/Generous-Corp/pulp/pull/14576))
+- lane/dsp audit files 3 ([#14566](https://github.com/Generous-Corp/pulp/pull/14566))
+
+<a id="v13300"></a>
+## [1.330.0] - 2026-12-30
+
+- release/version bump ([#14574](https://github.com/Generous-Corp/pulp/pull/14574))
+- fix/rack saved wavetable 20261230 ([#14571](https://github.com/Generous-Corp/pulp/pull/14571))
+- fix/web gpu audio reopen ([#14568](https://github.com/Generous-Corp/pulp/pull/14568))
+- test/web worklet editor lifecycle ([#14563](https://github.com/Generous-Corp/pulp/pull/14563))
+- feature/ui removal inventory ([#14560](https://github.com/Generous-Corp/pulp/pull/14560))
+- feature/web editor sdk examples ([#14565](https://github.com/Generous-Corp/pulp/pull/14565))
+- lane/pulp linux scale contract followup ([#14567](https://github.com/Generous-Corp/pulp/pull/14567))
+- fix/audio midi settings command w ([#14562](https://github.com/Generous-Corp/pulp/pull/14562))
+- lane/pulp linux vellum scale ([#14559](https://github.com/Generous-Corp/pulp/pull/14559))
+
 <a id="v13290"></a>
 ## [1.329.0] - 2026-12-30
 
@@ -15478,6 +15505,8 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.331.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.331.0
+[1.330.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.330.0
 [1.329.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.329.0
 [1.328.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.328.0
 [1.327.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.327.0

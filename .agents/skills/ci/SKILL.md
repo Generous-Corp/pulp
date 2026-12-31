@@ -6724,6 +6724,9 @@ bisectable.
       A red `spacing-unverified` drain is the gate failing closed: the open-PR
       lookup failed or no verified bump landing was found. The liveness alarm
       reads the same spacing value and counts its grace from eligibility.
+      Failed SDK releases with no retry due can shorten spacing to a one-hour
+      floor. Evidence is read only before normal expiry; pending or unreadable
+      evidence keeps normal spacing. The alarm uses the same deadline.
   - **A plugin-only patch intent is held, not lost.** With no bump PR open
       and only `plugin=patch` pending, the PR-route drain reports `held` and
       opens nothing. The intent rides the next bump another surface needs (or
@@ -14595,6 +14598,16 @@ its fetches and then lets its fail-closed checks decide) and give the step a
 jobs with `filter=all`: the jobs API defaults to the latest attempt, which hides the
 cancelled attempt you are looking for.
 
+
+## A test must not spend the shared anonymous GitHub reads
+
+An HTTP 403 from `api.github.com` in one job can be caused by another: reads
+without a token count per internet address, 60 an hour, for all runners behind
+it. Pulp's tests once used them up through the update check of the `pulp`
+command. Keep `PULP_UPDATE_CHECK_DISABLED` in the build job, `gates.sh` and
+`local_diff_cover.sh` (`test_ci_throughput_workflows.py` checks all three), and
+give any read that a job depends on a token. To see what is left, query
+`https://api.github.com/rate_limit` without a token; that call is free.
 
 ## Probe a pid through `process_liveness.pid_alive`, never `os.kill(pid, 0)`
 

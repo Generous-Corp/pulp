@@ -2775,16 +2775,16 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/view-bridge/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "da959362e28d437b380ddcc40472f0f75309c91f",
-          "object_id": "ffbb5e115b5156da04e5886bebb21a66953ef12d",
+          "revision": "d47ca5fe7f400cd0acdb7eac2e4812b6e8143be0",
+          "object_id": "15a57144c8a0ec015c2c69c47592c2580e4ce54b",
           "object_type": "blob"
         },
         {
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/web-plugins/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "a8e0d590687abfdf11fe69e7ef27f2d4757941a3",
-          "object_id": "b6fa200ad8b05b547b9853b8ee9f0f76fbf47eb5",
+          "revision": "4a091df9490039c5a09b067ef6397530e881cdaa",
+          "object_id": "ca7846bd94ac6006b82e082f802ba49b9376914d",
           "object_type": "blob"
         },
         {

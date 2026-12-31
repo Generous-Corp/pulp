@@ -2231,6 +2231,11 @@ jobs:
       # Keep the ordinary build matrix out of sanitizer-owned build dirs so
       # cached CMake flags such as -fsanitize=address cannot bleed into it.
       PULP_BUILD_DIR: build-${{ matrix.key }}
+      # A short `pulp` command ends before its background update check can write
+      # its cache, so each one the tests start asks GitHub again, without a
+      # token. One full suite used up the 60 anonymous reads an hour that every
+      # runner behind the same address shares.
+      PULP_UPDATE_CHECK_DISABLED: "1"
       # ── ccache correctness overrides ─────────────────────────────────────
       # The self-hosted macOS runners' service env (~/actions-runner-*/.env)
       # sets CCACHE_DEPEND=true with the default compiler_check=mtime on a

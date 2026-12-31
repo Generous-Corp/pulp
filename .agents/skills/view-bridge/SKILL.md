@@ -940,6 +940,16 @@ and view tree remain process-live so their teardown cannot touch the freed
 store. Keep this exception scoped to that AU v2 ownership wrapper; ordinary
 ViewBridge adapters still use the owner-observer close path.
 
+### An Audio Unit editor counts as opened only when it did open
+
+The Audio Unit view factories and view controllers hold a
+`plugin_state_io::WindowAttempt` around the editor's construction and call
+`opened()` after the bridge or contract session opened. An attempt that ends
+without `opened()` leaves the instance's `StateKeeper` as it was. Do not call it
+on a failure path or before `ViewBridge::open()` returned: once a window has
+opened, the user may have changed something, and the keeper no longer writes a
+refused state back unchanged.
+
 ### Release open parameter gestures on editor teardown
 
 An editor closed **mid-drag** (the user closes the plugin window without
@@ -4594,3 +4604,12 @@ so an editor opened afterwards finds Dawn already bootstrapped.
 ## Commit IDs are 40 or 64 hex
 
 The GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+### Opening an editor and refused states
+
+A plug-in instance that refused its saved state gives those bytes back until
+something changes (`plugin_state_io::StateKeeper`). A user can change anything
+through a window, so every VST3 or CLAP path that opens an editor calls
+`window_probing()` first, then `window_opened()` once the editor exists or
+`window_probe_cancel()` when it could not be made: VST3 `createView()` and both
+CLAP `gui_create()` functions. A new path must do the same.

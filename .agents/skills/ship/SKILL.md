@@ -1600,6 +1600,11 @@ because the feed length and signature describe different bytes.
 - **Keys.** Pass `--sign-key-file`, never `--sign-key <key>`, so the private key
   stays off argv. Sparkle cannot rotate keys for copies already installed: back
   the private key up before the first release that embeds it.
+- **Trust profiles.** `PROFILE_ID` and `KEY_ID` are metadata recorded in the
+  app's `Info.plist`; they do not add a signature or make the current Ed25519
+  feed post-quantum. Refuse an unknown algorithm and wait for the Sparkle
+  hybrid ML-DSA verifier before adding a second key or changing the feed
+  format. Keep the existing feed available during a bridge release.
 
 ### Android package tests fail only on Windows
 

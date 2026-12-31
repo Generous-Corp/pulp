@@ -306,6 +306,8 @@ private:
     state::ListenerToken ui_push_listener_;
     ParameterDisplayNamePublisher parameter_display_names_;
     detail::StateDirtyWatch state_dirty_;
+    // Keeps saved work from being replaced by less than it was.
+    plugin_state_io::StateKeeper state_keeper_;
 
     // Lock-free MIDI note input (single producer = host MIDI/render thread via
     // HandleNoteOn/Off; single consumer = Render). No audio-thread mutex.

@@ -160,6 +160,10 @@ PR merge to main
 └─────────────────────────────────────────────────────────┘
 ```
 
+Failed-release spacing and alarm deadlines are described in
+[version-at-land cutover](version-at-land-cutover.md). Evidence reads require
+`actions: read` and `checks: read` for runs, logs and timeout annotations.
+
 ## Where each release leg runs (and how to move it)
 
 Routing is **data**, not code. `release-cli.yml`'s resolver
