@@ -527,7 +527,8 @@ class BundleVellumSdkTests(unittest.TestCase):
 
         digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
         with unittest.mock.patch.object(bundle, "_safe_extract", record):
-            bundle._publish(self.archive, digest, "v0.2.0", self.root / "prefix", self.integration)
+            bundle._publish(self.archive, digest, "v0.2.0", self.root / "prefix", self.integration,
+                            "darwin-arm64")
         self.assertEqual(len(seen), 1)
         self.assertNotEqual(seen[0][0], self.archive)
         self.assertEqual(seen[0][1], self.archive.read_bytes())
@@ -536,7 +537,8 @@ class BundleVellumSdkTests(unittest.TestCase):
         digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
         self.archive.write_bytes(self.archive.read_bytes() + b"swapped")
         with self.assertRaisesRegex(ValueError, "changed"):
-            bundle._publish(self.archive, digest, "v0.2.0", self.root / "prefix", self.integration)
+            bundle._publish(self.archive, digest, "v0.2.0", self.root / "prefix", self.integration,
+                            "darwin-arm64")
         self.assertFalse((self.root / "prefix" / "share" / "pulp" / "vellum-sdk").exists())
 
     def test_hardlink_name_is_resolved_from_extraction_root(self):
