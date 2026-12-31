@@ -1492,8 +1492,7 @@ TEST_CASE("StateTreeSynchroniser preserves negative child indexes in encoding",
     REQUIRE(decoded[1].child_index == -1);
 }
 
-TEST_CASE("StateTreeSynchroniser preserves child indexes beyond one-byte range",
-          "[state][sync]") {
+TEST_CASE("StateTreeSynchroniser preserves child indexes beyond one-byte range", "[state][sync]") {
     const SyncDelta delta{SyncDeltaType::ChildAdd, "", "tail", {}, 128};
     const auto encoded = StateTreeSynchroniser::encode({delta});
     const auto decoded = StateTreeSynchroniser::decode(encoded.data(), encoded.size());
