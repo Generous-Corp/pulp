@@ -478,6 +478,25 @@ if(NOT IOS AND NOT ANDROID)
     endif()
     catch_discover_tests(pulp-test-isolated-scanner)
 endif()
+# How the hosts load a plug-in library. The two fixtures get a directory of
+# their own, away from the test program.
+if(NOT IOS AND NOT ANDROID)
+    add_library(pulp-test-dl-shim-leaf SHARED fixtures/dl_shim_library.cpp)
+    add_library(pulp-test-dl-shim-dependent MODULE fixtures/dl_shim_library.cpp)
+    target_compile_definitions(pulp-test-dl-shim-dependent PRIVATE PULP_DL_SHIM_FIXTURE_DEPENDENT=1)
+    target_link_libraries(pulp-test-dl-shim-dependent PRIVATE pulp-test-dl-shim-leaf)
+    set_target_properties(pulp-test-dl-shim-leaf pulp-test-dl-shim-dependent PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dl-shim/$<CONFIG>"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dl-shim/$<CONFIG>")
+    pulp_add_test_suite(pulp-test-dl-shim
+        LIBRARIES pulp::host
+        COMPILE_DEFINITIONS
+            PULP_DL_SHIM_FIXTURE_LEAF_PATH="$<TARGET_FILE:pulp-test-dl-shim-leaf>"
+            PULP_DL_SHIM_FIXTURE_DEPENDENT_PATH="$<TARGET_FILE:pulp-test-dl-shim-dependent>")
+    pulp_test_spawns(pulp-test-dl-shim pulp-test-dl-shim-dependent)
+    # A shared library is not a target that pulp_test_spawns() records.
+    add_dependencies(pulp-test-dl-shim pulp-test-dl-shim-leaf)
+endif()
 # Hosted editor API
 pulp_add_test_suite(pulp-test-hosted-editor GROUP pulp-test-group-view-host-hosting
     LIBRARIES pulp::host)
