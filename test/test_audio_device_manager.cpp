@@ -853,7 +853,9 @@ TEST_CASE("AudioDeviceManager ignores a retained AudioSystem callback after dest
           "[audio][audio-device-manager][lifecycle][shutdown]") {
     class RetainingAudioSystem : public AudioSystem {
       public:
-        std::vector<DeviceInfo> enumerate_devices() override { return {}; }
+        std::vector<DeviceInfo> enumerate_devices() override {
+            return {};
+        }
         std::unique_ptr<AudioDevice> create_device(const std::string&) override {
             return nullptr;
         }

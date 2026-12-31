@@ -517,7 +517,7 @@ private:
     bool endpoints_known_ = false; ///< Guarded by midi_ep_mu_.
 
     AudioSystem*                                    attached_system_ = nullptr;
-    std::shared_ptr<AudioSystemLink>                 audio_system_link_;
+    std::shared_ptr<AudioSystemLink> audio_system_link_;
 
     /// Enabled MIDI inputs. `input_mu_` serialises every open/close so a
     /// plug event on a system thread cannot interleave with the user's
