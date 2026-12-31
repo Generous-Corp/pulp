@@ -445,11 +445,11 @@ void AudioDeviceManager::attach_audio_system(AudioSystem* system) {
     if (attached_system_ && attached_system_ != system) {
         attached_system_->set_device_change_callback(nullptr);
     }
-    if (audio_system_link_) {
-        std::lock_guard<std::recursive_mutex> lk(audio_system_link_->mu);
-        audio_system_link_->manager = nullptr;
-        audio_system_link_->system = nullptr;
-        audio_system_link_.reset();
+    auto old_link = std::move(audio_system_link_);
+    if (old_link) {
+        std::lock_guard<std::recursive_mutex> lk(old_link->mu);
+        old_link->manager = nullptr;
+        old_link->system = nullptr;
     }
     attached_system_ = system;
     if (!system) return;
