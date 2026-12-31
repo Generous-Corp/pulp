@@ -402,7 +402,10 @@ error. Things that are easy to get wrong:
   build rpaths into the SDK: it loads on the build machine and nowhere else,
   and only the AU's post-build relocatable check notices.
   `_pulp_stage_ui_package_runtime()` copies them and sets an `@loader_path`-only
-  rpath, and it must run before the module's own post-build checks.
+  rpath, and it must run before the module's own post-build checks. Files the
+  editor reads go in `PULP_EDITOR_RUNTIME_DATA`: on Windows, `icudtl.dat` and
+  Vellum's fonts. A module without `icudtl.dat` loads and then stops the host
+  process at the first text it shapes.
 - Vellum's SDK defines `vellum::view::PluginViewHost::create()`, its factory
   registry and the macOS GPU host (Skia on Dawn into the view's
   `CAMetalLayer`). Pulp defines none of them: a second definition in a
@@ -2670,7 +2673,8 @@ construct, so the slot can only return null or do nothing. Gotchas:
   `view_processor.hpp` does not pull in `ui_components.hpp`.
 - **Public pulp-vellum headers carry weight tests** (`header-weight` label,
   `test/support/PulpHeaderWeight.cmake`): each preprocesses on its own within
-  a line budget and fails if it pulls in a header it keeps out.
+  a line budget and fails if it pulls in a header it keeps out. They need a
+  compiler with GCC's `-E -H`, so an MSVC build does not register them.
 - **All of pulp-format-core builds at macro 0 under the poison**
   (`pulp-test-format-core-ui-free-all`, built with the tests), and so does every
   public format-core header on its own (`pulp-test-format-core-ui-free-headers`,
