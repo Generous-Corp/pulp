@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "event_id": "20261231-json-text-out-of-memory-20261231",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-31T22:17:55Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/runtime/CMakeLists.txt",
+    "core/runtime/include/pulp/runtime/json_text.hpp",
+    "core/state/include/pulp/state/midi_learn_engine.hpp",
+    "core/state/include/pulp/state/midi_learn_persistence.hpp",
+    "core/state/include/pulp/state/preset_library.hpp",
+    "core/state/include/pulp/state/preset_manager.hpp",
+    "core/state/include/pulp/state/preset_metadata_store.hpp",
+    "core/state/include/pulp/state/preset_program_map.hpp",
+    "core/state/include/pulp/state/properties_file.hpp",
+    "core/state/include/pulp/state/state_tree.hpp",
+    "core/state/src/midi_learn_persistence.cpp",
+    "core/state/src/preset_library.cpp",
+    "core/state/src/preset_manager.cpp",
+    "core/state/src/preset_metadata_store.cpp",
+    "core/state/src/preset_program_map.cpp",
+    "core/state/src/properties_file.cpp",
+    "core/state/src/state_tree.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "A settings file, preset edits, program numbers and a graph document are no longer cut short or replaced when memory runs out while they are written or read: JSON that is kept is written without CHOC's stream, which swallows std::bad_alloc, and a file that could not be read for want of memory is not saved over. Vellum is past its framework transfer and keeps its own copies of these files under framework/core, so no re-export carries this edit. Its copies at the linked commit still write through CHOC's stream and need the same change there.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum@1ea08973cb24e887c75899e696682e87ffd1f76b",
+  "covers_commits": [
+    "355eeb522d82f50cc97c9d547816651bf1bded3f",
+    "4e869ae6f4ce3314103b1021aad82f58068eb68b",
+    "b04750b8b9e0fdb2addf3e715f30097c6e3006fb"
+  ]
+}

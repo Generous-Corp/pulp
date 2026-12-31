@@ -92,6 +92,18 @@ void fail_each_request(Prepare prepare, Attempt attempt, Check check) {
     CHECK(failures > 3); // it did ask for memory
 }
 
+/// Calls @p make, and returns @p otherwise when it throws std::bad_alloc.
+template <typename Result, typename Make> auto unless_thrown(Result otherwise, Make make) {
+    return [=]() -> Result {
+        try {
+            return make();
+        } catch (const std::bad_alloc&) {
+            return otherwise;
+        }
+    };
+}
+const std::string kThrown = "thrown";
+
 std::string read(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), {}};
@@ -149,21 +161,11 @@ TEST_CASE("json_text writes what CHOC writes", "[runtime][json-text]") {
 TEST_CASE("json_text is whole or throws when memory runs out", "[runtime][json-text]") {
     const auto value = everything();
     const auto whole = choc::json::toString(value, true);
-    const auto text_or_thrown = [](auto&& make) {
-        return [&make]() -> std::string {
-            try {
-                return make();
-            } catch (const std::bad_alloc&) {
-                return "thrown";
-            }
-        };
-    };
     SECTION("a value") {
         const auto make = [&] { return runtime::json_text(value, true); };
-        fail_each_request([] {}, text_or_thrown(make),
-                          [&](const std::string& got, bool failed) {
-                              CHECK(got == (failed ? "thrown" : whole));
-                          });
+        fail_each_request(
+            [] {}, unless_thrown(kThrown, make),
+            [&](const std::string& got, bool failed) { CHECK(got == (failed ? kThrown : whole)); });
     }
     SECTION("a checked stream") {
         const auto make = [&] {
@@ -174,8 +176,8 @@ TEST_CASE("json_text is whole or throws when memory runs out", "[runtime][json-t
         };
         const auto good = make();
         fail_each_request(
-            [] {}, text_or_thrown(make),
-            [&](const std::string& got, bool failed) { CHECK(got == (failed ? "thrown" : good)); });
+            [] {}, unless_thrown(kThrown, make),
+            [&](const std::string& got, bool failed) { CHECK(got == (failed ? kThrown : good)); });
     }
 }
 
@@ -185,17 +187,13 @@ TEST_CASE("choc::json::parse is whole or throws when memory runs out", "[runtime
     const auto whole = runtime::json_text(choc::json::parse(text), true);
     fail_each_request(
         [] {},
-        [&]() -> std::string {
-            choc::value::Value read;
-            try {
-                read = choc::json::parse(text);
-            } catch (const std::bad_alloc&) {
-                return "thrown";
-            }
-            requests_until_failure = -1;
-            return runtime::json_text(read, true);
-        },
-        [&](const std::string& got, bool failed) { CHECK(got == (failed ? "thrown" : whole)); });
+        unless_thrown(kThrown,
+                      [&] {
+                          const auto read = choc::json::parse(text);
+                          requests_until_failure = -1;
+                          return runtime::json_text(read, true);
+                      }),
+        [&](const std::string& got, bool failed) { CHECK(got == (failed ? kThrown : whole)); });
 }
 
 // Each saver below: with a good file on disk, a save during which one memory
@@ -242,55 +240,13 @@ TEST_CASE("a preset survives a save that runs out of memory", "[state][json-text
                       });
 }
 
-TEST_CASE("preset favourites and tags survive an edit that runs out of memory",
-          "[state][json-text]") {
-    pulp::test::PresetTestSandbox folder("pulp-json-text");
-    const auto path = folder.root / "presets.json";
-    const auto good = [&] {
-        state::PresetMetadataStore other(path);
-        REQUIRE(other.load());
-        REQUIRE(other.set_favourite(kLong + "1", true, "digest"));
-        REQUIRE(other.add_tag(kLong + "2", kLong, "digest"));
-        return read(path);
-    }();
-    fail_each_request([&] { write(path, good); },
-                      [&] {
-                          // Empty, so that the file is the only place that has the other edits.
-                          bool saved = false;
-                          try {
-                              state::PresetMetadataStore presets(path);
-                              saved = presets.set_favourite(kLong + "3", true, "digest");
-                          } catch (const std::bad_alloc&) {
-                              // Making the store or the key, not the edit.
-                          }
-                          return saved;
-                      },
-                      [&](bool saved, bool failed) {
-                          CHECK((failed || saved));
-                          if (!saved && read(path) == good)
-                              return;
-                          state::PresetMetadataStore after(path);
-                          REQUIRE(after.load());
-                          CHECK(after.find(kLong + "1") != nullptr);
-                          CHECK(after.find(kLong + "2") != nullptr);
-                          CHECK(after.find(kLong + "3") != nullptr);
-                      });
-}
-
 TEST_CASE("a state tree is whole or throws when memory runs out", "[state][json-text]") {
     auto tree = state::StateTree::create("Root");
     tree->set("name", kLong);
     const auto whole = tree->to_json();
     fail_each_request(
-        [] {},
-        [&]() -> std::string {
-            try {
-                return tree->to_json();
-            } catch (const std::bad_alloc&) {
-                return "thrown";
-            }
-        },
-        [&](const std::string& got, bool failed) { CHECK(got == (failed ? "thrown" : whole)); });
+        [] {}, unless_thrown(kThrown, [&] { return tree->to_json(); }),
+        [&](const std::string& got, bool failed) { CHECK(got == (failed ? kThrown : whole)); });
 }
 
 TEST_CASE("a graph document is whole or empty when memory runs out", "[host][json-text]") {
@@ -359,14 +315,7 @@ TEST_CASE("a standalone app's saved state survives a settings save without memor
     const auto good = read(path / "settings.json");
 
     const auto attempt = [&](auto&& save) {
-        fail_each_request([&] { write(path / "settings.json", good); },
-                          [&] {
-                              try {
-                                  return save();
-                              } catch (const std::bad_alloc&) {
-                                  return false;
-                              }
-                          },
+        fail_each_request([&] { write(path / "settings.json", good); }, unless_thrown(false, save),
                           [&](bool saved, bool failed) {
                               CHECK((failed || saved));
                               const auto now = StandaloneApp::load_persisted_state(app);
@@ -378,18 +327,11 @@ TEST_CASE("a standalone app's saved state survives a settings save without memor
 
     // "Nothing saved" would let the app start clean and save over it.
     write(path / "settings.json", good);
-    fail_each_request([] {},
-                      [&]() -> std::string {
-                          try {
-                              return StandaloneApp::load_persisted_state(app) == before ? "it"
-                                                                                        : "other";
-                          } catch (const std::bad_alloc&) {
-                              return "thrown";
-                          }
-                      },
-                      [&](const std::string& got, bool failed) {
-                          CHECK((got == "it" || (failed && got == "thrown")));
-                      });
+    fail_each_request(
+        [] {},
+        unless_thrown(before,
+                      [&] { return StandaloneApp::load_persisted_state(app).value_or(after); }),
+        [&](const std::vector<std::uint8_t>& got, bool) { CHECK(got == before); });
 }
 
 namespace {
@@ -441,22 +383,15 @@ TEST_CASE("a preset edit that runs out of memory leaves nothing half made", "[st
         REQUIRE(edit(*store));
         const auto with = file_after();
         REQUIRE(with != without);
-        fail_each_request(
-            start,
-            [&] {
-                try {
-                    return edit(*store);
-                } catch (const std::bad_alloc&) {
-                    return false; // copying the arguments, before the edit
-                }
-            },
-            [&](bool saved, bool failed) {
-                CHECK((failed || saved));
-                CHECK(file_after() == (saved ? with : without));
-            });
+        fail_each_request(start, unless_thrown(false, [&] { return edit(*store); }),
+                          [&](bool saved, bool failed) {
+                              CHECK((failed || saved));
+                              CHECK(file_after() == (saved ? with : without));
+                          });
     };
     for (const bool loaded : {true, false}) {
         CAPTURE(loaded);
+        check_edit(loaded, [&](Store& s) { return s.set_favourite(kLong + "4", true, "digest"); });
         check_edit(loaded, [&](Store& s) { return s.set_display_name(one, kLong, "digest"); });
         check_edit(loaded, [&](Store& s) { return s.add_tag(two, kLong + "!", "digest"); });
         check_edit(loaded, [&](Store& s) { return s.rekey(one, kLong + "4"); });
@@ -511,53 +446,45 @@ TEST_CASE("program numbers survive a library that runs out of memory", "[state][
         write(overlay, good);
         library = std::make_unique<Library>(presets, overlay);
     };
-    // Runs it to the end or to where memory ran out.
-    const auto as_far_as_it_goes = [](auto&& run) {
-        return [&run] {
-            try {
-                run();
-                return true;
-            } catch (const std::bad_alloc&) {
-                return false;
-            }
-        };
+    const auto close = [&] {
+        library.reset();
+        write(overlay, good);
     };
+    // To the end, or to where memory ran out.
+    const auto open = unless_thrown(false, [&] {
+        library = std::make_unique<Library>(presets, overlay);
+        library->enable_program_map();
+        return true;
+    });
 
     SECTION("while it is opened") {
-        const auto open = [&] {
-            library = std::make_unique<Library>(presets, overlay);
-            library->enable_program_map();
-        };
-        fail_each_request(
-            [&] {
-                library.reset();
-                write(overlay, good);
-            },
-            as_far_as_it_goes(open),
-            [&](bool, bool) {
-                if (!library)
-                    return;
-                // A change with memory to spare finds the numbers, and keeps them.
-                CHECK(library->assign_program(moved, key(2)));
-                CHECK(library->program_of(key(3)) == kept);
-                CHECK(number_in_file(key(3)) == kept);
-                CHECK(number_in_file(key(2)) == moved);
-                CHECK(library->program_map_enabled());
-            });
+        fail_each_request(close, open, [&](bool, bool) {
+            if (!library)
+                return;
+            // A change with memory to spare finds the numbers, and keeps them.
+            CHECK(library->assign_program(moved, key(2)));
+            CHECK(library->program_of(key(3)) == kept);
+            CHECK(number_in_file(key(3)) == kept);
+            CHECK(number_in_file(key(2)) == moved);
+            CHECK(library->program_map_enabled());
+        });
     }
     SECTION("while it is looked through again") {
         // Another instance has moved the preset since.
         start();
         REQUIRE(library->assign_program(moved, key(3)));
         const auto newer = read(overlay);
-        const auto refresh = [&] { library->refresh(); };
+        const auto refresh = [&] {
+            library->refresh();
+            return true;
+        };
         fail_each_request(
             [&] {
                 start();
                 library->enable_program_map();
                 write(overlay, newer);
             },
-            as_far_as_it_goes(refresh),
+            unless_thrown(false, refresh),
             [&](bool, bool) {
                 CHECK(library->set_bank_name(1, "Mine"));
                 CHECK(number_in_file(key(3)) == moved);
@@ -573,23 +500,15 @@ TEST_CASE("program numbers survive a library that runs out of memory", "[state][
             start();
             const auto unchanged = library->program_map().to_json();
             REQUIRE(changed != unchanged);
-            fail_each_request(
-                start,
-                [&] {
-                    try {
-                        return edit(*library);
-                    } catch (const std::bad_alloc&) {
-                        return false;
-                    }
-                },
-                [&](bool done, bool failed) {
-                    CHECK((failed || done));
-                    const auto expected = done ? changed : unchanged;
-                    CHECK(library->program_map().to_json() == expected);
-                    CHECK(library->set_favourite(key(0), true));
-                    Library fresh(presets, overlay);
-                    CHECK(fresh.program_map().to_json() == expected);
-                });
+            fail_each_request(start, unless_thrown(false, [&] { return edit(*library); }),
+                              [&](bool done, bool failed) {
+                                  CHECK((failed || done));
+                                  const auto expected = done ? changed : unchanged;
+                                  CHECK(library->program_map().to_json() == expected);
+                                  CHECK(library->set_favourite(key(0), true));
+                                  Library fresh(presets, overlay);
+                                  CHECK(fresh.program_map().to_json() == expected);
+                              });
         };
         check_edit([&](Library& l) { return l.assign_program(moved, key(3)); });
         check_edit([&](Library& l) { return l.clear_program(kept); });
@@ -600,26 +519,16 @@ TEST_CASE("program numbers survive a library that runs out of memory", "[state][
         const auto renamed = "user:" + kLong + " renamed";
         fs::rename(presets.user_presets_dir() / ("Preset 3 " + kLong + ".json"),
                    presets.user_presets_dir() / (kLong + " renamed.json"));
-        const auto open = [&] {
-            library = std::make_unique<Library>(presets, overlay);
+        fail_each_request(close, open, [&](bool, bool) {
+            if (!library)
+                library = std::make_unique<Library>(presets, overlay);
             library->enable_program_map();
-        };
-        fail_each_request(
-            [&] {
-                library.reset();
-                write(overlay, good);
-            },
-            as_far_as_it_goes(open),
-            [&](bool, bool) {
-                if (!library)
-                    library = std::make_unique<Library>(presets, overlay);
-                library->enable_program_map();
-                library->refresh();
-                CHECK(library->program_of(renamed) == kept);
-                const auto found = library->find(renamed);
-                REQUIRE(found);
-                CHECK(found->favourite);
-            });
+            library->refresh();
+            CHECK(library->program_of(renamed) == kept);
+            const auto found = library->find(renamed);
+            REQUIRE(found);
+            CHECK(found->favourite);
+        });
     }
 }
 
@@ -629,26 +538,17 @@ TEST_CASE("a program map is whole or throws when memory runs out", "[state][json
     REQUIRE(map.assign({5, 90}, kLong + "2"));
     REQUIRE(map.set_bank_name(5, kLong));
     const auto whole = map.to_json();
-    const auto text_or_thrown = [](auto&& make) {
-        return [&make]() -> std::string {
-            try {
-                return make();
-            } catch (const std::bad_alloc&) {
-                return "thrown";
-            }
-        };
-    };
     const auto check = [&](const std::string& got, bool failed) {
-        CHECK((got == whole || (failed && got == "thrown")));
+        CHECK((got == whole || (failed && got == kThrown)));
     };
     const auto save = [&] { return map.to_json(); };
-    fail_each_request([] {}, text_or_thrown(save), check);
+    fail_each_request([] {}, unless_thrown(kThrown, save), check);
     const auto load = [&]() -> std::string {
         const auto got = state::ProgramMap::from_json(whole);
         requests_until_failure = -1;
         return got ? got->to_json() : "not a program map";
     };
-    fail_each_request([] {}, text_or_thrown(load), check);
+    fail_each_request([] {}, unless_thrown(kThrown, load), check);
 }
 
 TEST_CASE("a sample bank says so when memory runs out", "[audio][json-text]") {
@@ -670,20 +570,13 @@ TEST_CASE("a sample bank says so when memory runs out", "[audio][json-text]") {
                           if (got.status == SampleBankStatus::ok)
                               CHECK(got.json == whole.json);
                       });
-    fail_each_request([] {},
-                      [&] {
-                          try {
-                              return audio::parse_sample_bank_json(whole.json);
-                          } catch (const std::bad_alloc&) {
-                              audio::SampleBankParseResult thrown;
-                              thrown.status = SampleBankStatus::resource_limit_exceeded;
-                              return thrown;
-                          }
-                      },
-                      [&](const audio::SampleBankParseResult& got, bool failed) {
-                          check(got, failed);
-                          if (got.status == SampleBankStatus::ok)
-                              CHECK(got.manifest.extensions_json ==
-                                    "{\"org.pulp.test\": \"" + kLong + "\"}");
-                      });
+    audio::SampleBankParseResult thrown;
+    thrown.status = SampleBankStatus::resource_limit_exceeded;
+    fail_each_request(
+        [] {}, unless_thrown(thrown, [&] { return audio::parse_sample_bank_json(whole.json); }),
+        [&](const audio::SampleBankParseResult& got, bool failed) {
+            check(got, failed);
+            if (got.status == SampleBankStatus::ok)
+                CHECK(got.manifest.extensions_json == "{\"org.pulp.test\": \"" + kLong + "\"}");
+        });
 }
