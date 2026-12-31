@@ -26,8 +26,8 @@ struct HostTrackInfoState {
         std::shared_ptr<std::function<void(const std::string&)>> callback;
     };
 
-    /// Held while a subscriber is checked and called, one at a time, and taken
-    /// by reset() after removing one: when reset() returns, that callback is not
+    /// Held while a value is stored and delivered, and taken by reset() after
+    /// removing a subscriber: when reset() returns, that callback is not
     /// running on another thread. Recursive, so a callback may unsubscribe or
     /// publish. Take it before `mutex`, never while holding `mutex`.
     std::recursive_mutex delivery_mutex;

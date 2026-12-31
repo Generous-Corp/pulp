@@ -1709,7 +1709,7 @@ public:
     /// Call `callback` on each later change, on the same thread as
     /// `on_host_track_info_changed()` and after it, until the returned
     /// subscription is destroyed. It does not replay the current value: read
-    /// `host_track_info()` when subscribing. An editor uses this instead of
+    /// `host_track_info()` right after subscribing. An editor uses this instead of
     /// polling.
     HostTrackInfoSubscription
     subscribe_host_track_info(std::function<void(const HostTrackInfo&)> callback);

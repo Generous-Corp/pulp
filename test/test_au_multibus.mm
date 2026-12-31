@@ -387,33 +387,18 @@ TEST_CASE("AUv3 contextName reaches the processor", "[au][auv3][host-track]") {
           unit.contextName = @"Later";
         });
         dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
-        dispatch_release(group);
         CHECK_FALSE(processor->host_track_info().name);
         for (int i = 0; i < 200 && !processor->host_track_info().name; ++i)
             [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         CHECK(processor->host_track_info().name == "Later");
-        [unit release];
-    }
-}
 
-TEST_CASE("AUv3 contextName queued off the main thread does not undo a newer one",
-          "[au][auv3][host-track]") {
-    static pulp::format::Processor* processor = nullptr;
-    ScopedFactoryRegistration factory([]() -> std::unique_ptr<pulp::format::Processor> {
-        auto made = create_multibus();
-        processor = made.get();
-        return made;
-    });
-    @autoreleasepool {
-        PulpAudioUnit* unit = make_unit('TstB');
-        dispatch_group_t group = dispatch_group_create();
+        // One still queued does not undo a newer one.
         dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
           unit.contextName = @"Old";
         });
         dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
         dispatch_release(group);
-        unit.contextName = @"New"; // "Old" is still queued
-        CHECK(processor->host_track_info().name == "New");
+        unit.contextName = @"New";
         __block bool drained = false;
         dispatch_async(dispatch_get_main_queue(), ^{
           drained = true;

@@ -2050,4 +2050,46 @@ TEST_CASE("destroying a processor frees its subscribers' captures without a lock
     CHECK(seen.get() == "Logic Pro");
 }
 
+TEST_CASE("the processor hears the newest host value last from two threads",
+          "[format][host-track][host-name]") {
+    struct Slow : Plain {
+        void on_host_track_info_changed(const HostTrackInfo& info) override {
+            record(*info.name);
+        }
+        void on_host_name_changed(const std::string& name) override {
+            record(name);
+        }
+        // "old" stays inside long enough for a "new" that does not wait to overtake it.
+        void record(const std::string& value) {
+            std::unique_lock<std::mutex> lock(mutex);
+            entered = true;
+            changed.notify_all();
+            if (value == "old")
+                changed.wait_for(lock, std::chrono::milliseconds(200), [&] { return overtaken; });
+            else
+                overtaken = true;
+            last = value;
+            changed.notify_all();
+        }
+        std::mutex mutex;
+        std::condition_variable changed;
+        bool entered = false, overtaken = false;
+        std::string last;
+    };
+    const auto last_heard = [](auto publish) {
+        Slow processor;
+        std::thread other([&] { publish(processor, "old"); });
+        {
+            std::unique_lock<std::mutex> lock(processor.mutex);
+            processor.changed.wait_for(lock, std::chrono::seconds(10),
+                                       [&] { return processor.entered; });
+        }
+        publish(processor, "new");
+        other.join();
+        return processor.last;
+    };
+    CHECK(last_heard([](Slow& p, const char* v) { p.set_host_track_info(named(v)); }) == "new");
+    CHECK(last_heard([](Slow& p, const char* v) { p.set_host_name(v); }) == "new");
+}
+
 } // namespace host_track_tests

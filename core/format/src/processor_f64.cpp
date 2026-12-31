@@ -310,9 +310,11 @@ bool Processor::set_host_track_info(HostTrackInfo info) {
     info.name = sanitized(info.name);
     info.index_namespace = sanitized(info.index_namespace);
 
-    // Held for the whole delivery, so a callback that destroys a subscription
-    // or reads the value back stays valid.
+    // `state` lasts for the whole delivery, so a callback that destroys a
+    // subscription or reads the value back stays valid. Values are delivered one
+    // at a time, so the newest is always heard last.
     const auto state = detail::obtain_state(this);
+    std::lock_guard<std::recursive_mutex> delivery(state->delivery_mutex);
     std::uint64_t generation = 0;
     std::vector<detail::HostTrackInfoState::Listener> listeners;
     {
@@ -326,11 +328,10 @@ bool Processor::set_host_track_info(HostTrackInfo info) {
 
     on_host_track_info_changed(info);
     for (const auto& listener : listeners) {
-        std::lock_guard<std::recursive_mutex> delivery(state->delivery_mutex);
         {
             std::lock_guard<std::mutex> lock(state->mutex);
-            // Whoever published a newer value delivers it to everyone, so stop
-            // handing out the older one.
+            // A callback that published a newer value has delivered it to
+            // everyone, so stop handing out the older one.
             if (state->generation != generation)
                 break;
             if (!state->is_listening(listener.id))
@@ -364,6 +365,7 @@ Processor::subscribe_host_name(std::function<void(const std::string&)> callback)
 bool Processor::set_host_name(std::string_view name) {
     const std::string clean = sanitize_host_string(name);
     const auto state = detail::obtain_state(this);
+    std::lock_guard<std::recursive_mutex> delivery(state->delivery_mutex);
     std::uint64_t generation = 0;
     std::vector<detail::HostTrackInfoState::NameListener> listeners;
     {
@@ -376,7 +378,6 @@ bool Processor::set_host_name(std::string_view name) {
     }
     on_host_name_changed(clean);
     for (const auto& listener : listeners) {
-        std::lock_guard<std::recursive_mutex> delivery(state->delivery_mutex);
         {
             std::lock_guard<std::mutex> lock(state->mutex);
             if (state->host_name_generation != generation)

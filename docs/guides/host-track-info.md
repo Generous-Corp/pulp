@@ -25,16 +25,17 @@ void on_host_track_info_changed(const pulp::format::HostTrackInfo& info) overrid
 ```
 
 An editor that is not the processor subscribes instead. The callback does not
-replay the current value, so read it first. Destroying the subscription removes
+replay the current value, so read it right after subscribing; read first and a
+change in between is missed. Destroying the subscription removes
 the callback and waits for a call that is running on another thread, so the
 editor may be freed right after. The callback must therefore not wait for
-another thread, such as the UI thread; post work to it instead. The subscription
-may safely outlive the processor.
+another thread, such as the UI thread; post work to it instead. The same goes
+for the hook above. The subscription may safely outlive the processor.
 
 ```cpp
-refresh(processor.host_track_info());
 subscription_ = processor.subscribe_host_track_info(
     [this](const pulp::format::HostTrackInfo& info) { refresh(info); });
+refresh(processor.host_track_info());
 ```
 
 Both run on the thread the host delivers on: usually main or control, but an

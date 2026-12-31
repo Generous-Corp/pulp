@@ -4620,8 +4620,8 @@ CLAP `gui_create()` functions. A new path must do the same.
 
 ## Host track name and colour
 
-An editor reads `Processor::host_track_info()` and then subscribes with
-`subscribe_host_track_info()`, which does not replay the current value. Every
+An editor subscribes with `Processor::subscribe_host_track_info()`, which does
+not replay the current value, and then reads `host_track_info()`. Every
 field is optional. Under AU v2 and AAX the callback may arrive off the main
 thread; unsubscribing waits for it, so it must not wait for the UI thread. See
 `docs/guides/host-track-info.md`.
