@@ -792,6 +792,13 @@ On the no-`audioUnit` preview path `_fallbackView` *is* the View `_viewHost->roo
 references, so the host then cleared a back-pointer into a freed View. Declaring
 `_viewHost` LAST (so it destroys first) fixes both paths. Don't reorder back.
 
+### Tell the state keeper when the editor opened
+
+`au_view_controller_ios.mm` creates a `plugin_state_io::WindowAttempt` before it
+builds either editor kind and calls `opened()` only after the editor exists.
+Keep both paths in step with `core/format/src/au_view_controller_mac.mm`. The
+iOS path is compiled by the iOS lanes only; the macOS tests do not cover it.
+
 ### AUv3 headless guard must not create a fallback host
 
 If `PULP_DISABLE_PLUGIN_EDITOR`, `PULP_HEADLESS`, `PULP_TEST_MODE`, or

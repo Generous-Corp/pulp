@@ -328,4 +328,22 @@ template <typename Make> void check_state_keeper(Make make) {
     }
 }
 
+/// @p open tries to open @p processor's editor; @p opens says whether it should.
+/// Only then may the user have changed something the processor could not say.
+template <typename Open>
+void check_state_keeper_window(format::plugin_state_io::StateKeeper& keeper,
+                               state::StateStore& store, StateKeeperProcessor& processor,
+                               bool opens, Open open) {
+    processor.work = "song";
+    const auto song = format::plugin_state_io::serialize(store, processor);
+    processor.work.clear();
+    processor.refused = "song";
+    processor.fail_to_save = true;
+    open();
+    const format::plugin_state_io::StateKeeper::Loading loading(keeper, store, processor);
+    REQUIRE_FALSE(keeper.load(song, store, processor, loading));
+    processor.fail_to_save = false;
+    CHECK((keeper.save(store, processor) == song) != opens);
+}
+
 } // namespace pulp::test

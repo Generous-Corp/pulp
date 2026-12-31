@@ -17,6 +17,11 @@ to the consuming repository. A docs-only CLI reference update still runs the
 CLI maintenance skill-sync check, so update this note when that boundary or its
 navigation changes.
 
+For offline audio work, keep the `audio` section's measurement examples
+headless and discoverable. The reference page should point agents to
+`pulp audio render`, `pulp audio validate doctor`, and `pulp audio validate
+compare`, including the JSON availability/reason and exit-code contract.
+
 ## Project design import delegation
 
 `pulp import-design --project` forwards to `vellum import` before resolving

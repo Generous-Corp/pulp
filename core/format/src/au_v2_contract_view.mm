@@ -454,6 +454,7 @@ constexpr NSAutoresizingMaskOptions kFollowsContainer = NSViewWidthSizable | NSV
         processor->flag_state_dirty();
         return true;
     };
+    format::plugin_state_io::WindowAttempt window(ctx.state_keeper, *ctx.store, *ctx.processor);
     auto session = format::ContractEditorSession::create(*ctx.processor, *ctx.store, *factory,
                                                          std::move(hooks));
     if (!session) {
@@ -495,6 +496,7 @@ constexpr NSAutoresizingMaskOptions kFollowsContainer = NSViewWidthSizable | NSV
     }
     if (ctx.contract_sessions != nullptr)
         [view session]->register_with(*ctx.contract_sessions);
+    window.opened();
     PULP_AU_RESIZE_TRACE("contract returned view=%p frame=%.0fx%.0f host-proposed=%.0fx%.0f",
                          (__bridge void*)view, view.frame.size.width, view.frame.size.height,
                          inPreferredSize.width, inPreferredSize.height);

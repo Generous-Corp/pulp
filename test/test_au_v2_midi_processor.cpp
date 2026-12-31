@@ -8,6 +8,7 @@
 // here — an inactive output bus that makes `process()` never run, a MIDI queue
 // that never drains, a sample offset dropped on the floor.
 
+#include "support/state_keeper_au_host.hpp"
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/format/au_v2_midi_processor.hpp>
@@ -866,4 +867,20 @@ TEST_CASE("AU v2 MIDI processor announces the plug-in's bundle once, before defi
     }
     CHECK(g_midi_processor_announced_at_define_parameters == 1);
     CHECK(midi_processor_announcements_of("com.pulp.test.au-midi-processor") == 1);
+}
+
+TEST_CASE("AU v2 MIDI processor state keeps saved work through a failed save and a refused load",
+          "[au][au-v2][midi-processor][state][state-keeper]") {
+    pulp::test::StateKeeperProcessor::category = pulp::format::PluginCategory::MidiEffect;
+    const auto previous = pulp::format::registered_factory();
+    pulp::format::register_plugin(pulp::test::create_state_keeper_processor);
+    struct Reset {
+        pulp::format::ProcessorFactory previous;
+        ~Reset() {
+            pulp::format::register_plugin(previous);
+            pulp::test::StateKeeperProcessor::category = pulp::format::PluginCategory::Effect;
+        }
+    } reset{previous};
+    using Host = pulp::test::StateKeeperAuHost<pulp::format::au::PulpAUMidiProcessor>;
+    pulp::test::check_state_keeper([] { return std::make_unique<Host>(); });
 }
