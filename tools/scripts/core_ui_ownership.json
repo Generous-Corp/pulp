@@ -38,6 +38,7 @@
         "core/render/src/metal_surface_ios.mm",
         "core/render/src/metal_surface_mac.mm",
         "core/render/src/pulp_render_objc_names.h",
+        "core/render/src/software_adapter.hpp",
         "core/render/src/wavenet_layer_wgsl.hpp"
       ]
     },
