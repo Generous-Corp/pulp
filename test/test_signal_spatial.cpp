@@ -18,7 +18,7 @@ using namespace pulp::signal::spatial;
 namespace {
 constexpr float kHalfPi = static_cast<float>(std::numbers::pi / 2.0);
 constexpr float kSampleRate = 48000.0f;
-}
+} // namespace
 
 TEST_CASE("computed spherical head gives an earlier, louder ipsilateral cue",
           "[signal][spatial][direction][negative-control]") {
@@ -84,8 +84,7 @@ TEST_CASE("HRTF loader rejects malformed input without allocating",
     CHECK(result.error == HrtfLoadError::truncated);
 }
 
-TEST_CASE("inverse distance follows the six-decibel doubling law",
-          "[signal][spatial][distance]") {
+TEST_CASE("inverse distance follows the six-decibel doubling law", "[signal][spatial][distance]") {
     DistanceModel model{.reference = 1.0f,
                         .maximum = 100.0f,
                         .rolloff = 1.0f,
@@ -96,8 +95,7 @@ TEST_CASE("inverse distance follows the six-decibel doubling law",
     CHECK(model.gain(0.0f) == 0.0f);
 }
 
-TEST_CASE("Doppler line follows the textbook radial-velocity ratio",
-          "[signal][spatial][doppler]") {
+TEST_CASE("Doppler line follows the textbook radial-velocity ratio", "[signal][spatial][doppler]") {
     DopplerLine line;
     REQUIRE(line.prepare(kSampleRate, 10.0f));
     line.set_radial_velocity_mps(-10.0f);

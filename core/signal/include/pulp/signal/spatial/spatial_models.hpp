@@ -52,7 +52,7 @@ class OcclusionFilter {
         gain_ = 1.0f - 0.65f * occlusion_;
         const float cutoff = 18000.0f - 15500.0f * occlusion_;
         coefficient_ = 1.0f - std::exp(-2.0f * static_cast<float>(std::numbers::pi) * cutoff /
-                                        static_cast<float>(sample_rate_));
+                                       static_cast<float>(sample_rate_));
     }
 
     [[nodiscard]] float process_sample(float input) noexcept {
@@ -64,9 +64,15 @@ class OcclusionFilter {
         return state_ * gain_;
     }
 
-    void reset() noexcept { state_ = 0.0f; }
-    [[nodiscard]] float occlusion() const noexcept { return occlusion_; }
-    [[nodiscard]] float gain() const noexcept { return gain_; }
+    void reset() noexcept {
+        state_ = 0.0f;
+    }
+    [[nodiscard]] float occlusion() const noexcept {
+        return occlusion_;
+    }
+    [[nodiscard]] float gain() const noexcept {
+        return gain_;
+    }
 
   private:
     double sample_rate_ = 48000.0;
@@ -84,14 +90,15 @@ class DopplerLine {
             return false;
         sample_rate_ = sample_rate;
         distance_metres_ = initial_distance_metres;
-        delay_samples_ = initial_distance_metres / speed_of_sound_ * static_cast<float>(sample_rate);
+        delay_samples_ =
+            initial_distance_metres / speed_of_sound_ * static_cast<float>(sample_rate);
         reset();
         return true;
     }
 
     void set_radial_velocity_mps(float metres_per_second) noexcept {
-        radial_velocity_mps_ = std::clamp(std::isfinite(metres_per_second) ? metres_per_second : 0.0f,
-                                          -100.0f, 100.0f);
+        radial_velocity_mps_ = std::clamp(
+            std::isfinite(metres_per_second) ? metres_per_second : 0.0f, -100.0f, 100.0f);
     }
 
     [[nodiscard]] float frequency_ratio() const noexcept {
@@ -102,14 +109,15 @@ class DopplerLine {
         return source_hz * frequency_ratio();
     }
 
-    [[nodiscard]] float delay_samples() const noexcept { return delay_samples_; }
+    [[nodiscard]] float delay_samples() const noexcept {
+        return delay_samples_;
+    }
 
     // The delay trajectory is prepared here so a future renderer can feed it
     // into FractionalDelayLine without changing the public Doppler contract.
     void advance() noexcept {
         delay_samples_ += radial_velocity_mps_ / speed_of_sound_;
-        delay_samples_ = std::clamp(delay_samples_, 1.0f,
-                                    static_cast<float>(sample_rate_ * 2.0));
+        delay_samples_ = std::clamp(delay_samples_, 1.0f, static_cast<float>(sample_rate_ * 2.0));
     }
 
     void reset() noexcept {}
@@ -165,9 +173,9 @@ class BoxRoomReflections {
             const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
             output[static_cast<std::size_t>(wall)] = {
                 distance / kSpeedOfSoundMetresPerSecond,
-                (1.0f - room.absorption[static_cast<std::size_t>(wall)]) /
-                    std::max(1.0f, distance),
-                {image[0], image[1], image[2]}, wall};
+                (1.0f - room.absorption[static_cast<std::size_t>(wall)]) / std::max(1.0f, distance),
+                {image[0], image[1], image[2]},
+                wall};
         }
         return 6;
     }

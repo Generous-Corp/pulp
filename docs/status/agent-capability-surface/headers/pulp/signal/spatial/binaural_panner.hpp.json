@@ -1,7 +1,7 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/spatial/binaural_panner.hpp",
-  "fingerprint": "sha256:a053c590838b3c7b5e955253225b5adb4fc1302d80222c5aeeb5d58056d94c3e",
+  "fingerprint": "sha256:251d4d30eae7531ff92a1cf861ec6348a0c518cf4a3f5aded8feb73d594863de",
   "include": "pulp/signal/spatial/binaural_panner.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],

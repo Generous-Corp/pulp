@@ -60,15 +60,27 @@ class HrtfSet {
 
     [[nodiscard]] static HrtfSetLoadResult load(std::span<const std::byte> bytes) noexcept;
 
-    [[nodiscard]] Kind kind() const noexcept { return kind_; }
-    [[nodiscard]] int sample_rate() const noexcept { return sample_rate_; }
-    [[nodiscard]] std::size_t taps() const noexcept { return taps_; }
-    [[nodiscard]] std::size_t direction_count() const noexcept { return direction_count_; }
-    [[nodiscard]] float head_radius_metres() const noexcept { return head_radius_metres_; }
+    [[nodiscard]] Kind kind() const noexcept {
+        return kind_;
+    }
+    [[nodiscard]] int sample_rate() const noexcept {
+        return sample_rate_;
+    }
+    [[nodiscard]] std::size_t taps() const noexcept {
+        return taps_;
+    }
+    [[nodiscard]] std::size_t direction_count() const noexcept {
+        return direction_count_;
+    }
+    [[nodiscard]] float head_radius_metres() const noexcept {
+        return head_radius_metres_;
+    }
     [[nodiscard]] float speed_of_sound_metres_per_second() const noexcept {
         return speed_of_sound_metres_per_second_;
     }
-    [[nodiscard]] float maximum_itd_seconds() const noexcept { return maximum_itd_seconds_; }
+    [[nodiscard]] float maximum_itd_seconds() const noexcept {
+        return maximum_itd_seconds_;
+    }
     [[nodiscard]] const HrtfDirection& direction(std::size_t index) const noexcept {
         return directions_[std::min(index, direction_count_ == 0 ? 0u : direction_count_ - 1u)];
     }
@@ -88,7 +100,9 @@ struct HrtfSetLoadResult {
     HrtfSet value{};
     HrtfLoadError error = HrtfLoadError::none;
 
-    [[nodiscard]] explicit operator bool() const noexcept { return error == HrtfLoadError::none; }
+    [[nodiscard]] explicit operator bool() const noexcept {
+        return error == HrtfLoadError::none;
+    }
 };
 
 inline HrtfSetLoadResult HrtfSet::load(std::span<const std::byte> bytes) noexcept {

@@ -56,8 +56,7 @@ template <typename SampleType = float> class BinauralPannerT {
         return {left, right, std::max(0.0f, itd), std::max(0.0f, -itd)};
     }
 
-    void process(const SampleType* mono, SampleType* left, SampleType* right,
-                 int frames) noexcept {
+    void process(const SampleType* mono, SampleType* left, SampleType* right, int frames) noexcept {
         if (mono == nullptr || left == nullptr || right == nullptr || frames <= 0)
             return;
         const auto count = std::min(frames, max_block_);
@@ -85,7 +84,9 @@ template <typename SampleType = float> class BinauralPannerT {
         write_index_ = 0;
     }
 
-    [[nodiscard]] static constexpr int latency_samples() noexcept { return 0; }
+    [[nodiscard]] static constexpr int latency_samples() noexcept {
+        return 0;
+    }
 
   private:
     static constexpr float kHalfPi = 1.57079632679489661923f;
@@ -123,7 +124,8 @@ template <typename SampleType = float> class BinauralPannerT {
                                         float delay) const noexcept {
         SampleType output{};
         for (std::size_t tap = 0; tap < set_.taps(); ++tap)
-            output += static_cast<SampleType>(taps[tap]) * read_delay(delay + static_cast<float>(tap));
+            output +=
+                static_cast<SampleType>(taps[tap]) * read_delay(delay + static_cast<float>(tap));
         return output;
     }
 
