@@ -3995,7 +3995,7 @@ namespace {
 // The thread that builds this is the main thread. Posted work waits until the
 // test runs it, as it does for a host that is busy.
 class FakeMainThread {
-public:
+  public:
     FakeMainThread() {
         token_ = pulp::events::MainThreadDispatcher::register_backend({
             .post =
@@ -4005,13 +4005,14 @@ public:
                     ++posted_;
                     return true;
                 },
-            .is_main_thread = [id = std::this_thread::get_id()] {
-                return std::this_thread::get_id() == id;
-            },
+            .is_main_thread =
+                [id = std::this_thread::get_id()] { return std::this_thread::get_id() == id; },
             .post_after = {},
         });
     }
-    ~FakeMainThread() { pulp::events::MainThreadDispatcher::unregister_backend(token_); }
+    ~FakeMainThread() {
+        pulp::events::MainThreadDispatcher::unregister_backend(token_);
+    }
     FakeMainThread(const FakeMainThread&) = delete;
     FakeMainThread& operator=(const FakeMainThread&) = delete;
 
@@ -4034,7 +4035,7 @@ public:
         return posted_;
     }
 
-private:
+  private:
     mutable std::mutex mutex_;
     std::vector<pulp::events::Task> tasks_;
     int posted_ = 0;
@@ -4045,9 +4046,8 @@ using Heard = std::vector<std::pair<ParamID, float>>;
 
 void add_unit_params(StateStore& store, int count) {
     for (int id = 1; id <= count; ++id)
-        store.add_parameter(make_param_info(static_cast<ParamID>(id),
-                                            ("P" + std::to_string(id)).c_str(), "",
-                                            {0.0f, 1.0f, 0.0f}));
+        store.add_parameter(make_param_info(
+            static_cast<ParamID>(id), ("P" + std::to_string(id)).c_str(), "", {0.0f, 1.0f, 0.0f}));
 }
 
 template <typename Fn> void on_another_thread(Fn&& fn) {
@@ -4088,8 +4088,7 @@ TEST_CASE("A window closed while another thread sets a value is not called again
         ListenerToken token;
         Window(StateStore& store, std::atomic<bool>& in, std::atomic<bool>& out)
             : inside(in), closed(out) {
-            token = store.add_listener([this](ParamID, float) { changed(); },
-                                       ListenerThread::Main);
+            token = store.add_listener([this](ParamID, float) { changed(); }, ListenerThread::Main);
         }
         void changed() {
             auto& wait_for = closed;
@@ -4126,9 +4125,8 @@ TEST_CASE("Changes from another thread keep their order and end on the last valu
     StateStore store;
     add_unit_params(store, 3);
     Heard heard;
-    const auto token =
-        store.add_listener([&](ParamID id, float v) { heard.emplace_back(id, v); },
-                           ListenerThread::Main);
+    const auto token = store.add_listener([&](ParamID id, float v) { heard.emplace_back(id, v); },
+                                          ListenerThread::Main);
 
     SECTION("one call per parameter, first changed first") {
         on_another_thread([&] {
@@ -4163,9 +4161,8 @@ TEST_CASE("Unheard changes from another thread do not pile up",
     StateStore store;
     add_unit_params(store, 2);
     Heard heard;
-    const auto token =
-        store.add_listener([&](ParamID id, float v) { heard.emplace_back(id, v); },
-                           ListenerThread::Main);
+    const auto token = store.add_listener([&](ParamID id, float v) { heard.emplace_back(id, v); },
+                                          ListenerThread::Main);
     on_another_thread([&] {
         for (int i = 0; i < 20000; ++i)
             store.set_value(static_cast<ParamID>(1 + i % 2), static_cast<float>(i % 100) / 100.0f);

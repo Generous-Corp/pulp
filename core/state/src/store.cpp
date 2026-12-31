@@ -739,7 +739,8 @@ void StateStore::set_value(ParamID id, float value) {
     // iterates the const snapshot. Audio listeners run inline; Main
     // listeners run on the main thread, which allocates when it is not this
     // one (audio-thread callers must use set_value_rt() instead).
-    if (applied && registry_) registry_->notify(id, index, clamped);
+    if (applied && registry_)
+        registry_->notify(id, index, clamped);
 }
 
 void StateStore::set_values_rt(std::span<const ParamWrite> writes) {
@@ -967,7 +968,8 @@ ParameterGestureApplyResult StateStore::apply_normalized_gesture_if_generation(
         if (state_generation() == reserved) {
             value_written =
                 values_[index].compare_exchange_packed(expected_value, desired, reserved);
-            if (value_written && registry_) registry_->notify(id, index, desired);
+            if (value_written && registry_)
+                registry_->notify(id, index, desired);
         }
         release_gesture(id);
         gesture_acquired = false;
@@ -1007,7 +1009,8 @@ ParameterGestureApplyResult StateStore::apply_normalized_gesture_if_generation(
         }
         if (rolled_back) {
             PULP_TRY {
-                if (registry_) registry_->notify(id, index, previous);
+                if (registry_)
+                    registry_->notify(id, index, previous);
             } PULP_CATCH_ALL {
                 callback_failed = true;
             }
