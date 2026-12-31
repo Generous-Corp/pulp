@@ -4528,6 +4528,14 @@ settings UI must re-read `audio_system()` / `midi_system()` after an apply rathe
 than cache them. Replace the default window with
 `StandaloneApp::set_settings_window_opener()`.
 
+## Host time in the standalone is only valid on CoreAudio
+
+On macOS the standalone passes the output callback's host time to the processor
+as `ProcessContext::host_time_ns`. Check `TransportField::HostTime` in
+`transport_validity` before you use it to line up a meter or an animation with
+the audio. The bit stays clear when CoreAudio gives no host time for a block, and
+on audio devices that do not fill `CallbackContext::host_time_valid`.
+
 ## Tests render offscreen by default; a visible window is opt-in
 
 ctest runs every test with `PULP_TEST_OFFSCREEN=1` (set by
