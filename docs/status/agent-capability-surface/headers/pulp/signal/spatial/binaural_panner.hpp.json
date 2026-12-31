@@ -1,0 +1,9 @@
+{
+  "domain": "signal",
+  "source": "core/signal/include/pulp/signal/spatial/binaural_panner.hpp",
+  "fingerprint": "sha256:a053c590838b3c7b5e955253225b5adb4fc1302d80222c5aeeb5d58056d94c3e",
+  "include": "pulp/signal/spatial/binaural_panner.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Fixed-capacity binaural panner support for spatial rendering, with prepared delay and filter state. It is a realtime DSP primitive and does not advertise a separate installed agent capability."
+}

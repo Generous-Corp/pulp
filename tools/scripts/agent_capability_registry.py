@@ -2233,6 +2233,37 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             "enter the loop as silence; the header advertises no generator capability."
         ),
     },
+    {
+        "include": "pulp/signal/spatial/binaural_panner.hpp",
+        "fingerprint": "sha256:a053c590838b3c7b5e955253225b5adb4fc1302d80222c5aeeb5d58056d94c3e",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Fixed-capacity binaural panner support for spatial rendering, with prepared delay "
+            "and filter state. It is a realtime DSP primitive and does not advertise a separate "
+            "installed agent capability."
+        ),
+    },
+    {
+        "include": "pulp/signal/spatial/hrtf.hpp",
+        "fingerprint": "sha256:af283d17248b75c190da7c07f7adc6d234395f07395872cab2732fd52dc2c3ed",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Compact HRTF data and computed spherical-head fallback used by the spatial panner. "
+            "This is fixed DSP support with no independent installed agent capability claim."
+        ),
+    },
+    {
+        "include": "pulp/signal/spatial/spatial_models.hpp",
+        "fingerprint": "sha256:a958b4c5ec00ba3a0cbd3ff19b19a9c50a3e2d7054b2cab41b62fe93d1a59dde",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Prepared distance, occlusion, Doppler and first-order room geometry models for the "
+            "spatial renderer. They are realtime support primitives without a separate capability."
+        ),
+    },
 ]
 SURFACE_TOMBSTONES: list[dict[str, Any]] = []
 CAPABILITY_TOMBSTONES: list[dict[str, Any]] = []
