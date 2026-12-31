@@ -7,6 +7,7 @@
 #include <pulp/format/ios_audio_session.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <thread>
 #include <vector>
 
@@ -171,17 +172,17 @@ TEST_CASE("audio session callback replacement is safe during emission",
     std::atomic<int> calls{0};
     PulpIosAudioSessionEvent e{};
     e.event = PULP_IOS_AUDIO_EVENT_ROUTE_CHANGED;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 
     std::thread emitter([&] {
-        while (run.load(std::memory_order_relaxed))
+        while (run.load(std::memory_order_relaxed) && std::chrono::steady_clock::now() < deadline)
             pulp_ios_audio_session_emit(&e);
     });
     std::thread replacer([&] {
         for (int i = 0; i < 2000; ++i) {
-            set_ios_audio_session_listener(
-                [&](const PulpIosAudioSessionEvent&) {
-                    calls.fetch_add(1, std::memory_order_relaxed);
-                });
+            set_ios_audio_session_listener([&](const PulpIosAudioSessionEvent&) {
+                calls.fetch_add(1, std::memory_order_relaxed);
+            });
             set_ios_audio_session_listener({});
         }
         run.store(false, std::memory_order_relaxed);
@@ -190,7 +191,7 @@ TEST_CASE("audio session callback replacement is safe during emission",
     replacer.join();
     emitter.join();
     set_ios_audio_session_listener({});
-    REQUIRE(calls.load(std::memory_order_relaxed) >= 0);
+    REQUIRE(calls.load(std::memory_order_relaxed) > 0);
 }
 
 TEST_CASE("to_string covers every event code",

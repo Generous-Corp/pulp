@@ -83,7 +83,8 @@ void pulp_ios_audio_session_emit(const PulpIosAudioSessionEvent* event) {
         callback = g_callback;
         user_data = g_user_data;
     }
-    if (callback) callback(event, user_data);
+    if (callback)
+        callback(event, user_data);
 }
 
 }  // extern "C"
