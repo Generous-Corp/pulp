@@ -1,4 +1,5 @@
 #include "gpu_compute_acquisition.hpp"
+#include "software_adapter.hpp"
 
 #include <pulp/render/gpu_compute.hpp>
 
@@ -9,7 +10,9 @@ namespace {
 // A software renderer passes every device check, but runs on the CPU that GPU
 // audio is meant to relieve.
 bool runs_on_the_cpu(const render::GpuCompute& device) {
-    return device.capabilities().adapter_type == "cpu";
+    const auto report = device.capabilities();
+    return render::detail::is_software_adapter(report.adapter_type == "cpu", report.vendor_id,
+                                               report.device_id);
 }
 
 } // namespace

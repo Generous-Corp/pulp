@@ -201,6 +201,8 @@ if(TARGET pulp::gpu-device)
         src/gpu_stft.cpp
         src/gpu_spectral_freeze.cpp src/gpu_spectral_morph.cpp
         src/spectral_stack.cpp src/web/web_gpu_convolver.cpp)
+    # software_adapter.hpp lives with the render module.
+    target_include_directories(pulp-gpu-audio PRIVATE "${_pulp_gpu_audio_render_dir}/src")
     target_link_libraries(pulp-gpu-audio PUBLIC pulp::gpu-device pulp::signal)
 else()
     target_sources(pulp-gpu-audio PRIVATE src/gpu_convolver_no_render.cpp
