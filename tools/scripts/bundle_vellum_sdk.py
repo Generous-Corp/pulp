@@ -457,6 +457,11 @@ def tree_entries(root: Path) -> dict[str, tuple[str, str, int]]:
 
 
 
+# Windows reports every writable file as 0666 and has no group, other or special
+# bits to compare. Reuse still re-hashes every file against the manifest there.
+HAS_POSIX_MODES = os.name == "posix"
+
+
 def unsafe_entry(root: Path) -> str | None:
     """The first entry under <root> another user could swap or that staging never writes, or None.
 
@@ -474,7 +479,7 @@ def unsafe_entry(root: Path) -> str | None:
                 continue
             if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
                 return f"{relative} is not a file, directory or link"
-            if mode & 0o7022:
+            if HAS_POSIX_MODES and mode & 0o7022:
                 return f"{relative} has mode {stat.S_IMODE(mode):o} (writable by others, or a special bit)"
     return None
 
@@ -849,7 +854,9 @@ def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pa
         "tag": tag,
         "digest": digest,
         "pinned_tag": lock_tag,
-        "sdk_dir": str(staged_sdk_root(prefix, tag) / "sdk"),
+        # Forward slashes on Windows too: configure reads this into CMake code,
+        # where the backslashes of C:\Users are escapes and stop it.
+        "sdk_dir": (staged_sdk_root(prefix, tag) / "sdk").as_posix(),
         "source": source,
     }
 

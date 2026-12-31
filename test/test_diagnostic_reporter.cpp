@@ -339,7 +339,7 @@ TEST_CASE("HostType process-name classifier is substring ordered",
     REQUIRE(host_type_from_process_name("logic-live-helper") == HostType::LogicPro);
     REQUIRE(host_type_from_process_name("garageband-live-helper") == HostType::GarageBand);
     REQUIRE(host_type_from_process_name("ableton-reaper-bridge") == HostType::AbletonLive);
-    REQUIRE(host_type_from_process_name("live-reaper-bridge") == HostType::AbletonLive);
+    REQUIRE(host_type_from_process_name("live-reaper-bridge") == HostType::Reaper);
     REQUIRE(host_type_from_process_name("pro tools cubase bridge") == HostType::ProTools);
     REQUIRE(host_type_from_process_name("cubase nuendo bridge") == HostType::Cubase);
     REQUIRE(host_type_from_process_name("studio one fl studio bridge") == HostType::StudioOne);
@@ -365,4 +365,61 @@ TEST_CASE("HostType process-name classifier feeds the feature policy",
 TEST_CASE("HostType process detection delegates through the classifier",
           "[format][host-type]") {
     REQUIRE_FALSE(host_type_name(detect_host_type()).empty());
+}
+
+TEST_CASE("HostType ignores the folders above the application", "[format][host-type][host-path]") {
+    // A neutral host in places whose folder names contain a DAW's name.
+    for (const char* path : {"/Users/delivery/bin/plugin-host", "/Users/dev/live-tools/plugin-host",
+                             "/Users/logic/plugin-host", "/srv/reaper/cubase/ableton/plugin-host",
+                             "C:\\Users\\delivery\\AppData\\Local\\plugin-host.exe",
+                             "/Users/delivery/Applications/Host.app/Contents/MacOS/Host",
+                             // "live" inside another word is not Ableton Live.
+                             "/opt/tools/livetest", "/opt/tools/deliver", "olive-host"}) {
+        INFO(path);
+        CHECK(host_type_from_process_name(path) == HostType::Unknown);
+    }
+    for (const char* reaper : {"/Users/delivery/Applications/REAPER.app/Contents/MacOS/REAPER",
+                               "/Users/logic/REAPER.app/Contents/MacOS/REAPER"}) {
+        INFO(reaper);
+        CHECK(host_type_from_process_name(reaper) == HostType::Reaper);
+    }
+}
+
+TEST_CASE("HostType still recognises each DAW by its own name", "[format][host-type][host-path]") {
+    const std::pair<const char*, HostType> hosts[] = {
+        {"/Applications/Logic Pro.app/Contents/MacOS/Logic Pro", HostType::LogicPro},
+        {"com.apple.logic10", HostType::LogicPro},
+        {"/Applications/GarageBand.app/Contents/MacOS/GarageBand", HostType::GarageBand},
+        {"/Applications/Ableton Live 12 Suite.app/Contents/MacOS/Live", HostType::AbletonLive},
+        {"/Applications/Live 11.app/Contents/MacOS/Live", HostType::AbletonLive},
+        {"C:\\ProgramData\\Ableton\\Live 12 Suite\\Program\\Ableton Live 12 Suite.exe",
+         HostType::AbletonLive},
+        {"Live", HostType::AbletonLive},
+        {"com.ableton.live", HostType::AbletonLive},
+        {"/Applications/REAPER.app/Contents/MacOS/REAPER", HostType::Reaper},
+        {"C:\\Program Files\\REAPER (x64)\\reaper.exe", HostType::Reaper},
+        {"/Applications/Pro Tools.app/Contents/MacOS/Pro Tools", HostType::ProTools},
+        {"/Applications/Cubase 14.app/Contents/MacOS/Cubase 14", HostType::Cubase},
+        {"/Applications/Nuendo 14.app/Contents/MacOS/Nuendo 14", HostType::Nuendo},
+        {"/Applications/WaveLab Pro 12.app/Contents/MacOS/WaveLab Pro 12", HostType::Wavelab},
+        {"/Applications/Studio One 7.app/Contents/MacOS/Studio One", HostType::StudioOne},
+        // The executable alone does not say FL Studio; the bundle does.
+        {"/Applications/FL Studio 2024.app/Contents/MacOS/OsxFL", HostType::FLStudio},
+        {"C:\\Program Files\\Image-Line\\FL Studio 21\\FL64.exe", HostType::FLStudio},
+        {"C:\\Program Files\\Image-Line\\FL Studio 21\\System\\Tools\\Bridge\\64bit\\ilbridge.exe",
+         HostType::FLStudio},
+        {"ilbridge64.exe", HostType::FLStudio},
+        {"/Applications/Bitwig Studio.app/Contents/MacOS/BitwigStudio", HostType::Bitwig},
+        {"/opt/bitwig-studio/bin/BitwigPluginHost-X64-SSE41", HostType::Bitwig},
+        {"/Applications/Maschine 3.app/Contents/MacOS/Maschine 3", HostType::Maschine},
+        {"/Applications/Audacity.app/Contents/MacOS/Audacity", HostType::AudacityTenacity},
+        {"/opt/Ardour-8.4.0/lib/ardour8/ardour-8.4.0", HostType::Ardour},
+        {"/Applications/Mixbus32C-10.app/Contents/MacOS/Mixbus32C-10", HostType::Mixbus32C},
+        {"C:\\Program Files\\MOTU\\Digital Performer 11\\Digital Performer.exe",
+         HostType::DigitalPerformer},
+    };
+    for (const auto& [path, type] : hosts) {
+        INFO(path);
+        CHECK(host_type_from_process_name(path) == type);
+    }
 }

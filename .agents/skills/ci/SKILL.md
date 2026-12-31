@@ -504,10 +504,11 @@ GitHub Actions job build `all` and drive `ctest` themselves, so the CLAUDE.md
 anything with tests); a focused green run proves the affected set, not the
 graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
 
-## Configure the Linux Vellum SDK recipe
+## Configure the Linux and Windows Vellum SDK recipe
 
 The Linux Vellum SDK configure uses the shared `release_vellum_sdk.sh`
-recipe. List the platform in the source matrix and pin its SDK before
+recipe. The recipe also takes the Windows platforms, from Git Bash, but no
+release leg calls it there: the Windows release still ships Pulp's own UI. List the platform in the source matrix and pin its SDK before
 expecting an ON result. The configure replay runs the same recipe as the
 release. Native loader checks run against the packed SDK.
 
@@ -2888,6 +2889,9 @@ install tree carrying `vellum-artifact.json`). With both set, that run's SDK
 artifact replaces the `pulp.lock` pin and the ledger runs in Vellum mode
 against it. Leave them empty to smoke the pinned SDK. The artifact name must
 match the platform; `tools/ci/vellum_product_smoke.py` refuses any other.
+On Windows both configure steps pass only `-A`: the hosted images change their
+Visual Studio release, and a generator name that is not installed fails before
+any source is compiled.
 
 ### A PR does not re-pin `gpu-vellum-handoff.yaml` — the version bot does
 
