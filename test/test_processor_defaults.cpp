@@ -1964,12 +1964,13 @@ bool reset_waits_for_running_callback(Subscribe subscribe, Publish publish) {
         finished = true;
     });
     std::thread host([&] { publish(); });
+    bool was_entered = false;
     {
         std::unique_lock<std::mutex> lock(mutex);
-        changed.wait(lock, [&] { return entered; });
+        was_entered = changed.wait_for(lock, std::chrono::seconds(10), [&] { return entered; });
     }
     subscription.reset();
-    const bool finished_first = finished;
+    const bool finished_first = was_entered && finished;
     {
         std::lock_guard<std::mutex> lock(mutex);
         reset_returned = true;
