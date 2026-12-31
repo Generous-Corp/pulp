@@ -5,6 +5,7 @@
 #include <pulp/gpu_audio/spectral_stack.hpp>
 #include <pulp/signal/windowing.hpp>
 
+#include "support/allow_software_gpu_audio.hpp"
 #include "support/fake_gpu_compute.hpp"
 #include "support/gpu_audio_test_helpers.hpp"
 

@@ -4,6 +4,7 @@
 #include <pulp/signal/fft.hpp>
 #include <pulp/signal/windowing.hpp>
 
+#include "support/allow_software_gpu_audio.hpp"
 #include "support/fake_gpu_compute.hpp"
 
 #include <algorithm>

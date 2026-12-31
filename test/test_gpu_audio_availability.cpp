@@ -245,6 +245,20 @@ TEST_CASE("GPU audio refuses a device that runs on the CPU", "[gpu_audio][acquis
     const auto leased = detail::acquire_compute(&lease);
     CHECK(leased.device == nullptr);
     CHECK(leased.reason == GpuAudioUnavailableReason::SoftwareAdapterOnly);
+    detail::allow_software_device_for_test(true);
+    CHECK(detail::acquire_compute(&lease).device == &lease);
+    detail::allow_software_device_for_test(false);
+
+    // This node has no CPU path, so its caller must be able to say why it failed.
+    GpuMultiConvolver multi(64, kRate, {{1.0f, 0.5f}, {0.25f}});
+    CHECK(multi.gpu_unavailable_reason() == GpuAudioUnavailableReason::NotPrepared);
+    auto software_device = std::make_unique<pulp::test::FakeGpuCompute>();
+    software_device->set_adapter_type("cpu");
+    CHECK_FALSE(detail::prepare_gpu_multi_convolver_with(multi, std::move(software_device)));
+    CHECK(multi.gpu_unavailable_reason() == GpuAudioUnavailableReason::SoftwareAdapterOnly);
+    REQUIRE(detail::prepare_gpu_multi_convolver_with(
+        multi, std::make_unique<pulp::test::FakeGpuCompute>()));
+    CHECK(multi.gpu_unavailable_reason() == GpuAudioUnavailableReason::None);
 
     auto own = pulp::render::GpuCompute::create();
     if (!own || !own->initialize_standalone())
@@ -252,6 +266,7 @@ TEST_CASE("GPU audio refuses a device that runs on the CPU", "[gpu_audio][acquis
     const bool software = own->capabilities().adapter_type == "cpu";
     const auto owned = detail::acquire_compute();
     CHECK((owned.device == nullptr) == software);
+    CHECK((GpuMultiConvolver(64, kRate, {{1.0f}}).prepare()) == !software);
     CHECK(owned.owned.get() == owned.device);
     CHECK(owned.reason == (software ? GpuAudioUnavailableReason::SoftwareAdapterOnly
                                     : GpuAudioUnavailableReason::None));

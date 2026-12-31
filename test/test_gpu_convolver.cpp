@@ -13,6 +13,7 @@
 #include "detail/worker_pipeline_hosting.hpp"
 #include "harness/fake_shared_io_provider.hpp"
 #include "harness/rt_allocation_probe.hpp"
+#include "support/allow_software_gpu_audio.hpp"
 #include "support/shared_io_loss_provider.hpp"
 
 #if PULP_TEST_HAS_GPU_COMPUTE

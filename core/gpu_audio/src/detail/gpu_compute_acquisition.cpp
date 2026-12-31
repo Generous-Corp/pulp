@@ -9,7 +9,9 @@ namespace {
 
 // A software renderer passes every device check, but runs on the CPU that GPU
 // audio is meant to relieve.
-bool runs_on_the_cpu(const render::GpuCompute& device) {
+bool refused_as_software(const render::GpuCompute& device) {
+    if (software_device_allowed_for_test())
+        return false;
     const auto report = device.capabilities();
     return render::detail::is_software_adapter(report.adapter_type == "cpu", report.vendor_id,
                                                report.device_id);
@@ -24,7 +26,7 @@ ComputeAcquisition acquire_compute(render::GpuCompute* leased) {
         return result;
     }
     if (leased != nullptr) {
-        if (runs_on_the_cpu(*leased)) {
+        if (refused_as_software(*leased)) {
             result.reason = GpuAudioUnavailableReason::SoftwareAdapterOnly;
             return result;
         }
@@ -44,7 +46,7 @@ ComputeAcquisition acquire_compute(render::GpuCompute* leased) {
         result.reason = classify_failed_acquisition();
         return result;
     }
-    if (runs_on_the_cpu(*owned)) {
+    if (refused_as_software(*owned)) {
         result.reason = GpuAudioUnavailableReason::SoftwareAdapterOnly;
         return result;
     }

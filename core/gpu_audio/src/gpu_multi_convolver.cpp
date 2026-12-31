@@ -49,24 +49,32 @@ bool GpuMultiConvolver::prepare() {
     // Release the old device and validate before creating a new one, so an
     // invalid configuration never spins up a device.
     prepared_ = false;
+    unavailable_reason_ = GpuAudioUnavailableReason::NotPrepared;
     gpu_.reset();
     if (block_ == 0 || num_ir_ == 0)
         return false;
     if (std::all_of(irs_.begin(), irs_.end(), [](const auto& ir) { return ir.empty(); }))
         return false;
     auto acquired = detail::acquire_compute();
-    if (!acquired.owned)
+    if (!acquired.owned) {
+        unavailable_reason_ = acquired.reason;
         return false;
+    }
     return prepare_on(std::move(acquired.owned));
 }
 
 bool GpuMultiConvolver::prepare_on(std::unique_ptr<render::GpuCompute> gpu) {
     prepared_ = false;
+    unavailable_reason_ = GpuAudioUnavailableReason::NotPrepared;
     gpu_.reset();
     // An injected device goes through the same acquisition as an owned one,
     // so a forced process refuses it; the node has no CPU fallback.
-    if (!gpu || detail::acquire_compute(gpu.get()).device == nullptr)
+    if (!gpu)
         return false;
+    if (const auto acquired = detail::acquire_compute(gpu.get()); acquired.device == nullptr) {
+        unavailable_reason_ = acquired.reason;
+        return false;
+    }
     blocks_seen_.store(0, std::memory_order_relaxed);
     loss_block_.store(UINT64_MAX, std::memory_order_relaxed);
     if (block_ == 0 || num_ir_ == 0) return false;
@@ -121,8 +129,7 @@ bool GpuMultiConvolver::prepare_on(std::unique_ptr<render::GpuCompute> gpu) {
     }
 
     gpu_ = std::move(gpu);
-    if (!gpu_)
-        return false;
+    unavailable_reason_ = GpuAudioUnavailableReason::DeviceInitFailed;
 
     // Build the num_ir IR spectra: zero-pad each IR to fft_size, forward-FFT on
     // the GPU, pack contiguously. Done once at prepare (non-RT).
@@ -148,6 +155,7 @@ bool GpuMultiConvolver::prepare_on(std::unique_ptr<render::GpuCompute> gpu) {
     }
 
     prepared_ = true;
+    unavailable_reason_ = GpuAudioUnavailableReason::None;
     return true;
 }
 

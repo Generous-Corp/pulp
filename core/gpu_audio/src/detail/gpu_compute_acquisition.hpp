@@ -66,6 +66,12 @@ std::uint64_t adapter_probe_count() noexcept;
 /// links Dawn directly; elsewhere it returns `queried == false`.
 GpuAdapterFacts probe_adapter_facts();
 
+/// Tests only: let acquire_compute() take a device that runs on the CPU, so the
+/// kernels are also tested where no machine has a GPU. Off unless a test calls
+/// it; this header is not installed.
+void allow_software_device_for_test(bool allowed) noexcept;
+bool software_device_allowed_for_test() noexcept;
+
 /// The guard behind ScopedGpuAudioForce: false, changing nothing, when a scope
 /// is already live. leave_force_scope() ends the live scope.
 bool try_enter_force_scope(GpuAudioForce force) noexcept;
