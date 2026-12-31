@@ -41,7 +41,9 @@ enum class HostType {
 /// not the host. DAW-quirks row 22 (item 5.11 / 3.1).
 HostType detect_host_type();
 
-/// Classify a host from an executable path or process name. Never returns
+/// Classify a host from an executable path or process name. Only the
+/// application's own names are read (the executable and any `.app` bundle
+/// around it), never the folders above them. Never returns
 /// `HostType::Standalone`: whether Pulp's own standalone app owns the processor
 /// is a fact its runtime context records, not something a name can tell.
 HostType host_type_from_process_name(std::string_view process_name);

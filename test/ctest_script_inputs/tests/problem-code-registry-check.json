@@ -1,0 +1,10 @@
+{
+ "name": "problem-code-registry-check",
+ "record": {
+  "entry": "tools/scripts/check_problem_codes.py",
+  "inputs": [
+   "tools/scripts/check_problem_codes.py"
+  ],
+  "kind": "python"
+ }
+}

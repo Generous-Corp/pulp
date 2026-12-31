@@ -302,6 +302,10 @@ if(NOT WIN32)
     pulp_add_test_suite(pulp-test-http-reset
         LIBRARIES pulp::runtime pulp-cpp-httplib
         INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/runtime/src)
+
+    # Uploads that wait for the server's go-ahead.
+    pulp_add_test_suite(pulp-test-http-expect
+        LIBRARIES pulp::runtime pulp-cpp-httplib)
 endif()
 
 # MAC address parser/formatter.

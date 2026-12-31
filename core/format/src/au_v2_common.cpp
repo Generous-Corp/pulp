@@ -830,7 +830,8 @@ std::vector<std::uint8_t> encode(const state::StateStore& store,
                                  std::span<const std::uint8_t> plugin_payload, bool omit_payload) {
     if (omit_payload)
         plugin_payload = {};
-    if (plugin_payload.size() > std::numeric_limits<std::uint32_t>::max())
+    if (plugin_payload.size() >
+        plugin_state_io::detail::max_section_bytes.load(std::memory_order_relaxed))
         return {};
 
     const auto params = store.all_params();
@@ -937,22 +938,26 @@ DecodeStatus decode(std::span<const std::uint8_t> bytes, const state::StateStore
 
 } // namespace compact_state
 
-OSStatus save_pulp_state(state::StateStore& store,
-                         Processor& processor,
-                         CFPropertyListRef* out_data)
-{
-    if (!out_data) return kAudioUnitErr_InvalidPropertyValue;
+namespace {
 
-    const bool owns = processor.class_info_owns_plugin_state();
-    std::shared_ptr<const std::vector<std::uint8_t>> payload;
-    if (!owns)
-        payload = plugin_state_io::plugin_state_payload(processor);
-    auto data = compact_state::encode(
-        store, payload ? std::span<const std::uint8_t>(*payload) : std::span<const std::uint8_t>{},
-        owns);
-    CFDataRef cf_data = CFDataCreate(kCFAllocatorDefault, data.data(),
-                                     static_cast<CFIndex>(data.size()));
-    if (!cf_data) return noErr;
+/// Where a refused state came from (StateKeeper::Refused::container).
+enum StateKey : int { kCompactKey, kLegacyKey };
+
+CFStringRef state_key(int key) {
+    return key == kLegacyKey ? CFSTR("pulp-state") : CFSTR("pulp-state-v2");
+}
+
+OSStatus put_state(std::span<const std::uint8_t> data, int key, CFPropertyListRef* out_data) {
+    CFDataRef cf_data = data.empty() ? nullptr
+                                     : CFDataCreate(kCFAllocatorDefault, data.data(),
+                                                    static_cast<CFIndex>(data.size()));
+    // Without Pulp's bytes the dictionary would pass for a complete state.
+    if (!cf_data) {
+        if (*out_data)
+            CFRelease(*out_data);
+        *out_data = nullptr;
+        return kAudioUnitErr_InvalidPropertyValue;
+    }
 
     CFMutableDictionaryRef dict = nullptr;
     if (*out_data && CFGetTypeID(*out_data) == CFDictionaryGetTypeID()) {
@@ -965,17 +970,17 @@ OSStatus save_pulp_state(state::StateStore& store,
     }
     if (*out_data) CFRelease(*out_data);
 
-    CFDictionarySetValue(dict, CFSTR("pulp-state-v2"), cf_data);
+    CFDictionarySetValue(dict, state_key(key), cf_data);
     *out_data = dict;
     CFRelease(cf_data);
     return noErr;
 }
 
-OSStatus restore_pulp_state(state::StateStore& store,
-                            Processor& processor,
-                            StateRestoreGate& gate,
-                            CFPropertyListRef plist)
-{
+/// @p keeper and @p loading are both null or both set.
+OSStatus restore_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
+                       plugin_state_io::StateKeeper* keeper,
+                       const plugin_state_io::StateKeeper::Loading* loading,
+                       CFPropertyListRef plist) {
     if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID()) return noErr;
 
     auto dict = static_cast<CFDictionaryRef>(plist);
@@ -987,17 +992,30 @@ OSStatus restore_pulp_state(state::StateStore& store,
         const std::span<const std::uint8_t> bytes(
             CFDataGetBytePtr(cf_data), static_cast<std::size_t>(CFDataGetLength(cf_data)));
 
-        compact_state::Decoded decoded;
-        if (compact_state::decode(bytes, store, decoded) != compact_state::DecodeStatus::ok)
+        // Called with the gate held, so that no block starts beside it.
+        const auto refuse = [&] {
+            if (keeper)
+                keeper->refused(bytes, store, processor, *loading, kCompactKey);
             return kAudioUnitErr_InvalidPropertyValue;
+        };
 
+        compact_state::Decoded decoded;
+        const auto status = compact_state::decode(bytes, store, decoded);
         auto restore_lock = gate.lock_for_restore();
-        if (decoded.payload_omitted)
-            return store.deserialize(decoded.store_blob) ? noErr
-                                                         : kAudioUnitErr_InvalidPropertyValue;
+        if (status != compact_state::DecodeStatus::ok)
+            return refuse();
+        if (decoded.payload_omitted) {
+            if (!store.deserialize(decoded.store_blob))
+                return refuse();
+            if (keeper)
+                keeper->accepted_without_payload();
+            return noErr;
+        }
         if (!plugin_state_io::deserialize_parts(decoded.store_blob, decoded.plugin_payload, store,
                                                 processor))
-            return kAudioUnitErr_InvalidPropertyValue;
+            return refuse();
+        if (keeper)
+            keeper->accepted(decoded.plugin_payload);
         return noErr;
     }
 
@@ -1006,12 +1024,62 @@ OSStatus restore_pulp_state(state::StateStore& store,
     if (!cf_data || CFGetTypeID(cf_data) != CFDataGetTypeID()) return noErr;
 
     const auto* bytes = CFDataGetBytePtr(cf_data);
-    const auto length = CFDataGetLength(cf_data);
+    const std::span<const std::uint8_t> blob(bytes,
+                                             static_cast<std::size_t>(CFDataGetLength(cf_data)));
     auto restore_lock = gate.lock_for_restore();
-    if (!plugin_state_io::deserialize(
-            {bytes, static_cast<std::size_t>(length)}, store, processor))
+    const bool ok = keeper ? keeper->load(blob, store, processor, *loading, kLegacyKey)
+                           : plugin_state_io::deserialize(blob, store, processor);
+    return ok ? noErr : kAudioUnitErr_InvalidPropertyValue;
+}
+
+} // namespace
+
+OSStatus save_pulp_state(state::StateStore& store, Processor& processor,
+                         CFPropertyListRef* out_data) {
+    if (!out_data)
         return kAudioUnitErr_InvalidPropertyValue;
-    return noErr;
+
+    const bool owns = processor.class_info_owns_plugin_state();
+    std::shared_ptr<const std::vector<std::uint8_t>> payload;
+    if (!owns)
+        payload = plugin_state_io::plugin_state_payload(processor);
+    return put_state(compact_state::encode(store,
+                                           payload ? std::span<const std::uint8_t>(*payload)
+                                                   : std::span<const std::uint8_t>{},
+                                           owns),
+                     kCompactKey, out_data);
+}
+
+OSStatus save_pulp_state(state::StateStore& store, Processor& processor,
+                         plugin_state_io::StateKeeper& keeper, CFPropertyListRef* out_data) {
+    if (!out_data)
+        return kAudioUnitErr_InvalidPropertyValue;
+    if (processor.class_info_owns_plugin_state())
+        return save_pulp_state(store, processor, out_data);
+
+    const auto state = keeper.prepare_save(store, processor);
+    if (state.refused)
+        return put_state(state.refused->bytes, state.refused->container, out_data);
+    // The compact blob cannot say that its parameters are newer than its payload.
+    // The envelope can, and every release reads it under the legacy key.
+    if (state.payload_is_older && !state.payload->empty())
+        return put_state(plugin_state_io::StateKeeper::wrap(state, store, processor), kLegacyKey,
+                         out_data);
+    return put_state(compact_state::encode(store, *state.payload), kCompactKey, out_data);
+}
+
+OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
+                            CFPropertyListRef plist) {
+    return restore_state(store, processor, gate, nullptr, nullptr, plist);
+}
+
+OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
+                            plugin_state_io::StateKeeper& keeper,
+                            const plugin_state_io::StateKeeper::Loading& loading,
+                            CFPropertyListRef plist) {
+    if (processor.class_info_owns_plugin_state())
+        return restore_state(store, processor, gate, nullptr, nullptr, plist);
+    return restore_state(store, processor, gate, &keeper, &loading, plist);
 }
 
 OSStatus MidiOutputCallbackPublisher::publish(const void* in_data,

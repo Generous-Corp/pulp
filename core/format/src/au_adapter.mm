@@ -61,27 +61,28 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreAudioKit/CoreAudioKit.h>
 #import <TargetConditionals.h>
-#include <array>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <limits>
 #import <mach/mach_time.h>
 #include <memory>
-#include <pulp/format/detail/main_thread_timer.hpp>
+#include <optional>
 #include <pulp/events/plugin_main_thread.hpp>
 #include <pulp/format/adapter_boundary.hpp>
-#include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/ara.hpp>
 #include <pulp/format/au_factory_presets.hpp>
 #include <pulp/format/audio_workgroup_client.hpp>
+#include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/detail/audio_buffer_list_validation.hpp>
 #include <pulp/format/detail/host_sample_position.hpp>
+#include <pulp/format/detail/main_thread_timer.hpp>
 #include <pulp/format/detail/playhead_diff.hpp>
+#include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/host_quirks.hpp>
 #include <pulp/format/parameter_text.hpp>
 #include <pulp/format/plugin_state_io.hpp>
-#include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/quirk_apply.hpp>
 #include <pulp/format/registry.hpp>
@@ -94,12 +95,12 @@
 #include <pulp/runtime/alive_token.hpp>
 #include <pulp/runtime/assert.hpp>
 #include <pulp/runtime/log.hpp>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
 #include <pulp/runtime/trace_session.hpp>
 #include <pulp/signal/scoped_flush_denormals.hpp>
 #include <pulp/state/parameter_event_queue.hpp>
 #include <vector>
-#include <pulp/runtime/plugin_instance_hooks.hpp>
 
 namespace pulp::format::au {
 
@@ -219,6 +220,8 @@ struct AUBridge {
     // inside process(). Declared after processor so it outlives every render
     // that consults it.
     StateRestoreGate state_restore_gate;
+    // Keeps saved work from being replaced by less than it was.
+    plugin_state_io::StateKeeper state_keeper;
     // Factory presets, bound after define_parameters(). Declared after `store`
     // so reverse member destruction retires the PresetManager while the store
     // it holds a reference to is still alive.
@@ -520,6 +523,7 @@ struct PulpWeakUnit {
 /// bug that the AU v2 path used to hit).
 - (pulp::format::Processor *)pulpProcessor;
 - (pulp::state::StateStore *)pulpStore;
+- (pulp::format::plugin_state_io::StateKeeper*)pulpStateKeeper;
 - (pulp::runtime::AliveToken::Handle)pulpOwnerAlive;
 
 /// ARA companion factory, surfaced under the KVO-standard property
@@ -792,6 +796,7 @@ struct PulpWeakUnit {
     // Weak, so a tick that races the last release finds nil instead of handing
     // observers a unit that is already deallocating.
     auto weakUnit = std::make_shared<PulpWeakUnit>(self);
+    _bridge.state_keeper.start();
     _stateDirty.start(*_bridge.processor, [weakUnit] {
         // Released even when an observer throws.
         struct Retained {
@@ -2315,6 +2320,7 @@ struct PulpWeakUnit {
             bridge->timing_block_skipped = true;
             return noErr;
         }
+        bridge->state_keeper.rendering();
 
         // MPE sidecar: run inbound MIDI through the voice tracker and attach the
         // resulting per-note expression buffer to the processor for the duration
@@ -2526,7 +2532,11 @@ struct PulpWeakUnit {
 
 - (NSDictionary<NSString *, id> *)fullState {
     if (!_bridge.processor) return [super fullState];
-    auto data = pulp::format::plugin_state_io::serialize(_bridge.store, *_bridge.processor);
+    auto data = _bridge.state_keeper.save(_bridge.store, *_bridge.processor);
+    // AU v3 has no error to return here. No state at all is the only answer a
+    // host cannot take for a complete one.
+    if (data.empty())
+        return nil;
     NSData *nsData = [NSData dataWithBytes:data.data() length:data.size()];
     NSMutableDictionary *state = [[super fullState] mutableCopy] ?: [NSMutableDictionary new];
     state[@"pulpState"] = nsData;
@@ -2539,6 +2549,7 @@ struct PulpWeakUnit {
     // As in AU v2, a preset notice must not interrupt an automation gesture.
     if (!_stateDirty.take(_bridge.store.open_gesture_count() != 0))
         return;
+    _bridge.state_keeper.change_reported(true);
     [self willChangeValueForKey:@"fullState"];
     [self willChangeValueForKey:@"fullStateForDocument"];
     [self willChangeValueForKey:@"currentPreset"];
@@ -2552,6 +2563,11 @@ struct PulpWeakUnit {
 }
 
 - (void)setFullState:(NSDictionary<NSString *, id> *)fullState {
+    // Asked first: the base class may already write parameters.
+    std::optional<pulp::format::plugin_state_io::StateKeeper::Loading> loading;
+    if (_bridge.processor)
+        loading.emplace(_bridge.state_keeper, _bridge.store, *_bridge.processor);
+    const auto before = _bridge.store.serialize();
     [super setFullState:fullState];
     NSData *nsData = fullState[@"pulpState"];
     if (nsData && _bridge.processor) {
@@ -2561,9 +2577,13 @@ struct PulpWeakUnit {
         // with the audio thread stopped. Acquiring the gate proves no render
         // block is inside process().
         auto restore_lock = _bridge.state_restore_gate.lock_for_restore();
-        if (!pulp::format::plugin_state_io::deserialize({bytes, nsData.length},
-                                                        _bridge.store,
-                                                        *_bridge.processor)) {
+        // The base class writes the parameter values it saved. Take them back, so
+        // that refusing the state leaves work in progress as it was. A new
+        // instance keeps them: they may be all that can be read of its state.
+        if (!loading->was_untouched() && _bridge.store.serialize() != before)
+            _bridge.store.deserialize(before);
+        if (!_bridge.state_keeper.load({bytes, nsData.length}, _bridge.store, *_bridge.processor,
+                                       *loading)) {
             pulp::runtime::log_warn("AU: failed to restore plugin state");
         }
     }
@@ -2575,6 +2595,10 @@ struct PulpWeakUnit {
 
 - (pulp::state::StateStore *)pulpStore {
     return &_bridge.store;
+}
+
+- (pulp::format::plugin_state_io::StateKeeper*)pulpStateKeeper {
+    return &_bridge.state_keeper;
 }
 
 - (pulp::runtime::AliveToken::Handle)pulpOwnerAlive {
