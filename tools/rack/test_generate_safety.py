@@ -382,6 +382,38 @@ class RackLaunchSafety(SdkIsolatedTestCase):
         self.assertEqual(0, completed.returncode, completed.stderr)
         return str(decoder)
 
+    def test_decoder_build_rejects_directory_output(self) -> None:
+        # mv treats a directory as a container and succeeds at the wrong path.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            directory = root / "target"
+            directory.mkdir()
+            sentinel = directory / "rack_patch_decode"
+            link = root / "redirect"
+            link.symlink_to(directory, target_is_directory=True)
+            for output in (directory, link):
+                with self.subTest(output=output.name):
+                    sentinel.write_bytes(b"keep")
+                    result = subprocess.run(
+                        [str(HERE / "build_rack_patch_decode.sh"), str(output)],
+                        capture_output=True, encoding="utf-8", timeout=60)
+                    self.assertEqual(b"keep", sentinel.read_bytes()[:8])
+                    self.assertNotEqual(0, result.returncode)
+                    self.assertIn("directory", result.stderr)
+                    self.assertEqual([sentinel], list(directory.iterdir()))
+
+    @unittest.skipUnless(sys.platform == "darwin",
+                         "Forge compares the saved-patch decoder's Mach-O identity")
+    def test_decoder_rebuild_retains_its_stamp_identity(self) -> None:
+        # The linker folds the output basename into its ad-hoc signature
+        # and UUID. Repackaging identical inputs must not signal drift.
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            first = pathlib.Path(self._archive_runtime(base / "original"))
+            second = pathlib.Path(self._archive_runtime(base / "rebuild"))
+            self.assertEqual(hashlib.sha256(first.read_bytes()).hexdigest(),
+                             hashlib.sha256(second.read_bytes()).hexdigest())
+
     @unittest.skipUnless(sys.platform == "darwin",
                          "requested Mach-O architecture is a macOS surface")
     def test_decoder_build_honors_requested_architecture(self) -> None:
@@ -510,6 +542,96 @@ class RackLaunchSafety(SdkIsolatedTestCase):
         modules, digest = json.loads(completed.stdout)
         self.assertEqual(2, modules)
         self.assertEqual(hashlib.sha256(fixture.read_bytes()).hexdigest(), digest)
+
+    @unittest.skipUnless(sys.platform == "darwin",
+                         "Rack's packaged launcher is a macOS surface")
+    def test_saved_archive_bundled_decoder_is_relative_to_resources(self) -> None:
+        fixture = HERE / "test_fixtures/rack-open/rack-saved-rack2-valid.vcv"
+        with tempfile.TemporaryDirectory() as tmp:
+            resources = pathlib.Path(tmp) / "Fixture.component/Contents/Resources"
+            scripts = resources / "tools/rack"
+            scripts.mkdir(parents=True)
+            self._archive_runtime(resources / "build")
+            with mock.patch.object(rack_open, "__file__", str(scripts / "rack_open.py")):
+                self.assertEqual((2, hashlib.sha256(fixture.read_bytes()).hexdigest()),
+                                 rack_open._patch_identity(str(fixture)))
+                with self.assertRaisesRegex(ValueError, "unavailable"):
+                    rack_open._patch_identity(str(fixture), _decoder=str(scripts / "missing"))
+
+            # A loose script must not discover an executable by climbing out
+            # of its directory, even if a build directory happens to exist.
+            other = resources / "misc/rack/rack_open.py"
+            with mock.patch.object(rack_open, "__file__", str(other)):
+                with self.assertRaisesRegex(ValueError, "unavailable"):
+                    rack_open._patch_identity(str(fixture))
+
+    @staticmethod
+    def _saved_wavetable_archive(entries: list[tuple[str, bytes | None]]) -> bytes:
+        # A single raw Zstandard block around a tiny USTAR, so these fixtures
+        # require neither the zstd executable nor Python's optional bindings.
+        import io
+        import tarfile
+        dest = io.BytesIO()
+        with tarfile.open(fileobj=dest, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            for name, payload in entries:
+                info = tarfile.TarInfo(name)
+                info.type = tarfile.DIRTYPE if payload is None else tarfile.REGTYPE
+                info.size = len(payload or b"")
+                tar.addfile(info, io.BytesIO(payload or b""))
+        raw = dest.getvalue()
+        assert len(raw) < 128 * 1024
+        return (b"\x28\xb5\x2f\xfd\xa0" + len(raw).to_bytes(4, "little") +
+                (len(raw) * 8 + 1).to_bytes(3, "little") + raw)
+
+    @unittest.skipUnless(sys.platform == "darwin",
+                         "Rack's packaged launcher is a macOS surface")
+    def test_saved_rack_wavetable_is_not_extracted_or_mistaken_for_patch(self) -> None:
+        import io
+        import wave
+        wav = io.BytesIO()
+        with wave.open(wav, "wb") as audio:
+            audio.setparams((1, 2, 256, 0, "NONE", "uncompressed"))
+            audio.writeframes(b"\x02\x00\x03\x00" * 512)
+        table = wav.getvalue()
+        module = "./modules/1878679374588749/"
+        data = b'{"modules":[{"id":1878679374588749,"plugin":"Fundamental","model":"VCO2"}]}'
+        root = [("./", None), ("./modules/", None), ("./patch.json", data)]
+        saved = root + [(module, None), (module + "wavetable.wav", table)]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            decoder = self._archive_runtime(base / "build")
+            archive = base / "template.vcv"
+            original = self._saved_wavetable_archive(saved)
+            archive.write_bytes(original)
+            self.assertEqual(
+                (1, hashlib.sha256(original).hexdigest()),
+                rack_open._patch_identity(str(archive), _decoder=decoder))
+            self.assertEqual(data, rack_open._read_archived_patch_json(original, _decoder=decoder))
+            self.assertEqual(original, archive.read_bytes())
+            for label, entries in {
+                "orphaned modules": root,
+                "missing table": saved[:-1],
+                "duplicate": saved + [saved[-1]],
+                "repeated modules": saved + [("./modules/", None)],
+                "oversize id": root + [("./modules/9007199254740992/", None),
+                                       ("./modules/9007199254740992/wavetable.wav", table)],
+                "duplicate directory": saved + [saved[-2]],
+                "non-numeric": root + [("./modules/ab/", None),
+                                       ("./modules/ab/wavetable.wav", table)],
+                "alias": root + [("./modules/001/", None),
+                                 ("./modules/001/wavetable.wav", table)],
+                "missing parent": root + [saved[-1]],
+                "unknown file": saved + [(module + "notes.txt", b"hello")],
+                "other JSON": saved + [(module + "patch.json", data)],
+                "empty table": saved[:-1] + [(module + "wavetable.wav", b"")],
+                "wrong type": saved[:-1] + [(module + "wavetable.wav", data)],
+                "truncated wave": saved[:-1] + [(module + "wavetable.wav", table[:-1])],
+                "subdirectory": saved + [(module + "other/", None)],
+            }.items():
+                with self.subTest(label=label), self.assertRaisesRegex(ValueError, "malformed"):
+                    rack_open._read_archived_patch_json(
+                        self._saved_wavetable_archive(entries), _decoder=decoder)
+            self.assertFalse((base / "modules").exists())
 
     @unittest.skipUnless(sys.platform == "darwin",
                          "Rack's packaged launcher is a macOS surface")

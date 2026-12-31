@@ -61,6 +61,29 @@ function makeCustomUi({ shouldThrow = false, falsy = false } = {}) {
   return { factory, state };
 }
 
+// A size notification may precede the first layout of the level meter.
+// The next delivery supplies its box without a synchronous layout read.
+{
+  const { mountRepaint } = await import("../src/widgets/base.js");
+  const Observer = globalThis.ResizeObserver;
+  let deliver, reads = 0, draws = 0;
+  globalThis.ResizeObserver = class {
+    constructor(callback) { deliver = callback; }
+    observe() {}
+  };
+  try {
+    const meter = document.createElement("div");
+    meter.getBoundingClientRect = () => { ++reads; return { width: 12, height: 56 }; };
+    mountRepaint(meter, () => ++draws);
+    deliver([{ target: meter, contentRect: { width: 0, height: 0 } }]);
+    ok(draws === 0, "a meter without a box waits for layout");
+    deliver([{ target: meter, contentRect: { width: 12, height: 56 } }]);
+    ok(draws === 1 && reads === 0, "the meter uses the observed size without forcing layout");
+  } finally {
+    globalThis.ResizeObserver = Observer;
+  }
+}
+
 const warnings = [];
 const realWarn = console.warn;
 console.warn = (...a) => warnings.push(a.map(String).join(" "));
@@ -261,6 +284,57 @@ function assertShellIntact(root, label) {
   adapter.onParamsChanged([0.1, 1, 0], PARAMS);
   ok(ui.state.pushes.length === before, "teardown: no param pushes reach a destroyed customUi");
   ok(root.querySelector("#overlay").style.display === "flex", "teardown: the start overlay is back");
+}
+
+// Resize notifications can arrive before styles have settled in WebKit.
+{
+  const Observer = globalThis.ResizeObserver;
+  const frame = globalThis.requestAnimationFrame;
+  const frames = [];
+  let deliver;
+  globalThis.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; }
+    observe(el) { if (el.id === "kb") deliver = this.callback; }
+  };
+  try {
+    const { root } = await mount();
+    const kb = root.querySelector("#kb");
+    let width = 540, reads = 0;
+    Object.defineProperty(kb, "clientWidth", { get() { ++reads; return width; } });
+    globalThis.requestAnimationFrame = fn => frames.push(fn);
+    globalThis.__player.noteOn(60);
+    const resize = () => deliver([{ target: kb, contentRect: { width, height: 110 } }]);
+    resize();
+    width = 480;
+    resize();
+    ok(reads === 0, "keyboard: observer delivery does not force layout");
+    ok(frames.length === 1, "keyboard: resize bursts coalesce into one frame");
+    width = 450;
+    frames.shift()();
+    const black = kb.querySelector(".bk");
+    ok(black.style.left === "21px" && black.style.width === "18px",
+       "keyboard: black keys use the latest width at paint time");
+    ok(kb.querySelector('[data-note="60"]').classList.contains("on"),
+       "keyboard: a held key stays lit through a resize");
+    resize();
+    for (const fn of frames.splice(0)) fn();
+    ok(kb.querySelector(".bk") === black, "keyboard: unchanged width preserves the keys");
+    width = 0;
+    resize();
+    for (const fn of frames.splice(0)) fn();
+    ok(frames.length === 0 && kb.querySelector(".bk") === black,
+       "keyboard: a hidden keyboard waits for a resize without a frame loop");
+    width = 600;
+    resize();
+    frames.shift()();
+    ok(kb.querySelector(".bk").style.width === "24px", "keyboard: a visible keyboard resizes again");
+    globalThis.__player.noteOff(60);
+    root.querySelector("#stop").dispatchEvent({ type: "click" });
+    await settle();
+  } finally {
+    globalThis.ResizeObserver = Observer;
+    globalThis.requestAnimationFrame = frame;
+  }
 }
 
 console.warn = realWarn;

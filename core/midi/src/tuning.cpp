@@ -29,6 +29,13 @@ int equal_temperament_note_for_frequency(double frequency_hz, double a4_hz) noex
         return -1;
 
     const double semitones = 69.0 + 12.0 * std::log2(frequency_hz / a4_hz);
+    // The ratio of two finite positive doubles can overflow.  Keep the
+    // clamped MIDI contract without converting an out-of-range floating value
+    // to int, which is undefined and produced a platform-dependent note.
+    if (semitones <= 0.0)
+        return 0;
+    if (semitones >= 127.0)
+        return 127;
     const int note = static_cast<int>(std::lround(semitones));
     return std::clamp(note, 0, 127);
 }

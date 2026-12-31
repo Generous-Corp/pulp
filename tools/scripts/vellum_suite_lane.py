@@ -168,6 +168,12 @@ def uses_vellum_audio(text: str) -> bool:
 def respell(text: str) -> str:
     audio = uses_vellum_audio(text)
     text = AUDIO_INCLUDE.sub(lambda m: f"{m.group(1)}pulp/vellum_audio/{VELLUM_AUDIO_HEADERS[m.group(2)]}{m.group(3)}", text)
+    # The legacy source keeps these SVG declarations beside the Pulp audio
+    # view. The installed provider exports the same assets from its retained
+    # audio namespace, so adapt the declaration while copying an audio suite.
+    if audio:
+        text = re.sub(r"\bnamespace pulp::view::detail\b",
+                      "namespace pulp::vellum_audio::detail", text)
     text = RESPELL_INCLUDE.sub(lambda m: f"{m.group(1)}vellum/{m.group(2)}/", text)
     text = RESPELL_NAMESPACE_DECL.sub(lambda m: f"namespace vellum::{m.group(1)}", text)
     text = RESPELL_NAMESPACE.sub(lambda m: f"vellum::{m.group(1)}", text)
@@ -381,6 +387,16 @@ if(_count GREATER 0)
         message(SEND_ERROR "lane suite ${{_name}}: the installed SDK exports no ${{_missing}}")
     endif()
     add_executable(${{_name}} ${{_sources}})
+    # These two suites decode PNG screenshots directly. Their installed-lane
+    # registrations do not carry the grouped target's Apple helper source, so
+    # attach it only to the standalone targets that use it.
+    if(APPLE AND (_name STREQUAL "pulp-test-auto-ui"
+                  OR _name STREQUAL "pulp-test-css-gradient-interpolation"))
+        target_sources(${{_name}} PRIVATE
+            "{(source_root / 'test/png_rgba_decode_apple.cpp').as_posix()}")
+        target_link_libraries(${{_name}} PRIVATE
+            "-framework ImageIO" "-framework CoreGraphics" "-framework CoreFoundation")
+    endif()
     target_include_directories(${{_name}} PRIVATE
         "${{CMAKE_CURRENT_SOURCE_DIR}}/overlay" ${{_include_dirs}}
         "{test_root.as_posix()}" "{source_root.as_posix()}")

@@ -844,6 +844,7 @@
    "test/fixtures",
    "test/fixtures/perfetto-gpu",
    "test/fixtures/sample-region-compat",
+   "test/png_rgba_decode_apple.cpp",
    "test/sample_region_compat/CMakeLists.txt",
    "test/sample_region_compat/README.md",
    "test/sample_region_compat/compat_runner.cpp",

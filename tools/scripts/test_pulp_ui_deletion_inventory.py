@@ -19,10 +19,11 @@ from pulp_ui_deletion_inventory import (
     main,
     render_json,
     render_summary,
+    view_removal_readiness,
 )
 
 # The test list selects this test on a change to the root file (script_test_inputs.py).
-DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt", "pulp.lock")
 
 
 LEGACY_ROWS = {
@@ -627,6 +628,396 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
             self.assertIn("app/broken.cmake", report["unparsed_cmake"])
             self.assertFalse(any(unit["zero_references"] for unit in report["units"].values()))
 
+    def test_tool_roots_increment_and_recover(self):
+        consumers = ("inspect/src/overlay.cpp", "examples/editor/plugin.cpp",
+                     "tools/figma-plugin/src/main.ts", "tools/figma-import/convert.py",
+                     "tools/import-validation/validate.py")
+        files = {
+            "inspect/CMakeLists.txt": (
+                "add_library(pulp-inspect-ui-runtime src/overlay.cpp)\n"
+                "target_link_libraries(pulp-inspect-ui-runtime PUBLIC pulp::view)\n"),
+            "core/view/include/pulp/view/panel.hpp": "#pragma once\n",
+            **dict.fromkeys(consumers, ""),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+
+            def scan():
+                return inventory(root, census=True)["units"]["15"]
+
+            clean = scan()
+            for path in consumers:
+                with self.subTest(path=path):
+                    source = ('#include <pulp/view/panel.hpp>\n' if path.endswith(".cpp")
+                              else 'ref = "core/view/include/pulp/view/panel.hpp"\n')
+                    (root / path).write_text(source, encoding="utf-8")
+                    planted = scan()
+                    self.assertEqual(sum(planted["counts"].values()), sum(clean["counts"].values()) + 1)
+                    self.assertTrue(any(row["path"] == path for row in planted["remaining_references"]))
+                    (root / path).write_text("", encoding="utf-8")
+                    self.assertEqual(scan(), clean)
+
+            validator = "tools/import-validation/validate.py"
+            (root / validator).write_text('path = "tools/figma-import/convert.py"\n', encoding="utf-8")
+            tools = inventory(root, census=True)["units"]["16"]
+            self.assertTrue(any(row["path"] == validator and "tools/figma-import/convert.py" in
+                                row["references"] for row in tools["remaining_references"]))
+
+    @staticmethod
+    def _removal_files(exported):
+        receipt = json.dumps({"files": [{"pulp_path": path} for path in exported]})
+        return {
+            ".github/vellum-export-receipt/pin.json": json.dumps({
+                "schema_version": 1, "receipt_path": ".github/vellum-export-receipt/receipt.json",
+                "frozen_paths": exported, "receipt_sha256": hashlib.sha256(receipt.encode()).hexdigest(),
+            }),
+            ".github/vellum-export-receipt/receipt.json": receipt,
+            "tools/scripts/core_ui_ownership.json": json.dumps({"schema_version": 1, "groups": []}),
+            "tools/scripts/vellum_d3_units.json": json.dumps({"units": []}),
+        }
+
+    def test_packet_cmake_directory_expansion_and_build_scripts(self):
+        packet = "core/view/widgets"
+        parent = "core/view/CMakeLists.txt"
+        definition = packet + "/CMakeLists.txt"
+        client = "app/CMakeLists.txt"
+        script = "tools/build.sh"
+        files = {**self._removal_files([parent, definition]), parent: "", client: "", script: "",
+                 definition: "set(name Widgets)\nadd_library(${name} INTERFACE)\n"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+            for path, command, ref in (
+                (parent, "add_subdirectory(widgets)", packet),
+                (parent, "set(sub widgets)\nadd_subdirectory(${sub} out)", packet),
+                (parent, "add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/widgets)", packet),
+                (client, "target_link_libraries(client PRIVATE Widgets)", "Widgets"),
+                (script, "cmake --build out --target Widgets", "Widgets"),
+            ):
+                with self.subTest(command=command):
+                    (root / path).write_text(command + "\n", encoding="utf-8")
+                    report = view_removal_readiness(root, packet)
+                    self.assertFalse(report["ready"])
+                    self.assertTrue(any(r["path"] == path and ref in r["references"]
+                                        for r in report["remaining_references"]))
+                    if path == parent:
+                        self.assertFalse(view_removal_readiness(root, definition)["ready"])
+                    (root / path).write_text("", encoding="utf-8")
+                    self.assertTrue(view_removal_readiness(root, packet)["ready"])
+
+    def test_single_file_packet_resolves_parent_cmake_target(self):
+        source = "core/view/widgets/panel.cpp"
+        parent = "core/view/CMakeLists.txt"
+        client = "app/CMakeLists.txt"
+        files = {
+            **self._removal_files([source]),
+            source: "",
+            parent: "add_library(Widgets widgets/panel.cpp)\n",
+            client: "add_dependencies(client Widgets)\n",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+            report = view_removal_readiness(root, source)
+            self.assertFalse(report["ready"])
+            self.assertEqual(report["remaining_references"][0]["references"], ["Widgets"])
+
+    def test_platform_blockers_see_internal_hosts_but_not_an_unrelated_link(self):
+        host = "core/view/platform/mac/plugin_view_host_mac.mm"
+        header = "core/view/include/pulp/view/panel.hpp"
+        unused = "core/view/src/unused.cpp"
+        files = {**self._removal_files([host, header, unused]), host: "", header: "", unused: "",
+                 "inspect/CMakeLists.txt": "target_link_libraries(inspector PUBLIC pulp::view)\n"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+            with self.subTest("unrelated link"):
+                self.assertTrue(view_removal_readiness(root, unused)["ready"])
+                self.assertTrue(canvas_removal_readiness(root)["ready"])
+            (root / host).write_text("#include <pulp/view/panel.hpp>\n", encoding="utf-8")
+            for report in (canvas_removal_readiness(root), view_removal_readiness(root, unused)):
+                self.assertFalse(report["ready"])
+                self.assertEqual([edge["path"] for edge in report["platform_ui_edges"]], [host])
+            self.assertFalse(inventory(root, census=True)["units"]["15"]["zero_references"])
+            (root / host).write_text("", encoding="utf-8")
+            (root / "inspect/CMakeLists.txt").write_text(
+                "set(host pulp-jni)\ntarget_link_libraries(${host} PRIVATE pulp::view)\n", encoding="utf-8")
+            self.assertEqual(canvas_removal_readiness(root)["platform_ui_edges"][0]["target"], "pulp-jni")
+
+    def test_retained_attachment_is_a_consumer_in_both_reports(self):
+        kept = "core/view/include/pulp/view/editor_bridge_attach.hpp"
+        old = "core/view/include/pulp/view/panel.hpp"
+        files = {
+            **self._removal_files([old]), old: "", kept: "#include <pulp/view/panel.hpp>\n",
+            "tools/scripts/core_ui_ownership.json": json.dumps({"schema_version": 1, "groups": [{
+                "id": "attachment", "owner": "stays_in_pulp", "paths": [kept],
+                "reason": "Public bridge attachment", "needs_relocation": True,
+            }]}),
+            "tools/scripts/vellum_d3_units.json": json.dumps({"units": [{"pulp_kept": {"files": [kept]}}]}),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+            full = inventory(root)
+            self.assertNotIn(kept, full["deletion_paths"]["core/view"])
+            census = inventory(root, census=True)["units"]["15"]
+            for rows in (full["subsystems"]["core/view"], census["remaining_references"]):
+                with self.subTest(rows=rows):
+                    self.assertTrue(any(row["path"] == kept and row["kind"] == "include"
+                                        and "pulp/view/panel.hpp" in row["references"] for row in rows))
+            self.assertFalse(census["zero_references"])
+
+    def test_unit_suppression_requires_a_known_common_tool(self):
+        consumer = "tools/import-validation/probe.cpp"
+        files = {
+            "inspect/CMakeLists.txt": "add_library(pulp-inspect-ui-runtime src/overlay.hpp "
+                                      "include/pulp/inspect/ui.hpp)\n"
+                                      "target_link_libraries(pulp-inspect-ui-runtime PUBLIC pulp::view)\n",
+            "inspect/src/overlay.hpp": "",
+            "inspect/include/pulp/inspect/ui.hpp": '#include "overlay.hpp"\n',
+            "tools/import-validation/CMakeLists.txt":
+                "target_link_libraries(check PRIVATE pulp::timeline-view pulp::inspect-ui-runtime)\n",
+            consumer: '#include "overlay.hpp"\n#include <pulp/inspect/ui.hpp>\n',
+            "tools/import-validation/check.sh": "pulp import-design --help\npulp-import-design --help\n",
+            "tools/import-design/check.sh": "pulp import-design --help\npulp-import-design --help\n",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            rows = inventory(self._repo(directory, files), census=True)["units"]["16"]["remaining_references"]
+            for ref in ("pulp import-design", "pulp-import-design", "pulp::timeline-view",
+                        "pulp::inspect-ui-runtime", "overlay.hpp", "pulp/inspect/ui.hpp"):
+                with self.subTest(ref=ref):
+                    self.assertTrue(any(row["path"].startswith("tools/import-validation/") and
+                                        ref in row["references"] for row in rows))
+            self.assertFalse(any(r["path"] == "tools/import-design/check.sh" for r in rows))
+            self.assertFalse(any(r["path"] == "inspect/include/pulp/inspect/ui.hpp" for r in rows))
+
+    def test_workflow_flag_quoting_preserves_hashes_and_removes_comments(self):
+        workflow = ".github/workflows/build.yml"
+        key = "PULP_UI_FROM_VELLUM_IN_TREE"
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, {**self._removal_files([]), workflow: ""})
+            for command, expected in (
+                (f'-DLABEL="build #1" -D{key}=OFF', "legacy"),
+                (f"-DLABEL='build #1' -D'{key}':BOOL=OFF", "legacy"),
+                (f'-D"{key}"=OFF', "legacy"),
+                (f"-D'{key}:BOOL'='FALSE'", "legacy"),
+                (f'-D"{key}"=$mode', "unresolved"),
+                (f'-D{key}:BOOL', "unresolved"),
+                (f'-D{key}=', "unresolved"),
+                (f'-D{key}=ON # -D{key}=OFF', "clean"),
+                (f"-D{key}='ON' # disabled -D{key}=$mode", "clean"),
+            ):
+                with self.subTest(command=command):
+                    (root / workflow).write_text("run: cmake " + command + "\n", encoding="utf-8")
+                    report = canvas_removal_readiness(root)
+                    self.assertEqual(report["ready"], expected == "clean")
+                    self.assertEqual(report["legacy_workflows"], [workflow] if expected == "legacy" else [])
+                    self.assertEqual(report["unresolved_workflows"], [workflow] if expected == "unresolved" else [])
+
+    def test_packet_suffix_never_overrides_a_local_file(self):
+        source = "core/view/src/panel.cpp"
+        header = "core/view/src/panel.hpp"
+        files = {
+            **self._removal_files([source, header]), source: "", header: "",
+            "app/CMakeLists.txt": "add_library(client src/panel.cpp)\n",
+            "app/src/panel.cpp": '#include "panel.hpp"\n', "app/src/panel.hpp": "",
+            "test/probe.cpp": "",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+            for path in (source, header):
+                with self.subTest(path=path):
+                    self.assertTrue(view_removal_readiness(root, path)["ready"])
+            (root / "test/probe.cpp").write_text('#include "panel.hpp"\n', encoding="utf-8")
+            ambiguous = view_removal_readiness(root, header)
+            self.assertFalse(ambiguous["ready"])
+            self.assertEqual(ambiguous["remaining_references"], [])
+            self.assertEqual([r["path"] for r in ambiguous["ambiguous_references"]], ["test/probe.cpp"])
+            (root / "test/probe.cpp").write_text('#include "../core/view/src/panel.hpp"\n', encoding="utf-8")
+            resolved = view_removal_readiness(root, header)
+            self.assertFalse(resolved["ready"])
+            self.assertEqual(resolved["ambiguous_references"], [])
+            self.assertEqual([r["path"] for r in resolved["remaining_references"]], ["test/probe.cpp"])
+
+    def test_canvas_removal_checks_indirect_platforms_and_missing_sources(self):
+        path = "core/canvas/src/canvas.cpp"
+        files = {**self._removal_files([path]), path: "// exported\n"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+            pin_path = root / ".github/vellum-export-receipt/pin.json"
+            pin = json.loads(pin_path.read_bytes())
+            receipt = root / pin["receipt_path"]
+            digest = pin.pop("receipt_sha256")
+            pin_path.write_text(json.dumps(pin), encoding="utf-8")
+            no_digest = canvas_removal_readiness(root)
+            self.assertFalse(no_digest["ready"])
+            self.assertIn("digest", no_digest["unpinned_export_sources"][0])
+            pin["receipt_sha256"] = digest
+            pin_path.write_text(json.dumps(pin), encoding="utf-8")
+            self.assertTrue(canvas_removal_readiness(root)["ready"])
+            receipt.write_text('{"files":[]}', encoding="utf-8")
+            stale = canvas_removal_readiness(root)
+            self.assertFalse(stale["ready"])
+            self.assertIn("digest", stale["unpinned_export_sources"][0])
+            receipt.write_text(files[pin["receipt_path"]], encoding="utf-8")
+            subprocess.run(["git", "rm", "-q", "-f", "--", path], cwd=root, check=True)
+            missing = canvas_removal_readiness(root)
+            self.assertFalse(missing["ready"])
+            self.assertEqual(missing["missing_export_sources"], [path])
+
+        for consumer, source, reason in (
+            ("integrations/legacy-platform-hosts/linux/host.cpp",
+             "#include <pulp/view/panel.hpp>", "platform UI edges remain"),
+            ("platform/CMakeLists.txt", "target_link_libraries(host PRIVATE pulp::canvas)",
+             "Canvas/2D references remain"),
+            ("platform/CMakeLists.txt", "if(", "unparsed CMake"),
+            (".github/workflows/build.yml", "run: cmake -DPULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF .",
+             "workflows still request"),
+            ("pulp.lock", "{}", "cannot determine release UI modes"),
+        ):
+            with self.subTest(consumer=consumer), tempfile.TemporaryDirectory() as directory:
+                root = self._repo(directory, {**files, consumer: source})
+                report = canvas_removal_readiness(root)
+                self.assertFalse(report["ready"])
+                self.assertIn(reason, " ".join(report["problems"]))
+
+    def test_canvas_removal_refuses_unowned_sources_even_with_matching_digest(self):
+        path = "core/canvas/src/omitted.cpp"
+        files = {**self._removal_files([]), path: "// missing from receipt\n"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+            omitted = canvas_removal_readiness(root)
+            self.assertFalse(omitted["ready"])
+            self.assertIn("no owner: " + path, " ".join(omitted["problems"]))
+            self.assertEqual(omitted["unpinned_export_sources"], [])
+            subprocess.run(["git", "rm", "-q", "-f", "--", "tools/scripts/core_ui_ownership.json"],
+                           cwd=root, check=True)
+            unknown = canvas_removal_readiness(root)
+            self.assertFalse(unknown["ready"])
+            self.assertIn("cannot determine UI ownership", " ".join(unknown["problems"]))
+
+    def test_removal_refuses_unresolved_workflow_modes(self):
+        path = ".github/workflows/build.yml"
+        explicit = "run: cmake -DPULP_UI_FROM_VELLUM_IN_TREE=ON .\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, {**self._removal_files([]), path: explicit})
+            self.assertTrue(canvas_removal_readiness(root)["ready"])
+            for mode in ("$ui_mode", '"$UI"', "$" + "{{ matrix.ui }}"):
+                (root / path).write_text(explicit.replace("=ON", "=" + mode), encoding="utf-8")
+                report = canvas_removal_readiness(root)
+                self.assertFalse(report["ready"])
+                self.assertEqual(report["unresolved_workflows"], [path])
+
+    def test_view_removal_finds_private_include_suffixes(self):
+        header = "core/view/src/widgets/panel.hpp"
+        files = {
+            **self._removal_files([header]), header: "#pragma once\n",
+            "test/CMakeLists.txt": "target_include_directories(probe PRIVATE ../core/view/src)\n",
+            "test/probe.cpp": "",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+            self.assertTrue(view_removal_readiness(root, header)["ready"])
+            (root / "test/probe.cpp").write_text('#include "widgets/panel.hpp"\n', encoding="utf-8")
+            report = view_removal_readiness(root, header)
+            self.assertFalse(report["ready"])
+            self.assertEqual(report["remaining_references"][0]["references"], ["widgets/panel.hpp"])
+
+    def test_removal_uses_release_recipe_and_lock_together(self):
+        from pulp_ui_removal import LOCK, MATRIX
+        from release_build_matrix import runner_platform
+
+        platform = runner_platform("macOS", "ARM64")
+        matrix = {
+            "platforms": [platform], "ui_from_vellum_platforms": [platform],
+            "contract_floor": "1.0.0", "pulp_library_stems": ["pulp-audio"],
+            "platform_library_stems": {}, "common_sdk_members": [],
+            "platform_sdk_members": {platform: ["AudioUnit"]},
+        }
+        lock = (ROOT / LOCK).read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, {**self._removal_files([]), MATRIX: json.dumps(matrix),
+                                          LOCK: lock})
+            control = canvas_removal_readiness(root)
+            self.assertTrue(control["ready"], control["problems"])
+            matrix["ui_from_vellum_platforms"] = []
+            (root / MATRIX).write_text(json.dumps(matrix), encoding="utf-8")
+            blocked = canvas_removal_readiness(root)
+            self.assertFalse(blocked["ready"])
+            self.assertEqual(blocked["legacy_release_platforms"], [platform])
+            (root / LOCK).write_text("{}", encoding="utf-8")
+            matrix["ui_from_vellum_platforms"] = [platform]
+            (root / MATRIX).write_text(json.dumps(matrix), encoding="utf-8")
+            self.assertFalse(canvas_removal_readiness(root)["ready"])
+
+    def test_view_removal_tracks_targets_and_unreadable_ownership(self):
+        path = "core/view/widgets/CMakeLists.txt"
+        client = "test/CMakeLists.txt"
+        files = {**self._removal_files([path]),
+                 path: "add_library(Widgets INTERFACE)\n", client: ""}
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+            prefix = "core/view/widgets"
+            self.assertTrue(view_removal_readiness(root, prefix)["ready"])
+            (root / client).write_text("add_dependencies(example Widgets)\n", encoding="utf-8")
+            blocked = view_removal_readiness(root, prefix)
+            self.assertFalse(blocked["ready"])
+            self.assertEqual(blocked["remaining_references"][0]["references"], ["Widgets"])
+            (root / client).write_text("", encoding="utf-8")
+            (root / "tools/scripts/core_ui_ownership.json").write_text("{}", encoding="utf-8")
+            unreadable = view_removal_readiness(root, prefix)
+            self.assertFalse(unreadable["ready"])
+            self.assertEqual(unreadable["candidates"], [])
+
+    def test_view_removal_preserves_bridge_and_sees_outside_packet(self):
+        prefix = "core/view/include/pulp/view/widgets"
+        old = prefix + "/orphan.hpp"
+        kept = "core/view/include/pulp/view/editor_bridge_attach.hpp"
+        consumer = "core/view/src/consumer.cpp"
+        files = {
+            **self._removal_files([old, consumer]),
+            "tools/scripts/core_ui_ownership.json": json.dumps({"schema_version": 1, "groups": [{
+                "id": "attachment", "owner": "stays_in_pulp", "paths": [kept],
+                "reason": "Public bridge attachment", "needs_relocation": True,
+            }]}),
+            "tools/scripts/vellum_d3_units.json": json.dumps({"units": [{"pulp_kept": {"files": [kept]}}]}),
+            "core/editor_bridge/include/pulp/view/editor_bridge.hpp": "#pragma once\n",
+            "test/client.cpp": "#include <pulp/view/editor_bridge.hpp>\n",
+            old: "#pragma once\n", kept: "#pragma once\n", consumer: "",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+
+            def check(packet, expected):
+                out = StringIO()
+                with patch("pulp_ui_deletion_inventory.ROOT", root), patch.object(
+                        sys, "argv", ["inventory", "--check-view-removal", packet]), patch.object(
+                        sys, "stdout", out):
+                    self.assertEqual(main(), expected, out.getvalue())
+                return json.loads(out.getvalue())
+
+            self.assertEqual(check(prefix, 0)["candidates"], [old])
+            self.assertEqual(check(kept, 1)["protected"], [kept])
+            self.assertNotIn(kept, inventory(root)["deletion_paths"]["core/view"])
+            self.assertNotIn(kept, check("core/view", 1)["candidates"])
+            for bad in ("core/view/missing", "core/view/../editor_bridge", "core/editor_bridge", ""):
+                with self.subTest(path=bad):
+                    self.assertFalse(check(bad, 1)["ready"])
+            for path, source in (
+                ("examples/panel/main.cpp", "#include <pulp/view/widgets/orphan.hpp>\n"),
+                ("test/widget.cpp", '#include "orphan.hpp"\n'),
+                ("test/sibling.cpp", '#include "widgets/orphan.hpp"\n'),
+                ("tools/probe.cmake", 'set(inc "${CMAKE_SOURCE_DIR}/' + old + '")\n'),
+                (".agents/skills/check/SKILL.md", "Read " + old + ".\n"),
+                (consumer, '#include "../include/pulp/view/widgets/orphan.hpp"\n'),
+                ("integrations/legacy-platform-hosts/ios/host.mm", "#import <pulp/view/widgets/orphan.hpp>\n"),
+            ):
+                with self.subTest(path=path):
+                    target = root / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(source, encoding="utf-8")
+                    subprocess.run(["git", "add", "--", path], cwd=root, check=True)
+                    report = check(prefix, 1)
+                    self.assertEqual({row["path"] for row in report["remaining_references"]}, {path})
+                    target.write_text("", encoding="utf-8")
+                    self.assertTrue(check(prefix, 0)["ready"])
+
     def test_missing_ledger_is_a_clear_error(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -641,16 +1032,16 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
         def check(extra=None, receipt_files=None, frozen=None):
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
+                receipt = json.dumps({"files": receipt_files or []})
                 files = {
                     LEDGER: "",
                     ".github/vellum-export-receipt/pin.json": json.dumps({
+                        "receipt_sha256": hashlib.sha256(receipt.encode()).hexdigest(),
                         "schema_version": 1,
                         "receipt_path": ".github/vellum-export-receipt/receipt.json",
                         "frozen_paths": frozen or [],
                     }),
-                    ".github/vellum-export-receipt/receipt.json": json.dumps({
-                        "files": receipt_files or [],
-                    }),
+                    ".github/vellum-export-receipt/receipt.json": receipt,
                 }
                 files.update(extra or {})
                 for name, contents in files.items():

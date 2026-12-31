@@ -585,7 +585,8 @@ private:
             for (std::size_t channel = 0; channel < buffer.num_channels(); ++channel) {
                 auto state = runtime.one_pole_state[channel];
                 for (auto& sample : buffer.channel(channel)) {
-                    state = (1.0f - pole) * sample + pole * state;
+                    const auto input = std::isfinite(sample) ? sample : 0.0f;
+                    state = (1.0f - pole) * input + pole * state;
                     sample = state;
                 }
                 runtime.one_pole_state[channel] = state;
@@ -599,7 +600,7 @@ private:
                 auto z1 = runtime.sos_z1[channel][section];
                 auto z2 = runtime.sos_z2[channel][section];
                 for (auto& sample : samples) {
-                    const auto input = sample;
+                    const auto input = std::isfinite(sample) ? sample : 0.0f;
                     const auto output = coefficients.b0 * input + z1;
                     z1 = coefficients.b1 * input - coefficients.a1 * output + z2;
                     z2 = coefficients.b2 * input - coefficients.a2 * output;

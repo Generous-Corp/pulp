@@ -37,6 +37,7 @@
    "test/fixtures/no_editor_link_floor/scan_no_editor_link_floor.cmake",
    "test/fixtures/perfetto-gpu",
    "test/fixtures/sample-region-compat/expected/abi.txt",
+   "test/png_rgba_decode_apple.cpp",
    "test/sample_region_compat/compat_runner.cpp",
    "test/support",
    "test/test_buffer_ops.cpp",

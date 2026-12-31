@@ -32,6 +32,8 @@ What you get:
   files / `audio-run/` bundles, no plugin instantiation:
   - `pulp audio validate summarize out.wav [--json]` — signal summary
   - `pulp audio validate doctor out.wav --thd [--fundamental <hz>]` / `--response f1,f2,...`
+  - `pulp audio validate doctor wet.wav --latency --reference dry.wav --reported-samples 13 --json`
+    checks a reported delay on a matched noise pair. Use `--latency-policy marker` for a single pulse.
   - `pulp audio validate compare reference.wav candidate.wav --mode spectral --tolerance -60 --json`
     checks the worst whole-record magnitude RMS difference. Use `--mode null` for peak sample error.
     Match rates, channels and lengths. MCP `pulp_audio_validate` takes `operation` set to `compare`

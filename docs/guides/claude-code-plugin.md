@@ -212,6 +212,13 @@ For each checkpoint, read `availability` before using `phase_rad` or
 Read `structuredContent.exit_code` even when `isError` is true. A failed
 assertion (1) keeps its evidence. Unavailable readings (2) carry a reason.
 
+To check a reported delay, call `pulp_audio_validate` with
+`{"operation":"latency","file":"wet.wav","reference":"dry.wav","reported_samples":13}`.
+Use a unity-gain path with broadband noise, or set `latency_policy` to
+`"marker"` for a single pulse. Read `measured_samples` and `delta_samples`
+only when their availability flags are true. Omitting the report can still
+yield a measured delay, but the comparison remains unavailable (exit 2).
+
 For a comparison gate call `pulp_audio_validate` with
 `{"operation":"compare","reference":"reference.wav","file":"candidate.wav","mode":"spectral","tolerance":-60}`.
 Match the rates, channels and lengths. Spectral checks the worst whole-record

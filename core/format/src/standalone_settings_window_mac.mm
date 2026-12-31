@@ -30,6 +30,25 @@ void restore_standalone_settings_focus(NSApplication* application, NSInteger win
 
 } // namespace pulp::format::detail
 
+// The standalone menu has no Close item, so nothing else turns Command-W into a close.
+@interface PulpSettingsWindow : NSWindow
+@end
+
+@implementation PulpSettingsWindow
+- (BOOL)performKeyEquivalent:(NSEvent*)event {
+    const NSEventModifierFlags modifiers =
+        event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift |
+                               NSEventModifierFlagOption | NSEventModifierFlagControl);
+    if (event.type == NSEventTypeKeyDown && modifiers == NSEventModifierFlagCommand &&
+        !event.isARepeat &&
+        [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"w"]) {
+        [self performClose:nil];
+        return YES;
+    }
+    return [super performKeyEquivalent:event];
+}
+@end
+
 @interface PulpSettingsWindowController : NSObject <NSWindowDelegate> {
   @public
     pulp::format::StandaloneApp* app;
@@ -146,7 +165,7 @@ int selected_model_index(NSPopUpButton* popup) {
         column.alignment = NSLayoutAttributeTrailing;
         column.spacing = 12;
 
-        window = [[NSWindow alloc]
+        window = [[PulpSettingsWindow alloc]
             initWithContentRect:NSMakeRect(0, 0, 520, 300)
                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                         backing:NSBackingStoreBuffered
