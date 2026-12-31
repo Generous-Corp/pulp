@@ -15,7 +15,7 @@ REGISTRY = ROOT / "docs" / "status" / "problem-codes.yaml"
 IMPLEMENTATION = ROOT / "core" / "runtime" / "src" / "problem.cpp"
 CODE_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 CPP_TABLE_RE = re.compile(
-    r"constexpr\s+std::array<ProblemCode,\s*\d+>\s+kProblemCodes\{\{(.*?)\}\};",
+    r"constexpr\s+std::array<ProblemCode,\s*(\d+)>\s+kProblemCodes\{\{(.*?)\}\};",
     re.DOTALL,
 )
 CPP_ENTRY_RE = re.compile(
@@ -67,7 +67,7 @@ def _read_cpp_rows(path: Path) -> tuple[list[tuple[str, str, bool, str]], list[s
     table = CPP_TABLE_RE.search(source)
     if table is None:
         return [], [f"{path}: kProblemCodes table not found"]
-    body = table.group(1)
+    declared, body = int(table.group(1)), table.group(2)
     rows = [
         (
             _decode_cpp_string(match.group("code")),
@@ -79,8 +79,10 @@ def _read_cpp_rows(path: Path) -> tuple[list[tuple[str, str, bool, str]], list[s
     ]
     if not rows:
         return [], [f"{path}: kProblemCodes table has no parseable entries"]
-    if len(CPP_ENTRY_RE.findall(body)) != len(rows):
-        return [], [f"{path}: kProblemCodes table contains an unparseable entry"]
+    if declared != len(rows):
+        return [], [
+            f"{path}: kProblemCodes declares {declared} entries but {len(rows)} were parsed"
+        ]
     return rows, []
 
 

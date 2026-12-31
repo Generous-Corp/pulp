@@ -39,35 +39,68 @@ class ProblemCodeCheckerTests(unittest.TestCase):
         self.registry.write_text(YAML, encoding="utf-8")
         self.implementation.write_text(CPP, encoding="utf-8")
 
-    def assert_rejected(self, yaml_text: str) -> None:
+    def assert_reports(self, expected: str) -> None:
+        errors = checker.validate_files(self.registry, self.implementation)
+        self.assertTrue(any(expected in error for error in errors), errors)
+
+    def assert_rejected(self, yaml_text: str, expected: str) -> None:
         self.registry.write_text(yaml_text, encoding="utf-8")
-        self.assertTrue(checker.validate_files(self.registry, self.implementation))
+        self.assert_reports(expected)
+
+    def test_matching_files_are_accepted(self) -> None:
+        self.assertEqual(checker.validate_files(self.registry, self.implementation), [])
 
     def test_repository_registry_is_in_parity(self) -> None:
         self.assertEqual(checker.validate_files(), [])
 
-    def test_cpp_and_yaml_drift_is_rejected(self) -> None:
-        self.implementation.write_text(CPP.replace("A sentence.", "Different."), encoding="utf-8")
-        self.assertTrue(checker.validate_files(self.registry, self.implementation))
+    def test_drift_in_every_field_is_rejected(self) -> None:
+        for old, new in (
+            ("known-code", "other-code"),
+            ("A sentence.", "Different."),
+            ("true", "false"),
+            ("Take the next action.", "Do something else."),
+        ):
+            with self.subTest(field=old):
+                self.implementation.write_text(CPP.replace(old, new), encoding="utf-8")
+                self.assert_reports("entries differ")
+
+    def test_cpp_entry_the_parser_cannot_read_is_rejected(self) -> None:
+        # Adjacent string literals are valid C++ that the entry pattern does not match.
+        extra = '    {"cpp-only", "Split " "sentence.", true, "Act."},\n}};'
+        self.implementation.write_text(
+            CPP.replace("ProblemCode, 1>", "ProblemCode, 2>").replace("}};", extra),
+            encoding="utf-8",
+        )
+        self.assert_reports("declares 2 entries but 1 were parsed")
+
+    def test_missing_cpp_table_is_rejected(self) -> None:
+        self.implementation.write_text("", encoding="utf-8")
+        self.assert_reports("table not found")
 
     def test_duplicate_code_is_rejected(self) -> None:
-        self.assert_rejected(YAML.replace("  - code: known-code", "  - code: known-code\n  - code: known-code", 1))
+        entry = YAML.split("codes:\n", 1)[1]
+        self.assert_rejected(YAML + entry, "duplicate code known-code")
 
     def test_bad_kebab_case_code_is_rejected(self) -> None:
-        self.assert_rejected(YAML.replace("known-code", "Not_Kebab"))
+        self.assert_rejected(YAML.replace("known-code", "Not_Kebab"), "kebab-case")
 
     def test_empty_next_action_is_rejected(self) -> None:
-        self.assert_rejected(YAML.replace("next_action: Take the next action.", "next_action: '   '"))
+        self.assert_rejected(
+            YAML.replace("next_action: Take the next action.", "next_action: '   '"),
+            "next_action must be non-empty",
+        )
 
     def test_non_boolean_retryable_is_rejected(self) -> None:
-        self.assert_rejected(YAML.replace("retryable: true", "retryable: 1"))
+        self.assert_rejected(
+            YAML.replace("retryable: true", "retryable: 1"), "retryable must be boolean"
+        )
 
     def test_missing_registry_is_rejected(self) -> None:
         self.registry.unlink()
-        self.assertTrue(checker.validate_files(self.registry, self.implementation))
+        self.assert_reports("cannot read YAML")
 
     def test_empty_code_list_is_rejected(self) -> None:
-        self.assert_rejected("version: 1\ncodes: []\n")
+        self.assert_rejected("version: 1\ncodes: []\n", "non-empty list")
 
 
 if __name__ == "__main__":
