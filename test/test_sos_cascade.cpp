@@ -223,6 +223,169 @@ TEST_CASE("SOS cascade installation is whole-cascade transactional",
         REQUIRE(cascade.process(0.0f) == unchanged.process(0.0f));
 }
 
+TEST_CASE("SOS cascade sanitizes non-finite intermediate lanes without hiding final faults",
+          "[signal][sos-cascade][faults]") {
+    const std::array<BiquadCoefficients, 5> intermediate_fault{{
+        {2.0f, 1.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 1.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    }};
+    const float huge = std::numeric_limits<float>::max();
+
+    SosCascadeT<float, 2> scalar;
+    REQUIRE(scalar.prepare(2));
+    REQUIRE(scalar.set_coefficients(std::span(intermediate_fault).first<2>()) ==
+            SosCascadeInstallStatus::installed);
+    REQUIRE(scalar.process(huge) == 0.0f);
+    REQUIRE(std::isfinite(scalar.process(1.0f)));
+
+    SosCascadeT<float, 8> left;
+    SosCascadeT<float, 8> right;
+    REQUIRE(left.prepare(5));
+    REQUIRE(right.prepare(5));
+    REQUIRE(left.set_coefficients(std::span(intermediate_fault)) ==
+            SosCascadeInstallStatus::installed);
+    const std::array<BiquadCoefficients, 5> identity{{
+        {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    }};
+    REQUIRE(right.set_coefficients(std::span(identity)) == SosCascadeInstallStatus::installed);
+    std::array<float, 64> left_buffer{};
+    std::array<float, 64> right_buffer{};
+    left_buffer.fill(0.125f);
+    right_buffer.fill(0.25f);
+    left_buffer[0] = huge;
+    SosCascadeT<float, 8>::process_stereo(left, right, left_buffer.data(), right_buffer.data(),
+                                          left_buffer.size());
+    REQUIRE(left_buffer[0] == 0.0f);
+    REQUIRE(std::all_of(left_buffer.begin() + 1, left_buffer.end(),
+                        [](float sample) { return std::isfinite(sample); }));
+    REQUIRE(right_buffer[0] == 0.25f);
+    REQUIRE(std::all_of(right_buffer.begin(), right_buffer.end(),
+                        [](float sample) { return sample == 0.25f; }));
+
+    SosCascadeT<float, 2> finite_wide;
+    REQUIRE(finite_wide.prepare(2));
+    const std::array<BiquadCoefficients, 2> compensating{{
+        {4.0f, 0.0f, 0.0f, -0.5f, 0.0f},
+        {0.25f, 0.0f, 0.0f, 0.0f, 0.0f},
+    }};
+    REQUIRE(finite_wide.set_coefficients(std::span(compensating)) ==
+            SosCascadeInstallStatus::installed);
+    std::array<float, 1> finite_buffer{huge};
+    finite_wide.process(finite_buffer.data(), finite_buffer.size());
+    REQUIRE(finite_buffer[0] == huge);
+    REQUIRE(std::isfinite(finite_wide.process(0.125f)));
+
+    // Exercise both directions of the block/scalar boundary after the wide
+    // pass has seen a finite double intermediate outside float range.
+    std::array<float, 64> mixed_buffer{};
+    mixed_buffer.fill(0.125f);
+    mixed_buffer[0] = huge;
+    finite_wide.process(mixed_buffer.data(), mixed_buffer.size());
+    REQUIRE(std::all_of(mixed_buffer.begin(), mixed_buffer.end(),
+                        [](float sample) { return std::isfinite(sample); }));
+    REQUIRE(std::isfinite(finite_wide.process(0.125f)));
+
+    // A normal signal follows the same double DF1 recurrence as the wide
+    // block path; keep a bitwise reference to catch accidental arithmetic
+    // changes while repairing overflow handling.
+    const std::array<BiquadCoefficients, 2> normal_coefficients{{
+        {0.25f, 0.5f, 0.25f, -0.3f, 0.12f},
+        {0.5f, 0.0f, -0.5f, -0.2f, 0.08f},
+    }};
+    SosCascade normal;
+    REQUIRE(normal.prepare(2));
+    REQUIRE(normal.set_coefficients(std::span(normal_coefficients)) ==
+            SosCascadeInstallStatus::installed);
+    std::array<float, 32> normal_buffer{};
+    for (std::size_t i = 0; i < normal_buffer.size(); ++i)
+        normal_buffer[i] = 0.2f * std::sin(static_cast<float>(i) * 0.17f);
+    auto expected_normal = normal_buffer;
+    std::array<double, 2> x1{}, x2{}, y1{}, y2{};
+    for (float& sample : expected_normal) {
+        double value = sample;
+        for (std::size_t k = 0; k < normal_coefficients.size(); ++k) {
+            const auto& c = normal_coefficients[k];
+            const double feed = (c.b0 * value + c.b1 * x1[k]) + (c.b2 * x2[k] - c.a2 * y2[k]);
+            const double y = -c.a1 * y1[k] + feed;
+            x2[k] = x1[k];
+            x1[k] = value;
+            y2[k] = y1[k];
+            y1[k] = y;
+            value = y;
+        }
+        sample = static_cast<float>(value);
+    }
+    normal.process(normal_buffer.data(), normal_buffer.size());
+    REQUIRE(std::memcmp(normal_buffer.data(), expected_normal.data(),
+                        normal_buffer.size() * sizeof(float)) == 0);
+
+    SosCascadeT<float, 1> final_fault;
+    REQUIRE(final_fault.prepare(1));
+    const std::array<BiquadCoefficients, 1> gain{{{2.0f, 0.0f, 0.0f, 0.0f, 0.0f}}};
+    REQUIRE(final_fault.set_coefficients(std::span(gain)) == SosCascadeInstallStatus::installed);
+    REQUIRE_FALSE(std::isfinite(final_fault.process(huge)));
+}
+
+TEST_CASE("Wide SOS history survives block boundaries and clears overflowing scalar state",
+          "[signal][sos-cascade][state-overflow]") {
+    using Cascade = SosCascadeT<float, 2>;
+    const float huge = std::numeric_limits<float>::max();
+    for (float sign : {-1.0f, 1.0f}) {
+        for (bool second_delay : {false, true}) {
+            CAPTURE(sign, second_delay);
+            const std::array<BiquadCoefficients, 2> coefficients{{
+                {2.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+                {0.5f, second_delay ? 0.0f : 1.0f, second_delay ? 1.0f : 0.0f, 0.0f, 0.0f},
+            }};
+            Cascade mono, left, right;
+            for (auto* cascade : {&mono, &left, &right}) {
+                REQUIRE(cascade->prepare(2));
+                REQUIRE(cascade->set_coefficients(std::span(coefficients)) ==
+                        SosCascadeInstallStatus::installed);
+            }
+            std::array<float, 64> l{}, r{};
+            l.back() = sign * huge;
+            r.back() = 0.125f;
+            Cascade::process_stereo(left, right, l.data(), r.data(), l.size());
+            float impulse = sign * huge;
+            mono.process(&impulse, 1);
+            CHECK(impulse == sign * huge);
+            CHECK(l.back() == impulse);
+            CHECK(r.back() == 0.125f);
+
+            for (auto cascade : {mono, left}) {
+                CHECK(cascade.process(0.125f) == 0.125f);
+                CHECK(cascade.process(0.0f) == (second_delay ? 0.0f : 0.25f));
+                CHECK(cascade.process(0.0f) == (second_delay ? 0.25f : 0.0f));
+            }
+            CHECK(right.process(0.0f) == (second_delay ? 0.0f : 0.25f));
+            CHECK(right.process(0.0f) == (second_delay ? 0.25f : 0.0f));
+
+            mono.process(nullptr, 0);
+            std::array<float, 2> continuation{second_delay ? 0.0f : -sign * huge, -sign * huge};
+            mono.process(continuation.data(), second_delay ? 2 : 1);
+            CHECK(continuation[second_delay ? 1 : 0] == sign * huge);
+
+            auto retuned = coefficients;
+            retuned[1].b0 = 0.25f;
+            REQUIRE(
+                left.set_coefficients(std::span(retuned), SosCascadeTransition::preserve_state) ==
+                SosCascadeInstallStatus::installed);
+            CHECK(left.process(0.125f) == 0.0625f);
+            left.reset();
+            CHECK(left.process(0.0f) == 0.0f);
+            CHECK(left.process(0.0f) == 0.0f);
+        }
+    }
+}
+
 TEST_CASE("SOS cascade stability validation preserves strict numeric boundaries",
           "[signal][sos-cascade][stability]") {
     SECTION("float") {
@@ -659,5 +822,30 @@ TEST_CASE("SosCascade short passes stay within the sample path's accuracy",
               10.0 * std::log10(err_sample + 1e-300) + 3.0);
         CHECK(std::memcmp(l.data(), actual.data(), l.size() * sizeof(float)) == 0);
         CHECK(std::memcmp(r.data(), actual.data(), r.size() * sizeof(float)) == 0);
+    }
+}
+
+TEST_CASE("SOS cascades keep finite history", "[signal][sos][finite-history]") {
+    for (float sr : {44100.f, 48000.f, 96000.f, 192000.f}) {
+        SosCascade initial;
+        REQUIRE(initial.prepare(2));
+        Biquad design;
+        design.set_coefficients(Biquad::Type::lowpass, 1000.f, 0.707f, sr);
+        const std::array coefficients{design.coefficients(), design.coefficients()};
+        REQUIRE(initial.set_coefficients(std::span(coefficients)) ==
+                SosCascadeInstallStatus::installed);
+        for (float bad :
+             {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+              -std::numeric_limits<float>::infinity()}) {
+            auto actual = initial, expected = initial;
+            std::array<float, 256> a{}, b{};
+            a.fill(0.125f);
+            b = a;
+            a[65] = bad;
+            b[65] = 0;
+            actual.process(a.data(), a.size());
+            expected.process(b.data(), b.size());
+            CHECK(a == b);
+        }
     }
 }

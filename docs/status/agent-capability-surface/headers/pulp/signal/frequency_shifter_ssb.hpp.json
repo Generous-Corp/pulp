@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/frequency_shifter_ssb.hpp",
-  "fingerprint": "sha256:f4c3316c9c4e8ea4325b798d154799dfef4b0eb7f7105c97930bb220b0b22f58",
+  "fingerprint": "sha256:fa54920051204da5562dc32c689c8c818df9765afabc76d00de39dfd68e2cd1c",
   "include": "pulp/signal/frequency_shifter_ssb.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Hilbert quadrature and single-sideband frequency-shift primitives with prepared delay storage; no separate installed agent capability claim."
 }

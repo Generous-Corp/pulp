@@ -12,5 +12,13 @@ function(pulp_cli_vellum_pin target out)
     endif()
     string(REGEX REPLACE "^v" "" _version "${PULP_VELLUM_tag}")
     target_compile_definitions(${target} PRIVATE PULP_VELLUM_PINNED_VERSION="${_version}")
+    # Match verified project locks to this archive even when the SDK has
+    # not been activated. Only cli_delegate.cpp consumes the artifact pin.
+    set_property(SOURCE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../cli_delegate.cpp"
+        APPEND PROPERTY COMPILE_DEFINITIONS
+            PULP_VELLUM_IMPORT_COMMIT="${PULP_VELLUM_sha}"
+            PULP_VELLUM_IMPORT_TARGET="${PULP_VELLUM_LOCK_PLATFORM}"
+            PULP_VELLUM_IMPORT_DIGEST="${PULP_VELLUM_sdk_digest}"
+            PULP_VELLUM_IMPORT_MANIFEST="${PULP_VELLUM_sdk_manifest_digest}")
     set(${out} "${_version}" PARENT_SCOPE)
 endfunction()

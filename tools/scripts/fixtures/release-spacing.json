@@ -1,0 +1,327 @@
+{
+  "runs": [
+    {
+      "id": 52647283757,
+      "event": "workflow_dispatch",
+      "head_branch": "v1.327.0",
+      "status": "completed",
+      "conclusion": "failure",
+      "run_attempt": 1,
+      "created_at": "2026-12-30T00:36:51Z",
+      "updated_at": "2026-12-30T01:36:23Z"
+    },
+    {
+      "id": 52637204134,
+      "event": "workflow_dispatch",
+      "head_branch": "v1.327.0",
+      "status": "completed",
+      "conclusion": "failure",
+      "run_attempt": 1,
+      "created_at": "2026-12-29T23:30:15Z",
+      "updated_at": "2026-12-30T00:35:01Z"
+    },
+    {
+      "id": 52627471397,
+      "event": "push",
+      "head_branch": "v1.327.0",
+      "status": "completed",
+      "conclusion": "failure",
+      "run_attempt": 1,
+      "created_at": "2026-12-29T22:27:50Z",
+      "updated_at": "2026-12-29T23:29:05Z"
+    }
+  ],
+  "jobs": {
+    "52647283757": [
+      {
+        "id": 162923612493,
+        "name": "Resolve macOS runner \u2014 v1.327.0",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162923612493",
+        "steps": []
+      },
+      {
+        "id": 162923856001,
+        "name": "iOS compile gate \u2014 v1.327.0",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162923856001",
+        "steps": []
+      },
+      {
+        "id": 162923856115,
+        "name": "CLI windows-x64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162923856115",
+        "steps": []
+      },
+      {
+        "id": 162923856156,
+        "name": "CLI linux-arm64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162923856156",
+        "steps": []
+      },
+      {
+        "id": 162923856190,
+        "name": "CLI linux-x64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162923856190",
+        "steps": []
+      },
+      {
+        "id": 162923856211,
+        "name": "CLI darwin-x64",
+        "status": "completed",
+        "conclusion": "failure",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162923856211",
+        "steps": [
+          {
+            "name": "Build SDK tarball (Unix)",
+            "conclusion": "failure"
+          }
+        ]
+      },
+      {
+        "id": 162923856238,
+        "name": "CLI windows-arm64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162923856238",
+        "steps": []
+      },
+      {
+        "id": 162923856274,
+        "name": "CLI darwin-arm64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162923856274",
+        "steps": []
+      },
+      {
+        "id": 162952132847,
+        "name": "Smoke ${{ matrix.platform }}",
+        "status": "completed",
+        "conclusion": "skipped",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162952132847",
+        "steps": []
+      },
+      {
+        "id": 162952133390,
+        "name": "release",
+        "status": "completed",
+        "conclusion": "skipped",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162952133390",
+        "steps": []
+      }
+    ],
+    "52637204134": [
+      {
+        "id": 162889835801,
+        "name": "Resolve macOS runner \u2014 v1.327.0",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162889835801",
+        "steps": []
+      },
+      {
+        "id": 162890023415,
+        "name": "iOS compile gate \u2014 v1.327.0",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162890023415",
+        "steps": []
+      },
+      {
+        "id": 162890023445,
+        "name": "CLI darwin-arm64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162890023445",
+        "steps": []
+      },
+      {
+        "id": 162890023487,
+        "name": "CLI linux-arm64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162890023487",
+        "steps": []
+      },
+      {
+        "id": 162890023489,
+        "name": "CLI darwin-x64",
+        "status": "completed",
+        "conclusion": "failure",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162890023489",
+        "steps": [
+          {
+            "name": "Build SDK tarball (Unix)",
+            "conclusion": "failure"
+          }
+        ]
+      },
+      {
+        "id": 162890023519,
+        "name": "CLI windows-x64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162890023519",
+        "steps": []
+      },
+      {
+        "id": 162890023571,
+        "name": "CLI windows-arm64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162890023571",
+        "steps": []
+      },
+      {
+        "id": 162890023583,
+        "name": "CLI linux-x64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162890023583",
+        "steps": []
+      },
+      {
+        "id": 162922677932,
+        "name": "release",
+        "status": "completed",
+        "conclusion": "skipped",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162922677932",
+        "steps": []
+      },
+      {
+        "id": 162922678047,
+        "name": "Smoke ${{ matrix.platform }}",
+        "status": "completed",
+        "conclusion": "skipped",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162922678047",
+        "steps": []
+      }
+    ],
+    "52627471397": [
+      {
+        "id": 162857155702,
+        "name": "Resolve macOS runner \u2014 v1.327.0",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162857155702",
+        "steps": []
+      },
+      {
+        "id": 162857349316,
+        "name": "iOS compile gate \u2014 v1.327.0",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162857349316",
+        "steps": []
+      },
+      {
+        "id": 162857349411,
+        "name": "CLI windows-arm64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162857349411",
+        "steps": []
+      },
+      {
+        "id": 162857349424,
+        "name": "CLI linux-arm64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162857349424",
+        "steps": []
+      },
+      {
+        "id": 162857349441,
+        "name": "CLI darwin-x64",
+        "status": "completed",
+        "conclusion": "failure",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162857349441",
+        "steps": [
+          {
+            "name": "Build SDK tarball (Unix)",
+            "conclusion": "failure"
+          }
+        ]
+      },
+      {
+        "id": 162857349455,
+        "name": "CLI darwin-arm64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162857349455",
+        "steps": []
+      },
+      {
+        "id": 162857349458,
+        "name": "CLI windows-x64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162857349458",
+        "steps": []
+      },
+      {
+        "id": 162857349779,
+        "name": "CLI linux-x64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162857349779",
+        "steps": []
+      },
+      {
+        "id": 162889232793,
+        "name": "Smoke ${{ matrix.platform }}",
+        "status": "completed",
+        "conclusion": "skipped",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162889232793",
+        "steps": []
+      },
+      {
+        "id": 162889233875,
+        "name": "release",
+        "status": "completed",
+        "conclusion": "skipped",
+        "run_attempt": 1,
+        "check_run_url": "https://api.github.com/repos/Generous-Corp/pulp/check-runs/162889233875",
+        "steps": []
+      }
+    ]
+  }
+}

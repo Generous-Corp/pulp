@@ -336,8 +336,10 @@ inline const clap_plugin_audio_ports_config_t audio_ports_config_ext = {
 inline bool state_save(const clap_plugin_t* plugin, const clap_ostream_t* stream) {
     auto* self = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
     if (!self || !self->processor) return false;
-    const auto data = plugin_state_io::serialize(
+    const auto data = self->state_keeper.save(
         self->store, *self->processor, plugin_state_io::StoreLayout::processor_owned_when_declared);
+    if (data.empty())
+        return false; // too large to write; the host keeps what it has
     // CLAP's stream->write() is spec'd to return a short-write count on
     // success — callers MUST loop. Hosts (and clap-validator's
     // `state-reproducibility-flush` with a 23-byte write cap) exercise
@@ -359,8 +361,11 @@ inline bool state_load(const clap_plugin_t* plugin, const clap_istream_t* stream
     if (!self || !self->processor) return false;
     std::vector<uint8_t> data;
     uint8_t buf[4096];
+    bool whole = true;
     while (true) {
         auto read = stream->read(stream, buf, sizeof(buf));
+        if (read < 0)
+            whole = false;
         if (read <= 0) break;
         data.insert(data.end(), buf, buf + read);
     }
@@ -371,9 +376,16 @@ inline bool state_load(const clap_plugin_t* plugin, const clap_istream_t* stream
     // processor that reconciles derived state there cannot stall the audio
     // thread for the length of that work.
     bool ok = false;
+    plugin_state_io::StateKeeper::Loading loading(self->state_keeper, self->store,
+                                                  *self->processor);
+    // Bytes cut short by a read error are not the host's state to apply or give back.
+    if (!whole)
+        loading.do_not_keep();
+    if (!whole)
+        return false;
     {
         auto restore_lock = self->state_restore_gate.lock_for_restore();
-        ok = plugin_state_io::deserialize(data, self->store, *self->processor);
+        ok = self->state_keeper.load(data, self->store, *self->processor, loading);
     }
     // state.load is a main-thread call. A restored state can name a different
     // derived source than the live one (SuperConvolver: a different impulse

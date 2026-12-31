@@ -1286,7 +1286,8 @@ private:
         for (std::size_t channel = 0; channel < buffer.num_channels(); ++channel) {
             auto previous = runtime.filter_state[channel];
             for (auto& sample : buffer.channel(channel)) {
-                previous = (1.0f - pole) * sample + pole * previous;
+                const auto input = std::isfinite(sample) ? sample : 0.0f;
+                previous = (1.0f - pole) * input + pole * previous;
                 sample = previous;
             }
             runtime.filter_state[channel] = previous;

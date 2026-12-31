@@ -259,6 +259,7 @@ public:
     }
 
     Outputs process(SampleType x) {
+        x = std::isfinite(x) ? x : SampleType{0};
         const SampleType in_phase = cascade(x, kInPhasePoles, in_phase_state_);
         const SampleType quadrature = cascade(x, kQuadraturePoles, quadrature_state_);
         const Outputs out{in_phase, delayed_};

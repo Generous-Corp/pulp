@@ -4,9 +4,10 @@
 // comment in au_v2_midi_processor.hpp for why that base, that entry factory,
 // and that element shape.
 
+#include <AudioToolbox/AudioToolbox.h> // kAudioUnitProperty_CocoaUI, AudioUnitCocoaViewInfo
 #include <AudioUnitSDK/AUOutputElement.h>
 #include <AudioUnitSDK/AUPlugInDispatch.h>
-#include <AudioToolbox/AudioToolbox.h>  // kAudioUnitProperty_CocoaUI, AudioUnitCocoaViewInfo
+#include <optional>
 
 #include <pulp/format/au_v2_midi_processor.hpp>
 #include <pulp/format/editor_prewarm.hpp>
@@ -84,11 +85,13 @@ PulpAUMidiProcessor::PulpAUMidiProcessor(AudioComponentInstance ci,
     // notification, wired once through the shared AU v2 bridge.
     wire_host_parameter_bridge(store_, GetComponentInstance(),
                                        ui_push_listener_);
+    state_keeper_.start();
     state_dirty_.start(*processor_, [this] {
         // A PresentPreset notice during a gesture can end the host's
         // automation write, so take() waits a while for it to close.
         if (!state_dirty_.take(store_.open_gesture_count() != 0))
             return;
+        state_keeper_.change_reported(true);
         // Apple documents no "state changed" notice. ClassInfo is the saved
         // state; some hosts act only on PresentPreset.
         PropertyChanged(kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0);
@@ -248,6 +251,7 @@ OSStatus PulpAUMidiProcessor::GetProperty(AudioUnitPropertyID inID,
         ctx->store = &store_;
         ctx->owner_alive = owner_alive_.capture();
         ctx->contract_sessions = &contract_sessions_;
+        ctx->state_keeper = &state_keeper_;
         return noErr;
     }
     if (inID == kAudioUnitProperty_CocoaUI && g_cocoa_view_info_filler) {
@@ -375,14 +379,17 @@ OSStatus PulpAUMidiProcessor::HandleSysEx(const UInt8* inData, UInt32 inLength)
 {
     if (!inData || inLength == 0) return noErr;
     // Lock-free, bounded copy. AU v2 SysEx carries no per-event sample offset
-    // at this SDK layer; it is delivered at block start. A payload longer than
-    // the chunk is truncated.
+    // at this SDK layer; it is delivered at block start. A SysEx that does not
+    // fit is refused whole, never cut short, and counted.
     SysexChunk chunk;
-    chunk.length = static_cast<uint16_t>(
-        std::min<UInt32>(inLength, static_cast<UInt32>(chunk.bytes.size())));
-    std::memcpy(chunk.bytes.data(), inData, chunk.length);
-    sysex_in_queue_.try_push(chunk);
-    return noErr;
+    if (inLength <= chunk.bytes.size()) {
+        chunk.length = static_cast<uint16_t>(inLength);
+        std::memcpy(chunk.bytes.data(), inData, chunk.length);
+        if (sysex_in_queue_.try_push(chunk))
+            return noErr;
+    }
+    refused_sysex_.fetch_add(1, std::memory_order_relaxed);
+    return kAudio_ParamError;
 }
 
 bool PulpAUMidiProcessor::bypass_engaged() const noexcept
@@ -508,6 +515,7 @@ OSStatus PulpAUMidiProcessor::Render(AudioUnitRenderActionFlags& ioActionFlags,
         // renders nothing; a MIDI processor's audio bus carries no channels.
         auto render_lock = state_restore_gate_.lock_for_render();
         if (render_lock) {
+            state_keeper_.rendering();
             pulp::runtime::ScopedNoAlloc no_alloc_guard;
             if (panic_state_)
                 service_panic(*processor_, *panic_state_, midi_out_);
@@ -611,17 +619,22 @@ OSStatus PulpAUMidiProcessor::SaveState(CFPropertyListRef* outData)
     auto result = MusicDeviceBase::SaveState(outData);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
-    return save_pulp_state(store_, *processor_, outData);
+    return save_pulp_state(store_, *processor_, state_keeper_, outData);
 }
 
 OSStatus PulpAUMidiProcessor::RestoreState(CFPropertyListRef plist)
 {
+    // Asked first: the base class already writes to the instance.
+    std::optional<plugin_state_io::StateKeeper::Loading> loading;
+    if (processor_)
+        loading.emplace(state_keeper_, store_, *processor_);
     auto result = MusicDeviceBase::RestoreState(plist);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
     // store_ is the source of truth (GetParameter reads it) — no Globals mirror
     // to update.
-    return restore_pulp_state(store_, *processor_, state_restore_gate_, plist);
+    return restore_pulp_state(store_, *processor_, state_restore_gate_, state_keeper_, *loading,
+                              plist);
 }
 
 Float64 PulpAUMidiProcessor::GetLatency()

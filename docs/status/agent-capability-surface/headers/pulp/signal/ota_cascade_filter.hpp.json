@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/ota_cascade_filter.hpp",
-  "fingerprint": "sha256:cd159bfc52680259c16f215a80e65c09f271115d733ef90be8ac279467382236",
+  "fingerprint": "sha256:a31baec757274f5400c713214d0611d96a3fdc00c5247ff5e080aa24aa945e19",
   "include": "pulp/signal/ota_cascade_filter.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Fixed-storage nonlinear cascade and oversampling engine for analog filter voicings; a shared DSP implementation without a separate installed agent capability."
 }

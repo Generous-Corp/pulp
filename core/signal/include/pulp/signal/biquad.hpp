@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <type_traits>
 
 namespace pulp::signal {
@@ -49,6 +51,11 @@ inline bool biquad_is_stable(const BiquadCoefficientsT<SampleType>& c) noexcept 
 // RT contract: coefficient calculation and process/reset paths allocate no
 // memory. Retune coefficients at a block boundary if parameter continuity
 // matters.
+//
+// Float coefficients lose accuracy when the corner is very low relative to the
+// sample rate. At the corner of a 20 Hz Butterworth lowpass, measured gain
+// errors were -0.015, -0.075, -0.222, and +0.881 dB at 44.1, 48, 96, and
+// 192 kHz, respectively. Use Biquad64 when the corner must be accurate.
 template <typename SampleType = float>
 class BiquadT {
     static_assert(std::is_floating_point_v<SampleType>,
@@ -209,12 +216,21 @@ public:
 
     // Process a single sample (Direct Form II Transposed)
     SampleType process(SampleType input) {
+        input = std::isfinite(input) ? input : SampleType{0};
         SampleType output = b0_ * input + s1_;
+        if (!std::isfinite(output)) {
+            reset();
+            return output;
+        }
         // Snap the recursive state to keep denormals out of the DF2T feedback
         // path where subnormals are slow and no FTZ guard applies (see
         // snap_recursion_state()). No-op for any state >= 1e-15.
         s1_ = snap_recursion_state(b1_ * input - a1_ * output + s2_);
         s2_ = snap_recursion_state(b2_ * input - a2_ * output);
+        if (!std::isfinite(s1_) || !std::isfinite(s2_)) {
+            reset();
+            return output;
+        }
         history_valid_ = false;
         return output;
     }
@@ -252,7 +268,9 @@ public:
     // calls or a coefficient change derives an equivalent DF1 history from
     // the DF2T state (same future output in exact arithmetic), and every
     // block call leaves the DF2T state the sample path will continue from.
-    // Retuning therefore has the same (DF2T) transient on either path.
+    // Retuning therefore has the same (DF2T) transient on either path. If
+    // the conversion to DF2T exceeds the sample range, DF2T starts from zero
+    // and consecutive wide blocks retain their double history.
     //
     // Coefficients and state are held in locals: member state would otherwise
     // be stored and reloaded every sample because the buffer may alias it.
@@ -402,6 +420,8 @@ public:
     static void dispatch_pass(std::size_t count, BiquadT* left, BiquadT* right,
                               SampleType* left_buffer, SampleType* right_buffer,
                               std::size_t num_samples) noexcept {
+        if (num_samples == 0)
+            return;
         runtime::dispatch_count<kChainSectionsPerPass>(count, [&](auto sections) {
             dispatch_fixed<decltype(sections)::value>(left, right, left_buffer, right_buffer,
                                                       num_samples);
@@ -542,6 +562,23 @@ public:
             simd::set_lane(v, lane, snap_to_zero(simd::get_lane(v, lane)));
     }
 
+    template <typename V> static auto finite_mask(V value) noexcept {
+        if constexpr (std::is_arithmetic_v<V>) {
+            return std::isfinite(value);
+        } else {
+            using E = decltype(simd::get_lane(value, 0));
+            constexpr E limit = std::numeric_limits<E>::max();
+            return (value <= limit) & (value >= -limit);
+        }
+    }
+
+    template <typename V, typename Mask> static V mask_lanes(V value, Mask mask) noexcept {
+        if constexpr (std::is_arithmetic_v<V>)
+            return mask ? value : V{0};
+        else
+            return std::bit_cast<V>(std::bit_cast<Mask>(value) & mask);
+    }
+
     // A sample-major pass of Count sections over Width channels, coefficients
     // and state in local arrays the compiler keeps in registers (separate
     // arrays per field measured faster than an array of per-section structs
@@ -580,13 +617,36 @@ public:
         for (const auto [begin, end] : snap_chunks(num_samples)) {
             for (std::size_t i = begin; i < end; ++i) {
                 V v;
-                if constexpr (Width == 1)
-                    v = static_cast<E>(buffers[0][i]);
-                else
-                    v = V{static_cast<E>(buffers[0][i]), static_cast<E>(buffers[1][i])};
-                for (std::size_t k = 0; k < Count; ++k)
+                for (std::size_t lane = 0; lane < Width; ++lane) {
+                    const SampleType input = buffers[lane][i];
+                    simd::set_lane(v, lane,
+                                   static_cast<E>(std::isfinite(input) ? input : SampleType{0}));
+                }
+                for (std::size_t k = 0; k < Count; ++k) {
                     v = step<Form>(v, b0[k], b1[k], b2[k], a1[k], a2[k], z0[k], z1[k], z2[k],
                                    z3[k]);
+                    // Expose a final output fault to the caller.
+                    if constexpr (df1) {
+                        for (std::size_t lane = 0; lane < Width; ++lane) {
+                            if (!std::isfinite(simd::get_lane(v, lane))) {
+                                simd::set_lane(z0[k], lane, E{0});
+                                simd::set_lane(z1[k], lane, E{0});
+                                simd::set_lane(z2[k], lane, E{0});
+                                simd::set_lane(z3[k], lane, E{0});
+                                if (k + 1 < Count)
+                                    simd::set_lane(v, lane, E{0});
+                            }
+                        }
+                    } else {
+                        const auto finite_output = finite_mask(v);
+                        const auto finite_state =
+                            finite_output & finite_mask(z0[k]) & finite_mask(z1[k]);
+                        z0[k] = mask_lanes(z0[k], finite_state);
+                        z1[k] = mask_lanes(z1[k], finite_state);
+                        if (k + 1 < Count)
+                            v = mask_lanes(v, finite_output);
+                    }
+                }
                 for (std::size_t lane = 0; lane < Width; ++lane)
                     buffers[lane][i] = static_cast<SampleType>(simd::get_lane(v, lane));
             }
@@ -691,8 +751,18 @@ public:
         hy1_ = y1;
         hy2_ = y2;
         const double b1 = b1_, b2 = b2_, a1 = a1_, a2 = a2_;
-        s2_ = snap_to_zero(static_cast<SampleType>(b2 * x1 - a2 * y1));
-        s1_ = snap_to_zero(static_cast<SampleType>(b1 * x1 - a1 * y1 + b2 * x2 - a2 * y2));
+        const double next_s2 = b2 * x1 - a2 * y1;
+        const double next_s1 = b1 * x1 - a1 * y1 + b2 * x2 - a2 * y2;
+        const double sample_limit = static_cast<double>(std::numeric_limits<SampleType>::max());
+        if (!std::isfinite(next_s1) || !std::isfinite(next_s2) ||
+            std::abs(next_s1) > sample_limit || std::abs(next_s2) > sample_limit) {
+            // DF2T cannot continue from this history at sample precision.
+            // Keep the double history for the next wide block.
+            s1_ = s2_ = SampleType{0};
+        } else {
+            s2_ = snap_to_zero(static_cast<SampleType>(next_s2));
+            s1_ = snap_to_zero(static_cast<SampleType>(next_s1));
+        }
         history_valid_ = true;
     }
 

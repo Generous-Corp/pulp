@@ -101,6 +101,14 @@ class RespellTests(unittest.TestCase):
         self.assertEqual(lane.blockers(['#include "include/core/SkCanvas.h"\n']), ["vellum-side-skia"])
         self.assertEqual(lane.blockers(["#include <pulp/view/view.hpp>\nSkiaThing x;\n"]), [])
 
+    def test_audio_respelling_moves_legacy_svg_declarations_to_provider_namespace(self) -> None:
+        source = ('#include <pulp/view/musical_typing_keyboard.hpp>\n'
+                  'namespace pulp::view::detail { const char* musical_typing_typing_svg_b64(); }\n')
+        out = lane.respell(source)
+        self.assertIn("#include <pulp/vellum_audio/musical_typing_keyboard.hpp>", out)
+        self.assertIn("namespace pulp::vellum_audio::detail", out)
+        self.assertNotIn("namespace vellum::view::detail", out)
+
 
 class GenerateTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -199,6 +207,14 @@ class GenerateTests(unittest.TestCase):
         cmake = (out / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("if(_count GREATER 0)", cmake)
         self.assertIn("endif()\n", cmake)
+
+    def test_installed_lane_attaches_png_helper_only_to_affected_suites(self) -> None:
+        cmake = lane._lane_cmake(self.root / "catch2", self.root / "src/test", self.root / "src")
+        self.assertIn('if(APPLE AND (_name STREQUAL "pulp-test-auto-ui"', cmake)
+        self.assertIn('OR _name STREQUAL "pulp-test-css-gradient-interpolation"', cmake)
+        self.assertIn('"' + str(self.root / "src/test/png_rgba_decode_apple.cpp") + '"', cmake)
+        self.assertEqual(cmake.count("png_rgba_decode_apple.cpp"), 1)
+        self.assertEqual(cmake.count('"-framework ImageIO"'), 1)
 
 
 if __name__ == "__main__":

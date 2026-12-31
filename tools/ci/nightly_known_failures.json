@@ -31,12 +31,6 @@
       "until": "2026-12-31"
     },
     {
-      "test": "cmake-pulp-install-layout",
-      "issue": "https://github.com/Generous-Corp/pulp/issues/14154",
-      "added": "2026-12-24",
-      "until": "2026-12-31"
-    },
-    {
       "test": "plugin-footprint-PulpGain",
       "issue": "https://github.com/Generous-Corp/pulp/issues/14154",
       "added": "2026-12-24",
