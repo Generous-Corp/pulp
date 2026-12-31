@@ -12,13 +12,14 @@
 #import <CoreAudioKit/CoreAudioKit.h>
 
 #include <pulp/format/detail/editor_environment.hpp>
-#include <pulp/format/gpu_host_select.hpp>
 #include <pulp/format/editor_idle_pump.hpp>
+#include <pulp/format/gpu_host_select.hpp>
+#include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/view_bridge.hpp>
+#include <pulp/runtime/log.hpp>
 #include <pulp/view/plugin_view_host.hpp>
 #include <pulp/view/view.hpp>
-#include <pulp/runtime/log.hpp>
 
 #import "au_audio_unit.h"
 #import "au_v3_contract_view.h"
@@ -179,6 +180,8 @@
     pulp::view::View *root = nullptr;
     uint32_t w = 400, h = 300;
     if (processor && store) {
+        pulp::format::plugin_state_io::WindowAttempt window(
+            [(PulpAudioUnit*)self.audioUnit pulpStateKeeper], *store, *processor);
         _bridge = std::make_unique<pulp::format::ViewBridge>(
             *processor, *store,
             [(PulpAudioUnit *)self.audioUnit pulpOwnerAlive],
@@ -188,6 +191,7 @@
             pulp::runtime::log_error("AU iOS: ViewBridge::open failed ({})", err);
             _bridge.reset();
         } else {
+            window.opened();
             root = _bridge->view();
             w = _bridge->size_hints().preferred_width;
             h = _bridge->size_hints().preferred_height;
@@ -291,6 +295,8 @@
 - (void)openContractEditorForProcessor:(pulp::format::Processor*)processor
                                  store:(pulp::state::StateStore*)store {
     __unsafe_unretained PulpAUViewController* controller = self;
+    pulp::format::plugin_state_io::WindowAttempt window(
+        [(PulpAudioUnit*)self.audioUnit pulpStateKeeper], *store, *processor);
     PULP_AUV3_CONTRACT_VIEW_CLASS* view = [PULP_AUV3_CONTRACT_VIEW_CLASS
         openViewForProcessor:processor
                        store:store
@@ -307,6 +313,7 @@
         pulp::runtime::log_error("AU iOS: the contract editor did not open");
         return;
     }
+    window.opened();
 #if !__has_feature(objc_arc)
     _contractView = [view retain];
 #else
