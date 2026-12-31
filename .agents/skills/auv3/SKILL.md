@@ -772,6 +772,12 @@ You MUST:
 
 The full recipe is in `tools/scripts/sign-notarize-auv3-mac.sh`.
 
+**Access beyond the default** (network, microphone, files) is declared with
+`PERMISSIONS` on `pulp_add_plugin()` / `pulp_add_ios_auv3()`, mapped by
+`tools/permissions/permissions.json`. Do not edit entitlement templates for one
+plug-in. See [Permissions](../../../docs/reference/cmake.md#permissions). A
+written entitlements file does nothing until the bundle is signed with it.
+
 For a local macOS discovery check, use an ad-hoc signature and the generated
 entitlements. This does not use a real signing identity or produce a release
 artifact. After building the generated `${target}_AUv3Host` target, set

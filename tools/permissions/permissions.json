@@ -1,0 +1,280 @@
+{
+  "schema": "pulp.plugin-permissions/1",
+  "permissions": {
+    "network-client": {
+      "summary": "Open connections to other computers",
+      "au": {
+        "resource_usage": "network.client",
+        "provisional": true
+      },
+      "auv3_macos": {
+        "entitlements": [
+          "com.apple.security.network.client"
+        ]
+      },
+      "auv3_ios": {},
+      "standalone_macos": {
+        "entitlements": [
+          "com.apple.security.network.client"
+        ]
+      }
+    },
+    "network-server": {
+      "summary": "Listen for connections",
+      "auv3_macos": {
+        "entitlements": [
+          "com.apple.security.network.server"
+        ]
+      },
+      "auv3_ios": {},
+      "standalone_macos": {
+        "entitlements": [
+          "com.apple.security.network.server"
+        ]
+      }
+    },
+    "local-network": {
+      "summary": "Reach devices on the local network",
+      "usage_argument": "LOCAL_NETWORK_USAGE",
+      "au": {
+        "resource_usage": "network.client",
+        "provisional": true,
+        "note": "macOS asks about the local network separately, on behalf of the host app. That prompt is not checked."
+      },
+      "auv3_macos": {
+        "entitlements": [
+          "com.apple.security.network.client"
+        ],
+        "usage_key": "NSLocalNetworkUsageDescription"
+      },
+      "auv3_ios": {
+        "usage_key": "NSLocalNetworkUsageDescription"
+      },
+      "standalone_macos": {
+        "entitlements": [
+          "com.apple.security.network.client"
+        ],
+        "usage_key": "NSLocalNetworkUsageDescription"
+      }
+    },
+    "microphone": {
+      "summary": "Record from an input the plug-in opens itself",
+      "usage_argument": "MICROPHONE_USAGE",
+      "auv3_macos": {
+        "entitlements": [
+          "com.apple.security.device.microphone",
+          "com.apple.security.device.audio-input"
+        ],
+        "usage_key": "NSMicrophoneUsageDescription"
+      },
+      "auv3_ios": {
+        "usage_key": "NSMicrophoneUsageDescription"
+      },
+      "standalone_macos": {
+        "entitlements": [
+          "com.apple.security.device.audio-input"
+        ],
+        "usage_key": "NSMicrophoneUsageDescription"
+      }
+    },
+    "files-user-selected": {
+      "summary": "Read and write files the user picks",
+      "auv3_macos": {
+        "entitlements": [
+          "com.apple.security.files.user-selected.read-write"
+        ]
+      },
+      "auv3_ios": {},
+      "standalone_macos": {
+        "entitlements": [
+          "com.apple.security.files.user-selected.read-write"
+        ]
+      }
+    },
+    "files-unrestricted": {
+      "summary": "Read and write any file",
+      "au": {
+        "resource_usage": "temporary-exception.files.all.read-write",
+        "provisional": true
+      },
+      "auv3_macos": {
+        "impossible": "an AUv3 extension is always sandboxed"
+      },
+      "auv3_ios": {
+        "impossible": "iOS apps and extensions are always sandboxed"
+      },
+      "standalone_macos": {}
+    }
+  },
+  "stale_after_days": 60,
+  "formats": {
+    "au": {
+      "label": "AU v2",
+      "platform": "macOS",
+      "access": "Runs under the host's sandbox. Info.plist can state what it uses (resourceUsage).",
+      "when_not_declared": "Audio Component has no key for it. Nothing is declared; the host's sandbox decides.",
+      "cost": "A host whose sandbox does not allow everything listed treats the component as unsafe: it may ask the user and drop its own sandbox, or refuse to load it.",
+      "checked": "2026-12-30",
+      "vendor": [
+        {
+          "claim": "A component that is not sandbox safe lists what it needs in resourceUsage; a host with the audio-unit-host entitlement asks the user before loading an unsafe one, then turns its sandbox off.",
+          "url": "https://developer.apple.com/library/archive/technotes/tn2247/_index.html",
+          "checked": "2026-12-30"
+        },
+        {
+          "claim": "If sandboxSafe is true, resourceUsage should not be included.",
+          "url": "AudioToolbox/AudioComponent.h (macOS SDK)",
+          "checked": "2026-12-30"
+        }
+      ]
+    },
+    "auv3_macos": {
+      "label": "AU v3",
+      "platform": "macOS",
+      "access": "A sandboxed app extension with its own entitlements and usage sentences.",
+      "when_not_declared": "Nothing is written, so the extension's sandbox does not grant it.",
+      "cost": "Signing: no provisioning profile. Whether the extension loader accepts an ad-hoc signature is not checked.",
+      "checked": "2026-12-30",
+      "vendor": [
+        {
+          "claim": "Entitlements that configure App Sandbox or the hardened runtime are unrestricted on macOS: no provisioning profile is needed.",
+          "url": "https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles",
+          "checked": "2026-12-30",
+          "read_via": "sosumi.ai"
+        }
+      ]
+    },
+    "auv3_ios": {
+      "label": "AU v3",
+      "platform": "iOS",
+      "access": "A sandboxed app extension. Some access needs only a usage sentence.",
+      "when_not_declared": "Nothing is written.",
+      "cost": "Device builds need a provisioning profile; the Simulator does not. No vendor page was read for this.",
+      "checked": "2026-12-30",
+      "vendor": []
+    },
+    "standalone_macos": {
+      "label": "Standalone",
+      "platform": "macOS",
+      "access": "Entitlements applied by `pulp ship` with the hardened runtime, and usage sentences.",
+      "when_not_declared": "Nothing is written.",
+      "cost": "Signing: no provisioning profile. The user is asked before microphone or local network use (no vendor page was read for the prompts).",
+      "checked": "2026-12-30",
+      "vendor": [
+        {
+          "claim": "Entitlements that configure App Sandbox or the hardened runtime are unrestricted on macOS: no provisioning profile is needed.",
+          "url": "https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles",
+          "checked": "2026-12-30",
+          "read_via": "sosumi.ai"
+        }
+      ]
+    },
+    "vst3": {
+      "label": "VST3",
+      "platform": "any",
+      "access": "Loaded into the host's process with the host's rights. Pulp writes nothing.",
+      "when_not_declared": "Nothing to declare in the bundle.",
+      "cost": "Depends on the host. Not checked.",
+      "checked": "",
+      "vendor": []
+    },
+    "clap": {
+      "label": "CLAP",
+      "platform": "any",
+      "access": "Loaded into the host's process with the host's rights. Pulp writes nothing.",
+      "when_not_declared": "Nothing to declare in the bundle.",
+      "cost": "Depends on the host. Not checked.",
+      "checked": "",
+      "vendor": []
+    },
+    "lv2": {
+      "label": "LV2",
+      "platform": "any",
+      "access": "Loaded into the host's process with the host's rights. Pulp writes nothing.",
+      "when_not_declared": "Nothing to declare in the bundle.",
+      "cost": "Depends on the host. Not checked.",
+      "checked": "",
+      "vendor": []
+    },
+    "aax": {
+      "label": "AAX",
+      "platform": "any",
+      "access": "Loaded into the host's process with the host's rights. Pulp writes nothing.",
+      "when_not_declared": "Nothing to declare in the bundle.",
+      "cost": "Depends on the host. Not checked.",
+      "checked": "",
+      "vendor": []
+    }
+  },
+  "records": {
+    "network-client": {
+      "au": [
+        {
+          "claim": "resourceUsage network.client means the component will receive data from the network.",
+          "url": "https://developer.apple.com/library/archive/technotes/tn2247/_index.html",
+          "checked": "2026-12-30"
+        }
+      ]
+    },
+    "local-network": {},
+    "microphone": {
+      "standalone_macos": [
+        {
+          "claim": "The audio-input entitlement lets a hardened app record, including through Core Audio.",
+          "url": "https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.audio-input",
+          "checked": "2026-12-30",
+          "read_via": "sosumi.ai"
+        }
+      ]
+    },
+    "files-unrestricted": {
+      "au": [
+        {
+          "claim": "temporary-exception.files.all.read-write asks for arbitrary file access; it is for backward compatibility and is to be dropped.",
+          "url": "https://developer.apple.com/library/archive/technotes/tn2247/_index.html",
+          "checked": "2026-12-30"
+        }
+      ]
+    }
+  },
+  "added_by_pulp": [
+    {
+      "keys": [
+        "com.apple.security.network.client",
+        "com.apple.security.device.audio-input"
+      ],
+      "where": "ship/templates/entitlements.plist",
+      "when": "`pulp ship` signs a bundle whose project declared no PERMISSIONS"
+    },
+    {
+      "keys": [
+        "com.apple.security.application-groups",
+        "inter-app-audio"
+      ],
+      "where": "tools/templates/auv3/iOS-*-Entitlements.plist.template",
+      "when": "every iOS AUv3 extension and host app"
+    },
+    {
+      "keys": [
+        "UIBackgroundModes audio"
+      ],
+      "where": "the iOS host app's Info.plist",
+      "when": "every iOS host app"
+    },
+    {
+      "keys": [
+        "com.apple.security.cs.allow-jit"
+      ],
+      "where": "tools/cmake/PulpAuv3Entitlements.cmake and the standalone entitlements",
+      "when": "the script engine is v8 or jsc"
+    }
+  ],
+  "without_a_keyword": [
+    "IOKit user client classes (AU v2 iokit.user-client)",
+    "Mach service names (AU v2 mach-lookup.global-name)",
+    "App groups",
+    "Just-in-time code (added with a JIT script engine)",
+    "Library validation (PULP_AUV3_DISABLE_LIBRARY_VALIDATION)"
+  ],
+  "measured": []
+}

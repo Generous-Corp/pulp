@@ -195,6 +195,11 @@ function(pulp_add_ios_host_app target)
     set(_host_plist_out         "${CMAKE_BINARY_DIR}/AUv3/${target}-Info.plist")
     set(_host_entitlements_out  "${CMAKE_BINARY_DIR}/AUv3/${target}.entitlements")
 
+    get_target_property(_au_target ${HOST_AUV3_EXTENSION} PULP_AUV3_DECLARING_TARGET)
+    if(_au_target)
+        _pulp_permissions_template(${_au_target} ios-host-info
+            "${_host_plist_template}" _host_plist_template)
+    endif()
     configure_file("${_host_plist_template}" "${_host_plist_out}" @ONLY)
     file(READ "${_host_plist_out}" _host_plist_contents)
     string(FIND "${_host_plist_contents}" "<key>UIApplicationSceneManifest</key>" _scene_manifest_pos)

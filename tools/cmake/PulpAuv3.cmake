@@ -36,6 +36,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/PulpThirdPartyNotices.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PulpInstall.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PulpAuv3Entitlements.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PulpBundleRelocatable.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/PulpPermissions.cmake")
 
 function(_pulp_add_auv3 target name bundle_id version manufacturer category plugin_code manufacturer_code accepts_midi)
     if(NOT APPLE)
@@ -246,16 +247,21 @@ function(_pulp_add_auv3_macos_appex target name bundle_id version manufacturer m
     set(PLUGIN_AU_VERSION_INT "${au_version_int}")
     set(PULP_AUV3_PRINCIPAL_CLASS "PulpAUMacViewController")
     set(PULP_AUV3_EXTENSION_POINT "com.apple.AudioUnit-UI")
+    _pulp_permissions_template(${target} auv3-info
+        "${_PULP_AUV3_TEMPLATE_DIR}/Info.plist.template" _auv3_info_template)
     configure_file(
-        "${_PULP_AUV3_TEMPLATE_DIR}/Info.plist.template"
+        "${_auv3_info_template}"
         "${CMAKE_BINARY_DIR}/AUv3/${appex_target}-Info.plist"
         @ONLY
     )
     # JIT and library-validation entitlements follow the configured JS engine
     # and signing posture (PulpAuv3Entitlements.cmake), never unconditionally.
     pulp_auv3_entitlement_fragments("${PULP_JS_ENGINE}" "${PULP_AUV3_DISABLE_LIBRARY_VALIDATION}")
-    configure_file(
+    _pulp_permissions_template(${target} auv3-entitlements
         "${_PULP_AUV3_TEMPLATE_DIR}/Appex-Entitlements.plist.template"
+        _auv3_entitlements_template)
+    configure_file(
+        "${_auv3_entitlements_template}"
         "${CMAKE_BINARY_DIR}/AUv3/${appex_target}.entitlements"
         @ONLY
     )
@@ -468,8 +474,10 @@ function(_pulp_add_auv3_ios target name bundle_id version manufacturer manufactu
     set(PULP_AUV3_EXTENSION_POINT "com.apple.AudioUnit-UI")
 
     if(EXISTS "${_PULP_IOS_AUV3_TEMPLATE_DIR}/Info.plist.in")
+        _pulp_permissions_template(${target} ios-info
+            "${_PULP_IOS_AUV3_TEMPLATE_DIR}/Info.plist.in" _ios_info_template)
         configure_file(
-            "${_PULP_IOS_AUV3_TEMPLATE_DIR}/Info.plist.in"
+            "${_ios_info_template}"
             "${CMAKE_BINARY_DIR}/AUv3/${target}.appex/Info.plist"
             @ONLY
         )
@@ -557,6 +565,7 @@ function(_pulp_add_auv3_ios target name bundle_id version manufacturer manufactu
         PULP_AUV3_AU_TAG            "${au_tag}"
         PULP_AUV3_VERSION_INT       "${au_version_int}"
         PULP_AUV3_BUNDLE_ID         "${bundle_id}"
+        PULP_AUV3_DECLARING_TARGET  "${target}"
     )
 
     # Runtime sidecars: the wgpu runtime, the Apple @loader_path rpath, and
@@ -651,8 +660,8 @@ endfunction()
 function(pulp_add_ios_auv3)
     cmake_parse_arguments(AUV3
         "ACCEPTS_MIDI"
-        "NAME;BUNDLE_ID;MANUFACTURER;MANUFACTURER_CODE;SUBTYPE_CODE;AU_TYPE;VERSION;UI"
-        "SOURCES"
+        "NAME;BUNDLE_ID;MANUFACTURER;MANUFACTURER_CODE;SUBTYPE_CODE;AU_TYPE;VERSION;UI;MICROPHONE_USAGE;LOCAL_NETWORK_USAGE"
+        "SOURCES;PERMISSIONS"
         ${ARGN}
     )
 
@@ -690,6 +699,17 @@ function(pulp_add_ios_auv3)
     endif()
 
     set(target "${AUV3_NAME}")
+
+    # A semicolon splits a usage sentence, and the rest would be lost.
+    if(AUV3_PERMISSIONS AND AUV3_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR
+            "pulp_add_ios_auv3(${AUV3_NAME}): unknown arguments "
+            "'${AUV3_UNPARSED_ARGUMENTS}' (a usage sentence cannot contain ';')")
+    endif()
+    _pulp_permissions_declare(${target} "pulp_add_ios_auv3(${AUV3_NAME})" AUv3
+        "${AUV3_PERMISSIONS}" "${AUV3_MICROPHONE_USAGE}"
+        "${AUV3_LOCAL_NETWORK_USAGE}" "")
+    _pulp_permissions_manifest(${target} "${AUV3_BUNDLE_ID}" AUv3)
 
     # UI <package>: the extension's editor comes from a UI package through the
     # editor-host contract (PulpEditorPackage.cmake), the way pulp_add_plugin's
