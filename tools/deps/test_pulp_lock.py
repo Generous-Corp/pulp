@@ -74,6 +74,10 @@ class PulpLockTests(unittest.TestCase):
         targets = {
             "android-arm64-v8a": {"SYSTEM_NAME": "Android", "ANDROID_ARCH_ABI": "arm64-v8a"},
             "android-x86_64": {"SYSTEM_NAME": "Android", "ANDROID_ARCH_ABI": "x86_64"},
+            "ios-device-arm64": {"SYSTEM_NAME": "iOS", "SYSTEM_PROCESSOR": "arm64",
+                                 "OSX_SYSROOT": "iphoneos"},
+            "ios-simulator-arm64": {"SYSTEM_NAME": "iOS", "SYSTEM_PROCESSOR": "arm64",
+                                     "OSX_SYSROOT": "iphonesimulator"},
             "linux-arm64": {"SYSTEM_NAME": "Linux", "SYSTEM_PROCESSOR": "aarch64"},
             "linux-x64": {"SYSTEM_NAME": "Linux", "SYSTEM_PROCESSOR": "x86_64"},
             "windows-arm64": {"SYSTEM_NAME": "Windows", "SYSTEM_PROCESSOR": "ARM64"},
@@ -178,6 +182,81 @@ class PulpLockTests(unittest.TestCase):
                  f"-DPULP_VELLUM_SDK_ARCHIVE={archive}", "-P", str(reader)],
                 capture_output=True, text=True, encoding="utf-8", check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def _mobile_archive(self, root: Path, platform: str, *, recorded: str | None = None) -> Path:
+        source = root / platform / "source"
+        notice = source / "sdk" / "share" / "doc" / "Vellum"
+        record = source / "sdk" / "mirror" / "share" / "provenance" / "platform"
+        notice.mkdir(parents=True)
+        record.mkdir(parents=True)
+        (notice / "NOTICE.md").write_text("notice\n", encoding="utf-8")
+        (record / "record.json").write_text(json.dumps({
+            "schema": "vellum.framework-platform-closure.v1",
+            "platform": recorded or platform,
+        }), encoding="utf-8")
+        archive = root / f"{platform}.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(source / "sdk", arcname="sdk")
+        return archive
+
+    def test_mobile_archive_platform_record_rejects_device_simulator_and_abi_swaps(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for platform in ("ios-device-arm64", "ios-simulator-arm64", "android-arm64-v8a", "android-x86_64"):
+                archive = self._mobile_archive(root, platform)
+                lock = copy.deepcopy(self.lock)
+                entry = lock["vellum"]["sdk"]["darwin-arm64"]
+                lock["vellum"]["sdk"][platform] = entry
+                entry["digest"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+                sys.path.append(str(pulp_lock.SCRIPTS))
+                from bundle_vellum_sdk import archive_manifest_digest
+                entry["manifest_digest"] = archive_manifest_digest(archive, entry["digest"])
+                self.assertEqual(pulp_lock.validate(lock, sdk_archive=archive, platform=platform), [])
+                alternate = next(candidate for candidate in
+                                 ("ios-device-arm64", "ios-simulator-arm64", "android-arm64-v8a", "android-x86_64")
+                                 if candidate != platform)
+                wrong = self._mobile_archive(root, f"wrong-{platform}", recorded=alternate)
+                wrong_lock = copy.deepcopy(lock)
+                wrong_entry = wrong_lock["vellum"]["sdk"][platform]
+                wrong_entry["digest"] = hashlib.sha256(wrong.read_bytes()).hexdigest()
+                wrong_entry["manifest_digest"] = archive_manifest_digest(wrong, wrong_entry["digest"])
+                errors = pulp_lock.validate(wrong_lock, sdk_archive=wrong, platform=platform)
+                self.assertTrue(any("platform mismatch" in error for error in errors), errors)
+
+    def test_mobile_archive_without_platform_record_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "missing-record.tar.gz"
+            source = root / "source" / "sdk" / "share" / "doc" / "Vellum"
+            source.mkdir(parents=True)
+            (source / "NOTICE.md").write_text("notice\n", encoding="utf-8")
+            with tarfile.open(archive, "w:gz") as tar:
+                tar.add(root / "source" / "sdk", arcname="sdk")
+            lock = copy.deepcopy(self.lock)
+            entry = lock["vellum"]["sdk"]["darwin-arm64"]
+            lock["vellum"]["sdk"]["ios-device-arm64"] = entry
+            entry["digest"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+            sys.path.append(str(pulp_lock.SCRIPTS))
+            from bundle_vellum_sdk import archive_manifest_digest
+            entry["manifest_digest"] = archive_manifest_digest(archive, entry["digest"])
+            errors = pulp_lock.validate(lock, sdk_archive=archive, platform="ios-device-arm64")
+            self.assertTrue(any("exactly one" in error and "record.json" in error for error in errors), errors)
+
+    def test_an_unknown_phone_platform_or_an_unreadable_record_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = self._mobile_archive(root, "ios-simulator-arm64")
+            self.assertIsNone(pulp_lock.archive_platform_error(archive, "ios-simulator-arm64"))
+            self.assertIn("unknown phone platform", pulp_lock.archive_platform_error(archive, "ios-simulator-x64"))
+            self.assertIn("unknown phone platform", pulp_lock.tree_platform_error(root, "android-armv7"))
+            cut = root / "cut.tar.gz"
+            cut.write_bytes(archive.read_bytes()[:-40])
+            self.assertIn("cannot read", pulp_lock.archive_platform_error(cut, "ios-simulator-arm64"))
+            record = root / "ios-simulator-arm64" / "source" / pulp_lock.PLATFORM_RECORD
+            record.write_text('{"schema": "vellum.framework-platform-closure.v1", '
+                              '"platform": "ios-device-arm64", "platform": "ios-simulator-arm64"}', encoding="utf-8")
+            self.assertIn("repeated JSON key",
+                          pulp_lock.tree_platform_error(root / "ios-simulator-arm64" / "source", "ios-simulator-arm64"))
 
 
 COMMIT = "d361ea5b855707391798b7315183d99b6cbe69b6"
