@@ -1,8 +1,8 @@
 name: Cross-platform check
 
-# X11 diagnoses are diagnostics, not nightlies: the title lets the tracking job
-# keep them out of its last-green baseline (the runs API has no inputs).
-run-name: ${{ (inputs.x11_ref_a || inputs.x11_ref_b) && 'X11 diagnosis (diagnostic, not a nightly)' || github.event.schedule == '17 7 * * 0,2-6' && 'Cross-platform check (without Linux ARM64)' || github.workflow }}
+# X11 diagnoses and partial runs are not full nightlies: the title lets the tracking
+# job keep them out of its last-green baseline (the runs API has no inputs).
+run-name: ${{ (inputs.x11_ref_a || inputs.x11_ref_b) && 'X11 diagnosis (diagnostic, not a nightly)' || github.event.schedule == '17 7 * * 0,2-6' && 'Cross-platform check (without Linux ARM64)' || (inputs.windows_only || inputs.windows_runner_selector_json) && 'Cross-platform check (partial dispatch)' || github.workflow }}
 
 # Scheduled cross-platform safety net.
 #
@@ -756,7 +756,7 @@ jobs:
   # keyed by exact title, never a fresh issue per night.
   tracking-issues:
     name: Maintain per-platform tracking issues
-    needs: [linux, linux-arm64, windows, android]
+    needs: [linux, linux-arm64, windows-runner, windows, android]
     # The tracking issues describe main. A proof-branch dispatch must neither
     # open nor close them, and branches now run concurrently with main. A run
     # that skipped platforms or moved Windows off the nightly's runner measured
@@ -769,6 +769,7 @@ jobs:
       LINUX_RESULT: ${{ needs.linux.result }}
       LINUX_ARM64_RESULT: ${{ needs['linux-arm64'].result }}
       WINDOWS_RESULT: ${{ needs.windows.result }}
+      WINDOWS_RUNNER_RESULT: ${{ needs['windows-runner'].result }}
       ANDROID_RESULT: ${{ needs.android.result }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       RUN_SHA: ${{ github.sha }}
@@ -785,11 +786,15 @@ jobs:
           repo='${{ github.repository }}'
           run_id='${{ github.run_id }}'
 
-          last_green_sha=$(
-            gh api "repos/${repo}/actions/workflows/cross-platform-check.yml/runs?status=success&branch=main&per_page=20" \
-              --jq "[.workflow_runs[] | select((.id | tostring) != \"${run_id}\" and ((.display_title // \"\") | test(\"^(X11 diagnosis|Cross-platform check [(]without)\") | not))] | first | .head_sha // \"\"" \
-              2>/dev/null || echo ""
+          # Every page, newest first: partial runs are most of the green ones,
+          # so a full run can be far behind the first page. Their titles all
+          # have the form "Cross-platform check (...)".
+          full_green=$(
+            gh api --paginate "repos/${repo}/actions/workflows/cross-platform-check.yml/runs?status=success&branch=main&per_page=100" \
+              --jq ".workflow_runs[] | select((.id | tostring) != \"${run_id}\" and ((.display_title // \"\") | test(\"^(X11 diagnosis|Cross-platform check [(])\") | not)) | .head_sha" \
+              2>/dev/null || true
           )
+          last_green_sha="${full_green%%$'\n'*}"
 
           if [ -n "${last_green_sha}" ]; then
             range="${last_green_sha}...${RUN_SHA}"
@@ -879,6 +884,7 @@ jobs:
               echo
               echo "**Job / step summary:**"
               echo "- Linux job: \`${LINUX_RESULT}\`"
+              echo "- Windows runner lookup: \`${WINDOWS_RUNNER_RESULT}\` (if it did not succeed, the Windows job never started)"
               echo "- Windows job: \`${WINDOWS_RESULT}\`"
               echo "- Android job: \`${ANDROID_RESULT}\`"
               echo
@@ -904,6 +910,16 @@ jobs:
               gh issue reopen "$existing" --repo "$repo" 2>/dev/null || true
             fi
           }
+
+          # GitHub also reports `windows` as skipped when the job it needs, the
+          # runner lookup, did not succeed. That is no planned skip: the
+          # platform went unbuilt, so its tracker opens.
+          if [ "$WINDOWS_RESULT" = "skipped" ]; then
+            case "$WINDOWS_RUNNER_RESULT" in
+              success|skipped) ;;
+              *) WINDOWS_RESULT="$WINDOWS_RUNNER_RESULT" ;;
+            esac
+          fi
 
           maintain_platform linux \
             "Cross-platform Linux check is broken" \
