@@ -727,13 +727,16 @@ passes, because nothing in the build can see it.
 `kProcessContextRequirements` (declared in `vst3_adapter.hpp`), covering exactly
 the bits the decoder reads: `kNeedTempo`, `kNeedTimeSignature`,
 `kNeedTransportState`, `kNeedProjectTimeMusic`, `kNeedCycleMusic`,
-`kNeedSystemTime`, `kNeedFrameRate`, `kNeedContinousTimeSamples`. It is assigned in the constructor rather
+`kNeedSystemTime`, `kNeedFrameRate`, `kNeedContinousTimeSamples`,
+`kNeedBarPositionMusic`. It is assigned in the constructor rather
 than `initialize()` because the host latches the answer once before
 `setActive()` and, per the SDK, it "cannot be changed afterwards".
 
+`barPositionMusic` feeds `bar_start_beats` (a position in quarter notes);
+`ProcessContext::bar` is still derived from beats and meter.
+
 Fields the decoder ignores stay unrequested on purpose (`kNeedChord`,
-`kNeedSamplesToNextClock`, and `kNeedBarPositionMusic`, since the bar is
-derived), because the point of the mask is to let the host skip work nobody
+`kNeedSamplesToNextClock`), because the point of the mask is to let the host skip work nobody
 consumes.
 
 `continousTimeSamples` is not a `TransportField`: it feeds
@@ -848,6 +851,13 @@ that check runs before `has_editor()`. Things to keep straight:
   the scale it accepted. macOS hosts normally never call it.
 
 ## Gotchas
+
+### A bypassed block must still end what the plug-in left held
+
+The bypass short-circuit never calls the Processor, so it calls
+`PanicState::release_held` and writes the result to the output events: the
+note-offs and sustain/sostenuto pedal-ups for what the plug-in itself put
+down. Not channel-wide messages, which would cut other sources downstream.
 
 ### A processor with no output bus must still be processed
 
@@ -1775,3 +1785,15 @@ bundle id before the Processor exists, so the announcement follows construction.
 That is safe because no GPU-audio work happens in a constructor: devices are
 created in `prepare()`. In a Vellum-UI tree the GPU device layer's hook registers Dawn's
 native bootstrap with that bundle.
+
+### Failed saves and refused states
+
+Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
+never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
+the last good payload when `serialize_plugin_state()` throws, and gives a state a
+new instance refused back unchanged until something changes. `process()` calls
+`rendering()`; `createView()` calls `window_probing()`, then `window_opened()` or,
+when no view could be made, `window_probe_cancel()`. So it knows when an instance
+is no longer new.
+`test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
+"When a save or a load fails" in `docs/guides/formats.md`.

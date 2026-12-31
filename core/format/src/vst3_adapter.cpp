@@ -224,11 +224,13 @@ build_process_context(const ProcessData& data, const ProcessSetup& setup, int32 
             ctx.transport_validity.set(pulp::format::TransportField::FrameRate);
         }
 
-        // Derive bar index from position_beats + time-sig. VST3 also
-        // exposes `barPositionMusic` directly when kBarPositionValid is
-        // set, but that is the quarter-note position of the last bar
-        // start, not a bar index. Deriving matches `ProcessContext::bar`
-        // and stays consistent with the AU/CLAP paths.
+        // Quarter-note position of the last bar start.
+        if (state & Steinberg::Vst::ProcessContext::kBarPositionValid)
+            pulp::format::detail::set_host_bar_start(ctx, pc->barPositionMusic);
+
+        // Derive the bar index from position_beats + time-sig.
+        // `barPositionMusic` is a position, not an index, and deriving matches
+        // `ProcessContext::bar` on the AU path.
         if (ctx.has_transport(pulp::format::TransportField::BeatPosition) &&
             ctx.has_transport(pulp::format::TransportField::TimeSignature)) {
             ctx.transport_validity.set(pulp::format::TransportField::Bar,
@@ -397,7 +399,10 @@ void PulpVst3Processor::terminate_contract_views() {
 }
 
 bool PulpVst3Processor::contract_host_action(const HostActionRequest& request) {
-    if (request.action != HostAction::mark_state_dirty || componentHandler == nullptr)
+    if (request.action != HostAction::mark_state_dirty)
+        return false;
+    state_keeper_.change_reported();
+    if (componentHandler == nullptr)
         return false;
     Steinberg::FUnknownPtr<Steinberg::Vst::IComponentHandler2> handler(componentHandler);
     return handler && handler->setDirty(true) == Steinberg::kResultOk;
@@ -1270,6 +1275,7 @@ tresult PLUGIN_API PulpVst3Processor::initialize(FUnknown* context) {
     poll_active_ = std::make_shared<std::atomic<bool>>(false);
     deferred_delivery_posted_ = std::make_shared<std::atomic<bool>>(false);
 
+    state_keeper_.start();
     return kResultOk;
 }
 
@@ -1310,6 +1316,8 @@ IPlugView* PLUGIN_API PulpVst3Processor::createView(FIDString name) {
             runtime::log_info("VST3 editor: disabled in headless/CI/test environment");
             return nullptr;
         }
+        if (processor_)
+            state_keeper_.window_probing(store_, *processor_);
         // A processor with an editor factory opens its editor through the
         // editor-host contract; create_view() stays the path without one.
         if (processor_) {
@@ -1319,16 +1327,26 @@ IPlugView* PLUGIN_API PulpVst3Processor::createView(FIDString name) {
                                                       [this](const HostActionRequest& request) {
                                                           return contract_host_action(request);
                                                       });
-                if (view != nullptr)
+                if (view != nullptr) {
+                    state_keeper_.window_opened();
                     contract_views_.push_back(view);
+                } else {
+                    state_keeper_.window_probe_cancel();
+                }
                 return view;
             }
         }
         if (processor_ && processor_->has_editor()) {
             trace.mark("before_make_plug_view");
-            return make_plug_view(*processor_, store_, owner_alive_.capture(),
-                                  remembered_editor_size_);
+            auto* view = make_plug_view(*processor_, store_, owner_alive_.capture(),
+                                        remembered_editor_size_);
+            if (view != nullptr)
+                state_keeper_.window_opened();
+            else
+                state_keeper_.window_probe_cancel();
+            return view;
         }
+        state_keeper_.window_probe_cancel();
 #endif
     }
     return nullptr;
@@ -1845,6 +1863,7 @@ void PulpVst3Processor::deliver_pending_dirty() {
     // next drain would re-deliver a stale dirty long after the change.
     if (!processor_->consume_state_dirty_flag())
         return;
+    state_keeper_.change_reported(true);
     // setDirty lives on IComponentHandler2, not IComponentHandler, so it has to
     // be queried off the handler the host gave us. Hosts that only implement the
     // v1 interface return null here and the edge is dropped.
@@ -3138,11 +3157,17 @@ tresult PLUGIN_API PulpVst3Processor::process(ProcessData& data) {
 
     // Phase (c): VST3 processBlockBypassed short-circuit. When the bypass
     // parameter is engaged the adapter does the pass-through itself and returns
-    // before process(), leaving MIDI output and silenceFlags untouched.
+    // before process(), releasing any MIDI state the processor left held.
     if (process_maybe_bypass(data, host_f64, in_channels, out_channels,
                              original_num_samples)) {
-        if (!warming_render_path_)
+        if (!warming_render_path_) {
             timing_block_skipped_ = true;
+            // The processor cannot end what it left sounding while it is bypassed.
+            if (panic_state_) {
+                panic_state_->release_held(midi_out_);
+                write_midi_output(data, midi_out_);
+            }
+        }
         return kResultOk;
     }
 
@@ -3167,6 +3192,8 @@ tresult PLUGIN_API PulpVst3Processor::process(ProcessData& data) {
     // audio thread stopped. On contention pass the input through rather than
     // read plugin state a restore is halfway through rewriting.
     auto render_lock = state_restore_gate_.lock_for_render();
+    if (render_lock)
+        state_keeper_.rendering();
     if (!render_lock) {
         if (native_f64) {
             passthrough_block(output64_view, input64_view);
@@ -3393,18 +3420,29 @@ tresult PLUGIN_API PulpVst3Processor::getState(IBStream* stream) {
     // pending restart (alongside the paced poll and the latency/tail queries).
     schedule_host_notifications(InlineFallback::allowed);
     if (!processor_) return kResultFalse;
-    auto data = plugin_state_io::serialize(
-        store_, *processor_, plugin_state_io::StoreLayout::processor_owned_when_declared);
-    int32 written;
-    return stream->write(data.data(), static_cast<int32>(data.size()), &written);
+    auto data = state_keeper_.save(store_, *processor_,
+                                   plugin_state_io::StoreLayout::processor_owned_when_declared);
+    if (data.empty())
+        return kResultFalse; // too large to write; the host keeps what it has
+    constexpr std::size_t kMostPerWrite = std::size_t{1} << 30; // write() counts in int32
+    for (std::size_t at = 0; at < data.size();) {
+        const auto n = std::min(data.size() - at, kMostPerWrite);
+        int32 written = 0;
+        if (const auto result = stream->write(data.data() + at, static_cast<int32>(n), &written);
+            result != kResultOk)
+            return result;
+        at += n;
+    }
+    return kResultOk;
 }
 
 tresult PLUGIN_API PulpVst3Processor::setState(IBStream* stream) {
     // Read all data from stream
     std::vector<uint8_t> data;
     char buf[4096];
-    int32 read_count;
-    while (stream->read(buf, sizeof(buf), &read_count) == kResultOk && read_count > 0) {
+    int32 read_count = 0;
+    tresult read = kResultOk;
+    while ((read = stream->read(buf, sizeof(buf), &read_count)) == kResultOk && read_count > 0) {
         data.insert(data.end(), buf, buf + read_count);
     }
     if (!processor_) return kResultFalse;
@@ -3417,13 +3455,20 @@ tresult PLUGIN_API PulpVst3Processor::setState(IBStream* stream) {
     // deserialize: those writes are equally the host's, not the user's.
     const ScopedHostParameterWrite host_write;
 
+    plugin_state_io::StateKeeper::Loading loading(state_keeper_, store_, *processor_);
+    // Streams end with kResultOk or kResultFalse. Anything else is an error, and
+    // bytes cut short by one are not the host's state to apply or give back.
+    if (read != kResultOk && read != kResultFalse) {
+        loading.do_not_keep();
+        return kResultFalse;
+    }
     {
         // Hosts call setState while the plug-in is active and rendering, so
         // hold the gate across the restore: acquiring it proves no audio
         // callback is inside process(), which is the condition
         // Processor::deserialize_plugin_state() is documented to run under.
         auto restore_lock = state_restore_gate_.lock_for_restore();
-        if (!plugin_state_io::deserialize(data, store_, *processor_))
+        if (!state_keeper_.load(data, store_, *processor_, loading))
             return kResultFalse;
     }
 

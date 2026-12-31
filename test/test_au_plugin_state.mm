@@ -3,11 +3,11 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 
+#include "support/state_keeper_au_host.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <pulp/audio/async_block_worker.hpp>
-#include <pulp/midi/panic.hpp>
 #include <pulp/format/au_factory_presets.hpp>
 #include <pulp/format/au_v2_adapter.hpp>
 #include <pulp/format/au_v2_instrument.hpp>
@@ -19,6 +19,7 @@
 #include <pulp/format/processor.hpp>
 #include <pulp/format/quirk_apply.hpp>
 #include <pulp/format/registry.hpp>
+#include <pulp/midi/panic.hpp>
 #include <pulp/midi/ump.hpp>
 #include <pulp/midi/ump_buffer.hpp>
 #include <pulp/runtime/plugin_instance_hooks.hpp>
@@ -572,6 +573,8 @@ private:
 // payload, for state-size and state-time measurements.
 std::size_t g_many_param_count = 24;
 bool g_many_owns_class_info_payload = false;
+uint32_t g_many_state_version = 1;
+bool g_many_fail_state_migration = false;
 
 class TestAUManyParamProcessor : public TestAUEffectProcessor {
   public:
@@ -580,6 +583,20 @@ class TestAUManyParamProcessor : public TestAUEffectProcessor {
     }
 
     void define_parameters(pulp::state::StateStore& store) override {
+        store.set_state_version(g_many_state_version);
+        if (g_many_fail_state_migration) {
+            REQUIRE(store.register_state_migration(
+                1, 2, [](std::span<const uint8_t> in, std::vector<uint8_t>& out) {
+                    if (g_many_fail_state_migration)
+                        return false;
+                    out.assign(in.begin(), in.end());
+                    out[4] = 2;
+                    const auto crc = pulp::format::plugin_state_io::crc32(
+                        std::span<const uint8_t>(out).first(out.size() - 4));
+                    std::memcpy(out.data() + out.size() - 4, &crc, 4);
+                    return true;
+                }));
+        }
         for (std::size_t i = 0; i < g_many_param_count; ++i) {
             store.add_parameter({
                 .id = static_cast<pulp::state::ParamID>(100 + i),
@@ -589,6 +606,14 @@ class TestAUManyParamProcessor : public TestAUEffectProcessor {
             });
         }
     }
+
+    bool deserialize_plugin_state(std::span<const uint8_t> data) override {
+        if (refuse_plugin_state)
+            return false;
+        return TestAUEffectProcessor::deserialize_plugin_state(data);
+    }
+
+    bool refuse_plugin_state = false;
 };
 
 std::unique_ptr<pulp::format::Processor> create_many_param_processor() {
@@ -837,8 +862,10 @@ struct ScopedFactoryRegistration {
 struct AUv2TransportCallbackState {
     double beat = 0.0;
     double tempo = 120.0;
+    Float32 time_sig_numerator = 4.0f;
     UInt32 time_sig_denominator = 4;
     double measure_downbeat = 0.0;
+    bool writes_downbeat = true;
     Boolean is_playing = true;
     Float64 sample_position = 0.0;
     Boolean is_cycling = false;
@@ -862,11 +889,13 @@ OSStatus auv2_test_musical_time(void* user_data,
                                 Float64* out_measure_downbeat) {
     auto* state = static_cast<AUv2TransportCallbackState*>(user_data);
     if (out_delta_samples) *out_delta_samples = 0;
-    if (out_time_sig_numerator) *out_time_sig_numerator = 4.0f;
+    if (out_time_sig_numerator)
+        *out_time_sig_numerator = state->time_sig_numerator;
     if (out_time_sig_denominator) {
         *out_time_sig_denominator = state->time_sig_denominator;
     }
-    if (out_measure_downbeat) *out_measure_downbeat = state->measure_downbeat;
+    if (out_measure_downbeat && state->writes_downbeat)
+        *out_measure_downbeat = state->measure_downbeat;
     return noErr;
 }
 
@@ -1535,8 +1564,8 @@ TEST_CASE("AU v2 host callbacks mark transport jumps for processor reset",
     constexpr UInt32 kFrames = 8;
     pulp::format::detail::PlayheadSnapshot previous;
     auto first = pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(
-        first, effect, previous);
+    pulp::format::au::apply_host_callbacks_to_process_context(first, effect, previous,
+                                                              pulp::format::HostType::Unknown);
     REQUIRE_FALSE(first.transport_jump);
     REQUIRE_FALSE(first.should_reset_dsp_state());
     REQUIRE(first.position_samples == 0);
@@ -1555,8 +1584,8 @@ TEST_CASE("AU v2 host callbacks mark transport jumps for processor reset",
     transport.beat = 1.0;
     auto continuous =
         pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(
-        continuous, effect, previous);
+    pulp::format::au::apply_host_callbacks_to_process_context(continuous, effect, previous,
+                                                              pulp::format::HostType::Unknown);
     REQUIRE_FALSE(continuous.transport_jump);
     REQUIRE_FALSE(continuous.should_reset_dsp_state());
     REQUIRE(continuous.position_samples == kFrames);
@@ -1564,8 +1593,8 @@ TEST_CASE("AU v2 host callbacks mark transport jumps for processor reset",
     transport.sample_position = 4096.0;
     transport.beat = 64.0;
     auto jumped = pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(
-        jumped, effect, previous);
+    pulp::format::au::apply_host_callbacks_to_process_context(jumped, effect, previous,
+                                                              pulp::format::HostType::Unknown);
     REQUIRE(jumped.transport_jump);
     REQUIRE(jumped.should_reset_dsp_state());
     REQUIRE(jumped.position_samples == 4096);
@@ -1596,15 +1625,15 @@ TEST_CASE("AU v2 host callbacks distinguish an ordinary cycle wrap from a seek",
     transport.sample_position = 191760.0;
     auto before_wrap =
         pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(
-        before_wrap, effect, previous);
+    pulp::format::au::apply_host_callbacks_to_process_context(before_wrap, effect, previous,
+                                                              pulp::format::HostType::Unknown);
 
     transport.beat = 4.01;
     transport.sample_position = 96240.0;
     auto wrapped =
         pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(
-        wrapped, effect, previous);
+    pulp::format::au::apply_host_callbacks_to_process_context(wrapped, effect, previous,
+                                                              pulp::format::HostType::Unknown);
     REQUIRE(wrapped.transport_jump);
     REQUIRE(wrapped.ordinary_loop_wrap);
     REQUIRE(wrapped.should_reset_dsp_state());
@@ -1614,7 +1643,8 @@ TEST_CASE("AU v2 host callbacks distinguish an ordinary cycle wrap from a seek",
     transport.beat = 6.0;
     transport.sample_position = 144000.0;
     auto seek = pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(seek, effect, previous);
+    pulp::format::au::apply_host_callbacks_to_process_context(seek, effect, previous,
+                                                              pulp::format::HostType::Unknown);
     REQUIRE(seek.transport_jump);
     REQUIRE_FALSE(seek.ordinary_loop_wrap);
     REQUIRE(seek.should_reset_stream_history());
@@ -1646,8 +1676,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
         transport.tempo = tempo;
         pulp::format::detail::PlayheadSnapshot previous;
         auto ctx = pulp::format::au::make_render_process_context(48000.0, kFrames);
-        pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous,
-                                                                  kSliceOffset);
+        pulp::format::au::apply_host_callbacks_to_process_context(
+            ctx, effect, previous, pulp::format::HostType::Unknown, kSliceOffset);
         REQUIRE_FALSE(ctx.has_transport(TransportField::Tempo));
         REQUIRE(ctx.has_transport(TransportField::BeatPosition));
         REQUIRE(ctx.position_beats == 2.0);
@@ -1661,8 +1691,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
         transport.beat = beat;
         pulp::format::detail::PlayheadSnapshot previous;
         auto ctx = pulp::format::au::make_render_process_context(48000.0, kFrames);
-        pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous,
-                                                                  kSliceOffset);
+        pulp::format::au::apply_host_callbacks_to_process_context(
+            ctx, effect, previous, pulp::format::HostType::Unknown, kSliceOffset);
         REQUIRE_FALSE(ctx.has_transport(TransportField::BeatPosition));
         REQUIRE_FALSE(ctx.has_transport(TransportField::Bar));
         REQUIRE(std::isfinite(ctx.position_beats));
@@ -1676,8 +1706,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
     {
         pulp::format::detail::PlayheadSnapshot overflow_previous;
         auto overflow = pulp::format::au::make_render_process_context(48000.0, kFrames);
-        pulp::format::au::apply_host_callbacks_to_process_context(overflow, effect,
-                                                                  overflow_previous, kSliceOffset);
+        pulp::format::au::apply_host_callbacks_to_process_context(
+            overflow, effect, overflow_previous, pulp::format::HostType::Unknown, kSliceOffset);
         REQUIRE(std::isfinite(overflow.position_beats));
         REQUIRE_FALSE(overflow.has_transport(TransportField::BeatPosition));
         REQUIRE_FALSE(overflow.has_transport(TransportField::Bar));
@@ -1687,8 +1717,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
     {
         pulp::format::detail::PlayheadSnapshot ordinary_previous;
         auto ordinary = pulp::format::au::make_render_process_context(48000.0, kFrames);
-        pulp::format::au::apply_host_callbacks_to_process_context(ordinary, effect,
-                                                                  ordinary_previous, kSliceOffset);
+        pulp::format::au::apply_host_callbacks_to_process_context(
+            ordinary, effect, ordinary_previous, pulp::format::HostType::Unknown, kSliceOffset);
         REQUIRE(ordinary.has_transport(TransportField::BeatPosition));
     }
 
@@ -1698,8 +1728,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
     transport.tempo = 120.0;
     pulp::format::detail::PlayheadSnapshot previous_extreme;
     auto extreme = pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(extreme, effect, previous_extreme,
-                                                              kSliceOffset);
+    pulp::format::au::apply_host_callbacks_to_process_context(
+        extreme, effect, previous_extreme, pulp::format::HostType::Unknown, kSliceOffset);
     REQUIRE(extreme.has_transport(TransportField::BeatPosition));
     REQUIRE_FALSE(extreme.has_transport(TransportField::Bar));
     REQUIRE(extreme.bar == 0);
@@ -1708,9 +1738,197 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
     transport.beat = 2.0;
     pulp::format::detail::PlayheadSnapshot previous;
     auto ctx = pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous, kSliceOffset);
+    pulp::format::au::apply_host_callbacks_to_process_context(
+        ctx, effect, previous, pulp::format::HostType::Unknown, kSliceOffset);
     REQUIRE(ctx.has_transport(TransportField::Tempo));
     REQUIRE(ctx.position_beats == 2.0 + 32.0 * 120.0 / (60.0 * 48000.0));
+}
+
+TEST_CASE("AU v2 host callbacks publish the bar start the host reports",
+          "[au][auv2][transport][bar-start]") {
+    ScopedFactoryRegistration registration(create_effect_processor);
+    pulp::format::au::PulpAUEffect effect(nullptr);
+
+    AUv2TransportCallbackState transport;
+    HostCallbackInfo callbacks{};
+    callbacks.hostUserData = &transport;
+    callbacks.beatAndTempoProc = auv2_test_beat_and_tempo;
+    callbacks.musicalTimeLocationProc = auv2_test_musical_time;
+    callbacks.transportStateProc = auv2_test_transport_state;
+    REQUIRE(effect.DispatchSetProperty(kAudioUnitProperty_HostCallbacks, kAudioUnitScope_Global, 0,
+                                       &callbacks, sizeof(callbacks)) == noErr);
+    using pulp::format::TransportField;
+    auto host = pulp::format::HostType::Unknown;
+    const auto render = [&](UInt32 slice_offset) {
+        pulp::format::detail::PlayheadSnapshot previous;
+        auto ctx = pulp::format::au::make_render_process_context(48000.0, 64);
+        pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous, host,
+                                                                  slice_offset);
+        return ctx;
+    };
+
+    // 3/4 after one 4/4 bar.
+    transport.time_sig_numerator = 3.0f;
+    transport.beat = 5.0;
+    transport.measure_downbeat = 4.0;
+    const auto supplied = render(0);
+    REQUIRE(supplied.has_transport(TransportField::BarStart));
+    REQUIRE(supplied.bar_start_beats == 4.0);
+    REQUIRE(supplied.bar == 1);
+
+    transport.writes_downbeat = false;
+    REQUIRE_FALSE(render(0).has_transport(TransportField::BarStart));
+    transport.writes_downbeat = true;
+
+    for (const double bad :
+         {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        transport.measure_downbeat = bad;
+        const auto refused = render(0);
+        REQUIRE_FALSE(refused.has_transport(TransportField::BarStart));
+        REQUIRE(refused.bar_start_beats == 0.0);
+    }
+    transport.measure_downbeat = 4.0;
+
+    // A previous bar's downbeat, or an unfilled zero, is not this bar's.
+    for (const double stale : {1.0, 0.0, 2.0, 8.0}) {
+        CAPTURE(stale);
+        transport.measure_downbeat = stale;
+        REQUIRE_FALSE(render(0).has_transport(TransportField::BarStart));
+    }
+    // Values REAPER 7.86 sends an AU. It counts each bar as its numerator in
+    // quarter notes, and the error stays after the meter changes back.
+    struct Sent {
+        float numerator;
+        UInt32 denominator;
+        double beat, downbeat;
+    };
+    host = pulp::format::HostType::Reaper;
+    for (const auto& sent : {Sent{2, 2, 21.0, 18.0},  // true line 20, yet inside the bar
+                             Sent{7, 8, 20.0, 23.0},  // true line 19.5
+                             Sent{5, 8, 33.75, 49.0}, // true line 32.5
+                             Sent{4, 4, 41.0, 64.0},  // true line 40
+                             Sent{4, 4, 5.0, 4.0}}) { // right, but not provably
+        CAPTURE(sent.numerator, sent.denominator, sent.beat);
+        transport.time_sig_numerator = sent.numerator;
+        transport.time_sig_denominator = sent.denominator;
+        transport.beat = sent.beat;
+        transport.measure_downbeat = sent.downbeat;
+        const auto unknown = render(0);
+        REQUIRE_FALSE(unknown.has_transport(TransportField::BarStart));
+        REQUIRE(unknown.bar_start_beats == 0.0);
+    }
+    // The same fields from a host that counts correctly.
+    host = pulp::format::HostType::LogicPro;
+    transport.time_sig_numerator = 7.0f;
+    transport.time_sig_denominator = 8;
+    transport.beat = 20.0;
+    transport.measure_downbeat = 19.5;
+    REQUIRE(render(0).bar_start_beats == 19.5);
+    host = pulp::format::HostType::Unknown;
+    transport.time_sig_numerator = 3.0f;
+    transport.time_sig_denominator = 4;
+
+    // Pre-roll: negative position and downbeat are ordinary values.
+    transport.beat = -1.0;
+    transport.measure_downbeat = -3.0;
+    const auto pre_roll = render(0);
+    REQUIRE(pre_roll.has_transport(TransportField::BarStart));
+    REQUIRE(pre_roll.bar_start_beats == -3.0);
+    transport.beat = 5.0;
+    transport.measure_downbeat = 4.0;
+
+    // A slice keeps the downbeat only while it stays in that bar. 32 frames at
+    // 120 BPM and 48 kHz advance 1/750 of a beat.
+    REQUIRE(render(32).has_transport(TransportField::BarStart));
+    transport.beat = 6.999;
+    REQUIRE(render(0).has_transport(TransportField::BarStart));
+    const auto crossed = render(32);
+    REQUIRE(crossed.position_beats > 7.0);
+    REQUIRE_FALSE(crossed.has_transport(TransportField::BarStart));
+    REQUIRE(crossed.bar_start_beats == 0.0);
+}
+
+TEST_CASE("AU v3 publishes the bar start the musical context reports",
+          "[au][auv3][transport][bar-start]") {
+    @autoreleasepool {
+        AudioComponentDescription desc{};
+        desc.componentType = kAudioUnitType_Effect;
+        desc.componentSubType = 'TBrS';
+        desc.componentManufacturer = 'Plup';
+
+        ScopedFactoryRegistration registration(create_effect_processor);
+        NSError* error = nil;
+        PulpAudioUnit* unit = [[PulpAudioUnit alloc] initWithComponentDescription:desc
+                                                                          options:0
+                                                                            error:&error];
+        REQUIRE(unit != nil);
+        auto* processor = g_last_effect_processor;
+        REQUIRE(processor != nullptr);
+        REQUIRE([unit allocateRenderResourcesAndReturnError:&error]);
+
+        constexpr UInt32 kFrames = 8;
+        float left[kFrames] = {};
+        float right[kFrames] = {};
+        struct StereoBufferList {
+            AudioBufferList list;
+            AudioBuffer extra[1];
+        } output{};
+        output.list.mNumberBuffers = 2;
+        output.list.mBuffers[0] = {1, kFrames * sizeof(float), left};
+        output.list.mBuffers[1] = {1, kFrames * sizeof(float), right};
+
+        __block double downbeat = 4.0;
+        __block double position = 5.0;
+        __block bool writes_downbeat = true;
+        unit.musicalContextBlock = ^BOOL(double* tempo, double* numerator, NSInteger* denominator,
+                                         double* beat, NSInteger* to_next, double* out_downbeat) {
+          if (tempo)
+              *tempo = 120.0;
+          if (numerator)
+              *numerator = 3.0;
+          if (denominator)
+              *denominator = 4;
+          if (beat)
+              *beat = position;
+          if (to_next)
+              *to_next = 0;
+          if (out_downbeat && writes_downbeat)
+              *out_downbeat = downbeat;
+          return YES;
+        };
+
+        AudioUnitRenderActionFlags flags = 0;
+        AudioTimeStamp timestamp{};
+        AUInternalRenderBlock block = [unit internalRenderBlock];
+        const auto render = [&] {
+            REQUIRE(block(&flags, &timestamp, kFrames, 0, &output.list, nullptr, nil) == noErr);
+            return processor->last_context;
+        };
+
+        using pulp::format::TransportField;
+        const auto supplied = render();
+        REQUIRE(supplied.has_transport(TransportField::BarStart));
+        REQUIRE(supplied.bar_start_beats == 4.0);
+
+        writes_downbeat = false;
+        REQUIRE_FALSE(render().has_transport(TransportField::BarStart));
+        writes_downbeat = true;
+        downbeat = std::numeric_limits<double>::quiet_NaN();
+        REQUIRE_FALSE(render().has_transport(TransportField::BarStart));
+        for (const double stale : {1.0, 0.0, 2.0, 8.0}) {
+            CAPTURE(stale);
+            downbeat = stale;
+            REQUIRE_FALSE(render().has_transport(TransportField::BarStart));
+        }
+        position = -1.0;
+        downbeat = -3.0;
+        const auto pre_roll = render();
+        REQUIRE(pre_roll.has_transport(TransportField::BarStart));
+        REQUIRE(pre_roll.bar_start_beats == -3.0);
+
+        [unit deallocateRenderResources];
+        [unit release];
+    }
 }
 
 TEST_CASE("AU v3 fullState round-trips plugin-owned payload",
@@ -5547,6 +5765,63 @@ TEST_CASE("AU compact state omits the payload for a processor that owns its clas
     g_many_owns_class_info_payload = false;
 }
 
+TEST_CASE("AU compact omitted payload clears a refused state without replacing live payload",
+          "[au][auv2][state][state-keeper]") {
+    g_many_param_count = 24;
+    ScopedFactoryRegistration registration(create_many_param_processor);
+
+    g_many_state_version = 1;
+    g_many_fail_state_migration = false;
+    g_many_owns_class_info_payload = true;
+    pulp::format::au::PulpAUEffect omitted_source(nullptr);
+    CFPropertyListRef omitted_saved = nullptr;
+    REQUIRE(omitted_source.SaveState(&omitted_saved) == noErr);
+
+    g_many_state_version = 2;
+    g_many_fail_state_migration = true;
+    g_many_owns_class_info_payload = false;
+    pulp::format::au::PulpAUEffect refused_source(nullptr);
+    auto* refused_source_proc = g_last_effect_processor;
+    refused_source_proc->plugin_state = "refused-payload";
+    CFPropertyListRef refused_saved = nullptr;
+    REQUIRE(refused_source.SaveState(&refused_saved) == noErr);
+
+    pulp::format::au::PulpAUEffect loader(nullptr);
+    auto* loader_proc = static_cast<TestAUManyParamProcessor*>(g_last_effect_processor);
+    loader_proc->plugin_state = "live-payload";
+    loader_proc->refuse_plugin_state = true;
+    REQUIRE(loader.RestoreState(refused_saved) == kAudioUnitErr_InvalidPropertyValue);
+    loader_proc->refuse_plugin_state = false;
+    REQUIRE(loader.RestoreState(omitted_saved) == kAudioUnitErr_InvalidPropertyValue);
+    // The migration failure in the omitted-payload path must still retain the
+    // exact bytes for a later save.
+    CFPropertyListRef failed_resave = nullptr;
+    REQUIRE(loader.SaveState(&failed_resave) == noErr);
+    CHECK(class_info_blob(failed_resave, "pulp-state-v2") ==
+          class_info_blob(omitted_saved, "pulp-state-v2"));
+    CFRelease(failed_resave);
+
+    g_many_fail_state_migration = false;
+    REQUIRE(loader.RestoreState(omitted_saved) == noErr);
+    REQUIRE(loader_proc->plugin_state == "live-payload");
+
+    CFPropertyListRef resaved = nullptr;
+    REQUIRE(loader.SaveState(&resaved) == noErr);
+    // What it holds now, not either of the states it once refused.
+    pulp::format::au::PulpAUEffect same(nullptr);
+    g_last_effect_processor->plugin_state = "live-payload";
+    CFPropertyListRef expected = nullptr;
+    REQUIRE(same.SaveState(&expected) == noErr);
+    CHECK(class_info_blob(resaved, "pulp-state-v2") == class_info_blob(expected, "pulp-state-v2"));
+    CFRelease(expected);
+
+    CFRelease(resaved);
+    CFRelease(omitted_saved);
+    CFRelease(refused_saved);
+    g_many_owns_class_info_payload = false;
+    g_many_state_version = 1;
+}
+
 TEST_CASE("AU v2 reports what a class-info owner flags while restoring its own key",
           "[au][auv2][state][state-dirty]") {
     g_many_param_count = 24;
@@ -5692,6 +5967,64 @@ TEST_CASE("AU v2 adapter publishes the runtime context before the first callback
     CHECK(g_au_runtime_seen.context.embedding == pulp::format::Embedding::plugin);
     // The in-process host's identifier, as the process-wide detection saw it.
     CHECK(g_au_runtime_seen.context.host_reported_name == pulp::format::detected_host_identifier());
+}
+
+TEST_CASE("AU v2 effect gives its processor no bar start in REAPER",
+          "[au][auv2][transport][bar-start][runtime-context]") {
+    ScopedFactoryRegistration registration(create_effect_processor);
+    // The bar start as the processor sees it, for a host with this bundle id.
+    const auto rendered = [](const char* bundle_id) {
+        ScopedAUHostEnv env(bundle_id);
+        pulp::format::reset_host_detection_for_test();
+        constexpr UInt32 kFrames = 64;
+        pulp::format::au::PulpAUEffect effect(nullptr);
+        effect.CreateElements();
+
+        AUv2TransportCallbackState transport;
+        transport.time_sig_numerator = 2.0f;
+        transport.time_sig_denominator = 2;
+        transport.beat = 21.0;
+        transport.measure_downbeat = 18.0;
+        HostCallbackInfo callbacks{};
+        callbacks.hostUserData = &transport;
+        callbacks.beatAndTempoProc = auv2_test_beat_and_tempo;
+        callbacks.musicalTimeLocationProc = auv2_test_musical_time;
+        callbacks.transportStateProc = auv2_test_transport_state;
+        REQUIRE(effect.DispatchSetProperty(kAudioUnitProperty_HostCallbacks, kAudioUnitScope_Global,
+                                           0, &callbacks, sizeof(callbacks)) == noErr);
+        // Direct construction leaves this at zero.
+        const UInt32 max_frames = kFrames;
+        REQUIRE(effect.DispatchSetProperty(kAudioUnitProperty_MaximumFramesPerSlice,
+                                           kAudioUnitScope_Global, 0, &max_frames,
+                                           sizeof(max_frames)) == noErr);
+        REQUIRE(effect.DoInitialize() == noErr);
+
+        struct StereoBufferList {
+            AudioBufferList list;
+            AudioBuffer extra[1];
+        };
+        float samples[4][kFrames] = {};
+        StereoBufferList input{}, output{};
+        input.list.mNumberBuffers = output.list.mNumberBuffers = 2;
+        for (UInt32 channel = 0; channel < 2; ++channel) {
+            input.list.mBuffers[channel] = {1, kFrames * sizeof(float), samples[channel]};
+            output.list.mBuffers[channel] = {1, kFrames * sizeof(float), samples[2 + channel]};
+        }
+        AudioUnitRenderActionFlags flags = 0;
+        REQUIRE(effect.ProcessBufferLists(flags, input.list, output.list, kFrames) == noErr);
+        const auto context = g_last_effect_processor->last_context;
+        effect.DoCleanup();
+        return context;
+    };
+
+    using pulp::format::TransportField;
+    const auto logic = rendered("com.apple.logic10");
+    CHECK(logic.has_transport(TransportField::BarStart));
+    CHECK(logic.bar_start_beats == 18.0);
+    const auto reaper = rendered("com.cockos.reaper");
+    CHECK(reaper.has_transport(TransportField::BeatPosition));
+    CHECK_FALSE(reaper.has_transport(TransportField::BarStart));
+    pulp::format::reset_host_detection_for_test();
 }
 
 TEST_CASE("AU v3 adapter resolves the host per instance before the first callback",
@@ -6216,5 +6549,160 @@ TEST_CASE("AU v3 tells the host about non-parameter state changes", "[au][auv3][
         [unit release];
         [document release];
         [preset release];
+    }
+}
+
+namespace {
+template <typename Unit> void check_state_keeper_legacy_key() {
+    pulp::state::StateStore store;
+    pulp::test::StateKeeperProcessor source;
+    source.set_state_store(&store);
+    source.define_parameters(store);
+    source.work = "song";
+    const auto legacy = pulp::format::plugin_state_io::serialize(store, source);
+
+    pulp::test::StateKeeperAuHost<Unit> host;
+    host.processor->refused = "song";
+    REQUIRE(host.load(legacy) != noErr);
+    CHECK(host.save() == legacy);
+    CHECK(CFEqual(host.key, CFSTR("pulp-state")));
+}
+} // namespace
+
+TEST_CASE("AU v2 effect state keeps saved work through a failed save and a refused load",
+          "[au][auv2][state][state-keeper]") {
+    ScopedFactoryRegistration registration(pulp::test::create_state_keeper_processor);
+    using Host = pulp::test::StateKeeperAuHost<pulp::format::au::PulpAUEffect>;
+    pulp::test::check_state_keeper([] { return std::make_unique<Host>(); });
+}
+
+TEST_CASE("AU v2 gives a refused state back under the key it came from",
+          "[au][auv2][state][state-keeper]") {
+    ScopedFactoryRegistration registration(pulp::test::create_state_keeper_processor);
+    check_state_keeper_legacy_key<pulp::format::au::PulpAUEffect>();
+}
+
+TEST_CASE("AU v2 instrument state keeps saved work through a failed save and a refused load",
+          "[au][auv2][state][state-keeper]") {
+    pulp::test::StateKeeperProcessor::category = pulp::format::PluginCategory::Instrument;
+    struct Reset {
+        ~Reset() {
+            pulp::test::StateKeeperProcessor::category = pulp::format::PluginCategory::Effect;
+        }
+    } reset;
+    ScopedFactoryRegistration registration(pulp::test::create_state_keeper_processor);
+    using Host = pulp::test::StateKeeperAuHost<pulp::format::au::PulpAUInstrument>;
+    pulp::test::check_state_keeper([] { return std::make_unique<Host>(); });
+}
+
+TEST_CASE("AU v3 state keeps saved work through a failed save and a refused load",
+          "[au][auv3][state][state-keeper]") {
+    ScopedFactoryRegistration registration(pulp::test::create_state_keeper_processor);
+    struct Host {
+        PulpAudioUnit* unit = create();
+        pulp::test::StateKeeperProcessor* processor = pulp::test::StateKeeperProcessor::last;
+        static PulpAudioUnit* create() {
+            AudioComponentDescription desc{};
+            desc.componentType = kAudioUnitType_Effect;
+            desc.componentSubType = 'TstE';
+            desc.componentManufacturer = 'Plup';
+            NSError* error = nil;
+            PulpAudioUnit* made = [[PulpAudioUnit alloc] initWithComponentDescription:desc
+                                                                              options:0
+                                                                                error:&error];
+            REQUIRE(made != nil);
+            return made;
+        }
+        ~Host() {
+            [unit release];
+        }
+        std::vector<uint8_t> save() {
+            @autoreleasepool {
+                NSDictionary* state = [unit fullState];
+                if (state == nil)
+                    return {};
+                // A state without Pulp's bytes would pass for a complete one.
+                NSData* data = state[@"pulpState"];
+                REQUIRE(data.length > 0);
+                const auto* begin = static_cast<const uint8_t*>(data.bytes);
+                return {begin, begin + data.length};
+            }
+        }
+        void load(const std::vector<uint8_t>& bytes) {
+            @autoreleasepool {
+                PulpAudioUnit* other = create();
+                NSMutableDictionary* info = [[[other fullState] mutableCopy] autorelease];
+                [other release];
+                info[@"pulpState"] = [NSData dataWithBytes:bytes.data() length:bytes.size()];
+                [unit setFullState:info];
+            }
+        }
+        void tell_host() {
+            [unit pulpPublishStateDirty];
+        }
+        void play() {
+            @autoreleasepool {
+                constexpr UInt32 kFrames = 64;
+                unit.maximumFramesToRender = kFrames;
+                REQUIRE([unit allocateRenderResourcesAndReturnError:nil]);
+                float rendered[2][kFrames] = {};
+                struct StereoBufferList {
+                    AudioBufferList list;
+                    AudioBuffer extra[1];
+                } output{};
+                output.list.mNumberBuffers = 2;
+                for (int c = 0; c < 2; ++c)
+                    output.list.mBuffers[c] = {1, sizeof(rendered[c]), rendered[c]};
+                AudioUnitRenderActionFlags flags = 0;
+                AudioTimeStamp timestamp{};
+                timestamp.mFlags = kAudioTimeStampSampleTimeValid;
+                AUInternalRenderBlock block = [unit internalRenderBlock];
+                REQUIRE(block(&flags, &timestamp, kFrames, 0, &output.list, nil, nil) == noErr);
+                [unit deallocateRenderResources];
+            }
+        }
+    };
+    pulp::test::check_state_keeper([] { return std::make_unique<Host>(); });
+}
+
+TEST_CASE("AU v3 keeps Apple's parameters when a new instance refuses Pulp's bytes",
+          "[au][auv3][state][state-keeper]") {
+    ScopedFactoryRegistration registration(pulp::test::create_state_keeper_processor);
+    @autoreleasepool {
+        const auto make = [] {
+            AudioComponentDescription desc{};
+            desc.componentType = kAudioUnitType_Effect;
+            desc.componentSubType = 'TstE';
+            desc.componentManufacturer = 'Plup';
+            PulpAudioUnit* unit = [[PulpAudioUnit alloc] initWithComponentDescription:desc
+                                                                              options:0
+                                                                                error:nil];
+            REQUIRE(unit != nil);
+            return [unit autorelease];
+        };
+        PulpAudioUnit* source = make();
+        pulp::test::StateKeeperProcessor::last->set_amount(3.0f);
+        NSMutableDictionary* song = [[[source fullState] mutableCopy] autorelease];
+        NSData* damaged = [NSData dataWithBytes:"PLSTdamaged" length:11];
+        song[@"pulpState"] = damaged;
+
+        PulpAudioUnit* fresh = make();
+        auto* processor = pulp::test::StateKeeperProcessor::last;
+        [fresh setFullState:song];
+        CHECK(processor->amount() == 3.0f);
+        NSDictionary* saved = [fresh fullState];
+        CHECK([saved[@"pulpState"] isEqualToData:damaged]);
+
+        // Both parts are still there in the song saved after that.
+        PulpAudioUnit* later = make();
+        processor = pulp::test::StateKeeperProcessor::last;
+        [later setFullState:saved];
+        CHECK(processor->amount() == 3.0f);
+
+        PulpAudioUnit* used = make();
+        processor = pulp::test::StateKeeperProcessor::last;
+        processor->set_amount(7.0f);
+        [used setFullState:song];
+        CHECK(processor->amount() == 7.0f);
     }
 }

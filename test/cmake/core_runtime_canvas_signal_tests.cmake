@@ -297,6 +297,17 @@ pulp_add_test_suite(pulp-test-runtime-utils GROUP pulp-test-group-core-runtime-h
 pulp_add_test_suite(pulp-test-http GROUP pulp-test-group-core-runtime-http
     LIBRARIES pulp::runtime pulp-cpp-httplib)
 
+# Dropped connections. Starts itself as a child process, so it needs POSIX.
+if(NOT WIN32)
+    pulp_add_test_suite(pulp-test-http-reset
+        LIBRARIES pulp::runtime pulp-cpp-httplib
+        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/runtime/src)
+
+    # Uploads that wait for the server's go-ahead.
+    pulp_add_test_suite(pulp-test-http-expect
+        LIBRARIES pulp::runtime pulp-cpp-httplib)
+endif()
+
 # MAC address parser/formatter.
 pulp_add_test_suite(pulp-test-mac-address GROUP pulp-test-group-core-runtime
     LIBRARIES pulp::runtime)
@@ -331,6 +342,8 @@ pulp_add_test_suite(pulp-test-embed-compress
     COMPILE_DEFINITIONS
         "PULP_TEST_EMBED_COMPRESS_SOURCE=\"${CMAKE_SOURCE_DIR}/core/view/js/css-colors.js\"")
 pulp_test_data(pulp-test-embed-compress NO_DEFINE PATHS core/view/js/css-colors.js)
+
+add_subdirectory(portable_dsp)
 
 # SIMD operations and aligned buffer tests
 pulp_add_test_suite(pulp-test-simd LIBRARIES pulp::runtime pulp::signal)
@@ -1288,6 +1301,19 @@ pulp_add_test_suite(pulp-test-gpu-shared-io-convolution-executor GROUP pulp-test
     SOURCES test_gpu_shared_io_convolution_executor.cpp
             ${CMAKE_SOURCE_DIR}/core/gpu_audio/src/detail/shared_io_convolution_executor.cpp
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+
+# The same executor as an x86_64 program, which Apple Silicon runs under Rosetta.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    # Set when the compiler is given as a launcher and a compiler, as in CXX="ccache c++".
+    separate_arguments(_pulp_claim_cxx_arg1 UNIX_COMMAND "${CMAKE_CXX_COMPILER_ARG1}")
+    add_test(NAME gpu-shared-io-claim-x86-64
+        COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/test_shared_io_claim_x86_64.sh"
+            "${CMAKE_SOURCE_DIR}/core/gpu_audio/src/detail/shared_io_convolution_executor.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shared_io_claim_x86_64.cpp"
+            "${CMAKE_CXX_COMPILER}" ${_pulp_claim_cxx_arg1})
+    set_tests_properties(gpu-shared-io-claim-x86-64 PROPERTIES
+        SKIP_RETURN_CODE 77 TIMEOUT 120)
+endif()
 
 # Trace the real private session and bridge with a deterministic provider. The
 # focused source closure remains independent of GPU availability.

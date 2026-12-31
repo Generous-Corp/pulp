@@ -121,6 +121,13 @@ pulp_add_test_suite(pulp-test-wavetable-authoring
     SOURCES test_wavetable_authoring.cpp harness/rt_allocation_probe.cpp
     LIBRARIES pulp::audio pulp::audio-analysis)
 
+# Other platforms need native lock interception before claiming this coverage.
+if(UNIX AND NOT EMSCRIPTEN)
+    pulp_add_test_suite(pulp-test-prepared-callback-locks
+        SOURCES test_prepared_callback_locks.cpp native_components/rt_intercept_test_support.cpp
+        LIBRARIES pulp::signal pulp::audio pulp::runtime pulp::native-components ${CMAKE_DL_LIBS})
+endif()
+
 # Resampler
 pulp_add_test_suite(pulp-test-resampler GROUP pulp-test-group-late-signal
     LIBRARIES pulp::signal)
@@ -139,7 +146,8 @@ pulp_add_test_suite(pulp-test-sample-converter GROUP pulp-test-group-late-audio
     LIBRARIES pulp::audio)
 
 # AudioSource hierarchy
-pulp_add_test_suite(pulp-test-audio-source GROUP pulp-test-group-late-audio
+pulp_add_test_suite(pulp-test-audio-source
+    SOURCES test_audio_source.cpp harness/rt_allocation_probe.cpp
     LIBRARIES pulp::audio)
 
 # Foundation DSP/runtime/state tests

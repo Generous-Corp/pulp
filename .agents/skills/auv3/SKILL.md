@@ -1398,8 +1398,10 @@ params.
 
 `internalRenderBlock` short-circuits to pass-through audio when
 bypassed (in→out for effects, silence for instruments) and never
-calls `Processor::process`. **MIDI output stays empty** so bypassed
-MIDI FX don't leak notes. Diagnostic: read `pulpBypassParameterId`
+calls `Processor::process`. **The only MIDI output is releases**, so
+bypassed MIDI FX don't leak notes: `PanicState::release_held` ends the
+notes and sustain/sostenuto pedals the plug-in itself left held, since it is
+not run and cannot end them. Diagnostic: read `pulpBypassParameterId`
 on `PulpAudioUnit` (also exposed from the shared `au_audio_unit.h`
 header) to confirm which ParamID got picked up.
 
@@ -1988,3 +1990,32 @@ right after `set_runtime_context()`, before any other call into the processor.
 There is no bundle id before construction. That is safe because GPU-audio
 devices are created in `prepare()`, never in a constructor. In a Vellum-UI tree
 the GPU device layer's hook registers Dawn's native bootstrap with that bundle.
+
+## Bar start from `musicalContextBlock`
+
+`currentMeasureDownbeatPosition` becomes `bar_start_beats`. Initialize it to
+NaN, not zero: a host may return YES without writing it, and zero is a real bar
+start. `set_host_bar_start` also refuses a finite value the playhead does not
+lie in, so call it after the position and meter are on the context.
+
+## `BOOL` is not `bool` on Intel Macs
+
+On arm64 `BOOL` is `bool`; on x86_64 it is `signed char`. A C++ lambda that
+returns `false` on one path and an Objective-C `BOOL` on another compiles only
+on arm64. State the return type (`-> bool`), as the resize hook in
+`core/format/src/au_v3_contract_view.mm` does. PR checks build arm64 only.
+To check for this, configure with `-DCMAKE_OSX_ARCHITECTURES=x86_64`.
+
+### Failed saves and refused states
+
+Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
+never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
+the last good payload when `serialize_plugin_state()` throws, and gives a state a
+new instance refused back unchanged until something changes. Begin its
+`Loading` before `[super setFullState:]`, which writes the
+parameter values the base class saved; for an instance already in use the adapter
+takes those back before it loads Pulp's bytes, so a refused state leaves the
+parameters alone. `fullState` is `nil` when Pulp's bytes cannot be written, and
+a view controller calls `WindowAttempt::opened()` only once its editor exists.
+`test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
+"When a save or a load fails" in `docs/guides/formats.md`.

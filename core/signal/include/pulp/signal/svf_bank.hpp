@@ -105,6 +105,12 @@ template <typename SampleType = float, std::size_t Voices = 16> class SvfBankT {
             ic2_[v] = detail::snap_to_zero_bits(SampleType{2.0f} * v2 - ic2_[v]);
             const SampleType highpass = input - k_[v] * v1 - v2;
             const SampleType notch = input - k_[v] * v1;
+            const SampleType unity_bandpass = k_[v] * v1;
+            const SampleType allpass = input - SampleType{2} * k_[v] * v1;
+            const SampleType peak = SampleType{2} * v2 + k_[v] * v1 - input;
+            // Voices have SvfT's default shelf gain of 1, so the shelf passes
+            // its input through. SvfT's formula keeps the sign of zero equal.
+            const SampleType band_shelf = input + SampleType{0} * k_[v] * v1;
             const Mode mode = mode_[v];
             // Bit-operation selects (same values as conditionals) keep this
             // loop free of control flow, so it vectorizes under GCC too.
@@ -112,7 +118,17 @@ template <typename SampleType = float, std::size_t Voices = 16> class SvfBankT {
                 detail::select_bits(mode == Mode::highpass, highpass, v2);
             const SampleType band_or_notch = detail::select_bits(mode == Mode::notch, notch, v1);
             const bool band_family = (mode == Mode::bandpass) | (mode == Mode::notch);
-            out[v] = detail::select_bits(band_family, band_or_notch, low_or_high);
+            const SampleType basic = detail::select_bits(band_family, band_or_notch, low_or_high);
+            const SampleType unity_or_allpass =
+                detail::select_bits(mode == Mode::allpass, allpass, unity_bandpass);
+            const SampleType peak_or_shelf =
+                detail::select_bits(mode == Mode::band_shelf, band_shelf, peak);
+            const bool shelf_family = (mode == Mode::peak) | (mode == Mode::band_shelf);
+            const SampleType derived =
+                detail::select_bits(shelf_family, peak_or_shelf, unity_or_allpass);
+            const bool is_derived =
+                shelf_family | (mode == Mode::unity_bandpass) | (mode == Mode::allpass);
+            out[v] = detail::select_bits(is_derived, derived, basic);
         }
     }
 

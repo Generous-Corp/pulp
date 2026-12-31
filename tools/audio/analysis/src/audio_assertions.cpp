@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <limits>
 #include <span>
 #include <sstream>
 
@@ -188,43 +189,55 @@ CheckResult assert_frequency_near(std::span<const float> samples,
     return result;
 }
 
-CheckResult assert_null_near(const pulp::audio::BufferView<const float>& a,
-                             const pulp::audio::BufferView<const float>& b,
-                             double tolerance_dbfs) {
-    CheckResult result;
+NullComparisonResult compare_null(const pulp::audio::BufferView<const float>& a,
+                                  const pulp::audio::BufferView<const float>& b,
+                                  double tolerance_dbfs) {
+    NullComparisonResult result;
     if (a.num_channels() != b.num_channels() ||
         a.num_samples() != b.num_samples()) {
-        result.passed = false;
-        result.message = "null test shape mismatch: " +
-            std::to_string(a.num_channels()) + "ch/" +
-            std::to_string(a.num_samples()) + " frames vs " +
-            std::to_string(b.num_channels()) + "ch/" +
-            std::to_string(b.num_samples()) + " frames";
+        result.check.message = "null test shape mismatch: " + std::to_string(a.num_channels()) +
+                               "ch/" + std::to_string(a.num_samples()) + " frames vs " +
+                               std::to_string(b.num_channels()) + "ch/" +
+                               std::to_string(b.num_samples()) + " frames";
         return result;
     }
 
     double residual_peak = 0.0;
-    std::size_t worst_channel = 0, worst_frame = 0;
     for (std::size_t ch = 0; ch < a.num_channels(); ++ch) {
         auto sa = a.channel(ch);
         auto sb = b.channel(ch);
         for (std::size_t i = 0; i < sa.size(); ++i) {
             const double diff = std::abs(static_cast<double>(sa[i]) - sb[i]);
+            // A NaN difference never compares greater, so it would read as a match.
+            if (!std::isfinite(diff)) {
+                result.peak_dbfs = std::numeric_limits<double>::infinity();
+                result.worst_channel = ch;
+                result.worst_frame = i;
+                result.check.message = "null test: non-finite sample at ch" + std::to_string(ch) +
+                                       " frame " + std::to_string(i);
+                return result;
+            }
             if (diff > residual_peak) {
                 residual_peak = diff;
-                worst_channel = ch;
-                worst_frame = i;
+                result.worst_channel = ch;
+                result.worst_frame = i;
             }
         }
     }
 
-    result.passed = to_dbfs(residual_peak) < tolerance_dbfs;
+    result.peak_dbfs = to_dbfs(residual_peak);
+    result.check.passed = result.peak_dbfs < tolerance_dbfs;
     std::ostringstream msg;
-    msg << "null residual peak " << format_db(to_dbfs(residual_peak))
-        << " (worst at ch" << worst_channel << " frame " << worst_frame
-        << "), tolerance " << format_db(tolerance_dbfs);
-    result.message = msg.str();
+    msg << "null residual peak " << format_db(result.peak_dbfs) << " (worst at ch"
+        << result.worst_channel << " frame " << result.worst_frame << "), tolerance "
+        << format_db(tolerance_dbfs);
+    result.check.message = msg.str();
     return result;
+}
+
+CheckResult assert_null_near(const pulp::audio::BufferView<const float>& a,
+                             const pulp::audio::BufferView<const float>& b, double tolerance_dbfs) {
+    return compare_null(a, b, tolerance_dbfs).check;
 }
 
 CheckResult assert_null_near(const pulp::audio::Buffer<float>& a,

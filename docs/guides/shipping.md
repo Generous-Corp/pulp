@@ -506,6 +506,8 @@ carries, from a feed of signed installer packages:
    pulp_add_sparkle(MyPlugin_Standalone
        FEED_URL      "https://github.com/me/myplugin/releases/latest/download/appcast.xml"
        PUBLIC_ED_KEY "<public key>"
+       PROFILE_ID    "sparkle-ed25519-v1"
+       KEY_ID        "myplugin-update-key-2026"
        RELEASES_URL  "https://github.com/me/myplugin/releases"
        INSTALLER     package
        AUTOMATIC_CHECKS ON)
@@ -516,6 +518,16 @@ carries, from a feed of signed installer packages:
    its own Settings row in a few lines ([In-app updates](app-updates.md)).
    Plug-in bundles never carry Sparkle and show no update controls; updating the
    app updates them because the update is the whole installer package.
+
+   `PROFILE_ID` and `KEY_ID` record the updater trust profile in the app's
+   `Info.plist`. The current profile keeps Sparkle's existing Ed25519
+   `sparkle:edSignature` format. Sparkle's hybrid ML-DSA work is tracked in
+   [issue 2970](https://github.com/sparkle-project/Sparkle/issues/2970) and
+   [PR 3000](https://github.com/sparkle-project/Sparkle/pull/3000). Do not add
+   an invented signature field or label an app post-quantum until the Sparkle
+   verifier that consumes the successor profile is available and tested. Keep
+   the legacy feed during a bridge release so installed clients can reach the
+   successor.
 3. **Package as usual.** `build_combined_installer.sh` signs the embedded
    framework inside-out with the Developer ID identity and the hardened runtime
    and notarizes the package with everything else.

@@ -59,6 +59,50 @@ A flag is dropped without a notice when:
 The standalone app also clears the flag once, after it restores its own file at
 startup.
 
+## When a save or a load fails
+
+The VST3, CLAP and Audio Unit adapters keep saved work from being replaced by
+less than it was (`plugin_state_io::StateKeeper`):
+
+- **`serialize_plugin_state()` throws.** The save writes the payload last saved
+  or last loaded, with the current parameters, and logs a warning. The host is
+  not told, and no exception reaches it. The two may never have been in use
+  together, so a payload must load with any parameter values. With nothing
+  earlier, only the parameters are saved. Loading such a save restores the older
+  payload and keeps the current parameter values, even where the payload sets
+  parameters itself.
+- **The store or the payload is 4 GiB or larger.** The host is told the save
+  failed and nothing is written. AU v3 cannot report that, so its `fullState` is
+  `nil`.
+- **A new instance refuses the state it is given**, for example a project saved
+  by a newer version. The host is told the load failed, where the format allows
+  it, and the next save writes the same bytes back. That holds only while every
+  parameter and the plug-in's own bytes are as the refusal left them. The first
+  save or load that finds a difference gives the refused bytes up for good, so a
+  damaged state never replaces new work. Hosts deliver automation and moves of
+  their own knobs in the same way, so automation that has moved a parameter by
+  the time of the save counts as a difference too. The log says when the bytes
+  are kept and when they are given up. If a second state is refused meanwhile,
+  its bytes take the place of the first. A dirty report raised after refusal
+  gives up the bytes before the host callback delivers it, even if the payload
+  is unchanged or cannot be saved.
+  Reports delivered during restoration, before refusal, do not count as edits.
+
+An instance counts as new until it has rendered a block, loaded a state, had a
+parameter moved from its default, called `flag_state_dirty()`, or changed since
+its window opened. After that it simply keeps what it has when it refuses a
+state. The second rule does not apply to a processor whose bytes differ each
+time they are written.
+
+When `deserialize_plugin_state()` refuses halfway, the adapter puts the
+processor back by loading what it had just saved. If that save threw, there is
+nothing to put back: the processor stays as its own refusal left it, and later
+saves write that. Refuse before changing anything.
+
+`serialize_plugin_state()` is not called for this when an instance is built. It
+is called after a refusal, and when a window opens before the first block and the
+first load.
+
 ## CLAP
 
 **Entry point header:** `<pulp/format/clap_entry.hpp>`
@@ -537,7 +581,9 @@ The AU adapter stores Pulp state alongside the standard AU state dictionary:
 - **Save:** Calls `AUEffectBase::SaveState()` (or `MusicDeviceBase::SaveState()`),
   then adds a `CFData` entry under the key `"pulp-state-v2"`. It lists only the
   parameters that differ from their declared defaults, followed by any non-empty
-  `Processor::serialize_plugin_state()` bytes, and ends in a CRC-32.
+  `Processor::serialize_plugin_state()` bytes, and ends in a CRC-32. When the plug-in
+  failed to save its bytes and older ones are written instead, the entry is the
+  `"pulp-state"` envelope, which can say that its parameters are the newer part.
 - **Load:** Calls the base `RestoreState()`, then reads `"pulp-state-v2"`; when
   that is absent it reads the `"pulp-state"` envelope earlier versions wrote
   (parameter store plus plugin payload), so older sessions still load. Either
@@ -1076,6 +1122,31 @@ discontinuities, AU v3 transport-state sample-position discontinuities, and
 CLAP beat-timeline discontinuities are diffed against the previous block and set
 `transport_jump`, so processors that use `should_reset_dsp_state()` can reset
 delay, lookahead, or oscillator state on host seeks.
+
+### Bar start
+
+`ProcessContext::bar_start_beats` is the start, in quarter notes, of the bar
+that holds the block's first frame. Use it to place bar lines: a count from
+beat 0 is wrong once the session has changed time signature. It is meaningful
+only when `has_transport(TransportField::BarStart)` is true, and no adapter
+computes it from the meter. When position and meter are known, a reported value
+is accepted only if the playhead lies in the bar it starts, so a stale or
+unfilled downbeat is left unavailable.
+
+REAPER (measured in 7.86) sends AU v2 plug-ins a wrong downbeat after any bar that is not counted in
+quarter notes, such as 7/8 or 2/2. One block cannot show whether it is right, so
+AU v2 leaves the bar start unavailable in REAPER.
+
+| Format | Source |
+|--------|--------|
+| VST3 | `barPositionMusic`, while `kBarPositionValid` is set |
+| AU v2 | `currentMeasureDownBeat` from the musical-time host callback; dropped for a render slice that has left that bar |
+| AU v3 | `currentMeasureDownbeatPosition` from `musicalContextBlock` |
+| CLAP | `bar_start`, with both the beats timeline and a time signature |
+| LV2 | `time:beat - time:barBeat` when one `time:Position` carries both; dropped once the advanced position leaves the bar |
+| AAX, WAM, standalone, offline render | unavailable |
+
+It changes at every bar line and raises no change, jump or reset flag.
 
 ---
 

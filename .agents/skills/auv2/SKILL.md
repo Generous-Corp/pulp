@@ -649,10 +649,19 @@ to 0; AU `timeStamp` is in-block → clamp past-block to `frame-1`; VST3
 the REAL AU builder plus the shared VST3/CLAP helpers.
 
 **RT-safety + capacity.** The builder owns a fixed byte buffer sized to the
-per-block event budget (`kMaxOutputEvents == kMaxEventsPerBlock`, ~16 B/event)
-and uses `MIDIPacketListInit` / `MIDIPacketListAdd` (write into caller storage,
-no allocation). Overflow stops appending and increments a `dropped` diagnostic
-rather than growing. The callback invocation sits **outside** the `ScopedNoAlloc`
+per-block event budget (`kMaxOutputEvents == kMaxEventsPerBlock`, 32 B/event)
+and writes the packets itself, without allocating. It does not use
+`MIDIPacketListAdd`, which joins same-time messages without a length limit. A
+message that no longer fits is dropped whole and counted in `dropped`.
+
+**No packet over 256 bytes.** CoreMIDI allows longer packets, but the declared
+`MIDIPacket` holds 256 bytes, and a consumer that copies the struct reads past
+its copy. The builder continues a longer SysEx in the packets directly after its
+first and parts joined short messages only between messages. Inbound SysEx is
+taken whole up to `kMaxSysexInputBytes` or refused, never cut
+short; `refused_sysex_count()` on each adapter counts the refused ones.
+
+**Threading.** The callback invocation sits **outside** the `ScopedNoAlloc`
 scope (it is host code), matching the AU v3 `MIDIOutputEventBlock` pattern in
 `au_adapter.mm`. CoreMIDI is linked into `pulp-format` (PUBLIC) for the
 packet-list builders. The instrument adapter (`PulpAUInstrument`) does not yet
@@ -1881,3 +1890,33 @@ right after `set_runtime_context()`, before any other call into the processor.
 There is no bundle id before construction. That is safe because GPU-audio
 devices are created in `prepare()`, never in a constructor. In a Vellum-UI tree
 the GPU device layer's hook registers Dawn's native bootstrap with that bundle.
+
+### Failed saves and refused states
+
+Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
+never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
+the last good payload when `serialize_plugin_state()` throws, and gives a state a
+new instance refused back unchanged until something changes. Begin its
+`Loading` before the base class `RestoreState()`, which already writes to the
+instance. A save that falls back to the last good payload is written as the
+envelope under the legacy `pulp-state` key: the compact blob cannot say that its
+parameters are newer than its payload. An editor counts as a window the user
+could have changed something in only once the view factory calls
+`WindowAttempt::opened()`.
+`test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
+"When a save or a load fails" in `docs/guides/formats.md`.
+
+## The host downbeat describes the render's first frame
+
+`outCurrentMeasureDownBeat` becomes `bar_start_beats`. The out-param starts as
+NaN, so a host that returns `noErr` without writing it is not read as a bar at
+beat 0. A scheduled-parameter slice advances `position_beats`, so
+`apply_host_callbacks_to_process_context` drops `TransportField::BarStart` once
+a slice may have left that bar; it never computes the next bar line.
+
+REAPER (7.86) sends the sum of the numerators of all earlier bars, as if each
+beat were a quarter note. After any 7/8 or 2/2 bar the value is off for the rest
+of the song, 4/4 included, and it can still land inside the current bar, where
+the containment check accepts it. Do not fold it back by whole bars: that is
+wrong once a second such meter follows. The adapter drops the field when the
+runtime context names REAPER. AU v3 is not adjusted; REAPER's AU v3 was not measured.

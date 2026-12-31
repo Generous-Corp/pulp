@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
 using namespace pulp::test::character_delay;
@@ -619,6 +620,24 @@ TEST_CASE("non-finite parameter writes preserve the last valid state",
     }
 }
 
+TEST_CASE("non-finite audio samples do not poison the delay state",
+          "[character-delay][sanitization]") {
+    Engine delay;
+    configure(delay, Character::clean, 1.0, 0.0, 0.0);
+
+    auto buffers = make_stereo(400);
+    buffers.left[10] = std::numeric_limits<float>::quiet_NaN();
+    buffers.right[10] = std::numeric_limits<float>::infinity();
+    buffers.left[11] = 1.0f;
+    buffers.right[11] = 1.0f;
+    render(delay, buffers);
+
+    CHECK(all_finite(buffers.left));
+    CHECK(all_finite(buffers.right));
+    CHECK(std::abs(buffers.left[58]) < 1e-12f);
+    CHECK(std::abs(buffers.right[58]) < 1e-12f);
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // 13 — Determinism
 // ═══════════════════════════════════════════════════════════════════════════
@@ -770,4 +789,34 @@ TEST_CASE("the module reports zero latency in every configuration",
     const int index = peak_index(buffers.left, 1, static_cast<int>(buffers.left.size()));
     INFO("physical-tier repeat at " << index << ", expected " << 0.35 * kSr);
     CHECK(std::abs(index - 0.35 * kSr) <= 0.001 * kSr);
+}
+
+TEST_CASE("emphasis shelves cancel across sample rates and cutoff boundaries",
+          "[character-delay][emphasis][inverse]") {
+    for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        for (const auto [corner, gain] :
+             {std::pair{cd::kTapeEmphasisHz, std::pow(10.0, cd::kTapeEmphasisDb / 20.0)},
+              std::pair{cd::kVintageEmphasisHz, std::pow(10.0, cd::kVintageEmphasisDb / 20.0)},
+              std::pair{10000.0, 4.0}, std::pair{0.0, 4.0}, std::pair{0.49 * rate, 0.25}}) {
+            cd::FirstOrderShelf forward;
+            cd::FirstOrderShelf inverse;
+            forward.set(corner, gain, rate);
+            inverse.set_inverse(corner, gain, rate);
+            for (const bool reverse : {false, true}) {
+                forward.reset();
+                inverse.reset();
+                double error = 0.0;
+                for (int frame = 0; frame != 4096; ++frame) {
+                    const double input =
+                        frame == 0 ? 0.5
+                                   : 0.1 * std::sin(0.71 * frame) + 0.2 * std::cos(0.019 * frame);
+                    const double output = reverse ? forward.process(inverse.process(input))
+                                                  : inverse.process(forward.process(input));
+                    error = std::max(error, std::abs(output - input));
+                }
+                INFO("rate " << rate << ", corner " << corner << ", gain " << gain);
+                REQUIRE(error < 2.0e-12);
+            }
+        }
+    }
 }

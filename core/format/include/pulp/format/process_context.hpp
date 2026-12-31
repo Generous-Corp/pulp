@@ -133,9 +133,9 @@ struct ProcessContext {
     // don't populate them keep the pre-extension behavior exactly.
 
     /// Bar index derived from `position_beats` + the active time
-    /// signature. Hosts may already publish a precomputed bar (VST3
-    /// `Vst::ProcessContext::barPositionMusic`) — in that case the
-    /// adapter uses the host value directly. Otherwise the adapter
+    /// signature. Hosts may already publish a precomputed bar index (CLAP
+    /// `bar_number`, LV2 `time:bar`). In that case the adapter uses the
+    /// host value directly. Otherwise the adapter
     /// derives `bar = floor(position_beats * (time_sig_denominator /
     /// 4) / time_sig_numerator)` and writes it here so processors that
     /// just need "what bar am I in" do not recompute it per block.
@@ -253,6 +253,23 @@ struct ProcessContext {
     /// built without an adapter leaves every fact unavailable.
     /// Kept after the original data members so existing field offsets do not move.
     ProcessTiming timing{};
+
+    /// Position of the start of the bar that contains the block's first frame,
+    /// in quarter notes on the same timeline as `position_beats`. Negative in
+    /// pre-roll. Meaningful only when `has_transport(TransportField::BarStart)`
+    /// is true, and only ever set from what the host reported: unlike `bar`,
+    /// no adapter derives it from the meter, so it stays correct after a
+    /// time-signature change the processor never saw. (A Pulp host that has no
+    /// bar start itself sends hosted CLAP, VST3 and AU v3 plug-ins one counted
+    /// from beat 0, and hosted LV2 plug-ins only when its context has no
+    /// validity mask.) A value the playhead does not lie in, when position and
+    /// meter are known, is left unavailable.
+    /// Sources: VST3
+    /// `barPositionMusic`; AU `currentMeasureDownBeat`; CLAP `bar_start`; LV2
+    /// `time:beat - time:barBeat` of one Position. Unavailable on AAX, WAM,
+    /// standalone and the offline render host.
+    /// Kept after the original data members so existing field offsets do not move.
+    double bar_start_beats = 0.0;
 
     constexpr bool has_transport(TransportField field) const noexcept {
         return transport_validity.has(field);

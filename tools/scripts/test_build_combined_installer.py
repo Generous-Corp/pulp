@@ -593,6 +593,14 @@ class CombinedInstallerTest(unittest.TestCase):
         self.assertLess(script.index('combined_installer_payload.py" freeze'), script.index('productbuild --distribution'))
         self.assertIn('combined_installer_payload.py" verify-snapshot', script)
 
+    def test_named_macho_requires_readable_load_commands(self) -> None:
+        plugins = [("Fixture (Pulp)", "au")]
+        self._run_installer(plugins, macho_plugins=True, keep_symbols=True)
+        self._run_installer(plugins, macho_plugins=True, keep_symbols=True,
+                            fail_otool=True, expect_success=False,
+                            refused_after_verification=True)
+        self.assertIn("otool -l could not read", self._last_installer_output)
+
     def _write_tool(self, directory: Path, name: str, body: str) -> None:
         path = directory / name
         path.write_text("#!/bin/bash\nset -euo pipefail\n" + body, encoding="utf-8")
@@ -623,6 +631,7 @@ class CombinedInstallerTest(unittest.TestCase):
         wraptool: str = "pass",
         allow_unverified_aax_wrap: bool = False,
         macho_plugins: bool = False,
+        fail_otool: bool = False,
         keep_symbols: bool = False,
         provider_mutation: bool = False,
         signing_mutation: bool = False,
@@ -635,6 +644,8 @@ class CombinedInstallerTest(unittest.TestCase):
             tmp = Path(raw_tmp)
             fake_bin = tmp / "bin"
             fake_bin.mkdir()
+            if fail_otool:
+                self._write_tool(fake_bin, "otool", 'echo "fixture load-command error" >&2\nexit 2\n')
             capture = tmp / "distribution.xml"
             relocation_capture = tmp / "app-relocation.txt"
             pkg_argv_capture = tmp / "pkgbuild-argv.txt"

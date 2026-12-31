@@ -61,27 +61,28 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreAudioKit/CoreAudioKit.h>
 #import <TargetConditionals.h>
-#include <array>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <limits>
 #import <mach/mach_time.h>
 #include <memory>
-#include <pulp/format/detail/main_thread_timer.hpp>
+#include <optional>
 #include <pulp/events/plugin_main_thread.hpp>
 #include <pulp/format/adapter_boundary.hpp>
-#include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/ara.hpp>
 #include <pulp/format/au_factory_presets.hpp>
 #include <pulp/format/audio_workgroup_client.hpp>
+#include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/detail/audio_buffer_list_validation.hpp>
 #include <pulp/format/detail/host_sample_position.hpp>
+#include <pulp/format/detail/main_thread_timer.hpp>
 #include <pulp/format/detail/playhead_diff.hpp>
+#include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/host_quirks.hpp>
 #include <pulp/format/parameter_text.hpp>
 #include <pulp/format/plugin_state_io.hpp>
-#include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/quirk_apply.hpp>
 #include <pulp/format/registry.hpp>
@@ -94,12 +95,12 @@
 #include <pulp/runtime/alive_token.hpp>
 #include <pulp/runtime/assert.hpp>
 #include <pulp/runtime/log.hpp>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
 #include <pulp/runtime/trace_session.hpp>
 #include <pulp/signal/scoped_flush_denormals.hpp>
 #include <pulp/state/parameter_event_queue.hpp>
 #include <vector>
-#include <pulp/runtime/plugin_instance_hooks.hpp>
 
 namespace pulp::format::au {
 
@@ -219,6 +220,8 @@ struct AUBridge {
     // inside process(). Declared after processor so it outlives every render
     // that consults it.
     StateRestoreGate state_restore_gate;
+    // Keeps saved work from being replaced by less than it was.
+    plugin_state_io::StateKeeper state_keeper;
     // Factory presets, bound after define_parameters(). Declared after `store`
     // so reverse member destruction retires the PresetManager while the store
     // it holds a reference to is still alive.
@@ -520,6 +523,7 @@ struct PulpWeakUnit {
 /// bug that the AU v2 path used to hit).
 - (pulp::format::Processor *)pulpProcessor;
 - (pulp::state::StateStore *)pulpStore;
+- (pulp::format::plugin_state_io::StateKeeper*)pulpStateKeeper;
 - (pulp::runtime::AliveToken::Handle)pulpOwnerAlive;
 
 /// ARA companion factory, surfaced under the KVO-standard property
@@ -792,6 +796,7 @@ struct PulpWeakUnit {
     // Weak, so a tick that races the last release finds nil instead of handing
     // observers a unit that is already deallocating.
     auto weakUnit = std::make_shared<PulpWeakUnit>(self);
+    _bridge.state_keeper.start();
     _stateDirty.start(*_bridge.processor, [weakUnit] {
         // Released even when an observer throws.
         struct Retained {
@@ -1969,6 +1974,38 @@ struct PulpWeakUnit {
             bridge->param_events.sort();
         } // end MIDI-input no-alloc scope
 
+        // Forward what is in midi_out to the host via the AUv3
+        // MIDIOutputEventBlock. The block is installed by the host on an
+        // ARC-managed retained property; we capture it via `self` at
+        // block-creation time so the retain cycle stays safe.
+        const auto forward_midi_out = [&] {
+            if (midi_out.size() > 0) {
+                AUMIDIOutputEventBlock outBlock = self.MIDIOutputEventBlock;
+                if (outBlock) {
+                    for (const auto& e : midi_out) {
+                        const auto blockSampleTime =
+                            (timestamp && (timestamp->mFlags & kAudioTimeStampSampleTimeValid) != 0)
+                                ? timestamp->mSampleTime
+                                : static_cast<AUEventSampleTime>(AUEventSampleTimeImmediate);
+                        const AUEventSampleTime sampleTime = static_cast<AUEventSampleTime>(
+                            pulp::format::detail::au_event_sample_time(
+                                blockSampleTime, e.sample_offset,
+                                static_cast<int64_t>(AUEventSampleTimeImmediate)));
+                        uint8_t bytes[3] = {0, 0, 0};
+                        const uint32_t n = e.message.length();
+                        if (n >= 1)
+                            bytes[0] = e.data()[0];
+                        if (n >= 2)
+                            bytes[1] = e.data()[1];
+                        if (n >= 3)
+                            bytes[2] = e.data()[2];
+                        // cable = 0 (single-port AUv3), length = short-msg size.
+                        outBlock(sampleTime, 0, static_cast<NSInteger>(n), bytes);
+                    }
+                }
+            }
+        };
+
         // Bypass short-circuit. Consult the plugin's Bypass parameter when it
         // has one; otherwise the bridge-local atomic the host wrote via
         // setShouldBypassEffect:. When bypassed we skip `processor_->process()`
@@ -1976,9 +2013,7 @@ struct PulpWeakUnit {
         //   * effects (input_channels > 0): copy input → output per
         //     channel, padding extra outputs with silence;
         //   * instruments / generators: zero-fill (no input to copy).
-        // MIDI output is intentionally empty when bypassed — matches
-        // every DAW's expectation that a bypassed effect does not emit
-        // arpeggiator notes or MIDI FX into the host's bus.
+        // Bypass emits only releases for MIDI the processor left held.
         const bool bypassed = (bridge->bypass_param_id != 0)
             ? (bridge->store.get_value(bridge->bypass_param_id) >= 0.5f)
             : bridge->bypass_flag.load(std::memory_order_acquire);
@@ -1999,6 +2034,11 @@ struct PulpWeakUnit {
             // implementorValueProvider reads the store live, so the host
             // reflects the settled value on its next poll.
             bridge->store.reset_triggers_rt();
+            // The processor cannot end what it left sounding while it is bypassed.
+            if (bridge->panic_state) {
+                bridge->panic_state->release_held(midi_out);
+                forward_midi_out();
+            }
             bridge->timing_block_skipped = true;
             bridge->refused_event_reset_pending =
                 bridge->refused_event_reset_pending || event_admission.refused != 0;
@@ -2029,7 +2069,9 @@ struct PulpWeakUnit {
             NSInteger time_sig_denominator = 0;
             double current_beat_position = 0.0;
             NSInteger sample_offset_to_next_beat = 0;
-            double current_measure_downbeat_position = 0.0;
+            // NaN, not zero: a host that returns YES without writing the
+            // downbeat must not look like a bar starting at the origin.
+            double current_measure_downbeat_position = std::numeric_limits<double>::quiet_NaN();
             const BOOL ok = musicalContextBlock(
                 &tempo_bpm,
                 &time_sig_numerator,
@@ -2051,6 +2093,7 @@ struct PulpWeakUnit {
                 ctx.position_beats = current_beat_position;
                 ctx.transport_validity.set(
                     pulp::format::TransportField::BeatPosition);
+                pulp::format::detail::set_host_bar_start(ctx, current_measure_downbeat_position);
             }
         }
         bool timing_has_transport = false;
@@ -2277,6 +2320,7 @@ struct PulpWeakUnit {
             bridge->timing_block_skipped = true;
             return noErr;
         }
+        bridge->state_keeper.rendering();
 
         // MPE sidecar: run inbound MIDI through the voice tracker and attach the
         // resulting per-note expression buffer to the processor for the duration
@@ -2361,28 +2405,7 @@ struct PulpWeakUnit {
             });
         }
 
-        // Forward any MIDI the Processor emitted to the host via the AUv3
-        // MIDIOutputEventBlock. The block is installed by the host on an
-        // ARC-managed retained property; we capture it via `self` at
-        // block-creation time so the retain cycle stays safe.
-        if (midi_out.size() > 0) {
-            AUMIDIOutputEventBlock outBlock = self.MIDIOutputEventBlock;
-            if (outBlock) {
-                for (const auto& e : midi_out) {
-                    const AUEventSampleTime sampleTime =
-                        static_cast<AUEventSampleTime>(pulp::format::detail::au_event_sample_time(
-                            timestamp->mSampleTime, e.sample_offset,
-                            static_cast<int64_t>(AUEventSampleTimeImmediate)));
-                    uint8_t bytes[3] = {0, 0, 0};
-                    const uint32_t n = e.message.length();
-                    if (n >= 1) bytes[0] = e.data()[0];
-                    if (n >= 2) bytes[1] = e.data()[1];
-                    if (n >= 3) bytes[2] = e.data()[2];
-                    // cable = 0 (single-port AUv3), length = short-msg size.
-                    outBlock(sampleTime, 0, static_cast<NSInteger>(n), bytes);
-                }
-            }
-        }
+        forward_midi_out();
 
         return noErr;
     };
@@ -2509,7 +2532,11 @@ struct PulpWeakUnit {
 
 - (NSDictionary<NSString *, id> *)fullState {
     if (!_bridge.processor) return [super fullState];
-    auto data = pulp::format::plugin_state_io::serialize(_bridge.store, *_bridge.processor);
+    auto data = _bridge.state_keeper.save(_bridge.store, *_bridge.processor);
+    // AU v3 has no error to return here. No state at all is the only answer a
+    // host cannot take for a complete one.
+    if (data.empty())
+        return nil;
     NSData *nsData = [NSData dataWithBytes:data.data() length:data.size()];
     NSMutableDictionary *state = [[super fullState] mutableCopy] ?: [NSMutableDictionary new];
     state[@"pulpState"] = nsData;
@@ -2522,6 +2549,7 @@ struct PulpWeakUnit {
     // As in AU v2, a preset notice must not interrupt an automation gesture.
     if (!_stateDirty.take(_bridge.store.open_gesture_count() != 0))
         return;
+    _bridge.state_keeper.change_reported(true);
     [self willChangeValueForKey:@"fullState"];
     [self willChangeValueForKey:@"fullStateForDocument"];
     [self willChangeValueForKey:@"currentPreset"];
@@ -2535,6 +2563,11 @@ struct PulpWeakUnit {
 }
 
 - (void)setFullState:(NSDictionary<NSString *, id> *)fullState {
+    // Asked first: the base class may already write parameters.
+    std::optional<pulp::format::plugin_state_io::StateKeeper::Loading> loading;
+    if (_bridge.processor)
+        loading.emplace(_bridge.state_keeper, _bridge.store, *_bridge.processor);
+    const auto before = _bridge.store.serialize();
     [super setFullState:fullState];
     NSData *nsData = fullState[@"pulpState"];
     if (nsData && _bridge.processor) {
@@ -2544,9 +2577,13 @@ struct PulpWeakUnit {
         // with the audio thread stopped. Acquiring the gate proves no render
         // block is inside process().
         auto restore_lock = _bridge.state_restore_gate.lock_for_restore();
-        if (!pulp::format::plugin_state_io::deserialize({bytes, nsData.length},
-                                                        _bridge.store,
-                                                        *_bridge.processor)) {
+        // The base class writes the parameter values it saved. Take them back, so
+        // that refusing the state leaves work in progress as it was. A new
+        // instance keeps them: they may be all that can be read of its state.
+        if (!loading->was_untouched() && _bridge.store.serialize() != before)
+            _bridge.store.deserialize(before);
+        if (!_bridge.state_keeper.load({bytes, nsData.length}, _bridge.store, *_bridge.processor,
+                                       *loading)) {
             pulp::runtime::log_warn("AU: failed to restore plugin state");
         }
     }
@@ -2558,6 +2595,10 @@ struct PulpWeakUnit {
 
 - (pulp::state::StateStore *)pulpStore {
     return &_bridge.store;
+}
+
+- (pulp::format::plugin_state_io::StateKeeper*)pulpStateKeeper {
+    return &_bridge.state_keeper;
 }
 
 - (pulp::runtime::AliveToken::Handle)pulpOwnerAlive {

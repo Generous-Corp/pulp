@@ -212,6 +212,37 @@ For each checkpoint, read `availability` before using `phase_rad` or
 Read `structuredContent.exit_code` even when `isError` is true. A failed
 assertion (1) keeps its evidence. Unavailable readings (2) carry a reason.
 
+To check a reported delay, call `pulp_audio_validate` with
+`{"operation":"latency","file":"wet.wav","reference":"dry.wav","reported_samples":13}`.
+Use a unity-gain path with broadband noise, or set `latency_policy` to
+`"marker"` for a single pulse. Read `measured_samples` and `delta_samples`
+only when their availability flags are true. Omitting the report can still
+yield a measured delay, but the comparison remains unavailable (exit 2).
+
+For a comparison gate call `pulp_audio_validate` with
+`{"operation":"compare","reference":"reference.wav","file":"candidate.wav","mode":"spectral","tolerance":-60}`.
+Match the rates, channels and lengths. Spectral checks the worst whole-record
+magnitude difference in dBFS RMS and preserves gain. Use `mode: "null"` to
+check peak sample error instead. A silent spectral pair needs an active
+capture before it can yield a verdict.
+
+For programme loudness, call the same tool with `operation: "loudness"` and
+the captured `file`. The report includes integrated LUFS, LRA, sample peak and
+oversampled true peak, with an `availability` entry for each reading. Optional
+limits are `integrated_lufs_min`, `integrated_lufs_max`, `lra_max` and
+`true_peak_max`. For example, `{"operation":"loudness","file":"levels.wav","lra_max":15}`
+checks a 15 LU maximum. LRA uses separately gated three-second windows.
+A measured 21 LU range returns exit 1 and preserves the number in
+`structuredContent.lra_lu`. A partial final hop may be zero-padded for measurement, while
+eligibility always uses the real frame count. Incomplete windows, unsupported
+rates, malformed or truncated WAVs, non-finite samples and over-limit finite
+samples return exit 2 with a reason. The structured report carries the shared
+Doctor `schema_version`, `analyzer: "loudness"`, and basename `scenario`.
+Absolute local paths are omitted from JSON reasons by default. The default
+channel order is L/R/C/LFE/Ls/Rs/Lrs/Rrs for supported layouts, with LFE
+excluded from BS.1770 loudness. Empty or underflowing numeric limits are
+refused instead of being converted to zero.
+
 Use `pulp_audio_compare` to get an advisory before/after **judgment** between two
 WAVs (measure → compare → judge) through `pulp audio compare`. It delegates to the
 opt-in Audio Quality Lab tool, level-matches, runs one axis (`profile`), and

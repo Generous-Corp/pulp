@@ -54,7 +54,10 @@ static const Command commands[] = {
     {"fmt", "Run clang-format on the source tree", cmd_fmt},
     {"cache", "Manage SDK and asset cache", cmd_cache},
     {"bench", "Compare plugin bundles with paired controls and statistics", cmd_bench},
-    {"audio", "Render offline audio and validate phase, group delay and levels", cmd_audio},
+    {"audio",
+     "Render offline audio and validate phase, group delay, latency, loudness, aliasing, "
+     "sidebands and spectral differences",
+     cmd_audio},
 #if PULP_ENABLE_PROJECT_PACKAGE
     {"seq", "Inspect and edit timeline projects", cmd_seq},
     {"render", "Render a timeline project to WAV", cmd_render},

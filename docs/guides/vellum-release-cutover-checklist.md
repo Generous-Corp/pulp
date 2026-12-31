@@ -2,7 +2,7 @@
 
 Complete these checks for `windows-x64`, `windows-arm64`, `linux-x64`, and
 `linux-arm64` before adding the corresponding platform to
-`ui_from_vellum_platforms`. The list currently contains only `darwin-arm64`.
+`ui_from_vellum_platforms`. The list contains `darwin-arm64` and `darwin-x64`. Both macOS SDKs use the Vellum UI seam.
 Use [the release workflow](../../.github/workflows/release-cli.yml) and
 [the release pipeline guide](release-pipeline.md) for the build and publication
 steps.
@@ -121,3 +121,34 @@ steps.
   configure options for the other legs with their existing release
   contracts. Retain the build, verification, and GPU-audio dispatch results
   for each architecture.
+
+## Check for remaining UI consumers
+
+Run the [UI inventory](../../tools/scripts/pulp_ui_deletion_inventory.py)
+from a tracked checkout before proposing a removal.
+
+```sh
+python3 tools/scripts/core_ui_ownership.py --list
+python3 tools/scripts/pulp_ui_deletion_inventory.py --summary
+python3 tools/scripts/pulp_ui_deletion_inventory.py --check-canvas-removal
+python3 tools/scripts/pulp_ui_deletion_inventory.py --check-view-removal
+```
+
+Pass a repository-relative view file or directory after `--check-view-removal`
+to include callers in the rest of the view tree. The report separates
+Pulp-owned files, including editor attachments, from removal candidates.
+Retained files still count as callers. A local CMake source or quoted
+include takes precedence over a matching filename elsewhere. If a private
+include could name more than one file, resolve the entry in
+`ambiguous_references` before removal.
+Both checks reject platform dependencies, legacy release modes, and CMake
+files the scanner could not read. They also reject workflow flags that
+request the old UI or leave the choice to an unresolved variable. Both
+verify the export receipt against its pinned digest. The canvas check
+requires the exported 2D sources to be present and pinned and checks
+ownership separately to catch tracked sources missing from the receipt.
+
+Use `--census` to inspect callers across the UI, tools, build options and
+renderer dependencies. Use `--check-zero` to require an empty census. These
+checks read tracked sources. Verify generated consumers, installed packages
+and native behavior separately.

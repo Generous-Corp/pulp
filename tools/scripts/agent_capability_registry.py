@@ -24,6 +24,9 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/signal/smoothed_value.hpp": "Pulp::signal",
     "pulp/signal/indexed_control.hpp": "Pulp::signal",
     "pulp/signal/control_math.hpp": "Pulp::signal",
+    "pulp/signal/chorus.hpp": "Pulp::signal",
+    "pulp/signal/phaser.hpp": "Pulp::signal",
+    "pulp/signal/reverb.hpp": "Pulp::signal",
     "pulp/host/signal_graph_authoring.hpp": "Pulp::host",
     "pulp/host/signal_graph.hpp": "Pulp::host",
     "pulp/host/signal_graph_runtime.hpp": "Pulp::host",
@@ -192,9 +195,42 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # Public headers can leave the frozen legacy bucket only through one of these
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
+    {'include': 'pulp/signal/character_delay/primitives.hpp', 'fingerprint': 'sha256:8f6d360cc5ff62363b96182a1bc32fec9f17dd16e6ebc2a2b6369285f94c8851', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Shared delay-loop filter and state primitives; inverse shelves preserve the forward cutoff clamp and invert the prewarped pole without changing sample loops.'},
+    {'include': 'pulp/audio/sample_heritage_engine.hpp', 'fingerprint': 'sha256:be05157c7cc2d5d1d48f418e78f80350a96db7376e7ebf3996c359d8365487d1', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Prepared sampler heritage execution and fixed-capacity filter state; processing infrastructure behind the sampler rather than an independent authoring capability.'},
+    {'include': 'pulp/audio/sample_heritage_voice_dsp.hpp', 'fingerprint': 'sha256:ce2acce9f6864255ae7d1c3734bd8f69d0e25b184e6eea42f94c39b4d0f3c623', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Typed per-voice heritage block execution with prepared coefficients and fixed filter storage; shared sampler processing infrastructure.'},
+    {
+        'include': 'pulp/signal/transient_phase_policy.hpp',
+        'fingerprint': 'sha256:cd0c79e7d294f06c7c35fdfac4f65f8ccdfca65321d0f383a8d48f824b33837a',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Prepared spectral-flux detector for phase reset control; counts silent analysis frames toward its refractory interval without allocating. No independent generator capability.',
+    },
+    {
+        "include": "pulp/signal/dc_blocker.hpp",
+        "fingerprint": "sha256:da3409d6883d50cdf79ac7c55b9d3eb6d78ed3d9f43cdd1a13629227f62745b8",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "One-pole DC removal used by audio processors; a bounded DSP primitive with finite recursive history and no separate installed agent capability.",
+    },
+    {
+        "include": "pulp/signal/frequency_shifter_ssb.hpp",
+        "fingerprint": "sha256:fa54920051204da5562dc32c689c8c818df9765afabc76d00de39dfd68e2cd1c",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Hilbert quadrature and single-sideband frequency-shift primitives with prepared delay storage; no separate installed agent capability claim.",
+    },
+    {
+        "include": "pulp/signal/ota_cascade_filter.hpp",
+        "fingerprint": "sha256:a31baec757274f5400c713214d0611d96a3fdc00c5247ff5e080aa24aa945e19",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Fixed-storage nonlinear cascade and oversampling engine for analog filter voicings; a shared DSP implementation without a separate installed agent capability.",
+    },
+    {'include': 'pulp/audio/audio_focus.hpp', 'fingerprint': 'sha256:caaf1e488668a0e65baa2eb6f54775663f8b0f27c48ad47e71a8ea51d4356ce8', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Cross-platform control-thread audio-focus observer registry with atomic current-state reads and bounded subscription lifetime; infrastructure rather than an audio generator capability.'},
     {'include': 'pulp/audio/performance_gesture.hpp', 'fingerprint': 'sha256:22e56bff24ed6c7f9bd2a8c9d1d10edfe72cc41f1b54d9c99d095213d3aa00f7', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Allocation-free normalized physical-performance gesture and deterministic voice variation contract used by plugin, offline, and Forge adapters.'},
     {'include': 'pulp/audio/performance_gesture_adapter.hpp', 'fingerprint': 'sha256:384bc883ce28dbbeb04cda1d9deb56bf914271e0dfaedaac1f4205b78b80cdbc', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Stable control-identity mapping into the shared performance gesture contract; adapter infrastructure, not an independent generator capability.'},
     {'include': 'pulp/audio/external_source.hpp', 'fingerprint': 'sha256:4d6fffeb440abfa7265aab0965da5fed295cfc889436e5498a22886402efc5e0', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Provider-neutral external audio source descriptors, lifecycle, timestamps, and realtime reader seam; application integration infrastructure without a generator capability.'},
+    {'include': 'pulp/signal/multichannel_phase_coordinator.hpp', 'fingerprint': 'sha256:f6a7e9d251de4201e6f0bae88e9993527ceda039941eb89e1fab54930cafaaa1', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Prepared phase propagation and channel-coherent spectral rotation helper; realtime infrastructure rather than an independent generator capability.'},
     {'include': 'pulp/audio/synthetic_external_source.hpp', 'fingerprint': 'sha256:e68f31aee51f497c7216ef7b2f5516e9182274476c160d4966097e560b2c475c', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Deterministic provider fixture for external audio source conformance tests; no shipped generator capability.'},
     {'include': 'pulp/midi/detail/sysex_bytes.hpp', 'fingerprint': 'sha256:48962f63d4eda0319ab2f323873f7f808eb072b05b9bfa62ca4e0d7d1aa7802f', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Internal byte classification and strict single-frame scanner shared by device output validation and dump inspection.'},
     {'include': 'pulp/midi/sysex_accumulator.hpp', 'fingerprint': 'sha256:2340943679c7aef93d84033719138c54d0e23f063d82ff5c4ca107427deaf12a', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Assembles framed SysEx from live transport bytes, including interleaved realtime and aborted messages.'},
@@ -635,8 +671,18 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
+        "include": "pulp/audio/audio_boundary_report.hpp",
+        "fingerprint": "sha256:c67aa3c67cccb76511675269f39d10ed56012c3dd803a37ef948704ea2202725",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Report of where standalone audio was lost, built from probe and device "
+            "readings; a developer diagnosis, not a generator-facing DSP capability."
+        ),
+    },
+    {
         "include": "pulp/audio/async_block_worker.hpp",
-        "fingerprint": "sha256:1b91118a46365bbfc75a00a7676897e8552f6880593911839cd4ec94af340cc2",
+        "fingerprint": "sha256:2ba9d6c9c42ee5f623ec69e5ab1c2bef277facec58f56e1ad2354a1e3d598fae",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -776,7 +822,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             ("pulp/signal/diode_bridge_compressor.hpp", "sha256:2384a18231c9cfcff6b8823613050334776113aac5e6c7de76f6f3cd44e942a3"),
             ("pulp/signal/feedforward_compressor.hpp", "sha256:afcd1e63df356725f2256c0b449900c894e1120f016ac511512cc94b11263524"),
             ("pulp/signal/fet_compressor.hpp", "sha256:45e9524c1ca8d7a5e5a3c7e18c997710e0d5a13b05a5c3c2717f7640c5dd03ee"),
-            ("pulp/signal/noise_gate.hpp", "sha256:da905cabc0fd988ab957fbd5d7f55c95119d1883a1384ef6be854d12f6d4f6ce"),
+            ("pulp/signal/noise_gate.hpp", "sha256:89b5a8fd0479d9a602f843dc06027ce71ccf11bba10fc513b03162f7a6ec7f0c"),
             ("pulp/signal/vca_compressor.hpp", "sha256:2f484f202dc2d75d2e87fc5683d8a6efa34f4143b120c761f5c16c330877077c"),
         ]
     ],
@@ -854,7 +900,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/lfo.hpp",
-        "fingerprint": "sha256:cf8ba3b89400e1807b5cc4576bafd5f58046780ad68d073bdbda6131762d8adf",
+        "fingerprint": "sha256:ab9f4f401c1f869322307970cdbd0c9a53c8b7766a44e34d3d40d3fa0f8fe004",
         "disposition": "capability_support",
         "capability_keys": ["signal.unison-voice-primitives"],
         "rationale": (
@@ -865,13 +911,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/lfo_sampling.hpp",
-        "fingerprint": "sha256:214e987fd3a805efa820889090dfd2bbb662fc58052f49ca959d7606306c3837",
+        "fingerprint": "sha256:bdce414092ddde7cc626b62653722792ee6c139286bd5f26ef8541211dee5b60",
         "disposition": "capability_support",
         "capability_keys": ["signal.unison-voice-primitives"],
         "rationale": (
             "Pure sampling of an LFO waveform without aliasing: the interval mean a "
             "block-rate consumer takes and the polyBLEP / polyBLAMP waveform an audio-rate "
-            "consumer takes. DSP support used by LfoT and by plugins; not a generator-facing "
+            "consumer takes. Non-finite phase is mapped to a finite stopped value before math. DSP support used by LfoT and by plugins; not a generator-facing "
             "capability contract in this slice."
         ),
     },
@@ -898,7 +944,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         }
         for include, fingerprint in [
             ("pulp/signal/realtime_pitch_time_geometry.hpp", "sha256:236b802fc225c39fc7ffc40d7861db34bf3ba21952033a7d831dbdbafed2a3c8"),
-            ("pulp/signal/realtime_pitch_time_processor.hpp", "sha256:519987d3e9742d2be9fcab3289808ed58b8f1fe5e245e92885c900726ad15809"),
+            ("pulp/signal/realtime_pitch_time_processor.hpp", "sha256:daae2d9cf608511d4e53b2fdc669c5696374a8f877288ac1c4affabbbbe69f14"),
             ("pulp/signal/spectral_envelope_shifter.hpp", "sha256:7b5faef1b77c5bf406357f58c8988c5fc4d2e769ec5882d17f053f672f24fe42"),
         ]
     ],
@@ -1054,14 +1100,24 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
+        "include": "pulp/audio/format_reader_source.hpp",
+        "fingerprint": "sha256:00cdd9b407088ee153884b90bab0eb4de9b10b984ca54bd42d2d5f5ad6817924",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Seekable file-source adapter that decodes a control-thread snapshot and "
+            "copies samples during callback playback without reader access."
+        ),
+    },
+    {
         "include": "pulp/signal/units.hpp",
-        "fingerprint": "sha256:2f0af86ba3fccbb3017339235c05b7d43b492939c111fc67e93ee2046ee6e264",
+        "fingerprint": "sha256:d9f697ffd6bc5180d9596719b4bc0d185fc9a72b949b3c74d1243ee887af81dc",
         "disposition": "capability_support",
         "capability_keys": ["timebase.beat-division"],
         "rationale": (
-            "The signal Division compatibility vocabulary now derives from the "
-            "canonical timebase BeatDivision table. The broad signal unit-conversion "
-            "header remains outside this slice's generator-facing claims."
+            "Signal divisions derive from the canonical timebase table. Scalar "
+            "unit conversions include cancellation-free one-pole coefficients; "
+            "they do not add a generator capability."
         ),
     },
     {
@@ -1137,7 +1193,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/fast_math.hpp",
-        "fingerprint": "sha256:1ec60855acbc4b9fd41b37161c308bc3bf499c231be901222b11bfb1bf75a73e",
+        "fingerprint": "sha256:bff989f1fb76d2fe31073adbee2fe74a31a1e06a7177bed254cbb6ddab22a4d0",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1148,7 +1204,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/ladder_filter.hpp",
-        "fingerprint": "sha256:399f80b1a8d01250ac1cbad10b0c511dc5cf465e1d48a85b9489828f8908a16a",
+        "fingerprint": "sha256:d9f868678f7f6c7d37c1995e94f1563548008669065159efe691e328f9d75def",
         "disposition": "capability_support",
         "capability_keys": ["signal.drum-tom-voice"],
         "rationale": (
@@ -1168,7 +1224,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/biquad.hpp",
-        "fingerprint": "sha256:6a885b8c54ff3ba32c66b3647036e7e12d6aeec763d751e967611917a364c396",
+        "fingerprint": "sha256:38a651ffd4d25b553477e19ec5cd1109946223dfb3ae61771cc60622bd3ac734",
         "disposition": "capability_support",
         "capability_keys": ["signal.sos-cascade"],
         "rationale": (
@@ -1251,13 +1307,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/audio_renderer.hpp",
-        "fingerprint": "sha256:30d828065840260d373f642721a9d1b35a87b12279fc5b38a1f9be529d09a7d3",
+        "fingerprint": "sha256:62ce54b97164da7c8bcd5d358651f3d99f1a4f5b3a3dd9d2e5c644b93c496f55",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
             "Bounded timeline media decode and playback rendering feed the playback "
-            "compiler and its immutable asset pool. The operations run off the audio "
-            "thread and are infrastructure for timeline rendering."
+            "compiler and its immutable asset pool. Clip-end ordering is prepared off "
+            "the audio thread for allocation-free render lookup."
         ),
     },
     {
@@ -1665,7 +1721,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/transport.hpp",
-        "fingerprint": "sha256:482eca0bee5e4d234b272f9826a7e91ee995f5afc53d4ab24739aff157f78e8c",
+        "fingerprint": "sha256:768e73187e779b654e79377485678f0bcd99aa0ccf41eec8974d706a4521836a",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1675,6 +1731,16 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             "aliased identity. It is the playback engine's own control object; its "
             "agent-facing exposure is claimed by the capability rows that bind a "
             "transport surface, not by this header."
+        ),
+    },
+    {
+        "include": "pulp/signal/modal_bank.hpp",
+        "fingerprint": "sha256:9121b356e978159a66ccd3dcd05d7403071615d8b13b01f08fccedb428dd7eec",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Realtime modal resonator bank with fixed-capacity storage and mode state "
+            "management. The bank has no independent agent capability."
         ),
     },
     {
@@ -1696,6 +1762,43 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             "The classic comb-and-allpass reverb tier, driven by the same fdn::Param set as "
             "the FDN engine. A processor primitive driven from the owner's own process(); "
             "it makes no installed agent capability claim of its own."
+        ),
+    },
+    {
+        "include": "pulp/signal/lookup_table.hpp",
+        "fingerprint": "sha256:b40b63effebd97304479ec5c968f88f4245fdb360966add9fd26e89c2f10fefb",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Prepared scalar interpolation for signal shaping with no independent agent capability.",
+    },
+    {
+        "include": "pulp/signal/chorus.hpp",
+        "fingerprint": "sha256:0227c94d012397ab78d35d97aa89ac3e10922cfa4d219de4bf7e74cb6a7ac62c",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "The scalar Chorus processor is realtime signal infrastructure reached through "
+            "owner processing paths; it makes no independently advertised agent capability claim."
+        ),
+    },
+    {
+        "include": "pulp/signal/phaser.hpp",
+        "fingerprint": "sha256:086c724abd00fa517763c0fd246488f969787a8626e2284c597b7c3861e09a79",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "The scalar Phaser processor is realtime signal infrastructure reached through owner "
+            "processing paths; it makes no independently advertised agent capability claim."
+        ),
+    },
+    {
+        "include": "pulp/signal/reverb.hpp",
+        "fingerprint": "sha256:4ab00dfa338e87cb64491f6f03c56edf5c44250df2e2dc1648abfde2186ede9c",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "The scalar four-line reverb processor is realtime signal infrastructure reached "
+            "through owner processing paths; it makes no independently advertised agent capability claim."
         ),
     },
     {
@@ -1833,7 +1936,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/convolver.hpp",
-        "fingerprint": "sha256:dcf17ae7acdf07ad6bfc3082876bf5c2f695a9dda49c933f56a074b3a7b5621d",
+        "fingerprint": "sha256:9dbf005fecd8c7cc7e23934b7922aafd2f32af1edfaf529d0171428e8d11ab68",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1993,7 +2096,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/halfband_iir.hpp",
-        "fingerprint": "sha256:c47732fc56150293213d048f7ac113f3f3ac0341a83167eb40bae9c4f89ccdfc",
+        "fingerprint": "sha256:e7a145259edac615236aba3fc08c1705a7a44633968e5bdb0d14598191a17fa7",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -2005,7 +2108,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/oversampling.hpp",
-        "fingerprint": "sha256:08bc7cb21e50cddb3cea2f9aa2405cbbf4e02ca6a2d790e03668e2e23f448760",
+        "fingerprint": "sha256:4bd334b7646a6d8c584e87bc877196d23557765387c131fd9259e1228fc7f94e",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -2078,7 +2181,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/tpt_filter.hpp",
-        "fingerprint": "sha256:44621a5e2035d72cce3ef0c62d3a334c913ef7059780d2c7475834df4dfce04f",
+        "fingerprint": "sha256:cd609986cb32e4bc84723559661f3f60497f95644c1975d734abbd6aeea0669e",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -2100,7 +2203,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/svf_bank.hpp",
-        "fingerprint": "sha256:feedf8dd0862d2fe70a0640b2f3c4cccb684ff045052f713d11fc31f527ea5d2",
+        "fingerprint": "sha256:dd5bb565f4f7d127e47f135ebafffcb4ef9b7dc42393cfc88aabc07f2d62cdbc",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -2118,6 +2221,16 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             "Static waveshaping curves (soft, hard, tanh, fold, sine fold) with a drive, as "
             "per-sample and buffer paths that agree bit for bit. A bounded DSP primitive; it "
             "makes no installed agent capability claim of its own."
+        ),
+    },
+    {
+        "include": "pulp/signal/character_delay.hpp",
+        "fingerprint": "sha256:c84b0b1138dfadf6d945bb9ea204fc4237f14b4602e56b2fe1b69a44e1e0d1f5",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Character delay engine shared by delay effects. Input samples that are not finite "
+            "enter the loop as silence; the header advertises no generator capability."
         ),
     },
 ]

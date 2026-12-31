@@ -303,6 +303,21 @@ class ConfigureOnlyTests(unittest.TestCase):
             (build / rel).write_bytes(b"")
         self.assertEqual(configure_only.compile_evidence(build), sorted(planted))
 
+    def test_text_meshes_are_not_objects_but_binary_and_empty_files_are(self) -> None:
+        build = self.tmp / "meshes"
+        mesh = b"# mesh\nmtllib a.mtl\nv 0.0 1.0 0.0\nf 1 1 1\n"
+        coff = b"\x64\x86\x01\x00" + bytes(16)
+        files = {"_deps/models-src/cube.obj": mesh,
+                 "_deps/models-src/real.obj": coff,
+                 "_deps/models-src/empty.obj": b"",
+                 "core/CMakeFiles/core.dir/a.cpp.obj": coff,
+                 "core/CMakeFiles/core.dir/text.cpp.o": mesh}
+        for rel, data in files.items():
+            (build / rel).parent.mkdir(parents=True, exist_ok=True)
+            (build / rel).write_bytes(data)
+        self.assertEqual(configure_only.compile_evidence(build),
+                         sorted(set(files) - {"_deps/models-src/cube.obj"}))
+
     def test_a_build_command_is_refused_before_configuring(self) -> None:
         for command in (["cmake", "--build", "{build}"], ["/usr/bin/ninja", "-C", "{build}"],
                         ["make", "-C", "{build}"]):

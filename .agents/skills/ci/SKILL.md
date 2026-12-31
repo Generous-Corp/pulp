@@ -255,8 +255,8 @@ on a real PR. Do them in order.
    the drought alarm. See `docs/guides/release-watchdog.md`.
 
    `release-cli.yml` pins `softprops/action-gh-release` to the full upstream
-   tag commit, currently v3.0.6 at
-   `76df9a0d4636bcedaa4271df5a97749b18adabf5`. Review a pin bump against that
+   tag commit, currently v3.1.1 at
+   `4b16ca36ffa01f3b44351ceb81325d21f48602d5`. Review a pin bump against that
    exact upstream tag commit and add the corresponding Vellum expansion watch
    event before merging.
 
@@ -319,11 +319,19 @@ Run the full gates if the report is incomplete or includes another failure.
 FetchContent cache. A worktree without them configures fine under raw CMake and
 silently builds without VST3 and AU, which a late `PULP_HAS_AUSDK not TRUE`
 failure then exposes. `.githooks/post-checkout` runs `./setup.sh
---link-cached-sdks` on a fresh worktree: offline, never a download, never fails
-the checkout, and prints one line naming `./setup.sh --deps-only` when the cache
-lacks a pinned SDK. A script that creates its own worktree with
-`git worktree add` gets this for free, but must still run `./setup.sh
---deps-only` (or `pulp build`) before configuring if that line appears. A git
+--link-cached-sdks` on a fresh worktree and never fails the checkout. It runs the
+`setup.sh` beside the hook, never the new checkout's own: an old one ignores the
+option and builds everything. On macOS and Linux it only makes symlinks and never
+downloads. On Windows it clones from the cache, and a nested submodule of an SDK
+may be fetched from its own URL. When something is not linked, it prints one line:
+
+- `setup.sh` exit 3, the cache lacks a pinned SDK: the line names `./setup.sh --deps-only`.
+- Exit 5, anything else: fix the reason that the line gives.
+
+A script that creates its own worktree with
+`git worktree add` gets this for free. It must still act on the line before
+configuring: `./setup.sh --deps-only` (or `pulp build`) only when the line names it,
+otherwise the repair above. A git
 checkout configured without the SDKs and without
 `PULP_REQUIRE_CHECKOUT_DEPENDENCIES=ON` now emits a CMake WARNING; `pulp build`
 sets the flag, so it fails instead. Covered by the `post-checkout-sdk-links` ctest.
@@ -526,7 +534,11 @@ with the pinned Vellum SDK fetched and verified at configure). Which runners
 build in the mode is not written in `build.yml`: its Configure step asks
 `release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH"`, which
 reads `ui_from_vellum_platforms` in `release_product_matrix.json`, the list
-that also sets each release leg's mode, and exports the answer as
+that also sets each release leg's mode. Both `darwin-arm64` and `darwin-x64`
+are Vellum UI legs. Each must have a matching `pulp.lock` SDK entry. `darwin-x64`
+is built on Apple Silicon, so any project a release step configures against that
+SDK must set `CMAKE_OSX_ARCHITECTURES=x86_64`; the default, arm64, is refused by
+the Vellum package. The step exports the answer as
 `PULP_BUILD_UI_FROM_VELLUM` for the proof check below. A platform is ON only when
 it is in that list and `pulp.lock` pins a Vellum SDK for it. Adding a platform to
 the lock alone turns nothing on; list it once Pulp has been built in the mode
@@ -5195,7 +5207,7 @@ for this triad; full design in
 oversubscription, not a code bug.** The Studio runs up to `macos_vm_cap` (2, the
 Apple guest limit) concurrent build VMs. RELATIVE-timing / CPU-budget / benchmark
 tests (labels `performance`, `bench`, `quality-lab` — e.g. heritage-performance's
-"Representative chain stays within the shipping CPU budget", a ratio ≤ 2.0×1.05
+"Representative chain stays within the shipping CPU budget", a ratio ≤ 2.0×1.10
 vs an in-run baseline) tolerate steady load but NOT the load *variance* a sibling
 VM's bursty compile creates → they flake whenever 2 gate builds run at once. It is
 NOT a real failure and re-running makes it worse (adds load). Those labels are now
@@ -6276,6 +6288,13 @@ They pushed out the Windows build ccache that PRs restore. So:
 - Guard both on `runner.environment == 'github-hosted'`. Self-hosted runners
   keep these paths on local disk.
 
+- Save a compiler cache when it is out of date, not when a CMake file changes.
+  `build.yml` saves after a main build with 150 or more misses. On 2026-12-28
+  and 29 its CMake-hash key kept two outdated entries: 25 pull request jobs each
+  compiled about 600 files again (17 minutes), while 15 saves of 1.3 GB went out.
+- Do not store an entry per commit from a workflow that only runs on main. The
+  non-Skia guard and CodeQL's overlay databases wrote about 800 MB a push.
+
 Check the budget with `gh api repos/Generous-Corp/pulp/actions/cache/usage` and
 `actions/caches?per_page=100`. An entry whose `ref` is a PR or
 `gh-readonly-queue` ref is quota nothing else can read.
@@ -6705,6 +6724,9 @@ bisectable.
       A red `spacing-unverified` drain is the gate failing closed: the open-PR
       lookup failed or no verified bump landing was found. The liveness alarm
       reads the same spacing value and counts its grace from eligibility.
+      Failed SDK releases with no retry due can shorten spacing to a one-hour
+      floor. Evidence is read only before normal expiry; pending or unreadable
+      evidence keeps normal spacing. The alarm uses the same deadline.
   - **A plugin-only patch intent is held, not lost.** With no bump PR open
       and only `plugin=patch` pending, the PR-route drain reports `held` and
       opens nothing. The intent rides the next bump another surface needs (or
@@ -7281,6 +7303,11 @@ bisectable.
   is not re-dispatched, because the frozen sources fail identically every time.
   Fix it on main and let the next tag publish; re-dispatching that tag by hand
   only burns another release matrix.
+- **The reconciler retries an unknown release failure once.** If the retry fails
+  in the same job and step with the same first error line, the circuit opens. An
+  error that no re-run of the tag can change belongs in
+  `TAG_IMMUTABLE_FAILURE_SIGNATURES`, with a test that quotes the log, so it
+  stops at the first failure.
 - **Each incident entry carries a diagnosis: run, job › step, first error line,
   cause class, fix, verify** (`tools/scripts/release_failure_diagnosis.py`). For
   `ERROR: sha256 mismatch` it names the `tools/deps/manifest.json` line and both
@@ -10537,6 +10564,11 @@ What it does:
   row, or absent from three in a row) and comments once on the entry's issue. Remove them,
   and remove an entry when its fix lands. A shard in which every test skipped
   is incomplete. `postsubmit.yml` calls this workflow without the gate.
+- The first shard uploads `nightly-timing-tests` (kept three days): the
+  heritage CPU budget, the audio reader wake-up and the graph pacing tests, with
+  `COMMIT` and `SHA256SUMS`. The runner is a shared virtual Mac, so these timings
+  follow its load; a quiet Mac can rerun them from the archive without a build.
+  Take the archive only from a `schedule` run on `main`.
 - On a **failed** run, opens or updates a single de-duplicated
   tracking issue and auto-closes it on the next green run — the same
   watchdog pattern as `auto-release-watchdog.yml` and
@@ -14566,6 +14598,16 @@ its fetches and then lets its fail-closed checks decide) and give the step a
 jobs with `filter=all`: the jobs API defaults to the latest attempt, which hides the
 cancelled attempt you are looking for.
 
+
+## A test must not spend the shared anonymous GitHub reads
+
+An HTTP 403 from `api.github.com` in one job can be caused by another: reads
+without a token count per internet address, 60 an hour, for all runners behind
+it. Pulp's tests once used them up through the update check of the `pulp`
+command. Keep `PULP_UPDATE_CHECK_DISABLED` in the build job, `gates.sh` and
+`local_diff_cover.sh` (`test_ci_throughput_workflows.py` checks all three), and
+give any read that a job depends on a token. To see what is left, query
+`https://api.github.com/rate_limit` without a token; that call is free.
 
 ## Probe a pid through `process_liveness.pid_alive`, never `os.kill(pid, 0)`
 

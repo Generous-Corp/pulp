@@ -291,13 +291,23 @@ Rack-saved file with `json.load()` therefore reports a misleading UTF-8 error;
 moving or renaming the file is unrelated.
 
 `rack_open.py` distinguishes the two formats from the immutable input bytes.
-Archived patches are decoded only by the adjacent `rack_patch_decode` helper,
-built from the pinned vendored zstd decoder. The helper parses the tar in
-memory, accepts exactly one regular root `patch.json` plus Rack's zero-byte root
-directory entry, caps both input and expanded data, and rejects traversal,
-links, nested directories, duplicates, bad checksums and trailing ambiguity.
-It never extracts a member and never depends at runtime on Homebrew, `tar`,
-`zstd`, Python extensions, or Rack itself.
+Check a compressed save against the actual selected toolchain. A loose or
+installed script uses its adjacent `rack_patch_decode`. Inside a signed app or
+plug-in the decoder lives at `Contents/Resources/build/rack_patch_decode`.
+Testing only an installed copy hides a broken first launch from the bundle.
+
+The decoder reads one regular root `patch.json` in memory. Rack's stock
+template also contains a zero-byte `modules/` directory and numeric module
+directories with a `wavetable.wav`. The helper skips that data after checking
+its container and length. The identity must still hash the whole archive.
+Other assets are unsupported. Keep the size limits, metadata-only AppleDouble
+checks and rejection of traversal, links, duplicates, bad checksums and
+trailing ambiguity. Never extract these files to preview a patch.
+
+Stage that executable with a fixed basename in a unique directory. With a
+random output filename, the Apple linker changes the Mach-O UUID even for
+identical inputs. Signing-independent content checks then report false drift
+between fresh builds.
 
 Build the helper on the maintainer/package path with
 `tools/rack/build_rack_patch_decode.sh build/rack_patch_decode`. The signed app
@@ -523,6 +533,19 @@ allowed installed candidate fits the parameter values and has measured Cartog
 jacks for every connected endpoint. Keep explicitly requested identities
 intact. If zero or multiple candidates fit, leave the identity for lint and
 retry.
+
+Before a Cartog scan, pass one installed pack and model names from that
+pack. Bare model slugs and matching `Pack/Model` names work. A mixed pack,
+an absent model or selectors after `--all` stop before Rack opens.
+Generation reports every unavailable pair. Retry suggestions come from
+the visible, permitted installed choices. Similar spelling alone never
+authorizes moving the cables to a different model.
+
+“Only this oscillator for the carrier” leaves room for a mixer. A closed list
+of model slugs still permits repeated instances. A closed list of individual
+modules requires one of each. For fresh generations, an exact repeated cable
+with a distinct ID can be collapsed before lint. Preserve the raw reply,
+leave contested inputs to lint and never apply this repair to a user's edit.
 
 Rack parameter IDs and physical jack indices are separate. If a cable targets
 an invalid input index and that index names a `<control> CV` parameter, remap

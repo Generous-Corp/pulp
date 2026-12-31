@@ -551,6 +551,38 @@
                 "kind": "option"
               },
               {
+                "name": "--latency",
+                "kind": "flag"
+              },
+              {
+                "name": "--reported-samples",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-policy",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-tolerance",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-expect",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-max-delay",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-marker",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-intrinsic",
+                "kind": "option"
+              },
+              {
                 "name": "--group-delay-expect",
                 "kind": "option"
               },
@@ -559,8 +591,76 @@
                 "kind": "option"
               },
               {
+                "name": "--aliasing",
+                "kind": "flag"
+              },
+              {
+                "name": "--sidebands",
+                "kind": "flag"
+              },
+              {
+                "name": "--harmonics",
+                "kind": "option"
+              },
+              {
+                "name": "--max-alias-hz",
+                "kind": "option"
+              },
+              {
+                "name": "--max-alias-db",
+                "kind": "option"
+              },
+              {
+                "name": "--offset",
+                "kind": "option"
+              },
+              {
+                "name": "--length",
+                "kind": "option"
+              },
+              {
+                "name": "--carrier",
+                "kind": "option"
+              },
+              {
+                "name": "--modulation",
+                "kind": "option"
+              },
+              {
+                "name": "--max-order",
+                "kind": "option"
+              },
+              {
+                "name": "--fft-length",
+                "kind": "option"
+              },
+              {
+                "name": "--max-residual-db",
+                "kind": "option"
+              },
+              {
                 "name": "--json",
                 "kind": "flag"
+              },
+              {
+                "name": "--loudness",
+                "kind": "flag"
+              },
+              {
+                "name": "--integrated-lufs-min",
+                "kind": "option"
+              },
+              {
+                "name": "--integrated-lufs-max",
+                "kind": "option"
+              },
+              {
+                "name": "--lra-max",
+                "kind": "option"
+              },
+              {
+                "name": "--true-peak-max",
+                "kind": "option"
               }
             ],
             "subcommands": []
@@ -575,6 +675,10 @@
               {
                 "name": "--tolerance",
                 "kind": "option"
+              },
+              {
+                "name": "--json",
+                "kind": "flag"
               }
             ],
             "subcommands": []
@@ -5548,7 +5652,7 @@
       {
         "name": "claude-marketplace:pulp",
         "disposition": "pulp-owned",
-        "version": "0.580.0",
+        "version": "0.585.2",
         "source": "./",
         "min_cli_version": "0.31.0",
         "registration_keys": [
@@ -5563,13 +5667,13 @@
           "version"
         ],
         "catalog_name": "pulp",
-        "catalog_version": "0.580.0",
+        "catalog_version": "0.585.2",
         "catalog_metadata_version": "1.0.0"
       },
       {
         "name": "claude-plugin:pulp",
         "disposition": "pulp-owned",
-        "version": "0.580.0",
+        "version": "0.585.2",
         "commands": "./.claude/commands",
         "skills": "./.agents/skills",
         "registration_keys": [

@@ -665,8 +665,9 @@ plugin-declared `"Bypass"` parameter as the on/off lane. The adapter
 auto-detects that parameter at `clap_init` and short-circuits
 `clap_process` to pass-through (in→out for effects, zero-fill for
 instruments) when the cached parameter's current value is `>= 0.5`,
-without invoking `Processor::process`. MIDI output stays empty so
-bypassed MIDI FX don't leak notes — same contract the VST3 and AU v3
+without invoking `Processor::process`. The only MIDI output is releases
+(`PanicState::release_held`: the notes and sustain/sostenuto pedals the
+plug-in left held), so bypassed MIDI FX don't leak notes, the same contract the VST3 and AU v3
 adapters honour.
 
 **Param designation (declared bypass) + trigger params.** The bypass
@@ -1644,3 +1645,20 @@ In a Vellum-UI tree the GPU device layer's hook registers Dawn's native bootstra
 bundle; a refusal is logged, never fatal. A test that drives the adapter through
 `PulpClapPlugin` directly must set `descriptor_snapshot.bundle_id` itself, as
 `create_plugin()` would.
+
+### Failed saves and refused states
+
+Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
+never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
+the last good payload when `serialize_plugin_state()` throws, and gives a state a
+new instance refused back unchanged until something changes. Call
+`do_not_keep()` on the load when the host's stream reported a read error.
+`test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
+"When a save or a load fails" in `docs/guides/formats.md`.
+
+## Bar start
+
+`clap_event_transport::bar_start` has no flag of its own, and a host without a
+meter leaves it zero. It becomes `bar_start_beats` only with both the beats
+timeline and a time signature, and only when `song_pos_beats` lies inside that
+bar.

@@ -35,7 +35,7 @@
 #include "cmd_audio_waveform.hpp"
 
 static void print_audio_usage() {
-    std::cout << "pulp audio — repo-level audio analysis tooling\n\n";
+    std::cout << "pulp audio — render plug-ins and analyze audio\n\n";
     std::cout << "Usage:\n";
     std::cout << "  pulp audio model list [--json]\n";
     std::cout << "  pulp audio model status [--json]\n";
@@ -50,10 +50,30 @@ static void print_audio_usage() {
     std::cout
         << "  pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json\n"
            "      Measure transfer phase and group delay. See audio validate --help for limits.\n";
+    std::cout << "  pulp audio validate doctor tone.wav --aliasing --fundamental 4100 --harmonics "
+                 "20 --json\n"
+                 "      Gate modeled alias folds and preserve residual/model-limit evidence.\n"
+                 "  pulp audio validate doctor tone.wav --sidebands --carrier 1000 --modulation 64 "
+                 "--json\n"
+                 "      Measure resolved sidebands and residual in-band energy.\n";
+    std::cout << "  pulp audio validate doctor capture.wav --loudness --lra-max 15 --json\n"
+                 "      Measure integrated LUFS, LRA, sample peak and true peak.\n"
+                 "      Use availability reasons for short or unsupported captures.\n";
+    std::cout
+        << "  pulp audio validate compare reference.wav candidate.wav --mode spectral --tolerance "
+           "-60 --json\n"
+           "      Check whole-record magnitudes in dBFS. See audio validate compare --help.\n";
+    std::cout << "  pulp audio validate doctor wet.wav --latency --reference dry.wav "
+                 "--reported-samples 13 --json\n"
+                 "      Check measured delay against a host report. Use --latency-policy marker "
+                 "for an impulse.\n";
     std::cout << "  pulp audio compare <reference.wav> <candidate.wav> [--profile <axis>] "
                  "[--reference-role <peer|golden>] [--threshold <t>] [--json <path>]\n";
     std::cout << "  pulp audio render --plugin <bundle> --out <file.wav> (--duration-ms <n> | "
-                 "--duration-frames <n>) [options]\n";
+                 "--duration-frames <n>) [options]\n"
+                 "      Check the plug-in's delay with --input-signal impulse:0 --latency-report "
+                 "latency.json\n"
+                 "      See pulp audio render --help for test signals and automation.\n";
     std::cout
         << "  pulp audio plugin-inspect --plugin <bundle> [--format <fmt>] [--id <id>]  # JSON\n";
     std::cout << "  pulp audio formats [--json]\n";

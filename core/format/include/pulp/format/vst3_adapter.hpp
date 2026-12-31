@@ -28,6 +28,7 @@
 #include <pluginterfaces/base/ibstream.h>
 
 #include <pulp/events/plugin_main_thread.hpp>
+#include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/host_parameter_edit.hpp>
 #include <pulp/format/state_restore_gate.hpp>
@@ -109,9 +110,8 @@ Steinberg::IPlugView* make_plug_view(Processor& processor, state::StateStore& st
 //
 // Each flag below is here because build_process_context() reads the
 // matching kXxxValid bit. Continuous time samples feed the neutral
-// `ProcessContext::timing` steady clock. Fields the decoder ignores (bar
-// position -- derived from beats + time signature instead --
-// samples-to-next-clock, chord) are deliberately NOT requested, because
+// `ProcessContext::timing` steady clock. Fields the decoder ignores
+// (samples-to-next-clock, chord) are deliberately NOT requested, because
 // the point of the mask is to let the host skip work nobody consumes.
 // The host latches this once between initialize() and setActive().
 inline constexpr Steinberg::uint32 kProcessContextRequirements =
@@ -119,6 +119,7 @@ inline constexpr Steinberg::uint32 kProcessContextRequirements =
     Steinberg::Vst::IProcessContextRequirements::kNeedTimeSignature |
     Steinberg::Vst::IProcessContextRequirements::kNeedTransportState |
     Steinberg::Vst::IProcessContextRequirements::kNeedProjectTimeMusic |
+    Steinberg::Vst::IProcessContextRequirements::kNeedBarPositionMusic |
     Steinberg::Vst::IProcessContextRequirements::kNeedCycleMusic |
     Steinberg::Vst::IProcessContextRequirements::kNeedSystemTime |
     Steinberg::Vst::IProcessContextRequirements::kNeedFrameRate |
@@ -396,6 +397,8 @@ class PulpVst3Processor : public Steinberg::Vst::SingleComponentEffect,
     // Keeps a host setState() off the processor while process() is inside it.
     // Declared after processor_ so it outlives every render that consults it.
     StateRestoreGate state_restore_gate_;
+    // Keeps saved work from being replaced by less than it was.
+    plugin_state_io::StateKeeper state_keeper_;
     // Declared after processor_ so reverse member destruction retires retained
     // editor handles before either referenced object is released.
     runtime::AliveToken owner_alive_;

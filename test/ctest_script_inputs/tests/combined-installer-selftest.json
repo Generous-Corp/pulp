@@ -8,7 +8,8 @@
    "tools/scripts/build_combined_installer.sh",
    "tools/scripts/bundle_vellum_sdk.py",
    "tools/scripts/combined_installer_payload.py",
-   "tools/scripts/test_build_combined_installer.py"
+   "tools/scripts/test_build_combined_installer.py",
+   "tools/scripts/vellum_web_sdk.py"
   ],
   "kind": "python"
  }

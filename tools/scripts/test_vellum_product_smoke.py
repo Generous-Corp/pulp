@@ -729,11 +729,11 @@ class VellumArtifactSdkTests(unittest.TestCase):
         result, emitted = self.run_cli("select-platform", env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(emitted[1], "mode=artifact")
-        # The same platform with no run is refused, because pulp.lock pins none.
+        # The same platform with no run uses the newly refreshed release pin.
         result, emitted = self.run_cli("select-platform", env={"PLATFORM": "windows-x64", "VELLUM_RUN_ID": "",
                                                                "VELLUM_ARTIFACT": ""})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(emitted, [])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(emitted[1:], ["mode=pinned", "vellum_run_id=", "vellum_artifact="])
 
     def test_selector_refuses_a_half_named_or_malformed_artifact(self) -> None:
         for run_id, name in (("49446121949", ""), ("", "vellum-ci-sdk-windows-x64"),
