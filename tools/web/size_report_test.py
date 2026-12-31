@@ -14,7 +14,7 @@ SCRIPT = HERE / "size_report.py"
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, str(SCRIPT), *args], text=True,
-                          capture_output=True, check=False)
+                          capture_output=True, check=False, encoding="utf-8")
 
 
 with tempfile.TemporaryDirectory() as td:
