@@ -108,6 +108,9 @@ def resolve_archive(lock_path: Path, platform: str, archive: Path | None,
         raise ValueError(
             f"Vellum SDK archive digest mismatch for vellum.sdk_digest: lock {digest}, file {actual}"
         )
+    platform_problem = pulp_lock.archive_platform_error(candidate, platform)
+    if platform_problem:
+        raise ValueError(platform_problem)
     return candidate, digest
 
 
@@ -263,7 +266,7 @@ def bundle(*, lock_path: Path, prefix: Path, platform: str, archive: Path | None
             raise ValueError(f"the installed Vellum SDK at {staged_sdk_root(prefix, tag)}: {problem}; "
                              f"reinstall from a tree built against pulp.lock's {tag}")
         return _finish_installed(prefix, tag, integrations)
-    return _publish(resolved, digest, tag, prefix, integrations,
+    return _publish(resolved, digest, tag, prefix, integrations, platform,
                     lock_manifest_digest(lock_path, platform))
 
 
@@ -629,13 +632,13 @@ def _private_copy(source: Path, destination: Path, digest: str) -> Path:
 
 
 def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: Path,
-             expected_manifest: str | None = None) -> Path:
+             platform: str, expected_manifest: str | None = None) -> Path:
     prefix.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="pulp-vellum-stage-", dir=prefix.parent) as raw:
         unpacked = Path(raw) / "vellum"
         unpacked.mkdir()
         _safe_extract(_private_copy(resolved, Path(raw) / "archive.tar.gz", digest), unpacked)
-        problem = staging_layout_error(unpacked)
+        problem = staging_layout_error(unpacked) or pulp_lock.tree_platform_error(unpacked, platform)
         if problem:
             raise ValueError(problem)
         sdk_root = staged_sdk_root(prefix, tag)
@@ -815,15 +818,16 @@ def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pa
                 f"the Vellum SDK staged at {staged_sdk_root(prefix, tag)} has digest {recorded}, "
                 f"not pulp.lock's {lock_digest}; remove {prefix} (the staged SDK and its integrations) "
                 f"and configure again")
-        if lock_manifest is not None:
-            try:
+        try:
+            problem = pulp_lock.tree_platform_error(staged_sdk_root(prefix, tag), platform)
+            if problem is None and lock_manifest is not None:
                 problem = staged_tree_error(staged_sdk_root(prefix, tag), recorded, lock_manifest)
-            except (OSError, ValueError) as error:
-                problem = f"it cannot be verified ({error})"
-            if problem:
-                raise vellum_release.Refusal(
-                    f"the Vellum SDK staged at {staged_sdk_root(prefix, tag)}: {problem}; "
-                    f"remove {prefix} (the staged SDK and its integrations) and configure again")
+        except (OSError, ValueError) as error:
+            problem = f"it cannot be verified ({error})"
+        if problem:
+            raise vellum_release.Refusal(
+                f"the Vellum SDK staged at {staged_sdk_root(prefix, tag)}: {problem}; "
+                f"remove {prefix} (the staged SDK and its integrations) and configure again")
         source = "cache"
         digest = recorded
     else:
@@ -841,7 +845,7 @@ def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pa
             if not (archive.is_file() and vellum_release.file_digest(archive) == digest):
                 release.fetch(fetcher, name, archive)
         try:
-            _publish(archive, digest, tag, prefix, integrations, lock_manifest)
+            _publish(archive, digest, tag, prefix, integrations, platform, lock_manifest)
         except (OSError, ValueError) as error:
             raise vellum_release.Refusal(f"could not stage Vellum {tag}: {error}") from error
         source = "fetched"
