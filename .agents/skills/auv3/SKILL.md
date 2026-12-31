@@ -439,7 +439,8 @@ package of either kind:
 - `PULP_AUV3_VIEW_EDITOR=0` removes the ViewBridge editor from
   `au_view_controller_ios.mm`. Anything there that uses `_bridge` or `_viewHost`
   belongs inside that guard. The early returns of `rebuildEditorIfReady` stay
-  outside it: the host may set the audio unit before or after the view loads.
+  outside it: the host may set the audio unit before or after the view loads, and
+  `test/ios/auv3_vellum_ui/controller_order.mm` checks both orders.
 - The generated editor has no maximum size and no fixed aspect on iOS, because the
   host fixes the area. An editor with its own `max_width` or aspect stays at that
   size and leaves the rest of the pane black.

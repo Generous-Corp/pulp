@@ -3980,6 +3980,14 @@ the two `scene3d-native-slice-handoff` tests, only one names the plan file in
 its ctest arguments; the other reaches it through a verifier that hardcodes the
 path, so excluding the obvious one alone leaves a permanent red.
 
+## The iOS AUv3 editor proof runs on a hosted Mac and is advisory
+
+`ios-auv3-vellum-simulator.yml` runs nightly, by hand, and for pull requests
+that touch the iOS extension path. It needs a simulator that takes touches, so it
+uses the hosted `macos-26` image. Read `ios-auv3-proof/` in its artifact first: the
+pictures and `test-good.log` separate a broken editor from a simulator that did
+not start. `PROOF-FAIL` lines in the two broken builds are expected.
+
 ## The iOS gate is skipped on a trusted digest receipt — watch the control
 
 The Build step skips the iOS compile gate when `tools/ci/ios_gate_digest.py
