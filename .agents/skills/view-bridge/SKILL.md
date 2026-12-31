@@ -2670,7 +2670,8 @@ construct, so the slot can only return null or do nothing. Gotchas:
   `view_processor.hpp` does not pull in `ui_components.hpp`.
 - **Public pulp-vellum headers carry weight tests** (`header-weight` label,
   `test/support/PulpHeaderWeight.cmake`): each preprocesses on its own within
-  a line budget and fails if it pulls in a header it keeps out.
+  a line budget and fails if it pulls in a header it keeps out. They need a
+  compiler with GCC's `-E -H`, so an MSVC build does not register them.
 - **All of pulp-format-core builds at macro 0 under the poison**
   (`pulp-test-format-core-ui-free-all`, built with the tests), and so does every
   public format-core header on its own (`pulp-test-format-core-ui-free-headers`,
