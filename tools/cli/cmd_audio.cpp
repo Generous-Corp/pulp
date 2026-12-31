@@ -33,6 +33,7 @@
 #include "cmd_audio_spectrogram.hpp"
 #include "cmd_audio_validate.hpp"
 #include "cmd_audio_waveform.hpp"
+#include "audio/audio_command_table.hpp"
 
 static void print_audio_usage() {
     std::cout << "pulp audio — render plug-ins and analyze audio\n\n";
@@ -484,10 +485,19 @@ int cmd_audio_scope(const std::vector<std::string>& args) {
 
 } // namespace
 
+int cmd_audio_scope_dispatch(const std::vector<std::string>& args) {
+    return cmd_audio_scope(args);
+}
+
 int cmd_audio(const std::vector<std::string>& args) {
     if (args.empty() || args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
         print_audio_usage();
         return 0;
+    }
+
+    for (const auto& row : pulp::cli::audio_command_table()) {
+        if (args[0] == row.name)
+            return row.run({args.begin() + 1, args.end()});
     }
 
     if (args[0] == "validate") {
