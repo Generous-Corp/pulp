@@ -39,7 +39,7 @@ These were built deliberately for exactly this. Reaching for a hand-written
 |---|---|---|
 | Metrics from a rendered buffer (peak/RMS/dBFS, clip, silence, NaN/Inf) | `pulp::audio::analysis::analyze()` → `BufferMetrics` | `pulp/audio/analysis/audio_metrics.hpp` (link `pulp::audio-analysis`) |
 | Pass/fail gates in a test | `assert_not_silent`, `assert_no_nan_inf`, `assert_rms_between`, `assert_peak_between`, `assert_frequency_near`, `assert_null_near`, `assert_channels_independent` | `pulp/audio/analysis/audio_assertions.hpp` |
-| Locate a sample error or compare magnitudes | `compare_null()` reports the peak channel and frame. `compare_magnitude_spectra()` checks RMS distance by channel. | `audio_assertions.hpp` and `audio_spectrum.hpp` |
+| Locate a sample error or compare magnitudes | `compare_null()` reports the peak channel and frame. A NaN or infinite sample on either side fails with an infinite peak and that sample's location. `compare_magnitude_spectra()` checks RMS distance by channel. | `audio_assertions.hpp` and `audio_spectrum.hpp` |
 | Fundamental-frequency check | `estimate_frequency()` / `assert_frequency_near()` | `audio_metrics.hpp` / `audio_assertions.hpp` |
 | Human-readable buffer report | `summarize(metrics)` | `audio_metrics.hpp` |
 | Glitch/artifact + "audio doctor" detection | `audio_artifacts.hpp`, `audio_doctor_artifacts.hpp` | `tools/audio/analysis/` |
