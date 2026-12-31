@@ -197,3 +197,7 @@ if(PULP_NM AND NOT WIN32)
     endforeach()
     message(STATUS "register_audio_widgets is in ${_installed_view_audio_archive} and ${_executable}")
 endif()
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

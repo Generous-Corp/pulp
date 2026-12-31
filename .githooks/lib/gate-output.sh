@@ -12,6 +12,27 @@ _prepush_last_gate_label=""
 _prepush_last_gate_log=""
 _prepush_last_gate_status=0
 _prepush_failed_gates=()
+
+# Print a gate's log on stderr. A caller's nonblocking pipe is full after 64 KB:
+# `cat` then dies of EAGAIN and drops the rest, with the line that names the
+# failure. Wait for the reader instead, but not for one that reads nothing for
+# this many seconds; the next gates of this push then do not wait at all.
+_prepush_replay_wait=5
+_prepush_replay() {
+    "${PYTHON:-python3}" -I -S -c '
+import os, select, sys
+with open(sys.argv[1], "rb") as log:
+    data = memoryview(log.read())
+while data:
+    try:
+        data = data[os.write(2, data[:65536]):]
+    except BlockingIOError:
+        if not select.select([], [2], [], float(sys.argv[2]))[1]:
+            sys.exit(3)
+' "$1" "$_prepush_replay_wait"
+    [ $? -ne 3 ] || _prepush_replay_wait=0
+}
+
 run_gate_captured() {
     if [ -z "${PREPUSH_GATE_LOG_DIR:-}" ] || [ ! -d "$PREPUSH_GATE_LOG_DIR" ]; then
         echo "[pre-push] gate capture directory is unavailable" >&2
@@ -26,7 +47,7 @@ run_gate_captured() {
     local supervisor_args=("${PYTHON:-python3}" "$_prepush_gate_supervisor" --log "$gate_log" -- "$@")
     "${supervisor_args[@]}"
     local gate_status=$?
-    cat "$gate_log" >&2 || true
+    _prepush_replay "$gate_log" || true
     _prepush_last_gate_label="$(_prepush_gate_label "$@")"
     _prepush_last_gate_log="$gate_log"
     _prepush_last_gate_status="$gate_status"
@@ -55,7 +76,8 @@ _prepush_gate_label() {
 _prepush_gate_excerpt() {
     local log="$1" why="" last="" fix=""
     [ -r "$log" ] || return 0
-    why="$(grep -m1 -E '✗|FAILED|DRIFT|COULD NOT|BLOCKING|NOT updated|not [A-Za-z-]+ clean|grew past|without encoding|blocked|violat' "$log" 2>/dev/null || true)"
+    # CTest's heading "The following tests FAILED:" says less than the lines after it.
+    why="$(grep -v '^The following tests FAILED:' "$log" 2>/dev/null | grep -m1 -E '✗|FAILED|DRIFT|COULD NOT|BLOCKING|NOT updated|not [A-Za-z-]+ clean|grew past|without encoding|blocked|violat' || true)"
     last="$(grep -v '^[[:space:]]*$' "$log" 2>/dev/null | tail -n 1 || true)"
     # Gates end with their fix line (`Fix: ...`, `regenerate with: ...`); show it
     # next to the reason when it is a different line.

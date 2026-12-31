@@ -63,3 +63,7 @@ file(SHA256 "${_build}/pulp-isolated-clap-consumer" _consumer)
 file(SHA256 "${_prefix}/lib/libpulp-host.a" _sdk_host)
 file(WRITE "${_fixture}/provenance.json" "{\"sdk\":${_provenance},\"worker_sha256\":\"${_worker}\",\"plugin_sha256\":\"${_plugin}\",\"consumer_sha256\":\"${_consumer}\",\"sdk_host_library_sha256\":\"${_sdk_host}\"}\n")
 message(STATUS "G9 installed consumer passed; evidence=${_fixture}")
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

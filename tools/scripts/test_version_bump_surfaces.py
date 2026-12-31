@@ -448,6 +448,18 @@ class VersionBumpSurfacesTests(GateFixtureTestCase):
                 "patch",
             )
 
+    def test_the_mcp_server_is_an_sdk_release_surface(self) -> None:
+        """pulp-mcp ships in the SDK, so a fix to any of its sources is released."""
+        vbc = self._import_gate_module("version_bump_check")
+        root = VBC.parents[2]
+        surface = next(s for s in vbc.load_config(root / "tools/scripts/versioning.json").surfaces if s.name == "sdk")
+        code, listing = _run(["git", "ls-files", "tools/mcp"], cwd=root)
+        self.assertEqual(code, 0, listing)
+        self.assertIn("tools/mcp/mcp_shell.hpp", listing.split())
+        with mock.patch.object(vbc, "git_diff_ignore_whitespace_nonempty", return_value=True):
+            for path in listing.split():
+                self.assertEqual(vbc.heuristic_for_surface(surface, [path], "base", "head"), "patch", path)
+
     def test_vendored_sources_are_an_sdk_release_surface(self) -> None:
         # Vendored sources compiled into the SDK libraries, and the patches
         # carried on them, ship in the SDK even though they sit outside
@@ -565,10 +577,12 @@ COMPILED_SDK_MODULES = {
     "tools/cmake/PulpSdl3Linux.cmake": "sets the SDL3 options the Linux SDK links",
     "tools/cmake/PulpSimdSupport.cmake": "selects the SIMD target pulp-runtime compiles for",
     "tools/cmake/PulpSkiaCache.cmake": "selects the Skia cache generation the SDK links",
+    "tools/cmake/PulpSourceStamp.cmake": "compiles the source commit into pulp-gpu-audio when that option is on",
     "tools/cmake/PulpTracing.cmake": "defines pulp-tracing, which pulp-runtime links publicly and the SDK exports",
     "tools/cmake/PulpV8ConsumerDefines.cmake": "applies the V8 consumer defines the V8 engine compiles with",
     "tools/cmake/PulpV8Windows.cmake": "applies the Windows V8 consumer ABI contract",
     "tools/cmake/PulpVellumLock.cmake": "validates pulp.lock, whose Vellum commit pins the gpu-runtime pulp-render links",
+    "tools/cmake/PulpVellumRuntime.cmake": "sets loader paths for tools shipped with the SDK",
     "tools/cmake/PulpVellumResolve.cmake": "selects and fetches the Vellum SDK the pulp-vellum integrations link",
     "tools/cmake/PulpWgpuNative.cmake": "pins the wgpu-native archives by digest",
     "tools/cmake/PulpWgpuUniversal.cmake": "builds the universal libwgpu_native the macOS SDK ships",
@@ -583,6 +597,9 @@ NON_SDK_MODULES = {
     "tools/cmake/PulpCatchAddTests.cmake": "Catch2 test discovery",
     "tools/cmake/PulpCheckForgeCatalog.cmake": "packaging guard comparing the installed Forge catalog",
     "tools/cmake/PulpCheckoutLocation.cmake": "refuses checkouts under a temporary directory",
+    "tools/cmake/PulpTestGitMaintenance.cmake": "switches off background git maintenance in tests",
+    "tools/cmake/PulpTestOffscreen.cmake": "keeps test windows off the user's screen",
+    "tools/cmake/PulpVellumUiDefault.cmake": "picks the UI of a source build that names none; release legs name theirs",
     "tools/cmake/PulpTestsAllBuilt.cmake": "registers a test-tree check that every registered test has an executable",
     "tools/cmake/PulpGpuNeutralSources.cmake": "checks renderer sources for provider-neutral GPU spellings",
     "tools/cmake/PulpCollectTargets.cmake": "lists configured targets for build tooling",
@@ -687,6 +704,12 @@ class SdkShippedCmakeModulesTests(unittest.TestCase):
                 self.assertTrue((REPO_ROOT / module).is_file(), "listed module does not exist")
                 self.assertIn(module, self.triggers, "classified as compiled SDK code but not a trigger path")
                 self.assertNotIn(module, shipped, "installed, so the shipped-module check already covers it")
+
+    def test_git_maintenance_test_module_is_non_sdk(self) -> None:
+        module = "tools/cmake/PulpTestGitMaintenance.cmake"
+        self.assertIn(module, NON_SDK_MODULES)
+        claims = classify_modules({module}, installed_pulp_modules(self.rules))
+        self.assertEqual(claims[module], ["non-SDK"])
 
     def test_every_build_module_is_classified_exactly_once(self) -> None:
         modules = build_modules()

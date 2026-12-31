@@ -2,47 +2,39 @@
 
 ## Source
 - **Repository:** https://github.com/danielraffel/skia-builder (fork of olilarkin/skia-builder)
-- **Release:** chrome/m158
-- **Release URL:** https://github.com/danielraffel/skia-builder/releases/tag/chrome%2Fm158
-- **Downloaded:** 2026-11-01
-- **Skia branch:** chrome/m158 (Skia Graphite + Dawn)
-- **skia-builder ref:** `a9c9f37255121d4b3d0fe8931fdd81c9eca97da2`
+- **Release:** chrome/m161
+- **Release URL:** https://github.com/danielraffel/skia-builder/releases/tag/chrome%2Fm161-attested.3
+- **Downloaded:** 2026-12-23
+- **Skia branch:** chrome/m161 (Skia Graphite + Dawn)
+- **skia-builder ref:** `df27b46b562fa60f758735ab9296f15c0045e056`
 
 The fork tracks `olilarkin/skia-builder`'s tag pattern and additionally
 publishes iOS device, iOS simulator, visionOS device, visionOS simulator,
 mac-x86_64, and `Skia.xcframework` slices that upstream does not. While
 upstream stays on m144, this fork is the active dependency.
 
-The Skia branch tip is
-`be7d7c3e996e567eda7dc9774274f7a0103cdb8c`. The Vellum renderer lock selects
-`chrome/m158-attested.2` for Linux, Windows, Android and macOS. The selected
-archives were published by [Build Skia](https://github.com/danielraffel/skia-builder/actions/runs/44466524149)
-with skia-builder commit `a9c9f37255121d4b3d0fe8931fdd81c9eca97da2`. The iOS selectors use `chrome/m158-attested.2` archives from the same Skia and Dawn
-source revisions. The Wasm selector uses the `chrome/m158` archive. Both selected Windows archives ship pure target-architecture
-libraries. ARM64EC and ARM64X consumers require dedicated slices.
-The bundled build reports Dawn SHA1
-`1716e88cc9e58398fab5d4473f7f2e858667b677` (`include/dawn/dawn_version.h`).
+Every platform selects an archive from `chrome/m161-attested.3`, the release
+Vellum's renderer lock pins. They were published by
+[Build Skia](https://github.com/danielraffel/skia-builder/actions/runs/50560362869)
+with skia-builder commit `df27b46b562fa60f758735ab9296f15c0045e056`. The built
+Skia branch tip is `140960a2cd66c39054175e602f777a818bc24432`. Both selected
+Windows archives ship pure target-architecture libraries. ARM64EC and ARM64X
+consumers require dedicated slices. The bundled build reports Dawn SHA1
+`34b40be8613254ef6e726db2c1f856707f9fbfb5` (`include/dawn/dawn_version.h`).
 
-The `chrome/m158` branch has moved past the built revision since the release
-was cut: Chromium's M158 DEPS (and the matched V8 release) record Skia
-`759bfdeaae370993f1ddc5f2168145770936288d`, six cherry-picks later. The
-published archives, and therefore Pulp, use `be7d7c3e`; the matched V8 release
-records both and binds its provider pair to `be7d7c3e`.
+Chromium's M161 DEPS and the matched V8 release record the same Skia revision.
+Chromium pins a different Dawn (`48844d8a3b78`); the V8 release binds its
+provider pair to the Dawn in these archives.
 
 The **macOS** slices (`mac-arm64`, `mac-x86_64`, `mac-universal`) are pinned to the
-universal archive of the `chrome/m158-attested.2` release, built by skia-builder
-`a9c9f372` from the same Skia `be7d7c3e`, Dawn `1716e88c`, Xcode 16.4 and macOS
-15.5 SDK as the `chrome/m158` assets, with one added Dawn patch
+universal archive, built with Xcode 16.4 and the macOS 15.5 SDK and one Dawn patch
 (`patches/apply_dawn_macos_msl_version.py`). Metal's default shader language
 version follows the SDK the host executable linked, so a plug-in loaded by a host
 built against an old SDK (REAPER records macOS 10.12) gets MSL 1.2 and cannot
 compile Tint's `metal::array`. The patch sets `MTLCompileOptions.languageVersion`
-from the running macOS instead. The archive's headers are identical to the
-`chrome/m158` universal archive's; its libraries are a separate build. gpu-runtime's
-renderer lock pins the same archive, so Pulp and Vellum link one Dawn build.
-The skia-builder ref above is the builder that produced these macOS archives
-and is the ref a source build uses; it contains every patch the earlier
-`chrome/m158` assets were built with. The archive stamps `LC_BUILD_VERSION minos 13.0`
+from the running macOS instead. gpu-runtime's renderer lock pins the same archive
+and its `libdawn_combined.a`, so Pulp and Vellum link one Dawn build. The
+skia-builder ref above is also the ref a source build uses. The archive stamps `LC_BUILD_VERSION minos 13.0`
 (macOS 13 Ventura) on both Skia and Dawn. This preserves the corrected floor
 from the m151 re-cut, whose original zips accidentally leaked the CI runner's
 macOS 15 SDK through Dawn's separate CMake sub-build. These 13.0 stamps are
@@ -52,8 +44,8 @@ The logging path reaches it through `std::format`.
 
 ## Bundled Text and GPU Pins
 
-These revisions are read from Skia's `DEPS` file at the chrome/m158 tip
-the build was cut from. Pulp ports against the m158 API surface. m153
+These revisions are read from Skia's `DEPS` file at the chrome/m161 tip
+the build was cut from. Pulp ports against the m161 API surface. m153
 introduced two GPU-diagnostics and latency APIs that Pulp validates before
 adoption:
 
@@ -75,7 +67,7 @@ adoption:
   `SK_GRAPHITE_USE_CALLBACK_EXECUTOR` selects `SkCallbackExecutor`, which Pulp
   does not define.
 
-m154 through m158 change nothing Pulp calls; `rg` over `core/`, `apple/`,
+m154 through m161 remove nothing Pulp calls; `rg` over `core/`, `apple/`,
 `examples/`, `tools/` and `test/` finds no caller of a removed API:
 
 - m155: `skcpu::Context`, `skcpu::Recorder` and both `makeCPURecorder()` were
@@ -95,6 +87,13 @@ m154 through m158 change nothing Pulp calls; `rg` over `core/`, `apple/`,
   `SkOnlyStackAllocatable.h` were added. Dawn dropped the
   `WGPUDawnLoadCacheDataFunction`/`WGPUDawnStoreCacheDataFunction` typedefs,
   which Pulp never used.
+- m161: `SkImage::uniqueID()` and the picture, bitmap and pixel-ref IDs widened
+  to `uint64_t`; the Graphite image cache keys on the full ID.
+  `SkImageFilters::Image(nullptr)` returns an empty filter instead of null, and
+  `SkCanvas` aborts past `INT_MAX` nested saves; Pulp relies on neither. No
+  `SK_LEGACY_*` guard was removed between the m158 and m161 archives. The headers
+  `include/core/SkCPURecorder.h`, `include/cpu/Recorder.h` and
+  `src/core/SkSharedContext.h` were removed; Pulp includes none of them.
 
 - Gradient construction migrated from `SkGradientShader::Make*` to the
   `SkShaders::*` namespace with the `SkGradient` data class.
@@ -157,9 +156,9 @@ The **`wasm-gpu`** slice is the exception, and the difference is load-bearing:
 |-----------|----------|--------------|-------|
 | `mac-gpu/` | macOS | arm64, x86_64, universal | mac-x86_64 only in the fork |
 | `win-gpu/` | Windows | x64, arm64 | release assets consumed by the CLI/SDK release matrix |
-| `linux-gpu/` | Linux | x64, arm64 | both slices selected from the `chrome/m158-attested.2` release |
-| `android-gpu/lib/Release/` | Android | arm64-v8a | `chrome/m158-attested.2` |
-| `android-gpu-x86_64/lib/Release/` | Android | x86_64 | `chrome/m158-attested.2` |
+| `linux-gpu/` | Linux | x64, arm64 | both slices |
+| `android-gpu/lib/Release/` | Android | arm64-v8a | |
+| `android-gpu-x86_64/lib/Release/` | Android | x86_64 | |
 | `ios-gpu/` | iOS device + simulator | arm64, arm64+x86_64 | fork-only slices |
 | `visionos-gpu/` | visionOS device + simulator | arm64 | fork-only slices |
 | `wasm-gpu/` | WebAssembly | wasm32 | |
@@ -191,36 +190,34 @@ Or run: `./tools/build-skia.sh <platform>` to build from source.
 
 | Asset | SHA-256 |
 |-------|---------|
-| `skia-build-android-arm64-v8a-gpu-release.zip` | `d3918db7623dad9835c8ac171ff5d75b75a9b6322672329df7845fedc0957734` |
-| `skia-build-android-x86_64-gpu-release.zip` | `17d5a1784ad8cb143cc7b02a6e10064f9c7bf04ddfbd9c994fd0fdb5232643b1` |
-| `skia-build-ios-device-arm64-gpu-release.zip` | `a7fa6acf1a9ca0f7d208e7ec913bbfe65d8acef1b0cf909e84c00b5dbb8c5070` |
-| `skia-build-ios-simulator-arm64-x86_64-gpu-release.zip` | `c112e1f0866891cd356c096c05b435f26e11381e4e81de81fb0cbf36dd2a4cb8` |
-| `skia-build-linux-arm64-gpu-release.zip` | `368ea9bfa07a97decea0fd0e3db93456a8a31c5c1d38d77fbeef82740d1ab349` |
-| `skia-build-linux-x64-gpu-release.zip` | `ecc2a8c8042116ce3f342f8b768c13c4ececdb5abe51b5d42de9f4e8f6e14cfc` |
-| `manifest-key-mac-arm64--skia-build-mac-universal-gpu-release.zip` | `598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba` |
-| `skia-build-mac-universal-gpu-release.zip` | `598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba` |
-| `manifest-key-mac-x86_64--skia-build-mac-universal-gpu-release.zip` | `598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba` |
-| `skia-build-wasm-wasm32-gpu-release.zip` | `a3382b3a53d13780667f7db9d9969c42d531451e55de35faaadf4e62f64ce357` |
-| `skia-build-win-arm64-gpu-release.zip` | `b66098dddaebf1185b7b6778709b02eccfeaad6774836f63bd36c7cf46b6d248` |
-| `skia-build-win-x64-gpu-release.zip` | `6ce4bc023a4d3254301598eb351e13c1f1cef82fd284daa7f7a9fb637aec50d0` |
+| `skia-build-android-arm64-v8a-gpu-release.zip` | `3937ef24b187020a5dfa46fea6c0412b7c11eb277d32676a607afee543039d65` |
+| `skia-build-android-x86_64-gpu-release.zip` | `a912b1b6c70b5acdc8220834940a918f9ccf199b7645d5e3aa739b44844c9162` |
+| `skia-build-ios-device-arm64-gpu-release.zip` | `bd775440cc435c490d7447bf5168a773e11680f62d125e6ce6df550c242ef123` |
+| `skia-build-ios-simulator-arm64-x86_64-gpu-release.zip` | `9eaeac48f387c4751bb2920735b010eb6b3471d9854b11728bd401ac457b60c6` |
+| `skia-build-linux-arm64-gpu-release.zip` | `28bb03d51d36288418de67f93c48e8102bbd0127b29bd8b2e7dc81d32c71388c` |
+| `skia-build-linux-x64-gpu-release.zip` | `160e69ee2e39e7ad1cdd538564cc5625c08fdb28f160fa4bf27a209846bc35fd` |
+| `manifest-key-mac-arm64--skia-build-mac-universal-gpu-release.zip` | `e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc` |
+| `skia-build-mac-universal-gpu-release.zip` | `e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc` |
+| `manifest-key-mac-x86_64--skia-build-mac-universal-gpu-release.zip` | `e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc` |
+| `skia-build-wasm-wasm32-gpu-release.zip` | `da554f54e2d71bb829e7cf2b29042d5d5c2582cfdcc5ba15152dc568e03a96c3` |
+| `skia-build-win-arm64-gpu-release.zip` | `e0c9cd3f7cd96adebee32e4ea02e89a5028be66e62d96a4fce0c79c2e68a8d87` |
+| `skia-build-win-x64-gpu-release.zip` | `57436033c670e1fe42155046e16cc2c1e40bb59ffbb9b8ddad1770ac96753883` |
 
 The manifest's `mac-arm64` and `mac-x86_64` selectors both use the universal
 archive, so their cache oracle rows above intentionally carry the universal
 digest. gpu-runtime's renderer lock pins that one macOS asset, and Pulp's macOS
 device layer forwards to gpu-runtime for every architecture, so an Intel build
-must resolve the same archive; the linker takes its x86_64 slice. That slice's
-object files are byte-identical to the thin x86_64 archive's (the two `.a`
-files differ only in `ar` member timestamps). The `chrome/m158` release also
+must resolve the same archive; the linker takes its x86_64 slice. The release also
 publishes these non-fetcher assets, whose GitHub asset digests were audited:
 
 | Published asset | SHA-256 |
 |-----------------|---------|
-| skia-build-mac-arm64-gpu-release.zip | `20735644dc7c65c71522a4d2b303f19fcd236c2e24468759daa86c7829c39edb` |
-| skia-build-mac-x86_64-gpu-release.zip | `2a795f54bb22feb46a499d56740f98a15b6e95bfdf5923b82b222ef95edb2f47` |
-| skia-build-visionos-device-arm64-gpu-release.zip | `6eaee60b606254890209ac73f73e22479e9d6877a28ffdcc99e69aa05e4ab751` |
-| skia-build-visionos-simulator-arm64-gpu-release.zip | `b506044cfe7a8500727fe787ad00b309fd512ad65f6d35de161608a4c0e4b1f0` |
-| skia-build-win-x64-gpu-debug.zip | `d7b6255332b92167b9ec6a00cbab020f7518f1fa88a768b07c21ce17fbb06340` |
-| Skia.xcframework.zip | `621ebb6b29f20fca34996eea725c477bc12467818895bd0f4e850b1d0101da26` |
+| skia-build-mac-arm64-gpu-release.zip | `6399395e86faa8a1cfca0b5de58dc2f9997a7ba142b603d4723fdedc1d583145` |
+| skia-build-mac-x86_64-gpu-release.zip | `eec22aa192b2bb93f9cfa9f4a60f58b3de88adbf2cb9714efc5c8b56536297ea` |
+| skia-build-visionos-device-arm64-gpu-release.zip | `021b1e26a914d1e41d1fb65da63598df79a71470813d7ddf2c903773a302f0c6` |
+| skia-build-visionos-simulator-arm64-gpu-release.zip | `6c3ab374afe88b6d1d53cc63a6d5fd32a3498681025381e7c94061b381a8708d` |
+| skia-build-win-x64-gpu-debug.zip | `c6da6be9ffa5d4ebbee18c329b5c0aeae8207b2230e2daf74762f9aa2bb93895` |
+| Skia.xcframework.zip | `84c76dce827e90bc52a4618a82e7806a847fc3bd6338f3eb31168b17c77f6a06` |
 
 The `mac-arm64` manifest key intentionally selects the mac-universal archive,
 whose arm64 Skia/Dawn slices measure macOS 13.0. This preserves the verified
@@ -235,7 +232,7 @@ receipt of the static `/MT` MSVC runtime ABI they were built against:
 | Slice | Runner | MSVC toolset | Windows SDK | Consumer requirement |
 |-------|--------|--------------|-------------|----------------------|
 | `win-x64` | `windows-2022` | `14.44.35207` (cl 19.44.35230) | `10.0.26100.0` | MSVC STL/CRT toolset >= 14.44.35207 |
-| `win-arm64` | `windows-11-arm` (native ARM64 host) | `14.52.37025` (cl 19.52.37029, VS 18) | `10.0.26100.0` | MSVC STL/CRT toolset >= 14.52.37025 |
+| `win-arm64` | `windows-11-arm` (native ARM64 host) | `14.52.37025` (cl 19.52.37032, VS 18) | `10.0.26100.0` | MSVC STL/CRT toolset >= 14.52.37025 |
 
 The static libraries intentionally leave MSVC STL `__std_*` helpers
 unresolved for the consumer's own runtime to supply, so a Windows ARM64

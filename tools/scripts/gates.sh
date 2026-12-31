@@ -11,6 +11,7 @@
 # so a green gates.sh is a superset of the hook's fast half, never a
 # subset of it:
 #   - skill-sync (catches missing SKILL.md updates for mapped paths)
+#   - SDK public headers, exact copies, test directories and registered policy
 #   - skill-path-map lint (the map's own rules match real files, validate
 #     against its schema, and don't quietly widen a subsystem claim)
 #   - version-bump (catches feat:/fix: PRs without a chore: bump versions commit)
@@ -92,6 +93,7 @@
 #     ./tools/scripts/gates.sh --bootstrap         # also install what preflight finds missing
 #     ./tools/scripts/gates.sh --require-compiles # exit 75 if host policy refuses a compiled diff
 #     ./tools/scripts/gates.sh --local-only       # leave covered suites to required CI
+#     ./tools/scripts/gates.sh --keep-going       # run the long stages even after a quick check failed
 #     PULP_GATES_BASE=develop ./tools/scripts/gates.sh
 #     ./tools/scripts/gates.sh --rerun-failed build/gates-last-run.json
 #
@@ -102,6 +104,10 @@
 #  75 - --require-compiles needs a host that allows compiles
 
 set -u
+
+# Short `pulp` commands started by tests would each ask GitHub for the latest
+# release, without a token (see the build job in .github/workflows/build.yml).
+export PULP_UPDATE_CHECK_DISABLED=1
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"
 if [ -z "$ROOT" ]; then
@@ -142,11 +148,13 @@ gates_bootstrap_args=()
 gates_positional=()
 require_compiles=0
 local_only=0
+keep_going=0
 for gates_arg in "$@"; do
     case "$gates_arg" in
         --bootstrap) gates_bootstrap_args+=(--bootstrap) ;;
         --require-compiles) require_compiles=1 ;;
         --local-only) local_only=1 ;;
+        --keep-going) keep_going=1 ;;
         *) gates_positional+=("$gates_arg") ;;
     esac
 done
@@ -168,7 +176,13 @@ stage_summary_printed=0
 
 stage_now() {
     local now="${EPOCHREALTIME:-}" frac
-    [ -n "$now" ] || now="$(date +%s).000"
+    if [ -z "$now" ]; then
+        if command -v python3 >/dev/null 2>&1; then
+            now="$(python3 -c 'import time; print("%.3f" % time.time())')"
+        else
+            now="$(date +%s).000"
+        fi
+    fi
     now="${now/,/.}"
     frac="${now#*.}000"
     stage_now_ms="${now%.*}${frac:0:3}"
@@ -409,6 +423,7 @@ fi
 VBC="$ROOT/tools/scripts/version_bump_check.py"
 SSC="$ROOT/tools/scripts/skill_sync_check.py"
 SPML="$ROOT/tools/scripts/skill_path_map_lint.py"
+SPC="$ROOT/tools/scripts/sdk_public_surface_check.py"
 CSC="$ROOT/tools/scripts/compat_sync_check.py"
 CDC="$ROOT/tools/scripts/config_doc_check.py"
 CDC_MAP="$ROOT/tools/scripts/config_doc_map.json"
@@ -561,6 +576,23 @@ yaml_unavailable() {
 
 echo "gates: base = $BASE" >&2
 
+# First, because it takes seconds and the exact check runs minutes later
+# ("generated test manifests" below, which stays the authority). It fails only
+# for a script the change maps or unmaps, as that stage and the pre-push hook
+# do, and prints the command that regenerates the files.
+SURFACE_FAMILIES="$ROOT/tools/scripts/changed_surface_script_families.py"
+if [ -f "$SURFACE_FAMILIES" ]; then
+    echo "" >&2
+    stage_begin "changed-surface families, quick prediction"
+    echo "▸ changed-surface script families, quick prediction (no build)" >&2
+    # Exit 2 means that it could not predict: the later stage decides then.
+    families_rc=0
+    "$PYTHON" "$SURFACE_FAMILIES" --repo-root "$ROOT" --static --base "$BASE" >&2 || families_rc=$?
+    if [ "$families_rc" -eq 1 ]; then
+        gate_fail "changed-surface script families"
+    fi
+fi
+
 echo "" >&2
 stage_begin "shipyard PR stall-watchdog self-tests"
 echo "▸ shipyard PR stall-watchdog self-tests" >&2
@@ -691,6 +723,15 @@ stage_begin "skill-sync check"
 echo "▸ skill-sync check" >&2
 if ! "$PYTHON" "$SSC" --base "$BASE" --config "$CFG" --mode=report; then
     gate_fail "skill-sync check"
+fi
+
+# ── 1a. SDK public-surface policy ─────────────────────────────────────────
+# Use the same committed range as the required workflow.
+echo "" >&2
+stage_begin "SDK public-surface policy"
+echo "▸ SDK public-surface policy" >&2
+if ! "$PYTHON" "$SPC" --root "$ROOT" --base "$BASE" --candidate HEAD; then
+    gate_fail "SDK public-surface policy"
 fi
 
 # ── 1b. skill-path-map lint ────────────────────────────────────────────────
@@ -994,6 +1035,18 @@ for _guard in "tools/deps/check_patches.py:vendored-patch verifier" \
     fi
 done
 
+# A failed quick check already decides the result, and the stages guarded by
+# run_long_stages take 20 to 75 minutes. So they do not run after one, unless
+# --keep-going asks for every failure at once. The quick checks below still run.
+run_long_stages=1
+if [ "$fail" -ne 0 ] && [ "$keep_going" -eq 0 ]; then
+    run_long_stages=0
+    stage_end # so the line below is not counted against the stage before it
+    echo "" >&2
+    echo "gates: a quick check failed; skipping the long stages (--keep-going runs them)" >&2
+    echo "[long stages] NOT CHECKED: generated test manifests, source suites, sync job commands and shell cache tests; a quick check failed first" >>"$not_checked_log"
+fi
+
 # ── 7a-inputs. generated test manifests (configures build-gate if needed) ──
 # The same lane also checks tools/ci/source_selftests.json against the
 # registrations and the generated changed-surface script families in
@@ -1015,7 +1068,7 @@ done
 # background core, checked for any compile and removed when the lane ends.
 # PULP_GATES_NO_CONFIGURE=1 still keeps it build-free there.
 sti_temp_configure=""
-if [ -f "$ROOT/tools/scripts/gates_script_inputs.py" ]; then
+if [ -f "$ROOT/tools/scripts/gates_script_inputs.py" ] && [ "${run_long_stages:-1}" -eq 1 ]; then
     stage_begin "generated test manifests"
     echo "" >&2
     sti_no_configure="${PULP_GATES_NO_CONFIGURE:-}"
@@ -1030,10 +1083,16 @@ if [ -f "$ROOT/tools/scripts/gates_script_inputs.py" ]; then
     if ! PULP_GATES_NO_CONFIGURE="$sti_no_configure" PULP_GATES_CONFIGURE_ONLY_TEMP="$sti_temp_configure" \
             "$PYTHON" "$ROOT/tools/scripts/gates_script_inputs.py" --base "$BASE" --repo-root "$ROOT" >"$sti_log" 2>&1; then
         gate_fail "generated test manifests"
+        run_long_stages="$keep_going"
     fi
     grep -v "^NOT CHECKED locally: " "$sti_log" >&2
     sed -n "s/^\(NOT CHECKED locally: .*\)/[script-inputs] \1/p" "$sti_log" >>"$not_checked_log"
     rm -f "$sti_log"
+    if [ "$run_long_stages" -eq 0 ]; then
+        stage_end # so the line below is not counted against this stage
+        echo "gates: the generated test manifests failed; skipping the long stages after them (--keep-going runs them)" >&2
+        echo "[long stages] NOT CHECKED: source suites, sync job commands and shell cache tests; the generated test manifests failed first" >>"$not_checked_log"
+    fi
 fi
 
 # ── 7a-src. Python contract suites the diff can reach ─────────────────────
@@ -1054,7 +1113,7 @@ fi
 # test it fails also fails there, it prints PRE-EXISTING ON BASE and does not
 # fail this script, so a red main is not chased as the branch's fault. A new
 # failing test inside that suite still fails. PULP_SKIP_SOURCE_SELFTESTS=1 skips both.
-if [ "$gate_host_python_lanes" -eq 1 ] && [ -f "$ROOT/tools/ci/source_selftests.py" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ]; then
+if [ "$gate_host_python_lanes" -eq 1 ] && [ -f "$ROOT/tools/ci/source_selftests.py" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ] && [ "${run_long_stages:-1}" -eq 1 ]; then
     for src_lane in manifest workflow-lint pr-fast ctest-python; do
         if covered_by_required_ci "$src_lane"; then continue; fi
         stage_begin "source suites: $src_lane"
@@ -1123,7 +1182,7 @@ fi
 # nice 19 under the wall-time cap; unless PULP_GATES_GATE_HOST_PYTHON=0, which
 # keeps the checks (a second each) and lists the fixture tests NOT CHECKED.
 # PULP_SKIP_SOURCE_SELFTESTS=1 skips the lane.
-if [ -f "$ROOT/tools/ci/sync_job_parity.json" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ] && ! covered_by_required_ci sync-job; then
+if [ -f "$ROOT/tools/ci/sync_job_parity.json" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ] && ! covered_by_required_ci sync-job && [ "${run_long_stages:-1}" -eq 1 ]; then
     echo "" >&2
     stage_begin "required sync job commands"
     sync_job_args=()
@@ -1159,7 +1218,7 @@ fi
 # Guards the cross-version cache seeding path, which only misbehaves when a
 # dependency is re-pinned on a machine that already cached the old version —
 # a state no cold CI runner reproduces.
-if [ -f "$ROOT/tools/scripts/test_setup_source_cache.sh" ]; then
+if [ -f "$ROOT/tools/scripts/test_setup_source_cache.sh" ] && [ "${run_long_stages:-1}" -eq 1 ]; then
     echo "" >&2
     stage_begin "setup.sh source-cache tests"
     echo "▸ setup.sh source-cache tests" >&2
@@ -1172,7 +1231,7 @@ if [ -f "$ROOT/tools/scripts/test_setup_source_cache.sh" ]; then
 fi
 
 # ── 7a-ter. worktree-lineage tests ─────────────────────────────────────────
-if [ -f "$ROOT/tools/scripts/test_worktree_lineage.sh" ]; then
+if [ -f "$ROOT/tools/scripts/test_worktree_lineage.sh" ] && [ "${run_long_stages:-1}" -eq 1 ]; then
     echo "" >&2
     stage_begin "worktree-lineage tests"
     echo "▸ worktree-lineage tests" >&2
@@ -1185,7 +1244,7 @@ if [ -f "$ROOT/tools/scripts/test_worktree_lineage.sh" ]; then
 fi
 
 # ── 7a-quater. immutable shared-cache tests ────────────────────────────────
-if [ -f "$ROOT/tools/scripts/test_skia_cross_process_cache.py" ]; then
+if [ -f "$ROOT/tools/scripts/test_skia_cross_process_cache.py" ] && [ "${run_long_stages:-1}" -eq 1 ]; then
     echo "" >&2
     stage_begin "immutable shared-cache tests"
     echo "▸ immutable shared-cache tests" >&2

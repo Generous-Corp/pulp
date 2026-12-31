@@ -52,3 +52,7 @@ step(parity "${PULP_PYTHON}" "${PULP_SOURCE_DIR}/test/graph_edge_probe_sdk.py"
     --consumer "${_build}/pulp-graph-edge-probe" --cli "${_prefix}/bin/pulp-cpp"
     --mcp "${_prefix}/bin/pulp-mcp" --directory "${_root}/fixture")
 message(STATUS "Installed SDK edge probe receipt: ${_receipt}")
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

@@ -1071,6 +1071,7 @@ jobs:
           # and discarded them. The inspector is version-gated above and
           # stays a per-site choice.
           cmake -S . -B build \
+            -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_SKIA_AUTOFETCH=OFF \
             -DPULP_PROFILE=release \
@@ -1319,15 +1320,22 @@ jobs:
           if python3 -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); raise SystemExit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' "${RELEASE_TAG#v}" "0.772.0"; then
             INSPECTOR="-DPULP_ENABLE_INSPECTOR=ON"
           fi
-          cmake -S . -B build-sdk \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DPULP_PROFILE=release \
-            -DPULP_ENABLE_SCENE3D=OFF \
-            -DPULP_NODE_RUNTIME_EXECUTABLE="${PULP_NODE_RUNTIME_EXECUTABLE:-}" \
-            $INSPECTOR \
-            $REQUIRE_GPU \
-            -DPULP_ENABLE_PULP_NATIVE=ON \
-            -DPULP_BUILD_WEBVIEW=ON
+          if [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then
+            unset PULP_RELEASE_VELLUM_LOCK
+            bash tools/scripts/release_vellum_sdk.sh configure "${{ matrix.platform }}" \
+              "$RUNNER_TEMP/pulp-vellum-release" build-sdk \
+              "$INSPECTOR"
+          else
+            cmake -S . -B build-sdk -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DPULP_PROFILE=release \
+              -DPULP_ENABLE_SCENE3D=OFF \
+              -DPULP_NODE_RUNTIME_EXECUTABLE="${PULP_NODE_RUNTIME_EXECUTABLE:-}" \
+              $INSPECTOR \
+              $REQUIRE_GPU \
+              -DPULP_ENABLE_PULP_NATIVE=ON \
+              -DPULP_BUILD_WEBVIEW=ON
+          fi
           # Build everything the SDK install step needs. This is a full
           # second build on Linux, but it's required to keep the CLI
           # binary (built in `build/` with WebView=OFF) portable.
@@ -1368,6 +1376,7 @@ jobs:
           # Compile explicit shared-audio opt-in only for the authenticated
           # Apple-Silicon SDK. Auto remains staged; this is not a runtime default.
           SOURCE_PRE_CUTOVER="$PULP_RELEASE_SOURCE_PRE_CUTOVER"
+          CLI_ARCHIVE="pulp-${{ matrix.platform }}.tar.gz"
           GPU_AUDIO_FLAGS=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
             -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=OFF)
           if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
@@ -1382,14 +1391,24 @@ jobs:
               GPU_AUDIO_FLAGS=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
                 -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=ON
                 -DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON)
+              # A source that does not declare this option builds as before,
+              # also one with an earlier stamp under another option name, which
+              # was not made for releases. This stamp needs a clean
+              # checkout, so the CLI archive that an earlier step wrote here
+              # waits outside it until the SDK is built.
+              if grep -q '^option(PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP ' core/gpu_audio/CMakeLists.txt; then
+                GPU_AUDIO_FLAGS+=(-DPULP_GPU_AUDIO_RELEASE_SOURCE_STAMP=ON)
+                if [ -f "$CLI_ARCHIVE" ]; then mv "$CLI_ARCHIVE" "$RUNNER_TEMP/$CLI_ARCHIVE"; fi
+              fi
             fi
           fi
           INSPECTOR="-DPULP_ENABLE_INSPECTOR=OFF"
           if python3 -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); raise SystemExit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' "${RELEASE_TAG#v}" "0.772.0"; then
             INSPECTOR="-DPULP_ENABLE_INSPECTOR=ON"
           fi
-          VELLUM_FLAGS=()
-          if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
+          VELLUM_FLAGS=(-DPULP_UI_FROM_VELLUM_IN_TREE=OFF)
+          if { [[ "${{ matrix.platform }}" == darwin-* ]] && [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; } ||
+             { [ "${{ matrix.platform }}" = "darwin-arm64" ] && [ "$SOURCE_PRE_CUTOVER" -eq 1 ]; }; then
             python3 -I - "${{ matrix.platform }}" <<'PY'
           import json
           import os
@@ -1439,19 +1458,20 @@ jobs:
             printf '%s  %s\n' "$VELLUM_DIGEST" "$VELLUM_ARCHIVE" | shasum -a 256 -c -
           fi
           if [ "${{ matrix.platform }}" = "darwin-arm64" ] && [ "$SOURCE_PRE_CUTOVER" -eq 1 ]; then
-            # The pre-cutover recipe, unchanged: the extracted pinned archive
-            # is the prefix for the Vellum bridge integrations.
+            # The pre-cutover recipe: the extracted pinned archive is the prefix
+            # for the Vellum bridge integrations. It builds Pulp's own UI.
             VELLUM_ROOT="$RUNNER_TEMP/vellum-sdk"
             rm -rf "$VELLUM_ROOT"
             mkdir -p "$VELLUM_ROOT"
             tar -xzf "$VELLUM_ARCHIVE" -C "$VELLUM_ROOT"
             VELLUM_FLAGS=(
               "-DCMAKE_PREFIX_PATH=$VELLUM_ROOT/sdk"
+              -DPULP_UI_FROM_VELLUM_IN_TREE=OFF
               -DPULP_ENABLE_PULP_VELLUM=ON
               -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
               -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
             )
-          elif [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
+          elif [[ "${{ matrix.platform }}" == darwin-* ]] && [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then
             # The configure resolves pulp.lock's pinned Vellum itself and
             # stages it with bundle_vellum_sdk.py into a fresh root, so
             # `cmake --install` records it as the verified pinned release.
@@ -1490,6 +1510,7 @@ jobs:
           jobs="${NUMBER_OF_PROCESSORS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
           echo "SDK build parallelism request: --parallel ${jobs}"
           PULP_BUILD_JOBS="$jobs" tools/ci/governed-build.sh cmake --build build-sdk --config Release
+          if [ -f "$RUNNER_TEMP/$CLI_ARCHIVE" ]; then mv "$RUNNER_TEMP/$CLI_ARCHIVE" "$CLI_ARCHIVE"; fi
         shell: bash
 
       - name: Build SDK tarball (Unix)
@@ -1515,11 +1536,16 @@ jobs:
                 --expect-ui-from-vellum OFF
             fi
           fi
-          if [ "$MATRIX_PLATFORM" = "darwin-arm64" ] && { [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 1 ] || [ "$PULP_RELEASE_UI_FROM_VELLUM" = "ON" ]; }; then
+          if [[ "$MATRIX_PLATFORM" == linux-* ]] && [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then
+            unset PULP_RELEASE_VELLUM_LOCK
+            bash tools/scripts/release_vellum_sdk.sh stage "$MATRIX_PLATFORM" \
+              "$RUNNER_TEMP/pulp-vellum-release" sdk-staging
+          elif { [ "$MATRIX_PLATFORM" = "darwin-arm64" ] && [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 1 ]; } ||
+               { [[ "$MATRIX_PLATFORM" == darwin-* ]] && [ "$PULP_RELEASE_UI_FROM_VELLUM" = "ON" ]; }; then
             python3 tools/scripts/bundle_vellum_sdk.py \
               --lock pulp.lock \
               --prefix sdk-staging \
-              --platform darwin-arm64 \
+              --platform "$MATRIX_PLATFORM" \
               --archive "$RUNNER_TEMP/vellum-sdk.tar.gz" \
               --integrations integrations
             # An SDK whose UI comes from Vellum must carry pulp.lock's pinned
@@ -1537,6 +1563,7 @@ jobs:
               UI_FROM_VELLUM="$PULP_RELEASE_UI_FROM_VELLUM"
             fi
             python3 tools/scripts/check_vellum_sdk_staging.py sdk-staging --lock pulp.lock \
+              --platform "$MATRIX_PLATFORM" \
               --expect-ui-from-vellum "$UI_FROM_VELLUM" \
               --archive "$RUNNER_TEMP/vellum-sdk.tar.gz"
             # Configure-level proof: a consumer given only the SDK prefix must
@@ -1557,7 +1584,12 @@ jobs:
           endforeach()
           find_package(Vellum CONFIG REQUIRED PATHS ${_pulp_vellum_hints})
           CMK
+            # The Intel SDK is built on an Apple Silicon runner. Without its own
+            # architecture the consumer defaults to arm64 and Vellum refuses it.
+            consumer_arch=arm64
+            if [ "$MATRIX_PLATFORM" = darwin-x64 ]; then consumer_arch=x86_64; fi
             cmake -S "$VELLUM_SMOKE" -B "$VELLUM_SMOKE/build" \
+              -DCMAKE_OSX_ARCHITECTURES="$consumer_arch" \
               -DCMAKE_PREFIX_PATH="$PWD/sdk-staging"
           fi
           # CMake rewrites install RPATHs while copying executables into the SDK.
@@ -1655,6 +1687,12 @@ jobs:
           python3 "$PULP_SDK_ARCHIVE_MTIME_CHECK" \
             "pulp-sdk-${{ matrix.platform }}.tar.gz" \
             --max-mtime "$SOURCE_DATE_EPOCH"
+          if [[ "$MATRIX_PLATFORM" == linux-* ]] && [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then
+            relocated="$(mktemp -d "$RUNNER_TEMP/pulp-sdk-relocated.XXXXXX")"
+            tar -xzf "pulp-sdk-$MATRIX_PLATFORM.tar.gz" -C "$relocated"
+            bash tools/scripts/release_vellum_sdk.sh smoke "$MATRIX_PLATFORM" \
+              "$RUNNER_TEMP/pulp-vellum-release" "$relocated/pulp-sdk"
+          fi
           rm -rf pulp-sdk
         shell: bash
 
@@ -2403,7 +2441,7 @@ jobs:
       - name: Create release
         id: create_release
         if: steps.existing.outputs.published != 'true'
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           # Bare tag name (owner: drop the "Pulp CLI" prefix — one product, one
@@ -2591,10 +2629,26 @@ jobs:
             fi
             control_registry_args+=(--control-registry-digest "$control_registry_digest")
           fi
+          notice_source=.
+          notice_required="$(PYTHONPATH=tools/scripts python3 - "$publication_matrix" "${TAG#v}" <<'PY'
+          import sys
+          from pathlib import Path
+
+          from release_artifact_contents import ProductMatrix, sdk_license_texts_required
+
+          matrix, version = Path(sys.argv[1]), sys.argv[2]
+          print(int(sdk_license_texts_required(ProductMatrix.load(matrix, version), version)))
+          PY
+          )"
+          if [ "$notice_required" = 1 ]; then
+            notice_source="$(mktemp -d "$RUNNER_TEMP/release-notice-source.XXXXXX")"
+            git archive "$matrix_ref" NOTICE.md pulp.lock tools/deps tools/import-design \
+              | tar -xf - -C "$notice_source"
+          fi
           python3 tools/scripts/release_artifact_contents.py release-assets \
             --all-platforms --version "${TAG#v}" \
             --source-sha "$(git rev-parse "${TAG}^{commit}")" \
-            --source-dir . \
+            --source-dir "$notice_source" \
             --matrix "$publication_matrix" \
             "${control_registry_args[@]}"
 

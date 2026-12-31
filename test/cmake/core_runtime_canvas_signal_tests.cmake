@@ -297,6 +297,13 @@ pulp_add_test_suite(pulp-test-runtime-utils GROUP pulp-test-group-core-runtime-h
 pulp_add_test_suite(pulp-test-http GROUP pulp-test-group-core-runtime-http
     LIBRARIES pulp::runtime pulp-cpp-httplib)
 
+# Dropped connections. Starts itself as a child process, so it needs POSIX.
+if(NOT WIN32)
+    pulp_add_test_suite(pulp-test-http-reset
+        LIBRARIES pulp::runtime pulp-cpp-httplib
+        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/runtime/src)
+endif()
+
 # MAC address parser/formatter.
 pulp_add_test_suite(pulp-test-mac-address GROUP pulp-test-group-core-runtime
     LIBRARIES pulp::runtime)
@@ -331,6 +338,8 @@ pulp_add_test_suite(pulp-test-embed-compress
     COMPILE_DEFINITIONS
         "PULP_TEST_EMBED_COMPRESS_SOURCE=\"${CMAKE_SOURCE_DIR}/core/view/js/css-colors.js\"")
 pulp_test_data(pulp-test-embed-compress NO_DEFINE PATHS core/view/js/css-colors.js)
+
+add_subdirectory(portable_dsp)
 
 # SIMD operations and aligned buffer tests
 pulp_add_test_suite(pulp-test-simd LIBRARIES pulp::runtime pulp::signal)
@@ -867,6 +876,27 @@ pulp_add_test_suite(pulp-test-gpu-spectral-mask-contract
     GROUP pulp-test-group-core-gpu-audio-private
     LIBRARIES pulp::gpu-audio)
 
+# Public A2 session boundary. Malformed-config cases need no provider. The
+# stream runs when an authenticated provider is available.
+pulp_add_test_suite(pulp-test-gpu-a2-session
+    SOURCES test_gpu_a2_session.cpp
+    LIBRARIES pulp::gpu-audio
+    INCLUDE_DIRS
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/include
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+if(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+    target_compile_definitions(pulp-test-gpu-a2-session PRIVATE
+        PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO=1)
+endif()
+
+pulp_add_test_suite(pulp-test-gpu-shared-io-a2-execution-proof
+    GROUP pulp-test-group-core-gpu-audio-private
+    SOURCES test_gpu_shared_io_a2_execution_proof.cpp
+    INCLUDE_DIRS
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/include
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
+    LIBRARIES pulp::gpu-audio)
+
 # Dawn-free private contract for P2's explicit algorithmic lead, typed
 # fallback, and bridge telemetry. This is a CPU/fake lane; it intentionally
 # does not expose or link raw provider handles.
@@ -900,6 +930,31 @@ pulp_add_test_suite(pulp-test-streaming-model-contract
 
 pulp_add_test_suite(pulp-test-neural-model-manifest GROUP pulp-test-group-core-gpu-audio-private
     SOURCES test_neural_model_manifest.cpp
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+
+# This build and this machine, as a calibration record must name them.
+pulp_add_test_suite(pulp-test-gpu-a2-running-facts GROUP pulp-test-group-core-gpu-audio-private
+    SOURCES test_gpu_a2_running_facts.cpp
+    LIBRARIES pulp::gpu-audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+add_test(NAME pulp-source-stamp
+    COMMAND ${CMAKE_COMMAND}
+        "-DSTAMP=${CMAKE_SOURCE_DIR}/tools/cmake/PulpSourceStamp.cmake"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/source_stamp_test"
+        -P "${CMAKE_CURRENT_LIST_DIR}/test_source_stamp.cmake")
+
+pulp_add_test_suite(pulp-test-gpu-a2-calibration-record GROUP pulp-test-group-core-gpu-audio-private
+    SOURCES test_gpu_a2_calibration_record.cpp
+    LIBRARIES pulp::gpu-audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+pulp_test_data(pulp-test-gpu-a2-calibration-record
+    PATHS test/fixtures/gpu_audio/a2_calibration
+    SOURCES test_gpu_a2_calibration_record.cpp)
+
+pulp_add_test_suite(pulp-test-gpu-a2-calibration-run GROUP pulp-test-group-core-gpu-audio-private
+    SOURCES test_gpu_a2_calibration_run.cpp support/a2_calibration_run.cpp
+            support/a2_calibration_fixture.cpp
+    LIBRARIES pulp::gpu-audio
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 
 # Keep this adapter on its own test binary so the callback contract is enforced
@@ -1003,10 +1058,19 @@ pulp_add_test_suite(pulp-test-gpu-neural-realtime-node
     LIBRARIES pulp::gpu-audio pulp::audio pulp::runtime Threads::Threads
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 
-# The public neural model factory, through installed headers only.
+# The public neural model factory. The A2 cases also need private headers.
 pulp_add_test_suite(pulp-test-gpu-neural-model-factory
     SOURCES test_gpu_neural_model_factory.cpp
-    LIBRARIES pulp::gpu-audio pulp::audio)
+            test_gpu_a2_calibration_session.cpp support/a2_calibration_session.cpp
+            support/a2_calibration_run.cpp support/a2_calibration_fixture.cpp
+    LIBRARIES pulp::gpu-audio pulp::audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+
+if(CMAKE_NM)
+    add_test(NAME gpu-audio-a2-archive-names
+        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DARCHIVE=$<TARGET_FILE:pulp-gpu-audio>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_gpu_audio_a2_archive.cmake)
+endif()
 
 # Two independent GPU consumers (WaveNet neural node and staged convolver) as
 # SignalGraph processor nodes under one test-local resource admission
@@ -1221,12 +1285,31 @@ pulp_add_test_suite(pulp-test-gpu-shared-io-compute-plan GROUP pulp-test-group-c
     LIBRARIES pulp::gpu-audio
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 
+# Not in a group: it replaces operator new to make one allocation fail.
+pulp_add_test_suite(pulp-test-gpu-shared-io-receipt-allocation-failure
+    SOURCES test_gpu_shared_io_receipt_allocation_failure.cpp
+    LIBRARIES pulp::gpu-audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+
 # Deterministic Dawn-free chronology/OLA reducer. It compiles the private source
 # directly so this test remains independent of real-provider availability.
 pulp_add_test_suite(pulp-test-gpu-shared-io-convolution-executor GROUP pulp-test-group-core-gpu-shared-io-private
     SOURCES test_gpu_shared_io_convolution_executor.cpp
             ${CMAKE_SOURCE_DIR}/core/gpu_audio/src/detail/shared_io_convolution_executor.cpp
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+
+# The same executor as an x86_64 program, which Apple Silicon runs under Rosetta.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    # Set when the compiler is given as a launcher and a compiler, as in CXX="ccache c++".
+    separate_arguments(_pulp_claim_cxx_arg1 UNIX_COMMAND "${CMAKE_CXX_COMPILER_ARG1}")
+    add_test(NAME gpu-shared-io-claim-x86-64
+        COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/test_shared_io_claim_x86_64.sh"
+            "${CMAKE_SOURCE_DIR}/core/gpu_audio/src/detail/shared_io_convolution_executor.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shared_io_claim_x86_64.cpp"
+            "${CMAKE_CXX_COMPILER}" ${_pulp_claim_cxx_arg1})
+    set_tests_properties(gpu-shared-io-claim-x86-64 PROPERTIES
+        SKIP_RETURN_CODE 77 TIMEOUT 120)
+endif()
 
 # Trace the real private session and bridge with a deterministic provider. The
 # focused source closure remains independent of GPU availability.
@@ -1261,6 +1344,14 @@ endif()
 pulp_add_test_suite(pulp-test-flow-pans GROUP pulp-test-group-core-gpu-audio-signal
     SOURCES test_flow_pans.cpp
     LIBRARIES pulp::gpu-audio pulp::audio)
+
+pulp_add_test_suite(pulp-test-gpu-shared-io-a2-spec
+    GROUP pulp-test-group-core-gpu-audio-private
+    SOURCES test_gpu_shared_io_a2_spec.cpp
+    INCLUDE_DIRS
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/include
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
+    LIBRARIES pulp::gpu-audio)
 
 # GPU convolver node: golden test vs direct convolution when GPU/render is
 # available, plus CPU-fallback coverage in GPU-off builds.
@@ -1378,9 +1469,34 @@ endif()
 pulp_add_test_suite(pulp-test-standalone-settings-model GROUP pulp-test-group-core-standalone
     LIBRARIES ${PULP_TEST_STANDALONE})
 
+# The menu items and the opening size every contract-editor window shares, whatever
+# toolkit draws the window. Opens no window, so it runs on every platform.
+pulp_add_test_suite(pulp-test-standalone-contract-editor-rules
+    GROUP pulp-test-group-core-standalone
+    LIBRARIES ${PULP_TEST_STANDALONE}
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src)
+
 # Test signal source (sine tone, file playback)
 pulp_add_test_suite(pulp-test-test-signal GROUP pulp-test-group-core-standalone
     LIBRARIES ${PULP_TEST_STANDALONE})
+# The SDL half of the contract-editor standalone, on SDL's dummy video driver.
+# Compiled into the test, so a Mac build, whose standalone uses AppKit, checks
+# the same code.
+if(TARGET SDL3::SDL3-static AND NOT ANDROID AND NOT PULP_IOS)
+    set(_pulp_sdl_standalone ${CMAKE_SOURCE_DIR}/core/format/src/standalone_contract_editor_sdl)
+    pulp_add_test_suite(pulp-test-standalone-contract-editor-sdl
+        SOURCES test_standalone_contract_editor_sdl_events.cpp
+            test_standalone_contract_editor_sdl_window.cpp
+            ${_pulp_sdl_standalone}_events.cpp ${_pulp_sdl_standalone}_platform.cpp
+            ${_pulp_sdl_standalone}_window.cpp
+        LIBRARIES ${PULP_TEST_STANDALONE} SDL3::SDL3-static
+        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src
+        TEST_SPEC "[standalone-sdl-events]")
+    catch_discover_tests(pulp-test-standalone-contract-editor-sdl
+        TEST_SPEC "[standalone-sdl-window]"
+        PROPERTIES LABELS gui)
+endif()
+
 # Standalone editor chrome helpers. These never call StandaloneApp::start() or
 # open a real audio device, so PROCESSORS remains a scheduling weight, not
 # isolation.
@@ -1509,6 +1625,17 @@ pulp_add_test_suite(pulp-test-platform-dialog-delivery
     LIBRARIES pulp::platform)
 target_include_directories(pulp-test-platform-dialog-delivery PRIVATE
     ${CMAKE_SOURCE_DIR}/core/platform/src)
+
+# Links and asynchronous file dialogs through the real platform code.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    pulp_add_test_suite(pulp-test-linux-native-dialogs
+        LIBRARIES pulp::platform)
+elseif(WIN32)
+    pulp_add_test_suite(pulp-test-windows-native-dialogs
+        LIBRARIES pulp::platform user32 ole32)
+    target_include_directories(pulp-test-windows-native-dialogs PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/platform/src)
+endif()
 
 # D-Bus client + Linux xdg-desktop-portal file-dialog backend
 pulp_add_test_suite(pulp-test-dbus GROUP pulp-test-group-core-platform
@@ -1734,6 +1861,7 @@ pulp_add_test_suite(pulp-test-gpu-audio-header-standalone
             test_gpu_audio_header_standalone_program.cpp
             test_gpu_audio_header_standalone_provider_pool.cpp
             test_gpu_audio_header_standalone_availability.cpp
+            test_gpu_audio_header_standalone_types.cpp
             test_gpu_audio_header_standalone_unavailable_reason.cpp
     GROUP pulp-test-group-core-gpu-audio-private)
 

@@ -26,12 +26,14 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace pulp::format::au {
 void set_contract_resize_follows_container_for_testing(std::optional<bool> follows);
@@ -299,7 +301,10 @@ TEST_CASE("AU v2 opens, sizes and closes a contract editor, twice",
         REQUIRE(contract_log().context->request_resize({720, 540, 1.0}));
         REQUIRE(view.frame.size.width == 720);
         REQUIRE(view.frame.size.height == 540);
-        REQUIRE_FALSE(contract_log().context->host_action({}));
+        // The editor's "mark unsaved" request reaches the adapter's flag.
+        REQUIRE_FALSE(instance.processor->state_dirty_pending());
+        REQUIRE(contract_log().context->host_action({pulp::format::HostAction::mark_state_dirty}));
+        REQUIRE(instance.processor->consume_state_dirty_flag());
 
         // Keys reaching the container: Space is offered and continues to the
         // host; a key the editor consumes stops here.
@@ -505,6 +510,7 @@ TEST_CASE("disposing the AU instance off the main thread cuts the store at once 
         REQUIRE(params.info(kGain) != nullptr);
         params.begin(kGain);
         REQUIRE(instance->store.open_gesture_count() == 0);
+        contract_config().write_on_close = kGain;
         // The editor itself is still open: it closes on the main thread.
         REQUIRE_FALSE(contract_log().saw("detach"));
         REQUIRE(contract_log().live == 1);
@@ -515,6 +521,10 @@ TEST_CASE("disposing the AU instance off the main thread cuts the store at once 
         REQUIRE(contract_log().saw("detach"));
         REQUIRE_FALSE(contract_log().saw("invalidate"));
         REQUIRE(contract_log().off_main_thread_calls == 0);
+        // Only here has the processor gone first, and the write it makes while
+        // closing is refused instead of reaching the destroyed store.
+        REQUIRE(contract_log().closed_after_owner == 1);
+        REQUIRE(contract_log().value_written_on_close == 0.0f);
         const auto calls = contract_log().calls.size();
         [view release];
         REQUIRE(contract_log().calls.size() == calls);
@@ -1023,9 +1033,155 @@ TEST_CASE("an AU v2 contract editor's resize request checks the host's container
         REQUIRE(view.frame.origin.x == before.origin.x);
         REQUIRE(view.frame.size.width == before.size.width);
         g_container_shifts_origin = false;
+        [shifting setFrameSize:NSMakeSize(500, 375)];
+        REQUIRE(NSEqualSizes(view.frame.size, NSMakeSize(500, 375)));
         [view removeFromSuperview];
         [view release];
         [shifting release];
+    }
+    [window close];
+    [window release];
+    AudioComponentInstanceDispose(au);
+    g_instance = nullptr;
+}
+
+TEST_CASE("an AU v2 contract editor takes one resize from a host, whichever view the host resizes",
+          "[auv2][editor-host][au-contract]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    FakeInstance instance(true);
+    g_instance = &instance;
+    AudioUnit au = fake_audio_unit();
+    NSWindow* window = make_window();
+    // `act` resizes something; the editor must hear one size, once. The sizes
+    // keep the test editor's 4:3 aspect, so none is adjusted.
+    const auto one_resize = [](const char* size, const std::function<void()>& act) {
+        contract_log().calls.clear();
+        act();
+        std::vector<std::string> sizes;
+        for (const auto& call : contract_log().calls)
+            if (call.starts_with("set_size:"))
+                sizes.push_back(call);
+        CHECK(sizes == std::vector<std::string>{std::string("set_size:") + size});
+    };
+    for (const bool container_follows : {false, true}) {
+        INFO("the host's container follows the view: " << container_follows);
+        ScopedFollowContainer follow(container_follows);
+        @autoreleasepool {
+            Class container_class =
+                container_follows ? [PulpTestFollowingContainer class] : [NSView class];
+            NSView* container = [[container_class alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+            [window.contentView addSubview:container];
+            NSView* view = [open_view(au) retain];
+            REQUIRE(view != nil);
+            REQUIRE(NSEqualSizes(view.frame.size, NSMakeSize(400, 300)));
+            [container addSubview:view];
+
+            // The host resizes only the container, as Logic can.
+            one_resize("500x375", [&] { [container setFrameSize:NSMakeSize(500, 375)]; });
+            CHECK(NSEqualRects(view.frame, NSMakeRect(0, 0, 500, 375)));
+
+            // The host resizes the view itself, by either setter.
+            const auto container_size = [&](CGFloat w, CGFloat h) {
+                return container_follows ? NSMakeSize(w, h) : NSMakeSize(500, 375);
+            };
+            one_resize("520x390", [&] { [view setFrameSize:NSMakeSize(520, 390)]; });
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(520, 390)));
+            CHECK(NSEqualSizes(container.frame.size, container_size(520, 390)));
+            one_resize("540x405", [&] { [view setFrame:NSMakeRect(0, 0, 540, 405)]; });
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(540, 405)));
+            CHECK(NSEqualSizes(container.frame.size, container_size(540, 405)));
+
+            // The editor asks for a size of its own.
+            one_resize("480x360",
+                       [&] { CHECK(contract_log().context->request_resize({480, 360, 1.0})); });
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(480, 360)));
+            CHECK(NSEqualSizes(container.frame.size, container_size(480, 360)));
+
+            // The view still follows its container after all of that.
+            const NSSize before = container.frame.size;
+            one_resize("520x390", [&] {
+                [container setFrameSize:NSMakeSize(before.width + 40, before.height + 30)];
+            });
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(520, 390)));
+
+            [view removeFromSuperview];
+            [view release];
+            [container removeFromSuperview];
+            [container release];
+        }
+        reset_contract_recording();
+    }
+    [window close];
+    [window release];
+    AudioComponentInstanceDispose(au);
+    g_instance = nullptr;
+}
+
+TEST_CASE("an AU v2 contract editor fits its container again after the container was too small",
+          "[auv2][editor-host][au-contract]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    ScopedManualSnapTimer settle;
+    FakeInstance instance(true);
+    g_instance = &instance;
+    AudioUnit au = fake_audio_unit();
+    NSWindow* window = make_window();
+    for (const bool container_follows : {false, true}) {
+        INFO("the host's container follows the view: " << container_follows);
+        ScopedFollowContainer follow(container_follows);
+        @autoreleasepool {
+            Class container_class =
+                container_follows ? [PulpTestFollowingContainer class] : [NSView class];
+            NSView* container = [[container_class alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+            [window.contentView addSubview:container];
+            NSView* view = [open_view(au) retain];
+            REQUIRE(view != nil);
+            [container addSubview:view];
+
+            // Below the editor's 200x150 minimum: the view keeps the minimum.
+            [container setFrameSize:NSMakeSize(120, 90)];
+            settle.fire();
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(200, 150)));
+            [container setFrameSize:NSMakeSize(400, 300)];
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(400, 300)));
+
+            // A request refused while the container is too small changes
+            // nothing about the size that follows the container.
+            if (!container_follows) {
+                ScopedFollowContainer strict(true);
+                [container setFrameSize:NSMakeSize(120, 90)];
+                settle.fire();
+                REQUIRE_FALSE(contract_log().context->request_resize({640, 480, 1.0}));
+                CHECK(NSEqualSizes(view.frame.size, NSMakeSize(200, 150)));
+                [container setFrameSize:NSMakeSize(400, 300)];
+                CHECK(NSEqualSizes(view.frame.size, NSMakeSize(400, 300)));
+            }
+
+            // Nothing left of it, and back.
+            [container setFrameSize:NSZeroSize];
+            [container setFrameSize:NSMakeSize(480, 360)];
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(480, 360)));
+
+            // Another shape than the editor's 4:3: the view keeps its own, and
+            // fits the container again as soon as that has the shape.
+            [container setFrameSize:NSMakeSize(480, 300)];
+            settle.fire();
+            CHECK_FALSE(NSEqualSizes(view.frame.size, NSMakeSize(480, 300)));
+            [container setFrameSize:NSMakeSize(520, 390)];
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(520, 390)));
+
+            // A host that chose another mask keeps AppKit's rule for it.
+            view.autoresizingMask = NSViewNotSizable;
+            [container setFrameSize:NSMakeSize(400, 300)];
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(520, 390)));
+
+            [view removeFromSuperview];
+            [view release];
+            [container removeFromSuperview];
+            [container release];
+        }
+        reset_contract_recording();
     }
     [window close];
     [window release];

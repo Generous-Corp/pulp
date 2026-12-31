@@ -34,6 +34,10 @@ enum class GpuAudioUnavailableReason : std::uint8_t {
     /// Appended: this build has no GPU device layer at all (a GPU-off
     /// configuration), so no adapter could be asked for.
     NoDeviceLayer = 9,
+    /// Appended: no calibration proves that the model meets its deadlines here,
+    /// or a block had no known or no sufficient time, so the GPU is not used.
+    /// `GpuNeuralRealtimeNode::a2_status()` names the exact cause.
+    NotCalibrated = 10,
 };
 
 } // namespace pulp::gpu_audio

@@ -33,6 +33,12 @@ execute_process(COMMAND "${CMAKE_COMMAND}" --install "${PULP_BUILD_DIR}"
 if(NOT _install_rc EQUAL 0)
     message(FATAL_ERROR "GPU-audio SDK install failed: ${_install_rc}")
 endif()
+if(NM AND NOT CMAKE_HOST_WIN32)
+    execute_process(COMMAND "${CMAKE_COMMAND}" "-DNM=${NM}"
+        "-DARCHIVE=${_prefix}/lib/libpulp-gpu-audio.a"
+        -P "${CMAKE_CURRENT_LIST_DIR}/check_gpu_audio_a2_archive.cmake"
+        COMMAND_ERROR_IS_FATAL ANY)
+endif()
 
 file(WRITE "${_root}/src/consumer.cpp" [=[
 #include <pulp/format/processor.hpp>
@@ -456,3 +462,7 @@ foreach(_lib IN LISTS _cli_rpath_libs)
     endif()
 endforeach()
 message(STATUS "one-device: installed pulp-cpp resolves its @rpath libraries inside the prefix")
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

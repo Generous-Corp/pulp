@@ -750,6 +750,64 @@ TEST_CASE("closing native Audio/MIDI settings restores focus when the app has no
     }
 }
 
+TEST_CASE("Command-W closes the native Audio/MIDI settings and nothing else does",
+          "[standalone][settings]") {
+    [NSApplication sharedApplication];
+    @autoreleasepool {
+        pulp::format::StandaloneApp app(create_contract_processor);
+        REQUIRE(app.open_settings_window());
+
+        NSWindow* settings = nil;
+        for (NSWindow* window in NSApp.windows) {
+            if ([window.title isEqualToString:@"Audio/MIDI Settings"] && window.delegate != nil) {
+                settings = window;
+                break;
+            }
+        }
+        REQUIRE(settings != nil);
+
+        __block int closes = 0;
+        id observer =
+            [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
+                                                            object:settings
+                                                             queue:nil
+                                                        usingBlock:^(NSNotification*) {
+                                                          ++closes;
+                                                        }];
+        const auto press = [&](NSString* key, NSEventModifierFlags flags, BOOL repeat) {
+            NSEvent* event = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                              location:NSZeroPoint
+                                         modifierFlags:flags
+                                             timestamp:0
+                                          windowNumber:settings.windowNumber
+                                               context:nil
+                                            characters:key
+                           charactersIgnoringModifiers:key
+                                             isARepeat:repeat
+                                               keyCode:13];
+            return [settings performKeyEquivalent:event];
+        };
+
+        CHECK_FALSE(press(@"w", 0, NO));
+        CHECK_FALSE(press(@"W", NSEventModifierFlagCommand | NSEventModifierFlagShift, NO));
+        CHECK_FALSE(press(@"w", NSEventModifierFlagCommand | NSEventModifierFlagOption, NO));
+
+        // A held Command-W must not close the window a second time.
+        CHECK_FALSE(press(@"w", NSEventModifierFlagCommand, YES));
+        CHECK(closes == 0);
+
+        // Caps Lock changes the letter's case, not the shortcut.
+        SECTION("plain") {
+            CHECK(press(@"w", NSEventModifierFlagCommand, NO));
+        }
+        SECTION("with Caps Lock on") {
+            CHECK(press(@"W", NSEventModifierFlagCommand | NSEventModifierFlagCapsLock, NO));
+        }
+        CHECK(closes == 1);
+        [NSNotificationCenter.defaultCenter removeObserver:observer];
+    }
+}
+
 TEST_CASE("native Audio/MIDI settings align values and inset the footer",
           "[standalone][settings]") {
     [NSApplication sharedApplication];
@@ -774,18 +832,29 @@ TEST_CASE("native Audio/MIDI settings align values and inset the footer",
     NSStackView* output = (NSStackView*)rows[0];
     NSStackView* latency = (NSStackView*)rows[5];
     NSStackView* buttons = (NSStackView*)rows[6];
-    auto bounds_in_content = [content](NSView* view) {
-        return [content convertRect:view.bounds fromView:view];
+    // Auto Layout lines up alignment rectangles, which are what the user sees. A
+    // control's frame can reach past its alignment rectangle by a margin that
+    // differs between control classes and macOS appearances (on macOS 15 a push
+    // button's is wider than a pop-up's), so frame edges do not compare.
+    auto aligned_in_content = [content](NSView* view) {
+        return [content convertRect:[view alignmentRectForFrame:view.frame]
+                           fromView:view.superview];
+    };
+    auto frame_in_content = [content](NSView* view) {
+        return [content convertRect:view.frame fromView:view.superview];
     };
 
-    const NSRect selector = bounds_in_content(output.arrangedSubviews.lastObject);
-    const NSRect readout = bounds_in_content(latency.arrangedSubviews.lastObject);
-    const NSRect apply = bounds_in_content(buttons.arrangedSubviews.lastObject);
+    NSView* selector_view = output.arrangedSubviews.lastObject;
+    NSView* apply_view = buttons.arrangedSubviews.lastObject;
+    const NSRect selector = aligned_in_content(selector_view);
+    const NSRect readout = aligned_in_content(latency.arrangedSubviews.lastObject);
+    const NSRect apply = aligned_in_content(apply_view);
     INFO("right edges: window=" << NSMaxX(content.bounds) << " output=" << NSMaxX(selector)
-                                << " footer=" << NSMaxX(bounds_in_content(buttons))
+                                << " footer=" << NSMaxX(aligned_in_content(buttons))
                                 << " apply=" << NSMaxX(apply));
-    // AppKit may include a couple of bezel points in the pop-up frame.
-    CHECK(std::abs(NSMinX(readout) - NSMinX(selector)) <= 3.0);
+    INFO("right frame edges: output=" << NSMaxX(frame_in_content(selector_view))
+                                      << " apply=" << NSMaxX(frame_in_content(apply_view)));
+    CHECK(std::abs(NSMinX(readout) - NSMinX(selector)) < 1.0);
     CHECK(std::abs(NSMaxX(apply) - NSMaxX(selector)) < 1.0);
     CHECK(NSMaxX(content.bounds) - NSMaxX(apply) >= 19.0);
 }

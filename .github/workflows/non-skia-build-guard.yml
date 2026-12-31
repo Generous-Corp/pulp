@@ -43,11 +43,17 @@ jobs:
       - name: Tooling
         run: brew install ninja ccache
 
+      # One 370 MB entry a day. One per commit pushed the entries that pull
+      # requests restore out of the repository's 10 GB cache within two hours.
+      - name: Cache day
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       - name: ccache
         uses: actions/cache@v6
         with:
           path: ~/Library/Caches/ccache
-          key: non-skia-guard-${{ runner.os }}-${{ github.sha }}
+          key: non-skia-guard-${{ runner.os }}-${{ steps.day.outputs.day }}
           restore-keys: non-skia-guard-${{ runner.os }}-
 
       # GPU off ⇒ no Skia ⇒ the Core Graphics path that broke twice.
@@ -56,7 +62,7 @@ jobs:
           # Examples OFF alongside PULP_BUILD_APP=OFF: this guard compiles two
           # core targets by name, so the examples tree is configure-only weight
           # here. Trims configure, not compile time.
-          cmake -S . -B build-noskia -G Ninja \
+          cmake -S . -B build-noskia -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug \
             -DPULP_ENABLE_GPU=OFF \
             -DPULP_BUILD_APP=OFF \

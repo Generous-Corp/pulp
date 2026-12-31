@@ -45,7 +45,7 @@ The two engines agree to <5% on CPU and bit-exactly on the null test.
 ## Prerequisites
 
 ```sh
-# 1. Build a WAM plugin to measure (emsdk 6.0.2, the existing WAM path).
+# 1. Build a WAM plugin to measure (emsdk 7.0.0, the existing WAM path).
 cd examples/web-demos/wasm-build
 source /path/to/emsdk/emsdk_env.sh
 emcmake cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \

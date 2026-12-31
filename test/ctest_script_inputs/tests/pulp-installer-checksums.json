@@ -1,0 +1,11 @@
+{
+ "name": "pulp-installer-checksums",
+ "record": {
+  "entry": "test/test_installer_checksums.sh",
+  "inputs": [
+   "test/test_installer_checksums.sh",
+   "tools/install/install.sh"
+  ],
+  "kind": "shell"
+ }
+}

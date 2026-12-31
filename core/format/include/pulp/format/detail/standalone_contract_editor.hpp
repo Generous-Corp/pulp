@@ -107,8 +107,9 @@ bool standalone_contract_editor_supported();
 
 /// True when an editable text field in any of the app's windows has keyboard
 /// focus. A tool window that listens for keys app-wide asks this so typing
-/// into a field is never also played as notes. False on platforms without a
-/// native contract editor.
+/// into a field is never also played as notes. Always false where the editor's
+/// text fields are not native controls (Windows and Linux) and on platforms
+/// without a native contract editor.
 bool standalone_text_input_has_focus();
 
 /// Open the processor's contract editor in a native window and run until the

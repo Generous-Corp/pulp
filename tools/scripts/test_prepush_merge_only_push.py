@@ -160,6 +160,11 @@ class HookWiring(unittest.TestCase):
         self.assertLess(call, build)
         self.assertIn("DIFF COVERAGE BUILD SKIPPED: merge-only push", text)
 
+    def test_the_hook_does_not_promise_that_ci_measures_coverage(self):
+        """Only codecov/patch does, and only after auto-merge is enabled."""
+        text = HOOK.read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"CI (still )?runs (it on the PR|diff coverage)")
+
 
 if __name__ == "__main__":
     unittest.main()

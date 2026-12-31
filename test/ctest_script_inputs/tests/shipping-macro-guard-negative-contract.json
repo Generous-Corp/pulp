@@ -4,6 +4,7 @@
   "entry": "tools/scripts/test_shipping_macro_guard.py",
   "inputs": [
    ".github/workflows/build.yml",
+   "CMakeLists.txt",
    "core/format/src/au_v2_cocoa_view.mm",
    "core/format/src/au_v2_common.cpp",
    "test/cmake/format_reload_tests.cmake",

@@ -73,7 +73,7 @@
     },
     "live_product_control": {
       "disposition": "exposed",
-      "rationale": "The existing standalone resolver dispatches strict file reload through the shared executor and main-thread fence. The dev/loop watch supplies an explicit caller grant, renews only its existing lease, and retains old live graph/audio on refusal; no writer profile or alternate executor is created.",
+      "rationale": "The existing standalone resolver dispatches strict file reload through the shared executor and main-thread fence. The dev/loop watch supplies an explicit caller grant, renews only its existing lease, and retains old live graph/audio on refusal; when the instance does not declare the reload it stops and says that a new grant will not help; no writer profile or alternate executor is created.",
       "evidence": [
         {
           "kind": "capability_definition",
@@ -123,6 +123,13 @@
           "path": "test/test_control_graph_file_reload_e2e.cpp",
           "needles": [
             "Graph file watch publishes through the standalone broker and CLI"
+          ]
+        },
+        {
+          "kind": "test",
+          "path": "test/test_cli_graph_reload_receipt.cpp",
+          "needles": [
+            "an operation the instance does not declare stops resending"
           ]
         },
         {

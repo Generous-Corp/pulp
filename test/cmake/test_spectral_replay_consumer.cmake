@@ -72,3 +72,7 @@ if(NOT _missing EQUAL 42)
 endif()
 message(STATUS "Installed A3 replay: positive=${_positive}, corrupt=${_broken}, restored=${_restored}, missing=${_missing}")
 message(STATUS "Installed A3 producer=${_producer}")
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

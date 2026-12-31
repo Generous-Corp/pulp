@@ -26,6 +26,21 @@ DRIFT_CONDITIONS = {"steps.scope.outputs.mode != 'source'", "steps.scope.outputs
 
 
 class CICoverageParityTests(unittest.TestCase):
+    def test_sdk_policy_is_not_candidate_workflow_enforced(self):
+        workflow = yaml.load((WORKFLOWS / "version-skill-check.yml").read_text(encoding="utf-8"),
+                             Loader=yaml.BaseLoader)
+        for event in ("pull_request", "merge_group"):
+            self.assertIn(event, workflow["on"])
+        steps = workflow["jobs"]["version-skill-check"]["steps"]
+        self.assertFalse(any("sdk_public_surface_check.py" in step.get("run", "")
+                             for step in steps))
+
+        # The checker remains a local gate. A protected publisher is a separate
+        # change because a merge-group workflow selected from the candidate
+        # cannot make its own required status publisher protected.
+        self.assertIn("sdk_public_surface_check.py",
+                      (ROOT / "tools/scripts/gates.sh").read_text(encoding="utf-8"))
+
     def test_sync_job_installs_yaml_before_coverage_suite(self):
         workflow = yaml.load((WORKFLOWS / "version-skill-check.yml").read_text(encoding="utf-8"),
                              Loader=yaml.BaseLoader)
@@ -114,6 +129,7 @@ class GatesModeTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, target)
         for rel in ("tools/scripts/version_bump_check.py", "tools/scripts/skill_sync_check.py",
+                    "tools/scripts/sdk_public_surface_check.py",
                     "tools/scripts/versioning.json", "tools/scripts/vellum_boundary_lint.py",
                     "tools/scripts/test_shipyard_pr_watchdog.py",
                     "tools/ui-build/lint/clean_output_lint.py", "tools/ci/source_selftests.json",
@@ -194,6 +210,40 @@ class GatesModeTests(unittest.TestCase):
         self.assertEqual(local.returncode, 0, local.stderr)
         self.assertIn("fixture ran run --workflow", local.stderr)
         self.assertNotIn("workflow-lint: skipped:", local.stderr)
+
+    def test_a_failed_quick_check_skips_the_long_stages_unless_asked(self):
+        (self.root / "tools/scripts/vellum_boundary_lint.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+        late = self.root / "tools/scripts/text_encoding_lint.py"
+        late.write_text("print('late quick check ran')\n", encoding="utf-8")
+        self.commit_all()
+        failed = self.run_gates()
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertNotIn("fixture ran", failed.stderr)
+        self.assertIn("[long stages] NOT CHECKED", failed.stderr)
+        self.assertIn("late quick check ran", failed.stdout + failed.stderr)
+        everything = self.run_gates("--keep-going")
+        self.assertEqual(everything.returncode, 1, everything.stderr)
+        self.assertEqual(everything.stderr.count("fixture ran"), 5)
+        self.assertNotIn("[long stages]", everything.stderr)
+
+    def test_failed_generated_manifests_skip_the_suites_after_them_unless_asked(self):
+        (self.root / "tools/scripts/gates_script_inputs.py").write_text(
+            "print('source-selftests: DRIFT')\nraise SystemExit(1)\n", encoding="utf-8")
+        late = self.root / "tools/scripts/text_encoding_lint.py"
+        late.write_text("print('late quick check ran')\n", encoding="utf-8")
+        self.commit_all()
+        failed = self.run_gates()
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn("source-selftests: DRIFT", failed.stderr)
+        self.assertNotIn("fixture ran", failed.stderr)
+        self.assertIn("generated test manifests: fail in", failed.stderr)
+        self.assertIn("[long stages] NOT CHECKED: source suites", failed.stderr)
+        self.assertIn("gates: failed: generated test manifests\n", failed.stderr)
+        self.assertIn("late quick check ran", failed.stdout + failed.stderr)
+        everything = self.run_gates("--keep-going")
+        self.assertEqual(everything.returncode, 1, everything.stderr)
+        self.assertEqual(everything.stderr.count("fixture ran"), 5)
+        self.assertNotIn("[long stages]", everything.stderr)
 
 
 if __name__ == "__main__":

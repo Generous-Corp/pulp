@@ -16,6 +16,10 @@ endforeach()
 
 pulp_profile_validate()
 
+include("${PULP_SRC_DIR}/tools/cmake/PulpReleaseArtifactScan.cmake")
+pulp_release_artifact_active_gates(_gates)
+file(WRITE "${CMAKE_BINARY_DIR}/scan-gates.txt" "${_gates}")
+
 # The contract test keeps its own copy of the enforced list so its assertions
 # are explicit; this file lets it prove that copy is complete.
 file(WRITE "${CMAKE_BINARY_DIR}/enforced-options.txt" "${PULP_PROFILE_ENFORCED_OPTIONS}")

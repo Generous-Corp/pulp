@@ -450,6 +450,17 @@ class ReleaseCliLinuxNoWebView(unittest.TestCase):
             "consumed by Forge's fail-closed GPU capability gate.",
         )
 
+    def test_vellum_staging_check_uses_the_darwin_matrix_platform(self) -> None:
+        """The Vellum lock check must select darwin-x64 on the Intel leg."""
+        workflow = yaml.safe_load(self.text)
+        steps = {step.get("name"): step for step in workflow["jobs"]["build-cli"]["steps"]}
+        run = steps["Build SDK tarball (Unix)"]["run"]
+        self.assertIn(
+            "python3 tools/scripts/check_vellum_sdk_staging.py sdk-staging --lock pulp.lock",
+            run,
+        )
+        self.assertIn('--platform "$MATRIX_PLATFORM"', run)
+
     def test_gpu_release_builds_ship_direct_renderer_doctor_probe(self) -> None:
         workflow = yaml.safe_load(self.text)
         steps = {step.get("name"): step for step in

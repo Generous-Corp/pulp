@@ -6,7 +6,6 @@ import argparse
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -20,6 +19,9 @@ import source_selftests as selftests
 UNBUILT = 2
 NO_CONFIGURED_BUILD = 77
 NEEDS_COMPILED_TARGETS = 78
+# run_budgeted's result lists other than "passed", and what each one means here.
+NOT_PASSED = (("failed", "FAILED"), ("skipped", "NOT RUN (time budget)"), ("notrun", "SKIPPED BY THE TEST"),
+              ("excluded_or_absent", "NOT IN THE CTEST REPORT"), ("unbuilt", "UNBUILT PREREQUISITE"))
 
 
 def find_build(root: Path, requested: str | None) -> Path | None:
@@ -53,10 +55,20 @@ def build_affected_targets(root: Path, build: Path, targets: list[str]) -> int:
 def run_tests(build: Path, tests: list[str], budget: float, jobs: int) -> int:
     if not tests:
         return 0
-    with tempfile.TemporaryDirectory(prefix="prepush-affected-") as junit:
-        results = runner.run_budgeted(build, tests, budget, jobs, "", Path(junit),
-                                      chunk=max(8 * jobs, 16))
-    return int(set(results["passed"]) != set(tests))
+    # Kept after the run: it holds the output of every test, also when the caller shows only the last lines.
+    junit = build / "prepush-affected-junit"
+    junit.mkdir(exist_ok=True)
+    for old in junit.glob("batch-*"):
+        old.unlink()
+    results = runner.run_budgeted(build, tests, budget, jobs, "", junit, chunk=max(8 * jobs, 16))
+    missing = sorted(set(tests) - set(results["passed"]))
+    reasons = {test: reason for key, reason in NOT_PASSED for test in results.get(key, ())}
+    for test in missing:
+        print(f"prepush-affected-tests: {reasons.get(test, 'NO RESULT')}: {test}", file=sys.stderr)
+    if missing:
+        print(f"prepush-affected-tests: {len(missing)} of {len(tests)} test(s) did not pass; "
+              f"CTest reports: {junit}", file=sys.stderr)
+    return int(bool(missing))
 
 
 def main(argv: list[str] | None = None) -> int:

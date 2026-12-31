@@ -57,6 +57,8 @@ Not supported by this skill:
    otool -L build/examples/threejs-native-demo/pulp-threejs-native-demo | grep libv8
    ctest --test-dir build -R '^v8_provider_identity_strict$' --output-on-failure
    ```
+   With the m161 pins this gate passed on an Apple M1 Max with V8 16.1.169.2 on
+   Metal. It proves the linked engine, not that a scene renders correctly.
    `V8_DIR` may select a baked sealed provider. The legacy `V8_INCLUDE_DIR`,
    `V8_LIB_DIR`, and `V8_LIBRARY_PATH` overrides are for explicit local
    experimentation only; results from Homebrew `libnode` are not acceptance

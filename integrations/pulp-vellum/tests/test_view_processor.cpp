@@ -4,17 +4,23 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/state/store.hpp>
 
 #include <vellum/view/plugin_view_host.hpp>
+#include <vellum/view/pointer_dispatch.hpp>
 #include <vellum/view/ui_components.hpp>
 #include <vellum/view/view.hpp>
 
+#include "../../../test/support/recording_contract_editor.hpp"
+
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -362,4 +368,260 @@ TEST_CASE("A ViewProcessor's settings sections are its settings editor",
     REQUIRE(editor != nullptr);
     REQUIRE(editor->attach(h.parent()));
     CHECK(dynamic_cast<Panel*>(two.opened_view) != nullptr);
+}
+
+// ── Closing after the plug-in instance is gone ──────────────────────────────
+//
+// A host may dispose of an Audio Unit on a worker thread. The editor then
+// closes on the main thread, after the processor and its store are destroyed,
+// and Vellum's plug-in view host still sends the views input while it detaches
+// and is destroyed.
+
+namespace {
+
+namespace vv = ::vellum::view;
+
+/// What the views under test received, kept outside every object they outlive.
+struct HeldLog {
+    int presses = 0;
+    int drags = 0;
+    int cancels = 0;
+    int blurs = 0;
+    int host_detaches = 0;
+    int live_views = 0;
+    int views_alive_at_host_death = -1;
+};
+
+/// A host that ends a held press the way Vellum's macOS host does: motion it
+/// still holds is delivered when it detaches, and the pressed view hears a
+/// cancel when the host detaches or is destroyed. The press is held through a
+/// ViewCapture, as in the real hosts.
+class PressingHost final : public PluginViewHost {
+  public:
+    PressingHost(vv::View& root, Size size, HeldLog& log) : root_(root), size_(size), log_(log) {}
+    ~PressingHost() override {
+        cancel_press();
+        log_.views_alive_at_host_death = log_.live_views;
+    }
+    void press(vv::Point at) {
+        auto* target = root_.hit_test(at);
+        REQUIRE(target != nullptr);
+        at_ = at;
+        pressed_.set(target);
+        vv::deliver_mouse_down(root_, target, at, 0, 1, true, vv::MouseButton::left);
+    }
+
+    vv::NativeViewHandle native_handle() override {
+        return this;
+    }
+    void attach_to_parent(vv::NativeViewHandle parent) override {
+        attached_ = parent != nullptr;
+    }
+    bool is_attached() const noexcept override {
+        return attached_;
+    }
+    void detach() override {
+        ++log_.host_detaches;
+        if (auto* target = pressed_.live_in(root_))
+            vv::deliver_mouse_drag(root_, target, {at_.x + 1.0f, at_.y}, 0, 1);
+        cancel_press();
+        attached_ = false;
+    }
+    void repaint() override {}
+    void set_size(uint32_t width, uint32_t height) override {
+        size_ = {width, height};
+    }
+    Size get_size() const override {
+        return size_;
+    }
+
+  private:
+    void cancel_press() {
+        auto* target = pressed_.live_in(root_);
+        pressed_.reset();
+        if (target != nullptr)
+            vv::deliver_mouse_cancel(root_, target, at_, 0, 1, vv::MouseButton::left);
+    }
+
+    vv::View& root_;
+    Size size_;
+    HeldLog& log_;
+    vv::ViewCapture pressed_;
+    vv::Point at_{};
+    bool attached_ = false;
+};
+
+constexpr pulp::state::ParamID kHeldGain = 1;
+
+class HeldPlugin;
+
+/// A control that writes the plug-in's store directly, as a create_view() tree
+/// may, instead of going through the editor's parameter port.
+class HeldControl final : public vv::View {
+  public:
+    HeldControl(HeldPlugin& plugin, HeldLog& log) : plugin_(plugin), log_(log) {
+        set_focusable(true);
+        ++log_.live_views;
+    }
+    ~HeldControl() override {
+        --log_.live_views;
+    }
+    void on_mouse_down(vv::Point) override {
+        ++log_.presses;
+        touch(1.0f);
+    }
+    void on_mouse_drag(vv::Point) override {
+        ++log_.drags;
+        touch(0.75f);
+    }
+    void on_mouse_cancel(vv::Point) override {
+        ++log_.cancels;
+        touch(0.0f);
+    }
+    void on_focus_changed(bool gained) override {
+        vv::View::on_focus_changed(gained);
+        if (!gained) {
+            ++log_.blurs;
+            touch(0.0f);
+        }
+    }
+    bool wants_mouse_input() const override {
+        return true;
+    }
+
+  private:
+    void touch(float value);
+    HeldPlugin& plugin_;
+    HeldLog& log_;
+};
+
+class HeldPlugin final : public pulp::vellum::ViewProcessor<> {
+  public:
+    explicit HeldPlugin(HeldLog& log) : log_(log) {}
+    pulp::format::PluginDescriptor descriptor() const override {
+        return {};
+    }
+    void define_parameters(pulp::state::StateStore& store) override {
+        pulp::state::ParamInfo info;
+        info.id = kHeldGain;
+        info.name = "Gain";
+        info.range = {0.0f, 1.0f, 0.5f};
+        store.add_parameter(info);
+    }
+    void prepare(const pulp::format::PrepareContext&) override {}
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                 const pulp::format::ProcessContext&) override {}
+    std::unique_ptr<vv::View> create_view() override {
+        auto panel = std::make_unique<Panel>(1);
+        auto control = std::make_unique<HeldControl>(*this, log_);
+        control->set_bounds({0, 0, 200, 200});
+        control_ = control.get();
+        panel->add_child(std::move(control));
+        return panel;
+    }
+    HeldControl* control() const {
+        return control_;
+    }
+    int touches = 0;
+
+  private:
+    HeldLog& log_;
+    HeldControl* control_ = nullptr;
+};
+
+void HeldControl::touch(float value) {
+    ++plugin_.touches;
+    plugin_.state().set_value(kHeldGain, value);
+}
+
+/// What an adapter holds for its editors, in the adapters' member order.
+struct HeldInstance {
+    pulp::state::StateStore store;
+    HeldPlugin plugin;
+    std::optional<pulp::format::ContractSessionRegistry> sessions{std::in_place};
+
+    explicit HeldInstance(HeldLog& log) : plugin(log) {
+        plugin.set_state_store(&store);
+        plugin.define_parameters(store);
+    }
+};
+
+struct HeldFixture {
+    HeldLog log;
+    pulp::test_support::MainLoop loop;
+    PressingHost* host = nullptr;
+    int parent = 0;
+    std::unique_ptr<HeldInstance> instance = std::make_unique<HeldInstance>(log);
+    std::shared_ptr<pulp::format::ContractEditorSession> session;
+
+    HeldFixture() {
+        PluginViewHost::set_factory([this](vv::View& root, const PluginViewHost::Options& options) {
+            auto made = std::make_unique<PressingHost>(root, options.size, log);
+            host = made.get();
+            return made;
+        });
+        session = pulp::format::ContractEditorSession::create(
+            instance->plugin, instance->store, *instance->plugin.editor_factory(), {});
+        REQUIRE(session != nullptr);
+        REQUIRE(session->attach({.kind = NativeParentKind::cocoa_view, .handle = &parent}));
+        REQUIRE(session->register_with(*instance->sessions));
+        instance->plugin.control()->parent()->set_bounds({0, 0, 400, 300});
+        instance->plugin.control()->set_bounds({0, 0, 200, 200});
+        REQUIRE(host != nullptr);
+        host->press({20, 20});
+        REQUIRE(log.presses == 1);
+        REQUIRE(instance->store.get_value(kHeldGain) == 1.0f);
+    }
+    ~HeldFixture() {
+        PluginViewHost::clear_factory();
+    }
+};
+
+} // namespace
+
+TEST_CASE("A control held when the plug-in instance is disposed of off the main thread gets no "
+          "input after the processor is gone",
+          "[pulp-vellum][view-processor][owner-gone]") {
+    HeldFixture f;
+    SECTION("a pressed control") {}
+    SECTION("a pressed control that also has the keyboard focus") {
+        f.instance->plugin.control()->claim_input_focus();
+    }
+
+    std::thread disposer([&f] {
+        f.instance->sessions.reset();
+        // The store and the processor go before the editor has closed.
+        f.instance.reset();
+    });
+    disposer.join();
+    REQUIRE(f.log.live_views == 1);
+    std::weak_ptr<pulp::format::ContractEditorSession> closing = f.session;
+    f.session.reset();
+    REQUIRE(f.loop.run_until([&closing] { return closing.expired(); }));
+
+    CHECK(f.log.host_detaches == 1);
+    CHECK(f.log.drags == 0);
+    CHECK(f.log.cancels == 0);
+    CHECK(f.log.blurs == 0);
+    // The views outlive the host, since the root may hold pointers to them.
+    CHECK(f.log.views_alive_at_host_death == 1);
+    CHECK(f.log.live_views == 0);
+}
+
+TEST_CASE("A control held when its editor closes with the processor alive still hears the cancel",
+          "[pulp-vellum][view-processor][owner-gone]") {
+    HeldFixture f;
+    SECTION("the host closes the editor") {
+        f.session->detach();
+    }
+    SECTION("the instance is disposed of on the main thread") {
+        f.instance->sessions.reset();
+    }
+    CHECK(f.log.drags == 1);
+    CHECK(f.log.cancels == 1);
+    CHECK(f.instance->plugin.touches == 3);
+    CHECK(f.instance->store.get_value(kHeldGain) == 0.0f);
+    f.session.reset();
+    CHECK(f.log.live_views == 0);
 }

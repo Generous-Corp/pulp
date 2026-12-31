@@ -48,7 +48,7 @@ renders.
 ## Skia raster benchmark
 
 Use the published scalar and SIMD Wasm archives from the same
-[attested skia-builder release](https://github.com/danielraffel/skia-builder/releases/tag/chrome/m161-attested.1).
+[attested skia-builder release](https://github.com/danielraffel/skia-builder/releases/tag/chrome/m161-attested.3).
 Compare each archive and Sigstore bundle with its release asset SHA-256.
 Verify each archive against its bundle with `gh attestation verify` before
 extracting it. Use the same Emscripten toolchain and dependency revisions for

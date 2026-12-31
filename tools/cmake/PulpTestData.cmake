@@ -93,6 +93,16 @@ function(_pulp_test_data_register_suite NAME EXECUTABLE)
 endfunction()
 
 function(_pulp_test_data_rel out path)
+    # Generated sources live under CMAKE_BINARY_DIR, which may be outside the
+    # checkout. Keep those paths portable so an in-tree and out-of-tree
+    # configure write the same inventory token. Check the binary tree first so
+    # a nested in-tree build does not leak its directory name into the record.
+    file(RELATIVE_PATH _binary_rel "${CMAKE_BINARY_DIR}" "${path}")
+    if(NOT _binary_rel MATCHES "^\\.\\./" AND NOT IS_ABSOLUTE "${_binary_rel}" AND
+       NOT _binary_rel STREQUAL ".")
+        set(${out} "\${CMAKE_BINARY_DIR}/${_binary_rel}" PARENT_SCOPE)
+        return()
+    endif()
     file(RELATIVE_PATH _rel "${CMAKE_SOURCE_DIR}" "${path}")
     if(_rel MATCHES "^\\.\\./" OR IS_ABSOLUTE "${_rel}")
         set(_rel "")
@@ -326,6 +336,12 @@ function(_pulp_test_data_finalize)
         if(_tdir STREQUAL "${CMAKE_SOURCE_DIR}/test" OR _tdir MATCHES "^${CMAKE_SOURCE_DIR}/test/")
             set(_under_test true)
         endif()
+        # A fixture plug-in's AUv3 extension and container app are products of
+        # one name, not tests. A selector could not tell the two apart.
+        get_target_property(_plugin_format ${_t} PULP_NOTICES_FORMAT)
+        if(_plugin_format MATCHES "^AUv3")
+            set(_under_test false)
+        endif()
         # GPU-audio hardware-evidence executables (test/cmake's
         # pulp_gpu_proof_end): compiled by the gate, run only on a physical GPU.
         get_target_property(_gpu_proof ${_t} PULP_GPU_PROOF)
@@ -348,7 +364,10 @@ function(_pulp_test_data_finalize)
             endif()
             get_filename_component(_a "${_s}" ABSOLUTE BASE_DIR "${_dir}")
             _pulp_test_data_rel(_r "${_a}")
-            if(NOT _r OR NOT EXISTS "${_a}")
+            file(RELATIVE_PATH _binary_rel "${CMAKE_BINARY_DIR}" "${_a}")
+            if(NOT _r OR (NOT EXISTS "${_a}" AND
+                          (_binary_rel MATCHES "^\\.\\./" OR IS_ABSOLUTE "${_binary_rel}" OR
+                           _binary_rel STREQUAL ".")))
                 continue()
             endif()
             list(APPEND _rels "${_r}")

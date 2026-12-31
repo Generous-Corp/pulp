@@ -111,6 +111,10 @@ Do not update Pulp's V8 pin until that matched release is published and every re
 platform asset is present. Never substitute the newest weekly V8 merely because it is
 newer.
 
+`release-path-pr-gate.yml` proves a Skia or V8 pin against Pulp's own renderer, so its
+configures pass `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`. With the mode on, Vellum's prebuilt
+provider supplies Skia and Dawn, and the gate would pass without using the new pin.
+
 ## Matched release collection
 
 Present the Skia/Dawn and V8 release URLs together as the milestone collection, then
@@ -138,6 +142,8 @@ pins. Use nested `skia` and `v8` entries with the same `version`,
 `determinism` and `release_assets` fields as the active entries. Record the
 actual attested Skia tag, builder runs, archive SHA-256 values and bundles.
 Keep the built source commits separate from Chromium's DEPS commits.
+When a rebuild replaces an attested release, update the record with the active
+entry so both name the release that is pinned.
 
 Run the strict audit and its self-tests against the current Vellum lock.
 Promotion requires a matching Vellum release and Pulp's combined
@@ -272,7 +278,11 @@ retain those fields in the PR/landing evidence.
    `pair.built_dawn`, and `pair.validated_skia_release`.
 6. Update the V8 entry, all asset URLs/hashes, `DEPENDENCIES.md`, V8 provider comments,
    `tools/cmake/FindV8.cmake`, `tools/cmake/PulpV8Windows.cmake`, test fixtures, and
-   `tools/deps/min_os.json` only from measured release facts.
+   `tools/deps/min_os.json` only from measured release facts. Then run
+   `python3 tools/deps/v8_notices.py --write`, which lists the third-party code in
+   the new V8 library in `NOTICE.md` from the release's legal manifests. The strict
+   audit fails until it has run. Read the terms of any component it stops on and
+   add them to the tool; do not drop the component.
 7. Update the Skia/Dawn mirrors: `external/skia-build/VERSION.md`, visual-harness pins,
    build-script defaults, docs/support matrix, and manifest fixtures.
 8. Run the manifest mirror/audit tests and both fetch-script suites. Fetch a real native
@@ -342,6 +352,12 @@ retain those fields in the PR/landing evidence.
     generation and performs no download. Skip or defer a host only with an
     explicit offline/retired disposition; never copy a checkout cache between
     machines.
+    Run both fetchers for every platform before opening the change. The V8
+    entry's `pair_manifest_sha256` hashes the `pair` object in the release
+    metadata, so it moves with every V8 pin, and no unit test compares it with
+    the release: a stale value fails only when an archive is fetched. Then build
+    with `PULP_JS_ENGINE=v8`. The default engine is QuickJS, so an ordinary build
+    does not compile choc's V8 bridge against the new headers.
 14. Tell the people and agents building on other machines, especially Windows
     builders and the GPU/front-end lanes: the new tags, what moved in the
     release notes, the prewarm commands above, and any new toolchain floor. A
@@ -369,6 +385,10 @@ retain those fields in the PR/landing evidence.
 
 ## Common traps
 
+- `external/skia-build/VERSION.md` is parsed into every bundle's build info.
+  Keep its `**Release:**` value equal to the manifest's Skia version and keep the
+  words "Skia branch tip is" before the commit; `cmake-bundle-build-info-contract`
+  checks both, and only a configured tree runs it.
 - **Skia and its Dawn archive are invisible to CMake's dependency provider.**
   They come from `fetch_skia_for_release.py`, not from `find_package()` or
   FetchContent, so `PulpDependencies.cmake` and `PulpSkiaDawnProvider.cmake`
@@ -396,6 +416,13 @@ retain those fields in the PR/landing evidence.
   control ramp on a real adapter. If a later Skia fails that test, the collision
   is back: restore a refusal rather than loosening the comparison. The suite
   SKIPs without a GPU adapter, so prove it on a Mac with Metal, not a VM.
+- **`PulpDependencies.cmake` patches CHOC headers after fetching them**, and a
+  CHOC bump must keep each `pulp_patch_choc_*` call applying or retire it.
+  `pulp_patch_choc_json_bounded_input` keeps `choc::json::parse(string_view)`
+  and `parseValue` inside the view; upstream parses to a null terminator, so
+  retire it only when `pulp-test-group-cap-audio "[choc][json]"` passes without
+  it. A new patch function also joins the ordered list in
+  `tools/scripts/test_vellum_closure.py`.
 - **QuickJS has its own manifest row** even though it rides inside CHOC's `choc_javascript_QuickJS.h`; its version is the embedded `CONFIG_VERSION`. Bumping CHOC must update that row.
 - A V8 bump can break choc's V8 bridge without any Pulp change: the release-path
   cube capture is the canary, and the m153 to m157 move tripped it. V8 15.4
@@ -409,6 +436,11 @@ retain those fields in the PR/landing evidence.
   capture crashes after a V8 bump, split the providers first (old V8 against new
   Skia/Dawn on the same host), then read V8's `src/api/api.cc` history for the
   API choc uses before suspecting Pulp.
+- macOS bundles get a copy of the V8 library (`V8_RUNTIME_LIBRARY`) through the
+  registration in `core/view/cmake/PulpViewJsEngines.cmake`. The test,
+  `cmake-v8-bundle-runtime`, uses a stub library, so after a V8 bump that changes
+  the library's name or its own dependencies, also build one AU and one Standalone
+  with `PULP_JS_ENGINE=v8`.
 - A V8 bump can change the provider's `consumer_defines` (the `manifest.json`
   list of macros the library was built with: embedder field counts, cppgc
   caging and pointer compression, target arch). `FindV8.cmake` applies that
@@ -446,7 +478,9 @@ retain those fields in the PR/landing evidence.
   therefore lands in Vellum's lock first, then one Pulp change moves the Skia
   entry, the drift-check commit and the gpu-runtime pin together; pointing
   either commit elsewhere is the negative control. The read is fail-closed (no
-  network means `--strict` fails); `PULP_VELLUM_CHECKOUT=<vellum clone>` reads
+  network means `--strict` fails, reported as `could not check, network` rather
+  than as a pin problem); a file read once is kept by commit in
+  `~/.cache/pulp/pinned-files`, and `PULP_VELLUM_CHECKOUT=<vellum clone>` reads
   the same commit from a local clone.
 - macOS builds forward the GPU device layer to gpu-runtime by default
   (`PULP_USE_GPU_RUNTIME=ON`, `tools/cmake/PulpGpuRuntime.cmake`); `OFF` builds
@@ -533,6 +567,13 @@ retain those fields in the PR/landing evidence.
   their portable releases with a normal ubuntu-latest artifact.
 - `fetch_skia_for_release.py` platform keys must match the manifest exactly (notably
   `wasm-wasm32`).
+- A new wasm slice can come from a newer Emscripten than the web lanes install.
+  Compare the release's `emsdk-toolchain` asset with
+  `determinism.web_toolchain.emscripten`, move both together, and dispatch
+  `web-plugins.yml` yourself: a manifest-only change does not trigger it.
+  A mismatched pair fails to link on libc++ symbols such as
+  `std::__2::__atomic_notify_one_global_table`, in both directions, so neither
+  half can land first.
 - After a Skia pin bump, the gate VMs download the new archive until each tartci
   host's artifact cache holds it (`scripts/artifact-cache.sh add --url <asset>
   --sha256 <pin>` in tartci). That is a speed loss only: the fetcher prefers
@@ -694,7 +735,13 @@ fields in the same change, or every GPU editor bundle silently stops naming
 the renderer. The `plugin-third-party-notices` ctest is the check: its
 FULL_EDITOR control must name Skia and Dawn. Libraries the new archives bundle
 (HarfBuzz, libpng and the rest) are credited inside the Skia `NOTICE.md`
-section, which is the text that ships.
+section, which ships together with `tools/deps/NOTICE-Skia.txt` and
+`NOTICE-Dawn.txt`. Those hold the license files the Skia release records for each
+platform. After a pin move, put the SHA-256 of each platform's
+`*.legal-manifest.sha256-<digest>.json` release asset into the Skia entry's
+`legal_manifests` and run `python3 tools/deps/bundled_license_texts.py --write`.
+The strict audit fails until the files match the new pins. If a new library's
+license file only points to another file, name that file in the script's `FILES`.
 
 ## One Skia identity across every platform
 
@@ -746,10 +793,11 @@ python3 tools/deps/pulp_lock_update.py --tag "$vellum_tag" --dry-run
 It reads the release read-only (`--ghread` routes the API calls through the
 `ghread` wrapper), requires the published `SHA256SUMS` to list the SDK archive,
 downloads the SDK and gpu-runtime archives into a temporary directory and hashes
-them (never extracting), dereferences the tag to its commit, and hashes
+them (it unpacks only the SDK, for its manifest digest), dereferences the tag to its commit, and hashes
 `gpu-runtime/renderer-lock.json` at that commit. gpu-runtime's digest comes from
-`SHA256SUMS` when it lists the archive, else from `vellum-gpu-runtime.sha256`; if
-neither has it, or both disagree, it refuses. The release must be immutable and
+`SHA256SUMS` or the archive's own checksum file (`vellum-gpu-runtime.sha256` for
+darwin-arm64, `vellum-gpu-runtime-<platform>.sha256` for the others). It refuses if
+none lists the archive, two disagree, or a platform's file omits its archive. The release must be immutable and
 GitHub's per-asset SHA-256 digests must agree with the published checksums. The
 reviewer still verifies release authorship. Drop `--dry-run` after the preview
 passes to write the coordinated pin. Only after every check passes does it
@@ -766,17 +814,29 @@ dispatch, and opens one `chore(deps): pin Vellum <tag>` PR per release
 (`tools/ci/vellum_pin_bump_pr.py`: one branch per tag, a closed PR is not reopened,
 an older open bump PR is closed as superseded). `python3 tools/deps/audit.py
 --strict` reports any disagreement between the lock and the manifest. A gpu-runtime release can rename its imported
-targets (0.2.0 exports `VellumGpuRuntime::Dawn`), so regenerate the consumption
+targets (as when it began to export `VellumGpuRuntime::Dawn`), so regenerate the consumption
 census after a bump.
 
-The updater adds a lock entry for every platform the release publishes that
-`vellum_release.PLATFORMS` names, so a new platform needs only its name there and
-a matching key in `PulpVellumLock.cmake`. A platform the lock already lists must
+The updater does not check that a plug-in built with the new SDK can ship. The SDK's
+library is copied into every such plug-in. Before publishing the pin, run
+`pulp ship sign` and `pulp ship package` on a plug-in with a C++ editor and on one
+with `UI_SCRIPT`.
+
+The updater adds a lock entry for every published SDK that
+`vellum_release.published_platforms` recognizes. A new native platform needs a
+name in `vellum_release.PLATFORMS` and a matching key in
+`PulpVellumLock.cmake`. A platform the lock already lists must
 be in the release. Rerunning with the pinned tag adds platforms an older pin left
 out. A new platform whose verified SDK cannot be staged is logged as `WARNING`
 and gets no entry; read the log before publishing the pin. A target with no entry
-stops configure, including under `PULP_UI=vellum` alone. WebAssembly ships as the
-SDK's web payload and must not get an `sdk.wasm32` entry.
+stops configure, including under `PULP_UI=vellum` alone.
+
+The standalone web SDK uses the release key `web-wasm32`. The renderer uses
+`wasm32`. Only the separate web archive can add a web SDK row. Its
+`manifest_digest` anchors the exact bytes of `web/manifest.json` in the archive,
+whose source commit must match the tag commit. The editor consumes only the
+verified `web/` tree. A native SDK with a web payload still follows the native
+staging and notice checks below.
 
 ### One version, one fetcher
 
@@ -784,6 +844,8 @@ SDK's web payload and must not get an `sdk.wasm32` entry.
 from. `setup.sh`, `PulpVellumResolve.cmake`, templates and docs derive it from the
 lock, and `tools/scripts/vellum_version_gate.py` (ctest `vellum-version-gate`)
 fails when the pinned tag appears in setup.sh, CMake, templates, skills or docs.
+In the README, docs and skills it refuses every Vellum version, because a line
+about the next release passes until the PR that pins it.
 The PR-head selector uses the same scan scope and also treats `pulp.lock` as
 an input. When a pin reader moves, check that the version gate still reaches
 the new path through that predicate so the first run can catch the change
@@ -800,7 +862,7 @@ with the pin updater, so a release is judged the same way when it is pinned and
 when it is consumed. Gotchas:
 
 - A pinned fetch downloads `SHA256SUMS` by URL, not through the GitHub API, and
-  needs it to agree with `vellum.sdk_digest`; a release that re-publishes its SDK
+  needs it to agree with `vellum.sdk[platform].digest`; a release that re-publishes its SDK
   archive is refused until the lock moves. `latest` spends one API call, at most
   once a day per build directory (`_PULP_VELLUM_LATEST_TAG` and
   `_PULP_VELLUM_LATEST_AT` in the cache). Only a real lookup moves
@@ -815,7 +877,9 @@ when it is consumed. Gotchas:
   `_PULP_VELLUM_REQUEST_OPTIONS`). A sub-option such as
   `PULP_ENABLE_PULP_VELLUM_SCRIPTED` defaults ON and is cache-sticky; matching a
   `PULP_ENABLE_PULP_VELLUM*` pattern made `-DPULP_ENABLE_PULP_VELLUM=OFF` still
-  fetch. A new integration option goes in that list.
+  fetch. A new integration option goes in that list, also one for the Android app
+  such as `PULP_ANDROID_VELLUM_UI`. An NDK build must call `find_package(Vellum)`
+  with `NO_CMAKE_FIND_ROOT_PATH`, or CMake searches only the NDK's sysroot.
 - Staging is serialised by a `flock` the helper takes on the staging root, so
   `setup.sh` and configure share it. The selftest's transport is swapped with
   `PULP_VELLUM_TEST_FETCHER` (a Python file defining `Fetcher`); there is no
@@ -842,9 +906,9 @@ covers a prebuilt package: `PULP_GPU_RUNTIME_PREFIX` also needs
 stops unless that archive hashes to the lock, the prefix's
 `gpu-runtime-artifact.json` equals the archive's, every file it lists hashes as
 recorded, and the prefix holds nothing else. The installed prefix carries no
-archive digest of its own, which is why the archive must be supplied. `sdk_digest`
+archive digest of its own, which is why the archive must be supplied. `digest`
 is checked when configure or `setup.sh` stages the pinned SDK (see above) and
-when a caller passes `PULP_VELLUM_SDK_ARCHIVE`. `sdk_manifest_digest` is the
+when a caller passes `PULP_VELLUM_SDK_ARCHIVE`. `manifest_digest` is the
 sha256 of the manifest `bundle_vellum_sdk.py` writes when it stages that archive
 (`archive_manifest_digest`). The manifest sits beside the staged tree, so the
 lock is what anchors it: staging refuses a pinned archive that stages to another
@@ -858,7 +922,10 @@ pins the manifest format (v3 records each file's owner-execute bit): a change to
 file modes) must regenerate it. `pulp_lock_update.py --anchor-only` does that
 for the current pin. It reads the release, requires every other field to match
 it, and rewrites only this one; the ordinary `--tag` path refuses a lock that
-lacks the field. Rules that keep the anchor honest:
+lacks the field. `--check` writes nothing and fails unless every pin matches the
+immutable release, anchors included; `vellum-pin-check.yml` runs main's copy of it
+on each pull request that changes `pulp.lock`, and refuses a dropped platform
+unless the pull request has the label `vellum-platform-removal`. Rules that keep the anchor honest:
 - **One layout check.** `staging_layout_error` is shared by the stager, the updater and
   installed reuse. It requires the notice as UTF-8 and refuses an archive that ships a
   name staging writes itself (`pulp-sdk-manifest.txt`, `pulp-sdk-digest.txt`,
@@ -914,3 +981,13 @@ GitHub's rate limit, so local and external-cloner use is unchanged.
 ## iOS archives come from the attested release
 
 The iOS device and simulator Skia archives are pinned to the same attested release tag as the desktop and Android archives. When the release tag advances, move the iOS manifest rows and their digests in the same change, not on a later pass.
+
+## The Vellum version gate selftest and the root CMakeLists.txt
+
+`tools/scripts/test_vellum_version_gate.py` reads the root `CMakeLists.txt`.
+It declares that file in `DECLARED_SCRIPT_INPUTS` so that a change to it alone
+selects the test; keep the declaration while the test reads the file.
+
+### Release archive verification
+
+When release workflow tests change archive staging or packaging, keep the archive-content regression test with the workflow change and verify both CLI and SDK member lists before publication.

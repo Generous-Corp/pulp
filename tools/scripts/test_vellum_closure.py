@@ -33,6 +33,9 @@ from vellum_closure import (
     unit_public_headers,
 )
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 
 # Edges from the two view umbrellas that the allowlist may admit, by exact
@@ -374,6 +377,7 @@ class EveryExternalRowTests(unittest.TestCase):
         replay = row["patch_recipe"]["replay"]
         self.assertEqual(replay["functions"], ["pulp_patch_choc_v8", "pulp_patch_choc_json_number_exponent",
                                               "pulp_patch_choc_json_number_token_hook",
+                                              "pulp_patch_choc_json_bounded_input",
                                               "pulp_patch_choc_quickjs_msvc_stack_check",
                                               "pulp_patch_choc_file_watcher",
                                               "pulp_patch_choc_wav_extensible_container_bits",
@@ -2485,6 +2489,27 @@ class SkiaLinkInputTests(unittest.TestCase):
             lib.unlink()  # the archive is missing
             self.assertIsNone(link())
 
+    def test_resolver_accepts_a_sealed_explicit_destination(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            gen = root / "external/skia-build"
+            asset = "f" * 64
+            lib = gen / "build/linux-x64-gpu/lib/Release/libskia.a"
+            (gen / "build/include").mkdir(parents=True)
+            lib.parent.mkdir(parents=True)
+            lib.write_bytes(b"archive")
+            digest = __import__("hashlib").sha256(b"archive").hexdigest()
+            (gen / ".skia-asset-sha256").write_text(asset + "\n", encoding="utf-8")
+            (gen / ".skia-generation-manifest.json").write_text(
+                json.dumps({"asset_sha256": asset, "files": [{
+                    "path": "build/linux-x64-gpu/lib/Release/libskia.a",
+                    "sha256": digest,
+                }]}), encoding="utf-8")
+            pins = {"skia": {"source": "https://skia.googlesource.com/skia.git",
+                             "pin": "b" * 40, "assets": [asset]}}
+            link = ExternalResolver(root, None, pins).external_link_input(gen / "build/include")
+            self.assertEqual(link["archive"]["sha256"], digest)
+
     def test_ios_archive_follows_the_slice_the_configure_selects(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
@@ -4051,6 +4076,58 @@ class GeneratorUtilityTargetTests(unittest.TestCase):
     def test_a_real_target_that_is_not_a_generator_utility_stays(self):
         manifest = self.manifest([])
         self.assertEqual(manifest["targets"][0]["link_targets"], ["pulp-runtime"])
+
+
+class SourcesVellumAlreadyHasTests(unittest.TestCase):
+    """Only one file is left out of a closure: the one Vellum has its own copy of."""
+
+    TARGET = "pulp-windows-std-exceptions"
+    SOURCE = "tools/cmake/windows_std_exceptions.cpp"
+
+    def violations(self, name, sources):
+        from vellum_closure import (
+            export_unmirrored_links, target_manifest, unit_layer_violations, unit_manifest_layout,
+            unmirrored_link_violations,
+        )
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            (build / "vellum-unit-headers.txt").write_text("", encoding="utf-8")
+            targets = {
+                "canvas": {"name": "pulp-canvas", "type": "STATIC_LIBRARY", "sources": [], "sourceGroups": [],
+                           "compileGroups": [], "dependencies": [{"id": "linked"}]},
+                "linked": {"name": name, "type": "OBJECT_LIBRARY", "sources": [{"path": path} for path in sources],
+                           "sourceGroups": [{"sourceIndexes": list(range(len(sources)))}],
+                           "compileGroups": [], "dependencies": []},
+            }
+            with unittest.mock.patch("vellum_closure.codemodel", return_value=({"name": "Release"}, targets)):
+                manifest = target_manifest(REPO_ROOT, build, ["pulp-canvas"])
+        self.assertNotIn(self.SOURCE, manifest["files"])
+        layout = unit_manifest_layout(REPO_ROOT / "tools/scripts/vellum_d3_units.json")
+        mirrored, _found = unit_layer_violations(manifest, layout)
+        return unmirrored_link_violations(manifest, mirrored, None, set()), export_unmirrored_links([manifest])
+
+    def test_the_file_is_left_out_and_nothing_else(self):
+        from vellum_closure import SOURCES_VELLUM_ALREADY_HAS
+        # Another entry needs the same reason: Vellum maintains its own copy.
+        self.assertEqual(SOURCES_VELLUM_ALREADY_HAS, {self.TARGET: (self.SOURCE,)})
+        self.assertEqual(self.violations(self.TARGET, [self.SOURCE]), ([], []))
+        for name, sources in (
+                (self.TARGET, [self.SOURCE, "core/canvas/src/bundled_fonts.cpp"]),
+                (self.TARGET, ["core/canvas/src/bundled_fonts.cpp"]),
+                (self.TARGET, []),
+                ("pulp-other", [self.SOURCE])):
+            with self.subTest(name=name, sources=sources):
+                self.assertEqual(self.violations(name, sources),
+                                 ([f"unmirrored Pulp target pulp-canvas -> {name}"], [name]))
+
+    def test_the_file_is_the_same_as_vellums(self):
+        # Vellum pins the same digest for gpu-runtime/src/windows_std_exceptions.cpp.
+        data = (REPO_ROOT / self.SOURCE).read_bytes().replace(b"\r\n", b"\n")
+        self.assertEqual(
+            hashlib.sha256(data).hexdigest(), "f2dd709d4f6a86b98120daf7a4f3a42cad108d3d92653012cfd961abd4b96ca5",
+            "Vellum has the same file at gpu-runtime/src/windows_std_exceptions.cpp. Make the same change there and "
+            "update the digest in both repositories. Both files go when "
+            "https://github.com/Generous-Corp/vellum/issues/1568 is done.")
 
 
 if __name__ == "__main__":

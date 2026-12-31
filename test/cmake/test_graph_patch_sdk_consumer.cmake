@@ -114,10 +114,17 @@ message(STATUS "G2 installed-SDK notation and numeric render proof complete")
 
 if(EXISTS "${PULP_BUILD_DIR}/tools/cli/pulp-cpp" AND EXISTS "${PULP_BUILD_DIR}/tools/mcp/pulp-mcp")
     find_program(_python NAMES python3 REQUIRED)
-    run_step(parity "${_python}" "${PULP_SOURCE_DIR}/test/test_graph_patch_tools.py"
+    # pulp-mcp looks for the CLI under <root>/build unless told otherwise, and
+    # this tree may be configured anywhere.
+    run_step(parity "${CMAKE_COMMAND}" -E env "PULP_BUILD_DIR=${PULP_BUILD_DIR}"
+        "${_python}" "${PULP_SOURCE_DIR}/test/test_graph_patch_tools.py"
         --consumer "${_build}/graph-patch-consumer"
         --cli "${PULP_BUILD_DIR}/tools/cli/pulp-cpp"
         --mcp "${PULP_BUILD_DIR}/tools/mcp/pulp-mcp" --root "${PULP_SOURCE_DIR}")
 else()
     message(STATUS "Graph patch API/CLI/MCP parity unavailable: build pulp-cli and pulp-mcp to run it")
 endif()
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

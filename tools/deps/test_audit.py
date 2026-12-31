@@ -27,6 +27,9 @@ import textwrap
 import unittest
 from pathlib import Path
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 AUDIT = ROOT / "tools" / "deps" / "audit.py"
@@ -546,14 +549,14 @@ class StrictAuditTests(unittest.TestCase):
     inventory should succeed. If this fails, something is missing from
     DEPENDENCIES.md, NOTICE.md, or docs/reference/licensing.md."""
 
-    def test_render_candidate_preserves_active_lock_agreement(self) -> None:
+    def test_active_renderer_matches_the_lock_and_other_pins_do_not(self) -> None:
         document = json.loads(audit.MANIFEST.read_text(encoding="utf-8"))
         self.assertIn("chrome/m161", document.get("render_toolchain_candidates", {}))
         candidate = document["render_toolchain_candidates"]["chrome/m161"]
         active = audit.load_manifest()
         skia = next(dep for dep in active if dep["name"] == "Skia")
         v8 = next(dep for dep in active if dep["name"] == "V8")
-        self.assertEqual(skia["version"], "chrome/m158")
+        self.assertEqual(skia["version"], "chrome/m161")
         self.assertEqual(v8["determinism"]["skia_release_tag"], skia["version"])
         candidate_skia = candidate["skia"]["determinism"]
         candidate_v8 = candidate["v8"]["determinism"]
@@ -570,14 +573,18 @@ class StrictAuditTests(unittest.TestCase):
 
         self.assertEqual(audit.vellum_renderer_drift(active, read_lock), ("match", []))
 
-        promoted = {**skia, **candidate["skia"]}
-        status, problems = audit.vellum_renderer_drift(
-            [promoted if dep is skia else dep for dep in active], read_lock
-        )
-        self.assertEqual(status, "mismatch")
-        self.assertTrue(any("archive digest differs" in problem for problem in problems), problems)
-        self.assertTrue(any("Skia release differs" in problem and "chrome/m161" in problem
-                            for problem in problems), problems)
+        assets = skia["determinism"]["release_assets"]
+        other_archive = {**skia, "determinism": {**skia["determinism"], "release_assets": {
+            **assets, "mac-universal": {**assets["mac-universal"], "sha256": "0" * 64}}}}
+        other_milestone = {**skia, "version": "chrome/m158"}
+        for replacement, expected in ((other_archive, "archive digest differs"),
+                                      (other_milestone, "Skia release differs")):
+            with self.subTest(expected=expected):
+                status, problems = audit.vellum_renderer_drift(
+                    [replacement if dep is skia else dep for dep in active], read_lock
+                )
+                self.assertEqual(status, "mismatch")
+                self.assertTrue(any(expected in problem for problem in problems), problems)
 
     def test_audit_strict_passes(self) -> None:
         result = subprocess.run(
@@ -613,15 +620,8 @@ class LicenseVerificationTests(unittest.TestCase):
         self.addCleanup(lambda: setattr(audit, "NOTICE_MD", original))
 
     def test_complete_mit_notice_is_accepted(self) -> None:
-        self._write_notice(
-            "## dep\n\nCopyright (c) 2026 Someone\n\n"
-            "Permission is hereby granted, free of charge, to any person "
-            "obtaining a copy of this software ..., to deal in the Software "
-            "without restriction, ...\n\n"
-            "The above copyright notice and this permission notice "
-            "shall be included in all copies.\n\n"
-            'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.\n'
-        )
+        body = audit.parse_notice_entries()["Yoga"]
+        self._write_notice("## Yoga\n" + body)
         self.assertEqual(audit.find_notice_truncations(), [])
 
     def test_notice_missing_warranty_disclaimer_is_flagged(self) -> None:
@@ -673,30 +673,8 @@ class LicenseVerificationTests(unittest.TestCase):
         )
 
     def test_unicode_license_is_not_judged_as_truncated_mit(self) -> None:
-        """ICU's notice pairs Unicode-3.0, which grants "to deal in the Data
-        Files or Software" on the condition the notice appear "with all
-        copies", with the older X-style ICU license. Judged by that second
-        block's MIT-like grant, the verbatim entry read as missing MIT's
-        inclusion condition."""
-        self._write_notice(
-            "## ICU\n\nUNICODE LICENSE V3\n\nPermission is hereby granted, "
-            "free of charge, to any person obtaining a copy of data files and "
-            'any associated documentation (the "Data Files") or software and '
-            'any associated documentation (the "Software") to deal in the\n'
-            "Data Files or Software without restriction, ... provided that "
-            "either (a)\nthis copyright and permission notice appear with all "
-            "copies of the Data\nFiles or Software, or (b) ...\n\n"
-            'THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT '
-            "WARRANTY OF ANY KIND.\n\n"
-            # ICU's NOTICE also carries the ICU 1.8.1-57.1 license, an X-style
-            # grant whose condition reads "appear in all copies", which MIT's
-            # inclusion phrase does not match.
-            "ICU License - ICU 1.8.1 to ICU 57.1\n\nPermission is hereby "
-            "granted, free of charge, ... to deal in the Software without "
-            "restriction, ... provided that the above copyright notice(s) and "
-            "this permission notice appear in all copies of the Software ...\n\n"
-            'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.\n'
-        )
+        body = audit.parse_notice_entries()["ICU"]
+        self._write_notice("## ICU\n" + body)
         self.assertEqual(audit.find_notice_truncations(), [])
 
     def test_truncated_unicode_license_is_flagged(self) -> None:
@@ -726,11 +704,11 @@ class LicenseVerificationTests(unittest.TestCase):
         )
 
     def test_non_mit_notice_entries_are_left_alone(self) -> None:
-        """BSD/Apache/zlib/public-domain entries have no MIT grant line and
-        must not be judged against MIT's structure."""
+        """Apache and public-domain entries have no MIT grant line and must not be
+        judged against MIT's structure. BSD and zlib have their own checks in
+        test_license_texts.py."""
         self._write_notice(
-            "## a bsd dep\n\nRedistribution and use in source and binary forms"
-            ", with or without modification, are permitted provided that ...\n"
+            "## an apache dep\n\nLicensed under the Apache License, Version 2.0.\n"
         )
         self.assertEqual(audit.find_notice_truncations(), [])
 

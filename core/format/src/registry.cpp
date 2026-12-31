@@ -30,6 +30,7 @@ ProcessorFactory g_factory = nullptr;
 // The binary's own editor assets, written by the per-target registration
 // source at static init and read when an editor opens.
 EditorAssets g_editor_assets{};
+const char* g_dev_hot_reload_env = nullptr;
 
 bool non_empty(const char* s) noexcept {
     return s != nullptr && s[0] != '\0';
@@ -107,6 +108,14 @@ EditorAssets registered_editor_assets() noexcept {
     return g_editor_assets;
 }
 
+void register_dev_hot_reload_env(const char* name) noexcept {
+    g_dev_hot_reload_env = name;
+}
+
+const char* registered_dev_hot_reload_env() noexcept {
+    return g_dev_hot_reload_env;
+}
+
 EditorAssets editor_assets_for(const char* plugin_id) noexcept {
     if (const auto* reg = find_plugin(plugin_id)) {
         const EditorAssets keyed{reg->ui_script, reg->ui_theme, reg->ui_asset_roots};
@@ -118,6 +127,7 @@ EditorAssets editor_assets_for(const char* plugin_id) noexcept {
 
 void reset_editor_assets_for_testing() noexcept {
     g_editor_assets = EditorAssets{};
+    g_dev_hot_reload_env = nullptr;
 }
 
 } // namespace pulp::format

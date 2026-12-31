@@ -1660,7 +1660,18 @@ TEST_CASE("ViewBridge tolerates the host freeing the Processor before the bridge
 // never watches + reloads from disk inside a host.
 TEST_CASE("dev_editor_hot_reload_enabled honors PULP_DEV_HOT_RELOAD", "[format][view-bridge][issue-1-3]") {
     ScopedEnvVar hot_reload("PULP_DEV_HOT_RELOAD");
+    struct Reset {
+        ~Reset() {
+            format::reset_editor_assets_for_testing();
+        }
+    } reset;
 
+    // A release build of the plug-in registers no variable, so none is read.
+    format::reset_editor_assets_for_testing();
+    hot_reload.set("1");
+    CHECK_FALSE(format::dev_editor_hot_reload_enabled());
+
+    format::register_dev_hot_reload_env("PULP_DEV_HOT_RELOAD");
     hot_reload.unset();
     CHECK_FALSE(format::dev_editor_hot_reload_enabled());     // default OFF
 
@@ -1679,6 +1690,12 @@ TEST_CASE("dev_editor_hot_reload_enabled honors PULP_DEV_HOT_RELOAD", "[format][
 TEST_CASE("ViewBridge::Options::hosted_editor tracks the developer opt-in",
           "[format][view-bridge][hot-reload]") {
     ScopedEnvVar hot_reload("PULP_DEV_HOT_RELOAD");
+    format::register_dev_hot_reload_env("PULP_DEV_HOT_RELOAD");
+    struct Reset {
+        ~Reset() {
+            format::reset_editor_assets_for_testing();
+        }
+    } reset;
 
     hot_reload.unset();
     CHECK_FALSE(format::ViewBridge::Options::hosted_editor().enable_hot_reload);

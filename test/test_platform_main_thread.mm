@@ -4,17 +4,21 @@
 
 #include <pulp/platform/main_thread.hpp>
 
+#include "support/retry_latch.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 #import <AppKit/AppKit.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
+#include <pthread.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -98,6 +102,73 @@ std::chrono::milliseconds median_timer_lateness(std::chrono::milliseconds stall 
 bool host_resolves_timers() {
     return median_timer_lateness() <= 15ms;
 }
+
+// The measured figure goes into the message: a retry that skips where the first
+// try ran has to show how close the host was to the limit.
+std::string coarse_host_reason(std::chrono::milliseconds late) {
+    return "median timer lateness " + std::to_string(late.count()) + " ms is over 15 ms";
+}
+
+// The same lateness, sampled for as long as a measurement runs, so a host that
+// turns coarse after a pre-check is still seen. The samples come from a second
+// thread's own run loop at the caller's QoS: timers on the main loop would add
+// wake-ups to the count being measured.
+class LatenessDuringWindow {
+  public:
+    LatenessDuringWindow() : thread_([this, qos = qos_class_self()] { sample(qos); }) {}
+    ~LatenessDuringWindow() {
+        finish();
+    }
+
+    // Ends the sampling; the median lateness over the window.
+    std::chrono::milliseconds median() {
+        finish();
+        if (late_.empty())
+            return 0ms;
+        std::sort(late_.begin(), late_.end());
+        return late_[late_.size() / 2];
+    }
+
+  private:
+    void finish() {
+        stop_ = true;
+        if (thread_.joinable())
+            thread_.join();
+    }
+
+    void sample(qos_class_t qos) {
+        if (qos != QOS_CLASS_UNSPECIFIED)
+            pthread_set_qos_class_self_np(qos, 0);
+        while (!stop_) {
+            std::chrono::steady_clock::time_point fired{};
+            std::chrono::steady_clock::time_point* const slot = &fired;
+            const auto due = std::chrono::steady_clock::now() + 10ms;
+            CFRunLoopTimerRef t = CFRunLoopTimerCreateWithHandler(
+                kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.010, 0, 0, 0,
+                ^(CFRunLoopTimerRef) {
+                  *slot = std::chrono::steady_clock::now();
+                });
+            CFRunLoopTimerSetTolerance(t, 0);
+            CFRunLoopAddTimer(CFRunLoopGetCurrent(), t, kCFRunLoopDefaultMode);
+            while (fired == std::chrono::steady_clock::time_point{} && !stop_)
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
+            CFRunLoopTimerInvalidate(t);
+            CFRelease(t);
+            // A timer still overdue when the window ends counts as that late, so
+            // a starved thread does not read as punctual.
+            const auto seen = fired == std::chrono::steady_clock::time_point{}
+                                  ? std::chrono::steady_clock::now()
+                                  : fired;
+            if (fired != std::chrono::steady_clock::time_point{} || seen > due)
+                late_.push_back(std::max(
+                    0ms, std::chrono::duration_cast<std::chrono::milliseconds>(seen - due)));
+        }
+    }
+
+    std::atomic<bool> stop_{false};
+    std::vector<std::chrono::milliseconds> late_;
+    std::thread thread_;
+};
 
 const CFStringRef kTrackingMode = (__bridge CFStringRef)NSEventTrackingRunLoopMode;
 const CFStringRef kModalMode = (__bridge CFStringRef)NSModalPanelRunLoopMode;
@@ -526,8 +597,19 @@ struct WakeCounter {
 TEST_CASE("staggered repeating timers share main-thread wake-ups",
           "[platform][main-thread][rearm][coalesce]") {
     ensure_app();
-    if (!host_resolves_timers())
-        SKIP("this host wakes the run loop too late to tell timers 25 ms apart");
+    const pulp::test::RetryLatch latch("staggered-timer-wakes");
+    if (latch.earlier_try_failed())
+        FAIL("an earlier try of this case failed in this ctest run, and a retry does not "
+             "replace it: "
+             << latch.earlier_numbers());
+    REQUIRE(latch.mark("the try did not finish"));
+    const auto lateness = median_timer_lateness();
+    if (lateness > 15ms) {
+        latch.clear();
+        SKIP("not tested: this host wakes the run loop too late to tell timers 25 ms apart: "
+             << coarse_host_reason(lateness));
+    }
+    INFO("median timer lateness before the measurement: " << lateness.count() << " ms");
     pump_for(20ms);
     constexpr int kTimers = 8;
     constexpr auto kSpan = 4000ms;
@@ -536,6 +618,7 @@ TEST_CASE("staggered repeating timers share main-thread wake-ups",
     const double periods = std::chrono::duration<double>(kSpan) / kPeriod;
 
     int control_wakes = 0;
+    std::chrono::milliseconds control_late{0};
     {
         static std::atomic<int> raw_fires;
         raw_fires = 0;
@@ -549,16 +632,16 @@ TEST_CASE("staggered repeating timers share main-thread wake-ups",
             CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopCommonModes);
             raw.push_back(t);
         }
+        LatenessDuringWindow during;
         // One blocking call: a pump loop's own slices would count as wakes.
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, std::chrono::duration<double>(kSpan).count(),
                            false);
         control_wakes = counter.wakes;
+        control_late = during.median();
         for (auto t : raw) {
             CFRunLoopTimerInvalidate(t);
             CFRelease(t);
         }
-        // The instrument sees every timer wake: about one per timer per period.
-        REQUIRE(control_wakes >= static_cast<int>(kTimers * periods * 0.8));
     }
 
     MainThreadScope scope;
@@ -567,6 +650,7 @@ TEST_CASE("staggered repeating timers share main-thread wake-ups",
     for (int i = 0; i < kTimers; ++i)
         timers.push_back(std::make_unique<MainThreadTimer>(scope, [&] { ++fires; }));
     int wakes = 0;
+    std::chrono::milliseconds product_late{0};
     {
         for (auto& t : timers) {
             t->fire_every(kPeriod);
@@ -574,17 +658,35 @@ TEST_CASE("staggered repeating timers share main-thread wake-ups",
         }
         fires = 0;
         WakeCounter counter;
+        LatenessDuringWindow during;
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, std::chrono::duration<double>(kSpan).count(),
                            false);
         wakes = counter.wakes;
+        product_late = during.median();
     }
     for (auto& t : timers)
         t->cancel();
+    // A host that was late while the counting ran says nothing either way.
+    const std::string numbers =
+        "median timer lateness " + std::to_string(control_late.count()) +
+        " ms during the control window and " + std::to_string(product_late.count()) +
+        " ms during the measured window; wake-ups " + std::to_string(wakes) + " against " +
+        std::to_string(control_wakes) + " in the control, " + std::to_string(fires.load()) +
+        " fires";
+    if (control_late > 15ms || product_late > 15ms) {
+        latch.clear();
+        SKIP("not tested: the host was over the 15 ms limit: " << numbers);
+    }
+    REQUIRE(latch.mark(numbers));
+    INFO(numbers);
+    // The instrument sees every timer wake: about one per timer per period.
+    REQUIRE(control_wakes >= static_cast<int>(kTimers * periods * 0.8));
     // Every timer still fires at its nominal rate.
     REQUIRE(fires >= static_cast<int>(kTimers * periods * 0.8));
     REQUIRE(fires <= static_cast<int>(kTimers * periods * 1.2) + kTimers);
     // Wake-ups are well below one per timer per period.
     REQUIRE(wakes < control_wakes * 0.4);
+    latch.clear();
 }
 
 // The probe behind the skips above must be able to read a coarse host as
@@ -616,8 +718,16 @@ TEST_CASE("repeating timers and one-shots have zero tolerance",
 TEST_CASE("a repeating timer's first fire is one to two periods away",
           "[platform][main-thread][rearm][coalesce]") {
     ensure_app();
-    if (!host_resolves_timers())
-        SKIP("this host wakes the run loop too late for a 60 ms scheduling bound");
+    const pulp::test::RetryLatch latch("first-fire-window");
+    if (latch.earlier_try_failed())
+        FAIL("an earlier try of this case failed in this ctest run, and a retry does not "
+             "replace it: "
+             << latch.earlier_numbers());
+    REQUIRE(latch.mark("the try did not finish"));
+    if (!host_resolves_timers()) {
+        latch.clear();
+        SKIP("not tested: this host wakes the run loop too late for a 60 ms scheduling bound");
+    }
     MainThreadScope scope;
     std::atomic<int> fires{0};
     MainThreadTimer timer(scope, [&] { ++fires; });
@@ -627,15 +737,33 @@ TEST_CASE("a repeating timer's first fire is one to two periods away",
             break;
         pump_for(2ms);
     }
+    LatenessDuringWindow during;
     const auto start = std::chrono::steady_clock::now();
     timer.fire_every(200ms);
     while (fires == 0 && std::chrono::steady_clock::now() - start < 600ms)
         pump_for(2ms);
     const auto first = std::chrono::steady_clock::now() - start;
+    const auto late = during.median();
     timer.cancel();
+    const std::string numbers =
+        "median timer lateness " + std::to_string(late.count()) +
+        " ms during the window; first fire after " +
+        std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(first).count()) +
+        " ms, " + std::to_string(fires.load()) + " fires";
+    REQUIRE(latch.mark(numbers));
+    INFO(numbers);
+    // A late host delays a fire and cannot bring one forward, so an early one
+    // fails whatever the lateness.
+    if (fires > 0)
+        REQUIRE(first >= 195ms);
+    if (late > 15ms) {
+        latch.clear();
+        SKIP("not tested: the host was over the 15 ms limit: " << numbers);
+    }
     REQUIRE(fires >= 1);
     REQUIRE(first >= 195ms);
     REQUIRE(first <= 400ms + 60ms); // two periods + scheduling slack
+    latch.clear();
 }
 
 TEST_CASE("teardown hooks run once when the scope is destroyed",

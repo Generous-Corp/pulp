@@ -4,11 +4,14 @@
 // lock-step with them.
 
 #include <pulp/audio/analysis/audio_spectrum.hpp>
+#include <pulp/audio/analysis/audio_aliasing_artifacts.hpp>
+#include <choc/text/choc_JSON.h>
 
 #include <pulp/signal/fft.hpp>
 #include <pulp/signal/windowing.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -348,6 +351,93 @@ ResponseCurve magnitude_spectrum_curve(
     for (double hz : checkpoints_hz)
         curve.checkpoints.push_back({hz, curve.magnitude_db_at(hz)});
     return curve;
+}
+
+SpectralComparisonResult
+compare_magnitude_spectra(const pulp::audio::BufferView<const float>& reference,
+                          const pulp::audio::BufferView<const float>& candidate,
+                          double reference_sample_rate, double candidate_sample_rate,
+                          double tolerance_dbfs) {
+    require(std::isfinite(reference_sample_rate) && reference_sample_rate > 0.0 &&
+                reference_sample_rate == candidate_sample_rate,
+            "use matching positive sample rates");
+    require(std::isfinite(tolerance_dbfs) && tolerance_dbfs > kSilenceFloorDb &&
+                tolerance_dbfs <= 0.0,
+            "use a tolerance greater than -200 and at most 0 dBFS");
+    require(reference.num_channels() > 0 && reference.num_channels() == candidate.num_channels(),
+            "use matching nonzero channel counts");
+    const auto frames = reference.num_samples();
+    require(frames > 0 && frames == candidate.num_samples() &&
+                frames <= kMaxSpectralComparisonFrames,
+            "use matched captures of 1 to 4194304 frames");
+
+    SpectralComparisonResult result;
+    const auto n = std::bit_ceil(frames);
+    result.fft_length = n;
+    result.channels.resize(reference.num_channels());
+
+    // The portable double transform keeps roundoff well below the default limit.
+    // Reuse its plan and scratch across channels. The zero tail never changes.
+    pulp::signal::Fft64 fft(static_cast<int>(n));
+    std::vector<double> padded(n);
+    std::vector<std::complex<double>> bins(n / 2 + 1);
+    std::vector<double> baseline(bins.size());
+    const auto transform = [&](std::span<const float> samples) {
+        std::copy(samples.begin(), samples.end(), padded.begin());
+        if (n == 1)
+            bins[0] = padded[0];
+        else
+            fft.forward_real_half(padded.data(), bins.data());
+    };
+    const auto rms = [](std::span<const float> samples) {
+        double energy = 0;
+        for (double sample : samples)
+            energy += sample * sample;
+        require(std::isfinite(energy), "use finite samples in both captures");
+        return std::sqrt(energy / samples.size());
+    };
+    const double floor = from_dbfs(kSilenceFloorDb);
+    for (std::size_t ch = 0; ch < reference.num_channels(); ++ch) {
+        const auto a = reference.channel(ch);
+        const auto b = candidate.channel(ch);
+        auto& channel = result.channels[ch];
+        const auto ref_rms = rms(a);
+        const auto candidate_rms = rms(b);
+        if (ref_rms <= floor && candidate_rms <= floor) {
+            channel.reason = "Both inputs are silent at or below -200 dBFS RMS";
+            continue;
+        }
+        transform(a);
+        for (std::size_t k = 0; k < bins.size(); ++k)
+            baseline[k] = std::abs(bins[k]);
+        transform(b);
+        double energy = 0;
+        for (std::size_t k = 0; k < bins.size(); ++k) {
+            const double delta = baseline[k] - std::abs(bins[k]);
+            // All positive frequencies except Nyquist have a negative partner.
+            const double weight = (k == 0 || k == n / 2) ? 1.0 : 2.0;
+            energy += weight * delta * delta;
+        }
+        // Parseval contributes 1/N. Average over the captured frames so padding
+        // cannot reduce the reported level of a gain error.
+        channel.available = true;
+        channel.magnitude_difference_dbfs =
+            to_dbfs(std::sqrt(energy / (static_cast<double>(n) * frames)));
+        if (!result.available || channel.magnitude_difference_dbfs > result.worst_difference_dbfs) {
+            result.worst_channel = ch;
+            result.worst_difference_dbfs = channel.magnitude_difference_dbfs;
+        }
+        result.available = true;
+    }
+    if (!result.available) {
+        result.reason = "All channels are silent. Supply at least one signal above -200 dBFS RMS";
+        return result;
+    }
+    result.passed = result.worst_difference_dbfs < tolerance_dbfs;
+    if (!result.passed)
+        result.reason = "Spectral magnitude RMS reaches or exceeds tolerance on channel " +
+                        std::to_string(result.worst_channel);
+    return result;
 }
 
 // ── Phase / group delay ───────────────────────────────────────────────────
@@ -1098,6 +1188,7 @@ AliasReport measure_aliasing(const pulp::audio::BufferView<const float>& signal,
     report.components.reserve(static_cast<std::size_t>(options.num_harmonics));
     std::vector<double> cycles;   // Fitted sites, in cycles/sample.
     std::vector<int> fit_of;      // cycles index -> components index.
+    int modeled_in_band_aliases = 0;
     for (int h = 1; h <= options.num_harmonics; ++h) {
         AliasComponent c;
         c.index = h;
@@ -1109,6 +1200,8 @@ AliasReport measure_aliasing(const pulp::audio::BufferView<const float>& signal,
                    : fold_frequency(c.source_hz, sample_rate);
         c.in_band = c.component_class == ComponentClass::harmonic ||
                     c.hz <= options.max_alias_frequency_hz;
+        if (c.component_class == ComponentClass::alias && c.in_band)
+            ++modeled_in_band_aliases;
 
         bool separable = c.hz > min_separation_hz &&
                          c.hz < nyquist - min_separation_hz;
@@ -1127,6 +1220,9 @@ AliasReport measure_aliasing(const pulp::audio::BufferView<const float>& signal,
         }
         report.components.push_back(c);
     }
+    require(modeled_in_band_aliases > 0,
+            "the selected alias band contains no modeled fold sites — raise "
+            "max_alias_frequency_hz or num_harmonics");
     require(!cycles.empty(),
             "no component of this series is separable over the supplied "
             "segment");
@@ -1206,6 +1302,8 @@ ModulationSidebandReport
 measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal, double carrier_hz,
                              double modulation_hz, double sample_rate,
                              const ModulationSidebandOptions& options) {
+    constexpr int kMaxSidebandFftLength = 1 << 20;
+    constexpr int kMaxSidebandOrder = 256;
     require(sample_rate > 0.0, "sample rate must be positive");
     require(carrier_hz > 0.0 && carrier_hz < 0.5 * sample_rate,
             "carrier must lie strictly between 0 and Nyquist");
@@ -1215,43 +1313,96 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
             "the band must lie within (0, Nyquist]");
     require(options.fft_length >= 16 && (options.fft_length & (options.fft_length - 1)) == 0,
             "fft_length must be a power of two");
+    require(options.fft_length <= kMaxSidebandFftLength,
+            "fft_length exceeds the supported analysis limit");
     require(options.max_order >= 0, "max_order must not be negative");
+    require(options.max_order <= kMaxSidebandOrder,
+            "max_order exceeds the supported analysis limit");
+    require(std::isfinite(options.tolerance_bins) && options.tolerance_bins > 0.0 &&
+                options.tolerance_bins <= 64.0,
+            "tolerance_bins must be finite and in (0, 64]");
     require(options.channel >= 0 && options.channel < static_cast<int>(signal.num_channels()),
             "channel out of range");
-
     const int N = options.fft_length;
-    const auto win = window_coefficients(options.window, N, options.kaiser_beta);
     const auto chan = signal.channel(static_cast<std::size_t>(options.channel));
-    const auto segment = windowed_segment(std::span<const float>(chan.data(), chan.size()),
-                                          options.analysis_offset, N, win, true);
-    const auto mag = spectrum_magnitude(segment);
-
+    require(options.analysis_offset >= 0 &&
+                static_cast<std::int64_t>(options.analysis_offset) + N <=
+                    static_cast<std::int64_t>(chan.size()),
+            "fft_length and analysis_offset must fit inside the captured signal");
+    require(carrier_hz >= options.band_low_hz && carrier_hz <= options.band_high_hz,
+            "the carrier must lie inside the measured band");
     const double bin_hz = sample_rate / N;
     const double half = options.tolerance_bins * bin_hz;
-    const auto near = [&](double hz, double line) { return std::fabs(hz - line) <= half; };
-
-    double carrier = 0.0, sidebands = 0.0, residual = 0.0;
+    require(std::isfinite(half) && half > 0.0,
+            "the sideband tolerance must produce a finite positive span");
+    std::vector<double> expected_lines{carrier_hz};
+    int modeled_sideband_lines = 0;
+    if (modulation_hz > 0.0) {
+        for (int k = 1; k <= options.max_order; ++k) {
+            const double upper = carrier_hz + k * modulation_hz;
+            const double lower = std::fabs(carrier_hz - k * modulation_hz);
+            for (const double line : {lower, upper}) {
+                if (line >= options.band_low_hz && line <= options.band_high_hz &&
+                    line <= sample_rate * 0.5) {
+                    expected_lines.push_back(line);
+                    ++modeled_sideband_lines;
+                }
+            }
+        }
+        require(modeled_sideband_lines > 0,
+                "no modeled sideband lines fall inside the measured band");
+    }
+    std::sort(expected_lines.begin(), expected_lines.end());
+    for (std::size_t i = 1; i < expected_lines.size(); ++i)
+        require(expected_lines[i] - expected_lines[i - 1] > 2.0 * half,
+                "sideband lines are unresolved at this FFT length and tolerance");
     const int bins = N / 2 + 1;
-    for (int bin = 1; bin < bins - 1; ++bin) {
+    int residual_bins = 0;
+    for (int bin = 1; bin < bins; ++bin) {
         const double hz = bin * bin_hz;
         if (hz < options.band_low_hz || hz > options.band_high_hz)
             continue;
-        const double p = mag[static_cast<std::size_t>(bin)] * mag[static_cast<std::size_t>(bin)];
+        bool claimed = false;
+        for (const double line : expected_lines) {
+            if (std::fabs(hz - line) <= half) {
+                claimed = true;
+                break;
+            }
+        }
+        if (!claimed)
+            ++residual_bins;
+    }
+    require(residual_bins > 0,
+            "the sideband tolerance claims every in-band bin, leaving no residual bins");
+    const auto win = window_coefficients(options.window, N, options.kaiser_beta);
+    const auto segment = windowed_segment(std::span<const float>(chan.data(), chan.size()),
+                                          options.analysis_offset, N, win, true);
+    const auto mag = spectrum_magnitude(segment);
+    const auto near = [&](double hz, double line) { return std::fabs(hz - line) <= half; };
+    double carrier = 0.0, sidebands = 0.0, residual = 0.0, band_power = 0.0;
+    for (int bin = 1; bin < bins; ++bin) {
+        const double hz = bin * bin_hz;
+        if (hz < options.band_low_hz || hz > options.band_high_hz)
+            continue;
+        const double endpoint_weight = bin == bins - 1 ? 0.5 : 1.0;
+        const double p = endpoint_weight * mag[static_cast<std::size_t>(bin)] *
+                         mag[static_cast<std::size_t>(bin)];
+        band_power += p;
         if (near(hz, carrier_hz)) {
             carrier += p;
             continue;
         }
         bool own = false;
-        if (modulation_hz > 0.0)
-            for (int k = 1; k <= options.max_order && !own; ++k)
-                // A lower sideband below 0 Hz is a real signal's reflection
-                // of itself: it lands at the absolute frequency.
-                own = near(hz, carrier_hz + k * modulation_hz) ||
-                      near(hz, std::fabs(carrier_hz - k * modulation_hz));
+        for (const double line : expected_lines) {
+            if (line != carrier_hz && near(hz, line)) {
+                own = true;
+                break;
+            }
+        }
         (own ? sidebands : residual) += p;
     }
-    require(carrier > 0.0, "the signal has no energy at the carrier");
-
+    require(carrier > 0.0 && band_power > 0.0 && carrier >= band_power * 1.0e-4,
+            "the signal has no resolvable energy at the carrier");
     ModulationSidebandReport report;
     report.carrier_hz = carrier_hz;
     report.modulation_hz = modulation_hz;
@@ -1261,6 +1412,139 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
     report.fft_length = N;
     report.bin_hz = bin_hz;
     return report;
+}
+namespace {
+
+constexpr std::int64_t kSchemaVersion = 1;
+
+void set_availability(choc::value::Value& map, std::string_view key, bool available,
+                      std::string_view reason) {
+    auto value = choc::value::createObject("Availability");
+    value.setMember("available", available);
+    value.setMember("reason", available ? std::string{} : std::string(reason));
+    map.setMember(std::string(key), value);
+}
+
+void add_root(choc::value::Value& root, std::string_view analyzer, std::string_view scenario,
+              int exit_code, bool available, std::string_view reason,
+              choc::value::Value availability) {
+    root.setMember("schema_version", kSchemaVersion);
+    root.setMember("analyzer", std::string(analyzer));
+    root.setMember("scenario", std::string(scenario));
+    root.setMember("exit_code", static_cast<std::int64_t>(exit_code));
+    root.setMember("available", available);
+    root.setMember("reason", std::string(reason));
+    root.setMember("availability", availability);
+}
+
+} // namespace
+
+std::string alias_report_to_json(const AliasReport& report, std::string_view scenario,
+                                 int exit_code, bool available, std::string_view reason) {
+    auto root = choc::value::createObject("AudioDoctorAlias");
+    auto availability = choc::value::createObject("AvailabilityMap");
+    const bool unresolved = report.has_unresolved_in_band_alias;
+    const int effective_exit_code = unresolved ? 2 : exit_code;
+    const bool effective_available = unresolved ? false : available;
+    const std::string effective_reason = unresolved && reason.empty()
+                                             ? "an in-band alias landing was unresolved"
+                                             : std::string(reason);
+    const bool has_evidence = report.analysis_length > 0;
+    const bool has_in_band_peak = has_evidence && report.worst_alias_index > 0 &&
+                                  report.worst_alias_hz > 0.0 &&
+                                  report.worst_alias_db > report.noise_db;
+    const bool has_full_band_peak = has_evidence && report.full_band_worst_alias_hz > 0.0 &&
+                                    report.full_band_worst_alias_db > report.noise_db;
+    const auto no_peak_reason = [](std::string_view band) {
+        return std::string("no resolved ") + std::string(band) + " alias peak";
+    };
+    for (const auto* key : {"fundamental_hz", "sample_rate", "nyquist_hz", "max_alias_frequency_hz",
+                            "analysis_offset", "analysis_length", "bin_hz", "fundamental_amplitude",
+                            "noise_db", "detection_floor_db"})
+        set_availability(availability, key, has_evidence,
+                         has_evidence ? std::string_view{} : reason);
+    set_availability(availability, "num_harmonics", has_evidence,
+                     has_evidence ? std::string_view{} : reason);
+    for (const auto* key : {"worst_alias_db", "worst_alias_hz", "worst_alias_index"})
+        set_availability(availability, key, has_in_band_peak,
+                         has_in_band_peak ? std::string_view{} : no_peak_reason("in-band"));
+    for (const auto* key : {"full_band_worst_alias_db", "full_band_worst_alias_hz"})
+        set_availability(availability, key, has_full_band_peak,
+                         has_full_band_peak ? std::string_view{} : no_peak_reason("full-band"));
+    add_root(root, report.analyzer, scenario, effective_exit_code, effective_available,
+             effective_reason, availability);
+    if (!has_evidence)
+        return choc::json::toString(root, true);
+
+    root.setMember("fundamental_hz", report.fundamental_hz);
+    root.setMember("sample_rate", report.sample_rate);
+    root.setMember("nyquist_hz", report.nyquist_hz);
+    root.setMember("max_alias_frequency_hz", report.max_alias_frequency_hz);
+    root.setMember("num_harmonics", static_cast<std::int64_t>(report.num_harmonics));
+    root.setMember("analysis_offset", static_cast<std::int64_t>(report.analysis_offset));
+    root.setMember("analysis_length", static_cast<std::int64_t>(report.analysis_length));
+    root.setMember("bin_hz", report.bin_hz);
+    root.setMember("fundamental_amplitude", report.fundamental_amplitude);
+    root.setMember("noise_db", report.noise_db);
+    root.setMember("detection_floor_db", report.detection_floor_db);
+    if (has_in_band_peak) {
+        root.setMember("worst_alias_db", report.worst_alias_db);
+        root.setMember("worst_alias_hz", report.worst_alias_hz);
+        root.setMember("worst_alias_index", static_cast<std::int64_t>(report.worst_alias_index));
+    }
+    if (has_full_band_peak) {
+        root.setMember("full_band_worst_alias_db", report.full_band_worst_alias_db);
+        root.setMember("full_band_worst_alias_hz", report.full_band_worst_alias_hz);
+    }
+    root.setMember("has_unresolved_in_band_alias", report.has_unresolved_in_band_alias);
+
+    auto components = choc::value::createEmptyArray();
+    for (const auto& component : report.components) {
+        auto item = choc::value::createObject("AliasComponent");
+        auto child_availability = choc::value::createObject("AvailabilityMap");
+        for (const auto* key : {"index", "source_hz", "hz"})
+            set_availability(child_availability, key, true, {});
+        for (const auto* key : {"amplitude", "db_below_fundamental"})
+            set_availability(child_availability, key, component.resolved,
+                             component.resolved ? std::string_view{}
+                                                : "component landing unresolved");
+        item.setMember("availability", child_availability);
+        item.setMember("index", static_cast<std::int64_t>(component.index));
+        item.setMember("class",
+                       component.component_class == ComponentClass::alias ? "alias" : "harmonic");
+        item.setMember("source_hz", component.source_hz);
+        item.setMember("hz", component.hz);
+        item.setMember("in_band", component.in_band);
+        item.setMember("resolved", component.resolved);
+        if (component.resolved) {
+            item.setMember("amplitude", component.amplitude);
+            item.setMember("db_below_fundamental", component.db_below_fundamental);
+        }
+        components.addArrayElement(item);
+    }
+    root.setMember("components", components);
+    return choc::json::toString(root, true);
+}
+
+std::string sideband_report_to_json(const ModulationSidebandReport& report,
+                                    std::string_view scenario, int exit_code, bool available,
+                                    std::string_view reason) {
+    auto root = choc::value::createObject("AudioDoctorSidebands");
+    auto availability = choc::value::createObject("AvailabilityMap");
+    for (const auto* key : {"carrier_hz", "modulation_hz", "carrier_power", "sideband_db",
+                            "residual_db", "fft_length", "bin_hz"})
+        set_availability(availability, key, available, reason);
+    add_root(root, "modulation_sidebands", scenario, exit_code, available, reason, availability);
+    if (available) {
+        root.setMember("carrier_hz", report.carrier_hz);
+        root.setMember("modulation_hz", report.modulation_hz);
+        root.setMember("carrier_power", report.carrier_power);
+        root.setMember("sideband_db", report.sideband_db);
+        root.setMember("residual_db", report.residual_db);
+        root.setMember("fft_length", static_cast<std::int64_t>(report.fft_length));
+        root.setMember("bin_hz", report.bin_hz);
+    }
+    return choc::json::toString(root, true);
 }
 
 } // namespace pulp::test::audio

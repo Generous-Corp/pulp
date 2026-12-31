@@ -104,7 +104,13 @@ def main():
         assert target == os.path.abspath(real_bundle)
         assert root == os.path.abspath(real_bundle)
 
-    print("OK — check_bundle_relocatable.py: 10 logic groups passed")
+    # 9. An absent library is reported as missing; one that is present but
+    #    unreachable is reported as an rpath problem.
+    dep = "@rpath/libv8.dylib"
+    assert "libv8.dylib is missing from the bundle" in cb.describe_unresolved(dep, set())
+    assert "no @loader_path rpath" in cb.describe_unresolved(dep, {"libv8.dylib"})
+
+    print("OK — check_bundle_relocatable.py: 11 logic groups passed")
 
 
 if __name__ == "__main__":

@@ -132,6 +132,17 @@ DesignIR build_swift_fixture() {
 
 } // namespace
 
+TEST_CASE("generate_pulp_swift keeps a node name inside its comment",
+          "[view][import][swift-codegen]") {
+    for (const std::string br : {"\n", "\r", "\xE2\x80\xA8", "\xE2\x80\xA9"}) {
+        DesignIR ir;
+        ir.root = frame_node("root", "panel" + br + "tail", 100, 50, LayoutDirection::column);
+        const auto view = generate_pulp_swift(ir, ir.asset_manifest).view_source;
+        CHECK(contains(view, "// panel tail"));
+        CHECK_FALSE(contains(view, "// panel" + br));
+    }
+}
+
 TEST_CASE("generate_pulp_swift emits a resolver-generic SwiftUI view",
           "[view][import][swiftui]") {
     const auto ir = build_swift_fixture();

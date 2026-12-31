@@ -48,6 +48,25 @@ class MakerIntentTest(unittest.TestCase):
                          {maker.brand: maker.decision
                           for maker in resolution.makers}, prompt)
 
+    def test_contraction_suffix_is_not_a_maker(self) -> None:
+        catalogue = {**CATALOGUE, "TMT": {"brand": "T", "arches": [HERE_ARCH]}}
+        for prompt in ("make a patch that doesn't clip",
+                       "use a filter but don’t add delay",
+                       "use only Xylophone Labs, DON'T download anything else",
+                       "choose an oscillator that won’t retrigger"):
+            with self.subTest(prompt=prompt):
+                resolved = M.resolve(prompt, catalogue)
+                self.assertIsNone(resolved.for_slug("TMT"))
+                self.assertFalse(resolved.restrictive_ambiguities)
+                self.assertNotIn("T", P.brand_mentions(prompt, catalogue, resolved))
+        for prompt in ("use @T", "use TMT", "use 'T'", "use @T's delay"):
+            with self.subTest(prompt=prompt):
+                maker = M.resolve(prompt, catalogue).for_slug("TMT")
+                self.assertEqual(maker.decision, M.Decision.AFFIRMED)
+        excluded = M.resolve("don't use @T", catalogue).for_slug("TMT")
+        self.assertEqual(M.Decision.EXCLUDED, excluded.decision)
+        self.assertEqual(["T"], [hit.text for hit in excluded.evidence])
+
     def test_minimum_clause_and_phrase_matrix(self) -> None:
         A, X, U = M.Decision.AFFIRMED, M.Decision.EXCLUDED, M.Decision.UNDECIDED
         cases = (

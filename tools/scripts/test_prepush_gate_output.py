@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +25,42 @@ def fill_nonblocking_pipe(write_fd: int) -> None:
             os.write(write_fd, payload)
         except BlockingIOError:
             return
+
+
+def check_a_slow_reader_gets_the_whole_log() -> int:
+    """A nonblocking pipe holds 64 KB; the lines after that, with the failure's name, must arrive too."""
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(write_fd, False)
+    script = """
+set -u
+PREPUSH_GATE_LOG_DIR="$(mktemp -d)"
+trap 'rm -rf -- "$PREPUSH_GATE_LOG_DIR"' EXIT
+source "$1"
+fail=0
+run_gate_captured "$2" "$3" || prepush_fail
+prepush_print_failed_gates
+"""
+    with tempfile.TemporaryDirectory(prefix="pulp-prepush-slow-") as temp:
+        gate = Path(temp) / "long_gate.py"
+        gate.write_text(
+            "for i in range(4000):\n    print(i, 'x' * 80)\n"
+            "print('The following tests FAILED:')\nprint('gate: FAILED: the last test')\n"
+            "raise SystemExit(1)\n", encoding="utf-8")
+        with open(read_fd, "rb") as reader:
+            process = subprocess.Popen(
+                ("bash", "-c", script, "slow-reader-test", str(GATE_OUTPUT_HELPER), sys.executable, str(gate)),
+                stdout=subprocess.DEVNULL, stderr=write_fd)
+            os.close(write_fd)
+            time.sleep(1)
+            output = reader.read().decode("utf-8")
+        process.wait(timeout=30)
+    if "\n3999 x" not in output or "\ngate: FAILED: the last test\n" not in output:
+        print(f"FAIL: a slow reader got only {len(output)} characters of the gate's log", file=sys.stderr)
+        return 1
+    if "long_gate.py (exit 1): gate: FAILED: the last test" not in output:
+        print("FAIL: the summary quotes CTest's heading, not the failed test\n" + output[-300:], file=sys.stderr)
+        return 1
+    return 0
 
 
 def check_deps_audit_failure_is_visible() -> int:
@@ -54,7 +91,7 @@ def check_deps_audit_failure_is_visible() -> int:
 
 
 def main() -> int:
-    rc = check_deps_audit_failure_is_visible()
+    rc = check_deps_audit_failure_is_visible() or check_a_slow_reader_gets_the_whole_log()
     if rc:
         return rc
     prepush_source = PREPUSH.read_text(encoding="utf-8")
@@ -65,7 +102,7 @@ def main() -> int:
     if '"$@" >"$gate_log" 2>&1' not in helper_source:
         print("FAIL: gate output is not captured to a regular file", file=sys.stderr)
         return 1
-    if 'cat "$gate_log" >&2 || true' not in helper_source:
+    if '_prepush_replay "$gate_log" || true' not in helper_source:
         print("FAIL: diagnostic replay can override gate status", file=sys.stderr)
         return 1
     # The full diff-cover run must go through the capture helper, and its exit
@@ -223,7 +260,7 @@ run_gate_captured "$2" -c \
             stdout=subprocess.DEVNULL,
             stderr=write_fd,
             check=False,
-            timeout=10,
+            timeout=30,
         )
         if result.returncode != 0:
             print(
@@ -248,7 +285,7 @@ run_gate_captured "$2" -c \
             stdout=subprocess.DEVNULL,
             stderr=write_fd,
             check=False,
-            timeout=10,
+            timeout=30,
         )
         if failing.returncode != 7:
             print(

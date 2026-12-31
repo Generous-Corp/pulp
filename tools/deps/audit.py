@@ -66,8 +66,15 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+import bundled_license_texts
 import cmake_commands
+import license_texts
+import pinned_fetch
+import v8_notices
 from pulp_lock import load as load_pulp_lock, validate as validate_pulp_lock
+
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -170,8 +177,10 @@ def parse_notice_entries() -> dict[str, str]:
 def find_notice_truncations() -> list[tuple[str, list[str]]]:
     """Find NOTICE.md entries reproducing an incomplete permission notice.
 
-    Only entries whose license family is recognized are checked; BSD, Apache,
-    zlib and public-domain entries carry no matching phrase and are left alone.
+    Only entries whose license family is recognized are checked; Apache and
+    public-domain entries carry no matching phrase and are left alone. Each license
+    in an entry is also checked by itself (license_texts.truncations), so a whole
+    one further down does not hide a truncated one.
     """
     problems: list[tuple[str, list[str]]] = []
     for name, raw_body in parse_notice_entries().items():
@@ -184,9 +193,12 @@ def find_notice_truncations() -> list[tuple[str, list[str]]]:
                 missing.append("inclusion condition")
             if disclaimer not in body:
                 missing.append("warranty disclaimer")
-            if missing:
-                problems.append((name, missing))
             break
+        else:
+            missing = []
+        missing = missing or license_texts.truncations(raw_body)
+        if missing:
+            problems.append((name, missing))
     return problems
 
 
@@ -1166,11 +1178,18 @@ class VellumPinUnavailable(RuntimeError):
 
 
 class VellumPinNetworkError(VellumPinUnavailable):
-    """The pin could not be fetched over the network (DNS, TLS, timeout).
+    """The pin could not be fetched (DNS, TLS, timeout, rate limit, server error).
 
     This is an environment problem, not attribution or pin drift, so its text
-    names the interpreter whose CA store failed.
+    starts with NETWORK_FAILURE. The audit still fails.
     """
+
+
+# Starts every message about a file the network did not deliver; main() reports
+# those apart from licence, attribution and pin problems.
+NETWORK_FAILURE = "could not check, network"
+RAW_GITHUB = "https://raw.githubusercontent.com"
+RENDERER_LOCK_PATH = "gpu-runtime/renderer-lock.json"
 
 
 def https_ssl_context() -> ssl.SSLContext | None:
@@ -1187,9 +1206,23 @@ def https_ssl_context() -> ssl.SSLContext | None:
 
 
 def network_failure_message(error: object) -> str:
-    return (f"unreadable (network/TLS): {error}; interpreter {sys.executable} "
+    return (f"{NETWORK_FAILURE}: unreadable (network/TLS): {error}; interpreter {sys.executable} "
             f"{platform.python_version()}; try a python with CA certificates "
             f"or install certifi")
+
+
+def known_pin_digest(commit: str, path: str) -> str | None:
+    """The SHA-256 pulp.lock records for `path` at `commit`, if it records one."""
+    if path != RENDERER_LOCK_PATH:
+        return None
+    try:
+        lock = load_pulp_lock(ROOT / "pulp.lock")
+    except ValueError:
+        return None  # pulp_lock_agreement reports the unreadable lock
+    if (lock.get("vellum") or {}).get("sha") != commit:
+        return None
+    digest = (lock.get("render_toolchain") or {}).get("lock_digest")
+    return digest if isinstance(digest, str) else None
 
 
 def read_vellum_pin_bytes(repository: str, commit: str, path: str) -> bytes:
@@ -1198,6 +1231,7 @@ def read_vellum_pin_bytes(repository: str, commit: str, path: str) -> bytes:
     A checkout named by PULP_VELLUM_CHECKOUT is read with `git show`, so the
     override still compares the pinned commit rather than whatever that checkout
     has on disk. Bytes, not text, so a digest over them matches the file.
+    A file read from GitHub is kept and reused (see pinned_fetch).
     """
     checkout = os.environ.get(VELLUM_CHECKOUT_ENV)
     if checkout:
@@ -1218,12 +1252,16 @@ def read_vellum_pin_bytes(repository: str, commit: str, path: str) -> bytes:
     if not match:
         raise VellumPinUnavailable(f"repository is not a GitHub URL: {repository!r}")
     owner, name = match.groups()
-    url = f"https://raw.githubusercontent.com/{owner}/{name}/{commit}/{path}"
+    url = f"{RAW_GITHUB}/{owner}/{name}/{commit}/{path}"
     try:
-        with urllib.request.urlopen(url, timeout=30, context=https_ssl_context()) as response:
-            return response.read()
-    except (urllib.error.URLError, OSError) as error:
-        raise VellumPinNetworkError(network_failure_message(f"{url}: {error}")) from error
+        return pinned_fetch.fetch(url, commit, sha256=known_pin_digest(commit, path),
+                                  context=https_ssl_context())
+    except pinned_fetch.PinnedFetchError as error:
+        if error.status is None:
+            raise VellumPinNetworkError(network_failure_message(error)) from error
+        if error.status == 404:  # GitHub answered: the pin names no such file
+            raise VellumPinUnavailable(str(error)) from error
+        raise VellumPinNetworkError(f"{NETWORK_FAILURE}: {error}") from error
 
 
 def read_vellum_pin_source(repository: str, commit: str, path: str) -> str:
@@ -2992,7 +3030,9 @@ def main() -> int:
     offline_unverified: list[str] = []
     offline_verified: list[str] = []
     if args.verify_licenses:
-        truncated_notices = find_notice_truncations()
+        truncated_notices = find_notice_truncations() + [
+            ("bundled license texts", [problem]) for problem in bundled_license_texts.problems(
+                json.loads(MANIFEST.read_text(encoding="utf-8")), NOTICE_MD.parent)]
         for dep in manifest:
             status, problems = verify_dep_license(dep)
             if status == "unverified":
@@ -3054,7 +3094,7 @@ def main() -> int:
                     for problem in problems:
                         print(f"  - {name}: {problem}")
             if truncated_notices:
-                print("\nNOTICE.md reproduces an incomplete MIT permission notice:")
+                print("\nNOTICE.md or a license text file reproduces an incomplete license:")
                 for name, missing in truncated_notices:
                     print(f"  - {name}: missing {', '.join(missing)}")
             if unverified:
@@ -3079,8 +3119,18 @@ def main() -> int:
                       + ", ".join(offline_verified))
 
     vellum_status, vellum_problems = ("skipped", [])
+    network_problems: list[str] = []
+
+    def checked(problems: list[str]) -> list[str]:
+        """`problems` without the network failures, which are collected apart."""
+        network_problems.extend(p for p in problems if NETWORK_FAILURE in p)
+        return [p for p in problems if NETWORK_FAILURE not in p]
+
     if args.strict:
-        vellum_status, vellum_problems = vellum_renderer_drift(manifest)
+        with pinned_fetch.failures_remembered():
+            vellum_status, vellum_problems = vellum_renderer_drift(manifest)
+            lock_problems = pulp_lock_agreement(manifest)
+        vellum_problems, lock_problems = checked(vellum_problems), checked(lock_problems)
         if vellum_problems:
             print(f"\nVellum renderer pin check failed ({vellum_status}):")
             for problem in vellum_problems:
@@ -3094,12 +3144,22 @@ def main() -> int:
             for problem in pin_problems:
                 print(f"  - {problem}")
             vellum_problems = [*vellum_problems, *pin_problems]
-        lock_problems = pulp_lock_agreement(manifest)
         if lock_problems:
             print("\npulp.lock problems:")
             for problem in lock_problems:
                 print(f"  - {problem}")
             vellum_problems = [*vellum_problems, *lock_problems]
+        v8_problems = [problem for dep in manifest if dep["name"] == "V8"
+                       for problem in v8_notices.problems(dep, NOTICE_MD.read_text(encoding="utf-8"))]
+        if v8_problems:
+            print("\nV8 notice problems:")
+            for problem in v8_problems:
+                print(f"  - {problem}")
+        if network_problems:
+            print(f"\n{NETWORK_FAILURE} (not a licence, attribution or pin problem; "
+                  "the audit is incomplete, so it fails: run it again later):")
+            for problem in network_problems:
+                print(f"  - {problem}")
 
     if args.require_offline_trees and offline_unverified:
         print("\nOffline-fetch trees required but absent: " + ", ".join(offline_unverified))
@@ -3107,6 +3167,8 @@ def main() -> int:
     if args.strict and (
         missing_deps or missing_notice or missing_licensing or uncovered or stale_known
         or license_problems or truncated_notices or offline_problems or vellum_problems
+        or v8_problems
+        or network_problems
     ):
         return 1
     return 0

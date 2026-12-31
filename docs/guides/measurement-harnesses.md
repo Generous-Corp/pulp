@@ -54,12 +54,11 @@ pulp audio validate compare /tmp/ref.wav /tmp/cand.wav --mode null --tolerance -
 ```
 
 `pulp audio render` loads a bundle through Pulp's plugin host and runs it
-block by block against a generated or supplied input. `--input-signal` takes exactly four
-things and no more: `silence`, `sine:<hz>[,<dbfs>]`, `noise[:<seed>]`, and
-`impulse[:<frame>]`. The noise seed is explicit precisely so a run reproduces.
-Note what is missing — there is no sweep, no chirp, no multitone, no burst. A
-swept-sine measurement means generating the WAV yourself and passing it with
-`--input`, which is a real limit on how much of the loop the CLI alone closes. `--param <id>=<value>[@frame]`
+block by block against a generated or supplied input. For a latency check, use
+`--input-signal noise:9` on a unity-gain path or `--input-signal impulse:0`
+for a marker. Other inputs include silence, sine, step, burst, stepped levels,
+log sweep, multitone, twin tone and seeded pink noise. See
+`pulp audio render --help` for their units and syntax. `--param <id>=<value>[@frame]`
 sets or automates a parameter, and the values are in the plugin's own units,
 not normalized 0–1. `--midi note:<note>,<vel>,<on>[,<off>]` drives an
 instrument. `--json` puts the metrics on stdout and `--manifest <file.json>`
@@ -69,10 +68,12 @@ measure step speak one schema. That object is per-channel `peak_dbfs`,
 `rms_dbfs` and `dc_offset`, plus a frequency estimate with its confidence —
 which is what a script branches on.
 
-One limit on the analysis verb worth stating here: `validate doctor --response`
-reports **magnitude only**, at the checkpoint frequencies you name. There is no
-phase in that output. Group delay is a separate analyzer in the C++ lane and is
-not exposed through this verb.
+Use `validate doctor --response` for magnitude. With matched input and output
+files, use `--phase 750,6000 --reference dry.wav` for transfer phase and group
+delay at two frequencies. To check a host's report of 13 samples against a
+delayed copy of seeded noise, run
+`pulp audio validate doctor wet.wav --latency --reference dry.wav --reported-samples 13 --json`.
+Read [the latency guide](latency-proof.md) for the marker policy and limits.
 
 **What `pulp audio render` cannot do: it is bundle-only.** `--plugin` takes a
 compiled VST3, AU, AUv3, CLAP, or LV2 on disk, and there is no flag that
@@ -85,7 +86,7 @@ want the in-process path described further down instead.
 ```bash
 pulp audio validate summarize <file.wav> [--json]
 pulp audio validate doctor    <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
-pulp audio validate compare   <a.wav> <b.wav> [--mode null|spectral] [--tolerance <dbfs>]
+pulp audio validate compare   <reference.wav> <candidate.wav> [--mode null|spectral] [--tolerance <dbfs>] [--json]
 pulp audio validate assert    <dir-or-assertions.json>
 ```
 
@@ -95,19 +96,23 @@ it ran and failed (or errored), and **2** means it could not measure. That third
 code is the one worth wiring into a script, because "I could not measure this"
 and "this is fine" are the two outcomes that otherwise look identical.
 
-**One flag in that list is currently misnamed, and you should know before you
-trust it.** `compare --mode spectral` does not compute a spectral distance. Both
-modes run the same sample-residual null check; `spectral` only substitutes a
-looser default tolerance (−60 dBFS instead of the null default). The source says
-so, and so does the CLI manifest — a true spectral-distance metric is described
-there as a later slice. So a pair of files that null badly but have an identical
-magnitude spectrum — a pure delay, an all-pass, a phase rotation — will fail
-`--mode spectral` exactly as hard as they fail `--mode null`, because it *is*
-`--mode null`. If you want a genuinely phase-blind comparison today, the
-long-term-average-spectrum distance in the Python lab is the one that computes
-it. This guide is about instruments that return confident numbers for things
-they cannot resolve, and a flag named for a measurement it does not perform is
-the purest form of that.
+**Choose the comparison that can detect your fault.** For a click, timing
+error or polarity inversion, use the default `null` check. It measures the
+largest absolute sample difference. To allow a phase change while catching
+gain and harmonic changes, compare the magnitudes of complete captures.
+
+```bash
+pulp audio validate compare /tmp/ref.wav /tmp/cand.wav --mode spectral --tolerance -60 --json
+```
+
+A shifted impulse can pass `spectral` and fail `null`. Include the entire
+response in both files, since cutting off a tail can change its spectrum.
+Match sample rate, channel count and frame count. The spectral check
+uses a whole-record FFT without tapering or level matching. It reports
+the worst channel's RMS distance in dBFS. A residual equal to the
+tolerance fails. Two silent files give no spectral verdict. Check
+`availability` before using a reading. See the [comparison limits](../reference/cli.md#audio)
+for the normalization and the MCP invocation.
 
 ### Looking at a window of the signal
 
@@ -780,6 +785,8 @@ When you need the highest-fidelity input path, drive the real binary instead:
 `PULP_TEST_POINTER_DRAG` and `PULP_TEST_KEY_SEQUENCE` are environment variables
 that make a launched standalone perform a synthetic drag or press a sequence of
 keys on its own frame schedule, through the platform host rather than around it.
+`PULP_TEST_POINTER_DRAG` needs a build with `PULP_DEV_BUILD=ON`, the default for
+a source build with tests.
 
 ### Activating by selector is a different thing
 

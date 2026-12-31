@@ -80,9 +80,11 @@ export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 // font. draw() itself bails while detached so no black flash is committed.
 export function mountRepaint(el, draw) {
   try {
-    const ro = new ResizeObserver(() => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) draw();
+    // Reading layout here can change the box during delivery in WebKit.
+    // A zero-size notification is followed by another when the widget mounts.
+    const ro = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0) draw();
     });
     ro.observe(el);
     el._ro = ro;

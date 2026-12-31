@@ -241,7 +241,7 @@ class ConfirmedMismatchStopsRedispatchEndToEnd(unittest.TestCase):
                 return [{"workflow_runs": []}]
             if "/jobs?" in path:
                 run_id = int(path.split("/runs/")[1].split("/")[0])
-                return {"jobs": jobs.get(run_id, [])}
+                return [{"jobs": jobs.get(run_id, [])}]
             if path == "repos/danielraffel/skia-builder/releases/tags/chrome/m153":
                 return {"assets": [{"name": "skia-build-win-arm64-gpu-release.zip",
                                     "digest": f"sha256:{upstream_digest}"}]}
@@ -655,14 +655,45 @@ def package_run(run_id: int, job_id: int, step: str = "Package CLI (Unix)") -> t
     return run, jobs
 
 
-class RepeatedPackageFailureIsTagImmutable(unittest.TestCase):
+# v1.327.0's Intel leg: the step's own last lines, with this step's CMake
+# warning and the refusal's second line.
+VELLUM_ARCH_LOG = (
+    "##[group]Run cmake --install build-sdk\n"
+    "##[endgroup]\n"
+    "CMake Warning at sdk-staging/lib/cmake/Pulp/PulpConfig.cmake:325 (message):\n"
+    "  Pulp: this SDK serves Pulp::view from Vellum, but the Vellum package was not found\n"
+    "CMake Error at CMakeLists.txt:10 (find_package):\n"
+    "  NOT FOUND.  Reason given by package:\n"
+    "\n"
+    "  Vellum: unsupported target platform: the consumer targets architecture(s)\n"
+    "  arm64; this package was built for x86_64\n"
+    "\n"
+    "-- Configuring incomplete, errors occurred!\n"
+    "##[error]Process completed with exit code 1.\n"
+)
+
+
+class VellumRefusingTheConsumerIsFinal(unittest.TestCase):
+    """v1.327.0 was dispatched again although its Intel leg could only fail."""
+
+    def test_the_first_failure_opens_the_circuit(self) -> None:
+        _, jobs = package_run(1, 11, "Build SDK tarball (Unix)")
+        failures, _ = rr.validation_outcomes(jobs, lambda _: VELLUM_ARCH_LOG)
+        self.assertIn("Vellum: unsupported target platform", " ".join(failures.values()))
+
+    def test_a_missing_vellum_alone_stays_retryable(self) -> None:
+        log = VELLUM_ARCH_LOG.replace("unsupported target platform", "archive not readable")
+        self.assertIsNone(rr.tag_immutable_failure(log))
+
+
+class RepeatedFailureOpensTheCircuit(unittest.TestCase):
     def failures(self, logs: dict[int, str], step: str = "Package CLI (Unix)"):
         runs, cache = [], {}
         for run_id, job_id in ((1, 11), (2, 12)):
             run, jobs = package_run(run_id, job_id, step)
             runs.append(run)
             cache[run_id] = jobs
-        return rr.repeated_package_failures(runs, cache, lambda job_id: logs.get(job_id, ""))
+        return rr.repeated_failures(runs, cache, lambda job_id: logs.get(job_id, ""))
 
     def test_an_identical_repeat_opens_the_circuit(self) -> None:
         found = self.failures({11: PACKAGE_LOG, 12: PACKAGE_LOG})
@@ -680,7 +711,7 @@ class RepeatedPackageFailureIsTagImmutable(unittest.TestCase):
     def test_a_single_failure_stays_on_the_retry_path(self) -> None:
         runs, cache = [], {}
         run, jobs = package_run(1, 11)
-        self.assertEqual(rr.repeated_package_failures([run], {1: jobs}, lambda _: PACKAGE_LOG), ())
+        self.assertEqual(rr.repeated_failures([run], {1: jobs}, lambda _: PACKAGE_LOG), ())
 
     def test_different_errors_are_not_a_repeat(self) -> None:
         other = PACKAGE_LOG.replace(WGPU_ERROR, "ERROR: disk full")
@@ -700,8 +731,29 @@ class RepeatedPackageFailureIsTagImmutable(unittest.TestCase):
     def test_missing_logs_are_no_evidence(self) -> None:
         self.assertEqual(self.failures({}), ())
 
-    def test_another_step_is_not_a_package_failure(self) -> None:
-        self.assertEqual(self.failures({11: PACKAGE_LOG, 12: PACKAGE_LOG}, step="Build"), ())
+    def test_any_step_counts_and_a_cmake_error_is_an_error(self) -> None:
+        # Without the final-error signature this log must still stop at the
+        # second identical failure.
+        log = VELLUM_ARCH_LOG.replace("unsupported target platform", "some new refusal")
+        found = self.failures({11: log, 12: log}, step="Build SDK tarball (Unix)")
+        self.assertEqual(len(found), 1)
+        self.assertIn("CMake Error at CMakeLists.txt:10 (find_package):", found[0])
+
+    def test_the_same_error_in_another_step_or_job_is_not_a_repeat(self) -> None:
+        for field in ("step", "job"):
+            (first, first_jobs), (second, second_jobs) = package_run(1, 11), package_run(2, 12)
+            if field == "step":
+                second_jobs[0]["steps"][1]["name"] = "Build SDK tarball (Unix)"
+            else:
+                second_jobs[0]["name"] = "CLI linux-arm64"
+            with self.subTest(field=field):
+                self.assertEqual(rr.repeated_failures(
+                    [first, second], {1: first_jobs, 2: second_jobs}, lambda _: PACKAGE_LOG), ())
+
+    def test_two_timeouts_are_not_a_repeat(self) -> None:
+        log = ("##[group]Run build\n##[endgroup]\ncompiling\n"
+               "##[error]The action 'Build' has timed out after 221 minutes.\n")
+        self.assertEqual(self.failures({11: log, 12: log}, step="Build"), ())
 
 
 class OneIssuePerStallEpisode(unittest.TestCase):

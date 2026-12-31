@@ -6,8 +6,11 @@ This directory is the machine-readable dependency inventory and update-validatio
 
 - `manifest.json` — source of truth for tracked third-party dependencies, pins, licenses, and documentation requirements
 - `audit.py` — audits `DEPENDENCIES.md`, `NOTICE.md`, and `docs/reference/licensing.md` coverage against `manifest.json`; optionally checks upstream refs/tags
+- `bundled_license_texts.py`: writes `NOTICE-Skia.txt`, `NOTICE-Dawn.txt` and `NOTICE-SDL3.txt`, the license texts of the libraries inside those three, from their pinned sources (`--write`, `--check`, offline by default)
+- `license_texts.py`: finds truncated license texts and classifies SDK libraries for the release verifier
 - `patches.json` — for each vendored or forked dependency, its upstream ref, the SHA-256 of each touched file at that ref, and the ordered patch files carried on top (`patches/<name>/*.patch`)
 - `check_patches.py` — copies the touched files to scratch, reverse-applies the patch series last to first, and requires the result to equal upstream byte for byte
+- `v8_notices.py` — writes the list of third-party code inside the pinned V8 library to `NOTICE.md` from the release's legal manifests (`--write`); `audit.py --strict` fails when the list is for another V8 or was edited by hand
 - `validate_hosts.py` — runs outer-loop validation locally and on optional SSH targets
 - `wgpu_native_digests.py` — computes the `sha256` (archive) and `tree_sha256` (extracted tree) pinned for each wgpu-native release asset in the manifest's `artifacts` list
 
@@ -45,6 +48,13 @@ fails unless its `_vellum_expected_archive_sha256` equals the row's
 tuple` equals the row's `version`. The file is read from
 raw.githubusercontent.com, or with `git show` from the clone named by
 `PULP_VELLUM_CHECKOUT`; a read that fails fails `--strict`.
+
+A file read from GitHub is kept in `~/.cache/pulp/pinned-files` (under
+`XDG_CACHE_HOME` when set; `PULP_PINNED_FILE_CACHE` names another directory), by
+commit and path, and is read again only when the kept copy is damaged or is not
+the file `pulp.lock` names. HTTP 429 and 5xx are retried for at most about 90
+seconds. After that the audit fails with `could not check, network`: nothing is
+wrong with a licence or a pin, but the check did not run, so run it again later.
 
 ## Vendored patches
 

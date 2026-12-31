@@ -18,37 +18,13 @@ if str(REPO_ROOT) not in sys.path:
 from tools.harness.visual import pins  # noqa: E402
 
 
-# Mixed-version contract while Vellum's gpu-runtime moves to m161. Only the
-# Vellum mirror is m161. Shipped macOS archives remain m158 until both
-# contracts can move together.
-RENDERER_VERSION_TRANSITION = {
-    "name": "pulp-vellum-m161-renderer-pin",
-    "pulp_issue": "13940",
-    "vellum_issue": "1378",
-    "scope": "vellum_mirror_renderer",
-    "shipped_milestone": "chrome/m158-attested.2",
-    "mirror_milestone": "chrome/m161-attested.3",
-}
-
-SHIPPED_DARWIN_ASSETS = {
-    "darwin-arm64": {
-        "manifest_key": "mac-arm64",
-        "sha256": "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba",
-        "archive": "skia-build-mac-universal-gpu-release.zip",
-    },
-    "darwin-universal": {
-        "manifest_key": "mac-universal",
-        "sha256": "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba",
-        "archive": "skia-build-mac-universal-gpu-release.zip",
-    },
-    "darwin-x64": {
-        "manifest_key": "mac-x86_64",
-        "sha256": "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba",
-        "archive": "skia-build-mac-universal-gpu-release.zip",
-    },
-}
-
+# The renderer Vellum's gpu-runtime locks. Every macOS selector must resolve this
+# archive, because gpu-runtime hashes it and its Dawn library at configure.
 MIRROR_RENDERER = {
+    "url": (
+        "https://github.com/danielraffel/skia-builder/releases/download/"
+        "chrome/m161-attested.3/skia-build-mac-universal-gpu-release.zip"
+    ),
     "sha256": "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc",
     "libdawn_combined_sha256": "dd3b0b925d35c05198e8a0b322cc8cd665c003b50a4072058d69796b67fdf060",
     "skia_builder_ref": "df27b46b562fa60f758735ab9296f15c0045e056",
@@ -90,42 +66,36 @@ def test_visual_dependency_pins_match_manifest() -> None:
         assert determinism["release_assets"][platform]["sha256"] == expected_sha
 
 
-def _assert_renderer_archive_selection_matches_transition(skia: dict) -> None:
-    assert RENDERER_VERSION_TRANSITION["scope"] == "vellum_mirror_renderer"
-    assets = skia["determinism"]["release_assets"]
-    for _platform, expected in SHIPPED_DARWIN_ASSETS.items():
-        asset = assets[expected["manifest_key"]]
-        assert asset["url"] == (
-            f"{pins.SKIA_BUILDER_FORK}/releases/download/"
-            f"{RENDERER_VERSION_TRANSITION['shipped_milestone']}/{expected['archive']}"
-        )
-        assert asset["sha256"] == expected["sha256"]
-
+def _assert_renderer_archive_selection_matches_mirror(skia: dict) -> None:
     mirror = skia["vellum_mirror_renderer"]
-    assert mirror["url"].endswith(
-        f"/{RENDERER_VERSION_TRANSITION['mirror_milestone']}/"
-        "skia-build-mac-universal-gpu-release.zip"
-    )
     for field, expected in MIRROR_RENDERER.items():
         assert mirror[field] == expected
+    determinism = skia["determinism"]
+    assert determinism["skia_builder_ref"] == mirror["skia_builder_ref"]
+    assert determinism["built_dawn"] == mirror["built_dawn"]
+    for key in ("mac-arm64", "mac-universal", "mac-x86_64"):
+        asset = determinism["release_assets"][key]
+        assert asset["url"] == mirror["url"]
+        assert asset["sha256"] == mirror["sha256"]
 
 
 def test_renderer_archive_selection_matches_vellum_mirror() -> None:
-    _assert_renderer_archive_selection_matches_transition(_manifest_entry("Skia"))
+    _assert_renderer_archive_selection_matches_mirror(_manifest_entry("Skia"))
 
 
-def test_renderer_transition_rejects_shipped_digest_drift() -> None:
+@pytest.mark.parametrize("key", ["mac-arm64", "mac-universal", "mac-x86_64"])
+def test_renderer_selection_rejects_shipped_digest_drift(key: str) -> None:
     skia = json.loads(json.dumps(_manifest_entry("Skia")))
-    skia["determinism"]["release_assets"]["mac-arm64"]["sha256"] = "0" * 64
+    skia["determinism"]["release_assets"][key]["sha256"] = "0" * 64
     with pytest.raises(AssertionError):
-        _assert_renderer_archive_selection_matches_transition(skia)
+        _assert_renderer_archive_selection_matches_mirror(skia)
 
 
-def test_renderer_transition_rejects_mirror_digest_drift() -> None:
+def test_renderer_selection_rejects_mirror_digest_drift() -> None:
     skia = json.loads(json.dumps(_manifest_entry("Skia")))
     skia["vellum_mirror_renderer"]["sha256"] = "0" * 64
     with pytest.raises(AssertionError):
-        _assert_renderer_archive_selection_matches_transition(skia)
+        _assert_renderer_archive_selection_matches_mirror(skia)
 
 
 @pytest.mark.parametrize(
@@ -134,32 +104,32 @@ def test_renderer_transition_rejects_mirror_digest_drift() -> None:
         (
             "linux-x64",
             "skia-build-linux-x64-gpu-release.zip",
-            "ecc2a8c8042116ce3f342f8b768c13c4ececdb5abe51b5d42de9f4e8f6e14cfc",
+            "160e69ee2e39e7ad1cdd538564cc5625c08fdb28f160fa4bf27a209846bc35fd",
         ),
         (
             "linux-arm64",
             "skia-build-linux-arm64-gpu-release.zip",
-            "368ea9bfa07a97decea0fd0e3db93456a8a31c5c1d38d77fbeef82740d1ab349",
+            "28bb03d51d36288418de67f93c48e8102bbd0127b29bd8b2e7dc81d32c71388c",
         ),
         (
             "windows-x64",
             "skia-build-win-x64-gpu-release.zip",
-            "6ce4bc023a4d3254301598eb351e13c1f1cef82fd284daa7f7a9fb637aec50d0",
+            "57436033c670e1fe42155046e16cc2c1e40bb59ffbb9b8ddad1770ac96753883",
         ),
         (
             "windows-arm64",
             "skia-build-win-arm64-gpu-release.zip",
-            "b66098dddaebf1185b7b6778709b02eccfeaad6774836f63bd36c7cf46b6d248",
+            "e0c9cd3f7cd96adebee32e4ea02e89a5028be66e62d96a4fce0c79c2e68a8d87",
         ),
         (
             "android-arm64-v8a",
             "skia-build-android-arm64-v8a-gpu-release.zip",
-            "d3918db7623dad9835c8ac171ff5d75b75a9b6322672329df7845fedc0957734",
+            "3937ef24b187020a5dfa46fea6c0412b7c11eb277d32676a607afee543039d65",
         ),
         (
             "android-x86_64",
             "skia-build-android-x86_64-gpu-release.zip",
-            "17d5a1784ad8cb143cc7b02a6e10064f9c7bf04ddfbd9c994fd0fdb5232643b1",
+            "a912b1b6c70b5acdc8220834940a918f9ccf199b7645d5e3aa739b44844c9162",
         ),
     ],
 )
@@ -170,7 +140,7 @@ def test_renderer_archive_selection_matches_pinned_urls_and_digests(monkeypatch,
     _, asset = manifest_asset(platform)
     assert asset is not None
     assert asset["url"] == (
-        f"{pins.SKIA_BUILDER_FORK}/releases/download/chrome/m158-attested.2/{archive}"
+        f"{pins.SKIA_BUILDER_FORK}/releases/download/chrome/m161-attested.3/{archive}"
     )
     assert asset["sha256"] == sha256
 

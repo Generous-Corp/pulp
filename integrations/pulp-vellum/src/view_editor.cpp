@@ -24,12 +24,13 @@ ViewEditorRequest*& pending_request() noexcept {
     return request;
 }
 
-// Every EditorIdleTarget at or below `view`, depth first.
-void tick_idle_targets(::vellum::view::View& view) {
+// Every EditorIdleTarget at or below `view`, depth first, while `open` holds: a
+// target can write a parameter, and the host may close the editor there.
+void tick_idle_targets(::vellum::view::View& view, const bool& open) {
     if (auto* target = dynamic_cast<EditorIdleTarget*>(&view))
         target->editor_idle();
-    for (std::size_t i = 0; i < view.child_count(); ++i)
-        tick_idle_targets(*view.child_at(i));
+    for (std::size_t i = 0; open && i < view.child_count(); ++i)
+        tick_idle_targets(*view.child_at(i), open);
 }
 
 // The root Editor<> hosts: holds the built view as its only child, fills it to
@@ -73,7 +74,7 @@ class ViewEditorRoot final : public ::vellum::view::View {
 
     void editor_idle() {
         if (open_ && child_ != nullptr)
-            tick_idle_targets(*child_);
+            tick_idle_targets(*child_, open_);
     }
 
     void on_resized() override {
@@ -90,12 +91,8 @@ class ViewEditorRoot final : public ::vellum::view::View {
     }
 
   private:
-    // A host cuts the editor's parameter port from the store before the
-    // processor goes away. Pulp's hosts use StateStoreParamPort; a host with
-    // another port gives no such signal and is trusted to close first.
     bool processor_reachable() const {
-        auto* port = dynamic_cast<const format::StateStoreParamPort*>(&env_.context.params());
-        return port == nullptr || port->connected();
+        return env_.owner_reachable();
     }
 
     void notify_resized() {

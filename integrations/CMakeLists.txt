@@ -101,3 +101,9 @@ if(PULP_ENABLE_PULP_VELLUM_GRAPH)
     set_property(GLOBAL APPEND PROPERTY PULP_INTEGRATION_TEST_DIRS
         "${CMAKE_CURRENT_SOURCE_DIR}/pulp-vellum-graph/tests")
 endif()
+
+# The Vellum SDK for the Android app library, pulp-jni. The option is in
+# tools/cmake/PulpAndroidOptions.cmake.
+if(PULP_ANDROID_VELLUM_UI)
+    add_subdirectory(pulp-vellum-android)
+endif()

@@ -44,6 +44,17 @@ struct EditorEnv {
         return context.request_resize(size);
     }
 
+    /// Whether the plug-in instance this editor was opened for still exists.
+    /// Its host cuts the parameter port from the store before the processor
+    /// goes away, so a cut port means the processor and the store may be gone.
+    /// Pulp's hosts use StateStoreParamPort; a host with another port gives no
+    /// such signal and is trusted to close its editors first. A root view that
+    /// handles the pointer itself asks this before it touches the processor.
+    bool owner_reachable() const {
+        auto* port = dynamic_cast<const format::StateStoreParamPort*>(&context.params());
+        return port == nullptr || port->connected();
+    }
+
     using NativeMessageHandler = std::function<std::string(std::string_view)>;
 
     /// Pass the returned handler to ScriptedUiSession::attach_native_message_handler().

@@ -48,6 +48,18 @@ SKIA_ASSET_STAMP = ".skia-asset-sha256"
 # lists as a dependency of every real target.
 GENERATOR_UTILITY_TARGETS = frozenset({"ZERO_CHECK", "ALL_BUILD", "INSTALL", "PACKAGE", "RUN_TESTS"})
 
+# Targets a closure leaves out because Vellum has its own copy of their sources,
+# with exactly the sources left out. A target with any other source stays in the
+# closure's links, where the gate and export refuse it.
+#
+# windows_std_exceptions.cpp keeps the exception classes of the Skia and Dawn
+# archives out of a Windows image. Each repository links those archives itself,
+# so each has the file: Vellum's is gpu-runtime/src/windows_std_exceptions.cpp.
+# Both copies go when https://github.com/Generous-Corp/vellum/issues/1568 is done.
+SOURCES_VELLUM_ALREADY_HAS = {
+    "pulp-windows-std-exceptions": ("tools/cmake/windows_std_exceptions.cpp",),
+}
+
 # The static archive FindSkia.cmake links (libskia.a, or skia.lib on Windows).
 SKIA_ARCHIVE_NAMES = frozenset({"libskia.a", "skia.lib"})
 SYSTEM_RE = re.compile(r"^@system/(?P<package>[^/]+)/(?P<version>[^/]+)(?:/|$)")
@@ -775,6 +787,15 @@ class ExternalResolver:
             if SKIA_CACHE_RE.fullmatch(parent.name) and (parent / SKIA_RECEIPT).is_file():
                 rel = path.relative_to(parent).as_posix()
                 return parent, "" if rel == "." else rel
+            # Release workflows stage the same sealed generation at the fixed
+            # checkout path external/skia-build instead of the host cache name.
+            # The receipt and asset stamp are the identity in that mode.
+            if ((parent / SKIA_RECEIPT).is_file()
+                    and (parent / SKIA_ASSET_STAMP).is_file()
+                    and re.fullmatch(r"[0-9a-f]{64}",
+                                     (parent / SKIA_ASSET_STAMP).read_text(encoding="utf-8").strip())):
+                rel = path.relative_to(parent).as_posix()
+                return parent, "" if rel == "." else rel
         return None
 
     def _skia_receipt(self, root: Path) -> dict | None:
@@ -783,7 +804,9 @@ class ExternalResolver:
             try:
                 data = json.loads((root / SKIA_RECEIPT).read_text(encoding="utf-8"))
                 stamp = (root / SKIA_ASSET_STAMP).read_text(encoding="utf-8").strip()
-                asset = SKIA_CACHE_RE.fullmatch(root.name).group("asset")
+                match = SKIA_CACHE_RE.fullmatch(root.name)
+                asset = (match.group("asset") if match else
+                         (root / SKIA_ASSET_STAMP).read_text(encoding="utf-8").strip())
                 if data.get("asset_sha256") == asset == stamp:
                     receipt = {"asset": asset, "files": {row["path"]: row["sha256"] for row in data.get("files", []) if isinstance(row, dict)}}
             except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
@@ -2469,6 +2492,9 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
             # A Visual Studio or Xcode generator adds its own utility targets to
             # every target's dependencies; they are not part of the closure.
             if dep_name in GENERATOR_UTILITY_TARGETS:
+                continue
+            if dep_data and dep_name in SOURCES_VELLUM_ALREADY_HAS and SOURCES_VELLUM_ALREADY_HAS[dep_name] == tuple(
+                    normalized_path(codemodel_path(item["path"], source)) for item in dep_data.get("sources", [])):
                 continue
             if dep_name:
                 links.add(dep_name)

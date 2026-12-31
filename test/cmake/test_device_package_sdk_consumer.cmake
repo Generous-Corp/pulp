@@ -50,3 +50,7 @@ execute_process(
     COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${_consumer_build}" -C "${_config}"
             --output-on-failure --no-tests=error
     COMMAND_ERROR_IS_FATAL ANY)
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

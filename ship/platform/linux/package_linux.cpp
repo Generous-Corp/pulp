@@ -1,5 +1,4 @@
-// Linux packaging stubs for Pulp
-// API surface for .deb and AppImage creation
+// Linux packages: .deb, .tar.gz and AppImage.
 
 #include <pulp/ship/codesign.hpp>
 #include <pulp/platform/child_process.hpp>
@@ -69,26 +68,107 @@ std::string install_suffix(const std::filesystem::path& bundle) {
     return {};
 }
 
-bool write_deb_control(const std::filesystem::path& debian_dir, const std::string& plugin_name,
-                       const std::string& version, const std::string& manufacturer) {
+std::string trimmed(std::string text) {
+    while (!text.empty() && (text.back() == '\n' || text.back() == ' '))
+        text.pop_back();
+    return text;
+}
+
+bool is_elf(const std::filesystem::path& file) {
+    char magic[4] = {};
+    std::ifstream in(file, std::ios::binary);
+    return in.read(magic, sizeof magic) && std::string(magic, sizeof magic) == "\177ELF";
+}
+
+// The Depends value for the staged binaries. Empty, with `warning` set, when
+// there are binaries but dpkg-shlibdeps cannot tell.
+std::string deb_dependencies(const std::filesystem::path& deb_root, std::string& warning) {
+    namespace fs = std::filesystem;
+    std::vector<std::string> args = {"-O", "--ignore-missing-info"};
+    bool any = false;
+    for (const auto& entry : fs::recursive_directory_iterator(deb_root / "usr")) {
+        if (!entry.is_regular_file() || !is_elf(entry.path()))
+            continue;
+        any = true;
+        const auto file = fs::absolute(entry.path());
+        args.push_back("-l" + file.parent_path().string()); // libraries the bundle carries
+        args.push_back("-e" + file.string());
+    }
+    if (!any)
+        return {};
+
+    // The tool reads debian/control in its working directory and needs no more
+    // of it than a source and a package name.
+    const auto work = deb_root / "shlibdeps";
+    fs::create_directories(work / "debian");
+    std::ofstream(work / "debian" / "control") << "Source: plugin\n\nPackage: plugin\n"
+                                                  "Architecture: any\n";
+    pulp::platform::ProcessOptions options;
+    options.working_directory = work.string();
+    options.timeout_ms = 60000;
+    const auto run = pulp::platform::ChildProcess::run("dpkg-shlibdeps", args, options);
+    fs::remove_all(work);
+
+    const std::string key = "shlibs:Depends=";
+    const auto at = run.stdout_output.find(key);
+    if (run.exit_code == 0 && at != std::string::npos) {
+        const auto from = at + key.size();
+        return run.stdout_output.substr(from, run.stdout_output.find('\n', from) - from);
+    }
+    const std::string why = trimmed(run.stderr_output);
+    warning = "the package lists no dependencies: " +
+              (why.empty() ? std::string("dpkg-shlibdeps did not run (install dpkg-dev)") : why);
+    return {};
+}
+
+bool write_deb_control(const std::filesystem::path& debian_dir, const std::string& package,
+                       const std::string& plugin_name, const std::string& version,
+                       const std::string& manufacturer, const std::string& depends) {
     std::ofstream ctl(debian_dir / "control");
     if (!ctl)
         return false;
-    ctl << "Package: " << plugin_name << "\n"
+    ctl << "Package: " << package << "\n"
         << "Version: " << version << "\n"
         << "Architecture: " << debian_architecture() << "\n"
-        << "Maintainer: " << manufacturer << "\n"
-        << "Description: " << plugin_name << " audio plugin\n"
+        << "Maintainer: " << manufacturer << "\n";
+    if (!depends.empty())
+        ctl << "Depends: " << depends << "\n";
+    ctl << "Description: " << plugin_name << " audio plugin\n"
         << "Section: sound\n"
         << "Priority: optional\n";
     return true;
 }
 
-bool build_deb_from_staging(const std::filesystem::path& deb_root, const std::string& output_path) {
-    std::string cmd = "dpkg-deb --build \"" + deb_root.string() + "\" \"" + output_path + "\"";
-    int rc = exec_status(cmd);
+// Writes the control file for what is staged under `deb_root`, builds the
+// package and removes the staging directory.
+bool build_deb_from_staging(const std::filesystem::path& deb_root, const std::string& output_path,
+                            const std::string& plugin_name, const std::string& version,
+                            const std::string& manufacturer, std::string& message) {
+    const std::string package = debian_package_name(plugin_name);
+    if (package.empty()) {
+        message = "no Debian package name can be made from \"" + plugin_name +
+                  "\": it needs two letters or digits";
+        std::filesystem::remove_all(deb_root);
+        return false;
+    }
+    const std::string depends = deb_dependencies(deb_root, message);
+    std::filesystem::create_directories(deb_root / "DEBIAN");
+    if (!write_deb_control(deb_root / "DEBIAN", package, plugin_name, version, manufacturer,
+                           depends)) {
+        message = "cannot write " + (deb_root / "DEBIAN" / "control").string();
+        std::filesystem::remove_all(deb_root);
+        return false;
+    }
+    // Owned by root, whoever builds it.
+    const auto run = pulp::platform::exec(
+        "dpkg-deb", {"--root-owner-group", "--build", deb_root.string(), output_path}, 60000);
     std::filesystem::remove_all(deb_root);
-    return rc == 0;
+    if (run.exit_code == 0)
+        return true;
+    message = trimmed(run.stderr_output);
+    if (message.empty())
+        message = "dpkg-deb did not run (is it installed?)";
+    return false;
 }
 
 bool run_tar(const std::string& build_dir, const std::string& output_path,
@@ -107,20 +187,26 @@ bool run_tar(const std::string& build_dir, const std::string& output_path,
 // overload below retains its separate metadata-only .deb behavior.
 bool create_deb(const std::string& plugin_name, const std::string& version,
                 const std::string& build_dir, const std::string& output_path,
-                const std::string& manufacturer, const std::vector<std::string>& bundles) {
+                const std::string& manufacturer, const std::vector<std::string>& bundles,
+                std::string* message) {
     namespace fs = std::filesystem;
-    if (bundles.empty())
+    std::string text;
+    std::string& out = message ? *message : text;
+    out.clear();
+    if (bundles.empty()) {
+        out = "no plug-in bundles to package";
         return false;
-    for (auto& b : bundles)
-        if (install_suffix(fs::path(b)).empty())
+    }
+    for (auto& b : bundles) {
+        if (install_suffix(fs::path(b)).empty()) {
+            out = b + " is not in a VST3, CLAP or LV2 directory";
             return false;
+        }
+    }
 
     auto deb_root = fs::path(build_dir) / "deb-staging";
     fs::remove_all(deb_root);
-    auto debian_dir = deb_root / "DEBIAN";
-    fs::create_directories(debian_dir);
-    if (!write_deb_control(debian_dir, plugin_name, version, manufacturer))
-        return false;
+    fs::create_directories(deb_root / "usr");
 
     for (auto& b : bundles) {
         fs::path src(b);
@@ -129,7 +215,7 @@ bool create_deb(const std::string& plugin_name, const std::string& version,
         fs::copy(src, dest / src.filename(),
                  fs::copy_options::recursive | fs::copy_options::overwrite_existing);
     }
-    return build_deb_from_staging(deb_root, output_path);
+    return build_deb_from_staging(deb_root, output_path, plugin_name, version, manufacturer, out);
 }
 
 // Whole-directory packager: ships everything under the declared VST3/CLAP/LV2
@@ -141,10 +227,7 @@ bool create_deb(const std::string& plugin_name, const std::string& version,
 
     auto deb_root = fs::path(build_dir) / "deb-staging";
     fs::remove_all(deb_root);
-    auto debian_dir = deb_root / "DEBIAN";
-    fs::create_directories(debian_dir);
-    if (!write_deb_control(debian_dir, plugin_name, version, manufacturer))
-        return false;
+    fs::create_directories(deb_root / "usr");
 
     // Copy plugin bundles to standard Linux locations
     auto copy_dir = [&](const std::string& subdir, const std::string& dest_suffix) {
@@ -161,7 +244,9 @@ bool create_deb(const std::string& plugin_name, const std::string& version,
     copy_dir("VST3", "vst3");
     copy_dir("CLAP", "clap");
     copy_dir("LV2", "lv2");
-    return build_deb_from_staging(deb_root, output_path);
+    std::string message;
+    return build_deb_from_staging(deb_root, output_path, plugin_name, version, manufacturer,
+                                  message);
 }
 
 bool create_tar_gz(const std::string& plugin_name, const std::string& build_dir,

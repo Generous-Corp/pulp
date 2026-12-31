@@ -8,6 +8,10 @@ requires:
 
 # Building Pulp with Skia + GPU
 
+On Apple platforms, `find_package(Pulp)` registers the Vellum Skia Dawn
+provider when the target is available. Pulp stages the dylib beside a plug-in
+whose final binary loads it and adds the loader-relative search path.
+
 For a milestone update, follow the [render toolchain update procedure and owner approval](../render-toolchain-update/SKILL.md#owner-approval).
 
 `tools/build-skia.sh` must never publish through a symlinked
@@ -118,7 +122,7 @@ headers with another's libraries.
 
 ## Building from source (only when no cached libs anywhere)
 
-`tools/build-skia.sh` builds the currently pinned chrome/m158 Skia+Dawn from source — slow
+`tools/build-skia.sh` builds the currently pinned chrome/m161 Skia+Dawn from source, which is slow
 (tens of minutes). It passes the manifest's exact `skia_commit` to skia-builder
 (`-revision`, so the builder ref must support it) and refuses to copy output
 unless the built Skia and synced Dawn HEADs equal `skia_commit` / `built_dawn`;
@@ -131,7 +135,7 @@ directory and renamed into place, so another revision's slice never survives
 beside the new one and a failed copy keeps the previous generation.
 `PULP_SKIA_DRY_RUN=1` prints the resolved pins and builder command without
 cloning anything. Prefer the release zip from
-`danielraffel/skia-builder` (chrome/m158, see `external/skia-build/VERSION.md`)
+`danielraffel/skia-builder` (chrome/m161, see `external/skia-build/VERSION.md`)
 or the immutable fetcher-owned cache generation above.
 
 For m153, prove the provider exposes both new integration surfaces before a
@@ -253,6 +257,9 @@ shipping artifact.
   error), which is why `pulp-test-icu-data-breaks` pins the full-data
   boundaries; a new ICU consumer (collation, time zones, number formatting)
   needs the policy in `tools/cmake/scripts/icu_data_subset.py` widened first.
+  The rewrite also sets `MH_SUBSECTIONS_VIA_SYMBOLS` on the data object. The
+  published object lacks it, and ld then keeps all the data in a binary whose
+  ICU code was dead-stripped (`ld -why_live` reports `dont-dead-strip`).
 
 - **Windows ARM64 keeps its `arm64/` slice; never flatten it.** FindSkia.cmake
   selects `build/win-gpu/lib/Release/arm64/` for an arm64-win target and refuses
@@ -418,6 +425,26 @@ shipping artifact.
   install-layout regression `cmake-pulp-install-skia-compat-source` passes and
   inspect the release asset with `nm -uC libskia.a | rg
   'RawPtrBackupRefImpl|PartitionAddressSpace::setup_'`.
+- Link an object library behind `skia::skia` (or any IMPORTED target) only with
+  `pulp_link_objects_behind` from `tools/cmake/PulpLinkObjects.cmake`. A bare
+  `$<TARGET_OBJECTS:...>` on the imported target stops the configure at the first
+  `check_cxx_source_compiles` that requires it, because the scratch project has no
+  such object target. `cmake-pulp-link-objects-behind-imported` holds this on
+  every platform.
+- **Windows: exceptions thrown behind the Skia/Dawn archives.** The archives are
+  built with `_HAS_EXCEPTIONS=0`, where MSVC's standard exception classes have
+  another layout under the same names, and the linker keeps the first copy it
+  reads. `FindSkia.cmake` therefore links `tools/cmake/windows_std_exceptions.cpp`
+  as an object file, which comes before every library. Without it, a library
+  linked after `dawn_combined.lib` loses the text of a `std::runtime_error` or
+  crashes when it catches a `std::bad_variant_access`. The ctest
+  `cmake-pulp-windows-std-exceptions` covers it and says when it can go. It runs
+  nightly in `cross-platform-check.yml`; `windows-cli-compile.yml` runs the same
+  test on pull requests that reach the Windows CLI, `tools/cmake/` included. The
+  source is the same file as Vellum's `gpu-runtime/src/windows_std_exceptions.cpp`:
+  change both together (a digest in `test_vellum_closure.py` fails otherwise), and
+  remove both when https://github.com/Generous-Corp/vellum/issues/1568 is done.
+  The Vellum export leaves this one file out.
 - **The `external/skia-build/build` symlink loop → Shipyard tree-drift.** This
   path is materialized per-machine (a symlink into the shared
   `~/.cache/pulp/skia-build` cache) and is **untracked + `.gitignore`d as of PR
@@ -552,7 +579,8 @@ the installed-SDK plug-in. Two things follow:
   success on its device-lost flag and the queue and scope results instead of
   `IsDeviceLost`, refuses `proc_table_override_for_testing`
   (`proc_override_unsupported_on_provider`), and the native Metal observer
-  matches the device by name and PCI identity. `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF`
+  configures a surface on a `CAMetalLayer` of its own and reads the device Dawn
+  set on it (never a similar device from enumeration). `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF`
   is refused in the mode: its probes need that interposer and Pulp's own Dawn.
   `pulp-wgsl-validate` keeps validating shaders there on its own static
   gpu-runtime device and Dawn, linked by the in-tree integration: it is a build
@@ -745,6 +773,17 @@ python3 -c "import ctypes; ctypes.CDLL('.../MyPlugin.clap/Contents/MacOS/MyPlugi
 mv "$CACHE.hidden" "$CACHE"
 ```
 
+The other macOS formats that `pulp_add_plugin` builds (VST3, CLAP, LV2, AAX,
+Standalone, the AUv3 framework and host app) run the same check through
+`_pulp_check_format_bundle()`. A library missing from the bundle always fails; an
+absolute path outside it only warns unless `PULP_STRICT_PORTABLE=ON`, so a local
+build may still use a Homebrew dylib. In these formats, though not in the AU, the
+check runs after the project's own `POST_BUILD` steps, so a library copied there
+counts. `error: libX.dylib is missing from the
+bundle` means nobody registered the library: call
+`pulp_register_macho_linked_runtime_dependency_target(<target>)` before the
+plug-in target exists.
+
 `otool -l <binary> | grep -A2 LC_RPATH` should show `@loader_path`, NOT a
 `/Users/.../Caches/...` path. Caveat for V8/other-dylib plugins: prefer an
 additive `install_name_tool -add_rpath @loader_path` over
@@ -801,6 +840,8 @@ wrong for a cross/Intel build on Apple Silicon).
   the per-slice adhoc linker signatures don't merge, and an unsigned arm64
   dylib is **killed at load**. `LC_ID_DYLIB` is already `@rpath/…` and the dylib
   has no `LC_RPATH`, so the `@loader_path` relocatable contract above still holds.
+  A download that receives nothing for 60 seconds fails the configure with
+  "failed to download"; it is not retried, so configure again.
   The two slice digests are not in that file: it reads them from the
   `wgpu-native` row of `tools/deps/manifest.json` (`artifacts`), the same pins
   the single-slice path verifies through `PulpWgpuNative.cmake`. A missing or
@@ -982,6 +1023,10 @@ starts fake host processes in their own sessions, so a ctest TIMEOUT, which
 kills only the test, cannot reach them: 53 sat orphaned on m5s for days. Hosts
 that a test spawns must exit when their owner pid dies (`PULP_A3_TEST_OWNER_PID`)
 and be reaped and asserted gone by the test itself after every run.
+Its 51 producer runs go three at a time, each alone in its own workspace, because
+a run may plant files in the source roots or rewrite a product. A new case takes
+the workspace it is given, never writes to the shared evidence directory, and
+raises `EXPECTED_RUNS`.
 
 A3 v2 terminal proof also requires digest-bound blank-frame and external audio-thread controls plus the derived four-state trace-producer overhead receipt. Keep the checked-in receipt blocked until all controls, seven campaigns, pinned trace replays, and fresh protected-main publication verification pass.
 

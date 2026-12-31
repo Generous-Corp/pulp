@@ -208,17 +208,20 @@ elseif(UNIX AND NOT APPLE AND NOT ANDROID)
     target_link_libraries(pulp-audio PRIVATE ALSA::ALSA)
 
     # Optional JACK support — preferred when available (lower latency, inter-app routing)
-    # Also works with PipeWire's JACK compatibility layer
+    # Also works with PipeWire's JACK compatibility layer. Only the headers are
+    # needed here: jack_api.cpp loads libjack at run time, so an SDK consumer
+    # neither links it nor needs it installed.
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
         pkg_check_modules(JACK QUIET jack)
     endif()
     if(JACK_FOUND)
         target_sources(pulp-audio PRIVATE
+            platform/linux/jack_api.cpp
             platform/linux/jack_device.cpp
         )
         target_include_directories(pulp-audio PRIVATE ${JACK_INCLUDE_DIRS})
-        target_link_libraries(pulp-audio PRIVATE ${JACK_LIBRARIES})
+        target_link_libraries(pulp-audio PRIVATE ${CMAKE_DL_LIBS})
         target_compile_definitions(pulp-audio PRIVATE PULP_HAS_JACK=1)
         # Surface JACK availability to sibling subdirectories (e.g. test/)
         # so the JACK-only test target is registered only when the backend

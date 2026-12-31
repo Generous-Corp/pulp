@@ -558,6 +558,16 @@ function(pulp_add_plugin target)
                 dev.pulp.state/read@1)
         endif()
         foreach(_pulp_control_capability IN LISTS PLUGIN_CONTROL_CAPABILITIES)
+            if(_pulp_control_composition STREQUAL "contract" AND
+               _pulp_control_capability MATCHES
+               "^dev\\.pulp\\.(ui/(capture|input|observe)|logs/read|runtime/evaluate|trace/control)@1$")
+                message(FATAL_ERROR
+                    "pulp_add_plugin(${target}): '${_pulp_control_capability}' needs Pulp's own UI. "
+                    "This build takes its UI from Vellum (PULP_UI_FROM_VELLUM_IN_TREE=ON), whose "
+                    "Standalone does not serve it yet: "
+                    "https://github.com/Generous-Corp/pulp/issues/13175. Remove it from "
+                    "CONTROL_CAPABILITIES, or build Pulp with -DPULP_UI_FROM_VELLUM_IN_TREE=OFF.")
+            endif()
             if(NOT _pulp_control_capability IN_LIST _pulp_standalone_control_capabilities)
                 message(FATAL_ERROR
                     "pulp_add_plugin(${target}): '${_pulp_control_capability}' is not yet implemented by the canonical Standalone adapter")
@@ -641,6 +651,7 @@ function(pulp_add_plugin target)
         target_link_libraries(${target}_Core INTERFACE ${_pulp_core_format_target})
         target_include_directories(${target}_Core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
         target_compile_definitions(${target}_Core INTERFACE
+            $<$<PLATFORM_ID:Windows>:NOMINMAX=>
             PULP_PLUGIN_NAME="${PLUGIN_PLUGIN_NAME}"
             PULP_PLUGIN_VENDOR="${PLUGIN_MANUFACTURER}"
             PULP_PLUGIN_MANUFACTURER="${PLUGIN_MANUFACTURER}"
@@ -657,6 +668,7 @@ function(pulp_add_plugin target)
     set(PULP_${target}_CORE_OBJECTS "${_PULP_CORE_OBJECTS}" CACHE INTERNAL "")
     if(PLUGIN_SOURCES)
         target_compile_definitions(${target}_Core PUBLIC
+            $<$<PLATFORM_ID:Windows>:NOMINMAX=>
             PULP_PLUGIN_NAME="${PLUGIN_PLUGIN_NAME}"
             PULP_PLUGIN_VENDOR="${PLUGIN_MANUFACTURER}"
             PULP_PLUGIN_MANUFACTURER="${PLUGIN_MANUFACTURER}"
@@ -996,6 +1008,7 @@ function(pulp_add_plugin_bundle target)
         set_target_properties(${target}_Core PROPERTIES POSITION_INDEPENDENT_CODE ON)
         target_link_libraries(${target}_Core PUBLIC ${_pulp_bundle_format_target})
         target_include_directories(${target}_Core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+        target_compile_definitions(${target}_Core PUBLIC $<$<PLATFORM_ID:Windows>:NOMINMAX=>)
         target_compile_definitions(${target}_Core PRIVATE
             PULP_PLUGIN_NAME="${BUNDLE_BUNDLE_NAME}"
             PULP_BUNDLE_ID="${BUNDLE_BUNDLE_ID}"
@@ -1004,6 +1017,7 @@ function(pulp_add_plugin_bundle target)
         add_library(${target}_Core INTERFACE)
         target_link_libraries(${target}_Core INTERFACE ${_pulp_bundle_format_target})
         target_include_directories(${target}_Core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_compile_definitions(${target}_Core INTERFACE $<$<PLATFORM_ID:Windows>:NOMINMAX=>)
     endif()
     set(PULP_${target}_CORE_OBJECTS "" CACHE INTERNAL "")
     # Bundle formats use the same editor host as ordinary non-native plugins.
@@ -1037,6 +1051,8 @@ function(pulp_add_plugin_bundle target)
         _pulp_attach_build_info(${target} ${target}_${_fmt} ${_fmt}
             "${BUNDLE_BUNDLE_NAME}" "${BUNDLE_BUNDLE_ID}" "${BUNDLE_VERSION}"
             "${BUNDLE_MANUFACTURER}")
+        # Keyed editors have no per-target asset source to carry this.
+        _pulp_attach_dev_hot_reload_source(${target}_${_fmt})
     endforeach()
     # Same ThirdPartyNotices.{json,txt} as pulp_add_plugin(), so a multi-plugin
     # bundle does not ship third-party code without its notices.

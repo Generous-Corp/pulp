@@ -74,3 +74,7 @@ foreach(_test IN LISTS _expected_tests)
     step("${_test}" "${CMAKE_CTEST_COMMAND}" --test-dir "${_build}"
          --output-on-failure -R "^${_test}$")
 endforeach()
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

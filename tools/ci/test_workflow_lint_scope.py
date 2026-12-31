@@ -150,6 +150,12 @@ class PathsFileTests(unittest.TestCase):
                      "tools/ci/release_path_changed.py", ".github/workflows/workflow-lint.yml"):
             self.assertTrue(wls.decide([path], globs), path)
 
+    def test_lock_and_loader_changes_are_each_in_scope(self) -> None:
+        globs = wls.load_globs()
+        for path in ("pulp.lock", "tools/deps/pulp_lock.py"):
+            with self.subTest(path=path):
+                self.assertTrue(wls.decide([path], globs), path)
+
 
 class ScopeTests(unittest.TestCase):
     def setUp(self) -> None:

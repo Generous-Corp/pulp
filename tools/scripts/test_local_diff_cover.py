@@ -1463,7 +1463,8 @@ class GateHostSkipTests(unittest.TestCase):
             scripts.mkdir(parents=True)
             (hooks / "lib").mkdir(parents=True)
             shutil.copy2(PRE_PUSH, hooks / PRE_PUSH.name)
-            for lib in HOOK_LIB.iterdir():
+            # Files only: a run that imported a helper leaves __pycache__ here.
+            for lib in (p for p in HOOK_LIB.iterdir() if p.is_file()):
                 shutil.copy2(lib, hooks / "lib" / lib.name)
             shutil.copy2(GATE_HOST_POLICY, scripts / GATE_HOST_POLICY.name)
             ci = root / "tools" / "ci"
@@ -1802,6 +1803,17 @@ class BuildCovLockTests(unittest.TestCase):
         self.assertIn("ACQUIRED", r.stdout, r.stderr)
         self.assertIn("reclaiming stale lock", r.stderr)
 
+    @unittest.skipIf(os.geteuid() == 0, "root may signal every process")
+    def test_a_live_owner_that_refuses_signals_is_not_reclaimed(self) -> None:
+        # Process 1 is alive and belongs to root, so `kill -0 1` is refused.
+        refused = subprocess.run(["kill", "-0", "1"], capture_output=True, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.lock.mkdir(parents=True)
+        (self.lock / "pid").write_text("1", encoding="utf-8")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            _lib_eval(self.root, 'acquire_build_cov_lock; echo STOLE', timeout=6)
+        self.assertEqual((self.lock / "pid").read_text(encoding="utf-8"), "1")
+
     def test_live_lock_is_not_reclaimed(self) -> None:
         # Reclaim must prove the owner is dead. This test process is alive, so
         # a run seeing our pid must wait, not steal the lock.
@@ -2106,6 +2118,16 @@ class CallerLeaseTests(unittest.TestCase):
                 bad = run("run_coverage_ctest unused", RESPONSE=json.dumps(dict(leases=[dict(row, **change)])))
                 self.assertEqual(bad.returncode, 75, bad.stderr)
                 self.assertNotIn("--parallel", bad.stdout)
+            # A floor row has no build_class. A check row has both and compiles nothing.
+            floor_row = {key: value for key, value in row.items() if key != "build_class"}
+            for change, accepted in ((dict(floor=True), True), (dict(), False), (dict(floor="yes"), False),
+                                     (dict(floor=True, build_class="check"), False),
+                                     (dict(floor=True, build_class="interactive"), False),
+                                     (dict(floor=True, process_start_time=""), False)):
+                with self.subTest(floor_row=change):
+                    floor = run('pulp_gate_host_use_lease; echo "JOBS=$PULP_BUILD_JOBS"', CAP="6", RESPONSE=json.dumps(
+                        dict(leases=[dict(floor_row, lease_size_cores=8, **change)])))
+                    self.assertEqual("JOBS=6" in floor.stdout, accepted, floor.stderr)
             oversized = json.dumps(dict(leases=[dict(row, lease_size_cores=8)]))
             clamped = run('pulp_gate_host_use_lease; printf "JOBS=%s/%s/%s/%s/%s\\n" '
                           '"$PULP_BUILD_JOBS" "$CMAKE_BUILD_PARALLEL_LEVEL" "$CTEST_PARALLEL_LEVEL" '

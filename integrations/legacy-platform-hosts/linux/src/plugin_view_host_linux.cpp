@@ -1388,10 +1388,15 @@ private:
         FrameGeometry geometry = frame_geometry();
         geometry.width = width;    // the caller may be mid-resize
         geometry.height = height;
+#if PULP_DEV_BUILD
         const char* env = std::getenv("PULP_PARTIAL_REPAINT");
-        auto surfaces = create_editor_surfaces(
-            &x11_handle_, geometry, options_.present_policy,
-            options_.enable_gpu_timing, env && env[0] == '1', "X11PluginViewHost");
+        const bool want_partial_repaint = env && env[0] == '1';
+#else
+        constexpr bool want_partial_repaint = false;
+#endif
+        auto surfaces = create_editor_surfaces(&x11_handle_, geometry, options_.present_policy,
+                                               options_.enable_gpu_timing, want_partial_repaint,
+                                               "X11PluginViewHost");
 
         // Snapshot validity before moving the owning pointers.  `ok()` checks
         // both surfaces; after the moves the temporary is necessarily empty,

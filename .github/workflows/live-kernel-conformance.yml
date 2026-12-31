@@ -58,11 +58,11 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Set up emsdk (pinned 6.0.2)
+      - name: Set up emsdk (pinned 7.0.0)
         uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         with:
-          version: 6.0.2
-          actions-cache-folder: "emsdk-cache-602"
+          version: 7.0.0
+          actions-cache-folder: "emsdk-cache-700"
 
       - name: Build lk_kernel.wasm + aot_twin.wasm
         run: bash examples/web-demos/live-kernel-spike/build.sh

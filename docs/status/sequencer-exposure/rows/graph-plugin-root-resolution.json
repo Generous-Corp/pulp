@@ -7,6 +7,7 @@
  "owned_paths": [
   "core/host/src/graph_serializer.cpp",
   "core/host/src/graph_serializer_plugin_resolver.cpp",
+  "core/host/src/scanner_clap.cpp",
   "docs/status/sequencer-exposure/rows/graph-plugin-root-resolution.json"
  ],
  "evidence": [
@@ -20,7 +21,15 @@
    "path": "core/host/src/graph_serializer_plugin_resolver.cpp",
    "needles": [
     "scan_mode",
-    "allow_unrooted_plugin_paths"
+    "allow_unrooted_plugin_paths",
+    "canonical(plugin_path_from_utf8(path), ec)",
+    "canonical(plugin_path_from_utf8(root), ec)"
+   ]
+  },
+  {
+   "path": "core/host/src/scanner_clap.cpp",
+   "needles": [
+    "detail::plugin_path_from_utf8(path).stem()"
    ]
   }
  ],

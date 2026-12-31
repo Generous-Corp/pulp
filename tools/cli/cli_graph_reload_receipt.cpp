@@ -59,9 +59,29 @@ std::string graph_reload_refusal_key(const std::string& output) {
 bool graph_reload_authority_refused(const std::string& output) {
     try {
         const auto response = choc::json::parse(output);
-        return response.isObject() && !response.hasObjectMember("state") &&
-               member(response, "error") == "admission-denied";
+        if (!response.isObject() || response.hasObjectMember("state"))
+            return false;
+        const auto error = member(response, "error");
+        return error == "admission-denied" || error == "capability-unavailable";
     } catch (...) {
         return false;
     }
+}
+
+std::string graph_reload_authority_message(const std::string& output, const std::string& instance) {
+    bool undeclared = false;
+    try {
+        const auto response = choc::json::parse(output);
+        undeclared = response.isObject() && member(response, "error") == "capability-unavailable";
+    } catch (...) {
+    }
+    if (undeclared)
+        return "graph reload: this instance does not offer graph file reload: " + output +
+               "graph reload: stopped for this watch; live graph retained. A new grant will not "
+               "help. Restart the watch with an instance that lists dev.pulp.graph/file.reload@1 "
+               "in `pulp control instances`\n";
+    return "graph reload: grant refused by admission: " + output +
+           "graph reload: stopped for this watch; live graph retained. Request a new grant with "
+           "`pulp control grant-request --instance " +
+           instance + " --profile develop` and restart the watch with it\n";
 }

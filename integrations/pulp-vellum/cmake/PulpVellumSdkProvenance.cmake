@@ -28,6 +28,9 @@
 #       pinned archive whose manifest does not match the lock is recorded as
 #       local. Anything else is recorded as local, unverified, with the reason.
 include_guard(GLOBAL)
+# A generated cmake_install.cmake sets no policies, and CMake 3 then has no
+# IN_LIST and drops empty list elements.
+cmake_policy(VERSION 3.24)
 
 function(pulp_vellum_sdk_dedicated_root root out)
     set(${out} "" PARENT_SCOPE)
@@ -36,7 +39,8 @@ function(pulp_vellum_sdk_dedicated_root root out)
         return()
     endif()
     # <directory>|<names allowed there besides vellum* and libvellum*>
-    foreach(_rule "|bin;include;lib;mirror;share" "bin|" "include|" "lib|cmake;pkgconfig"
+    # On Windows, Skia reads icudtl.dat from beside the executable.
+    foreach(_rule "|bin;include;lib;mirror;share" "bin|icudtl.dat" "include|" "lib|cmake;pkgconfig"
             "lib/cmake|" "lib/pkgconfig|" "share|doc" "share/doc|")
         string(REPLACE "|" ";" _fields "${_rule}")
         list(GET _fields 0 _dir)
@@ -218,8 +222,13 @@ endfunction()
 # carry a setuid, setgid or sticky bit, and each file's owner-execute bit must
 # be the one the anchored manifest records. Staging extracts without those
 # bits and the install creates directories 0755, so an honest copy passes.
+# Windows files have none of these bits, so there is nothing to compare there;
+# the manifest check of every file's content still holds.
 function(_pulp_vellum_sdk_mode_mismatch installed out)
     set(${out} "" PARENT_SCOPE)
+    if(CMAKE_HOST_WIN32)
+        return()
+    endif()
     _pulp_vellum_sdk_modes("${installed}" _modes ! -type l)
     if(_modes MATCHES "^ERROR: ")
         string(REGEX REPLACE "^ERROR: " "" _why "${_modes}")

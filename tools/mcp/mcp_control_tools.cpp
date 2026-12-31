@@ -4,6 +4,7 @@
 
 #include "mcp_control_tool_catalog.hpp"
 #include "mcp_json.hpp"
+#include "../cli/control_target_capabilities.hpp"
 
 #include <pulp/inspect/control_client_connection.hpp>
 #include <pulp/inspect/control_inspector_client.hpp>
@@ -925,6 +926,11 @@ std::string ControlMcpAdapter::call_tool(std::string_view name, std::string_view
         root.addMember("sha256", choc::value::createString(result.metadata->sha256));
         return success_payload(choc::json::toString(root, false));
     }
+
+    if (!vendor_call &&
+        !pulp::cli::control::target_declares(*item, capability_contract_id(operation->capability)))
+        return error_payload("capability-unavailable",
+                             pulp::cli::control::undeclared_explanation(operation->id));
 
     std::string grant_id = required_string(*arguments, "grant_id").value_or("");
     const auto risk = capability_risk(operation->capability);

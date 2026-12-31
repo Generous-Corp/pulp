@@ -599,15 +599,15 @@ int cmd_validate(const std::vector<std::string>& args) {
 
             std::cout << "AAX: validating " << name
                       << (run_all ? " (aaxval full)... " : " (aaxval describe)... ");
-            auto output = run_aax_validator_command(validator_root, entry.path(), run_all);
-            auto summary = truncate_message(output, 400);
+            const auto validator_result = run_aax_validator(validator_root, entry.path(), run_all);
+            auto summary = truncate_message(validator_result.summary, 400);
 
-            if (aax_validator_passed(output)) {
+            if (validator_result.passed) {
                 std::cout << "PASSED\n";
                 ++passed;
                 record("aax-validator", entry.path().string(), "aax", "pass", 0, "");
             } else {
-                std::cout << "FAILED\n";
+                std::cout << "FAILED (" << summary << ")\n";
                 ++failed;
                 record("aax-validator", entry.path().string(), "aax", "fail", 1, summary);
             }

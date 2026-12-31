@@ -76,9 +76,9 @@ inline std::string json_result(const std::string& id, const std::string& result_
 
 // MCP tool-call result payload: a text content block plus the raw
 // structured JSON under structuredContent.
-inline std::string json_tool_payload(const std::string& structured_json) {
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(structured_json) +
-           "}],\"structuredContent\":" + structured_json + "}";
+inline std::string json_tool_payload(const std::string& structured_json, bool is_error = false) {
+    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(structured_json) + "}]," +
+           (is_error ? "\"isError\":true," : "") + "\"structuredContent\":" + structured_json + "}";
 }
 
 inline std::size_t json_tool_payload_size(const std::string& structured_json) noexcept {

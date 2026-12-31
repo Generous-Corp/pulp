@@ -31,7 +31,8 @@ profile's configure read; a --write does not clear it, and the local gate uses i
 to decide which changed files can move the census.
 
 Exit codes: 0 every configurable profile is current, 1 drift (check) or a failed
-write, 2 internal error, 3 a profile could not be configured here (and none drifted).
+write, 2 internal error, 3 a profile could not be configured here (and none drifted), 4 a
+profile was not measured because the host had no room for its configure (nothing else wrong).
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ import hashlib
 import json
 import os
 import platform
+import posixpath
 import shutil
 import subprocess
 import sys
@@ -68,7 +70,7 @@ OPTION_FEATURES = {
     "PULP_ENABLE_INSPECTOR": "PULP_ENABLE_INSPECTOR",
     "PULP_TRACING": "PULP_TRACING",
 }
-EXIT_DRIFT, EXIT_ERROR, EXIT_NOT_CONFIGURABLE = 1, 2, 3
+EXIT_DRIFT, EXIT_ERROR, EXIT_NOT_CONFIGURABLE, EXIT_HOST_BUSY = 1, 2, 3, 4
 
 
 @dataclass(frozen=True)
@@ -322,7 +324,7 @@ def configure_input_paths(build: Path, source: Path) -> list[str]:
         except ValueError:
             continue
         if not rel.startswith("build"):
-            found.append(rel)
+            found.append(posixpath.normpath(rel))  # CMake keeps a `..`, a diff never has one
     return sorted(set(found))
 
 
@@ -405,7 +407,7 @@ def dependency_coverage(root: Path) -> tuple[set[str], bool]:
     return paths, complete
 
 
-UNAVAILABLE, BROKEN = "unavailable", "error"
+UNAVAILABLE, BROKEN, BUSY = "unavailable", "error", "host-busy"
 
 
 def configure_profile(root: Path, spec: Spec, build: Path, scratch: Path,
@@ -415,7 +417,9 @@ def configure_profile(root: Path, spec: Spec, build: Path, scratch: Path,
     kind is UNAVAILABLE only when this host is established not to be able to build the profile: an SDK
     it records is not installed, or the tree configures to a different feature set (no Skia library,
     another platform). A configure that fails, compile evidence, and missing or malformed facts are
-    BROKEN: they are what a change that breaks a sibling profile looks like, so they must fail the gate."""
+    BROKEN: they are what a change that breaks a sibling profile looks like, so they must fail the gate.
+    BUSY is the governor's exit 75: no lease, so no configure ran. It says nothing about the change, but
+    nothing was measured either, so it is no pass."""
     missing = spec.sdks() - present_sdks(root)
     if missing:
         return UNAVAILABLE, (f"needs {', '.join(sorted(missing))} under external/; run ./setup.sh --deps-only "
@@ -429,6 +433,8 @@ def configure_profile(root: Path, spec: Spec, build: Path, scratch: Path,
     # checkout's own index; optional locks off means it never takes one.
     why = configure_only._run(cmd, root, {**os.environ, **configure_only.GOVERNED_ENV,  # noqa: SLF001
                                           "GIT_OPTIONAL_LOCKS": "0"})
+    if why.endswith(" exited 75"):
+        return BUSY, f"not measured: {why}", source
     if why:
         return BROKEN, f"configure failed: {why}", source
     compiled = configure_only.compile_evidence(build)
@@ -464,7 +470,7 @@ def run_census(root: Path, build: Path, mode: str, source: Path,
 
 def process(root: Path, spec: Spec, mode: str, force_overlay: bool = False,
             census_path: Path | None = None) -> tuple[str, str, list[str]]:
-    """(status, detail, configure inputs): status is ok, drift, not-configurable or error."""
+    """(status, detail, configure inputs): status is ok, drift, not-configurable, host-busy or error."""
     with configure_only.temporary_build(root) as build, scratch_source_dir(root) as scratch:
         kind, why, source = configure_profile(root, spec, build, Path(scratch), force_overlay)
         if kind == UNAVAILABLE:
@@ -473,7 +479,7 @@ def process(root: Path, spec: Spec, mode: str, force_overlay: bool = False,
             ran = (build / "CMakeCache.txt").is_file()
             return "not-configurable", why, configure_input_paths(build, source) if ran else []
         if kind:
-            return "error", why, []
+            return kind, why, []
         inputs = configure_input_paths(build, source)
         rc, text = run_census(root, build, mode, source, census_path)
         if rc == 0:
@@ -564,7 +570,7 @@ def run_profiles(root: Path, args: argparse.Namespace, flag: str, document: dict
             if status in ("ok", "not-configurable"):
                 fresh[spec.key] = {"status": status, "why": detail if status != "ok" else "", "inputs": inputs,
                                    "digest": profile_digest(common, document, spec.key, root, inputs)}
-    if args.write and not any(status in ("error", "drift") for status, _ in results.values()):
+    if args.write and not any(status in ("error", "drift", BUSY) for status, _ in results.values()):
         try:
             os.replace(staged_census, root / census.CENSUS_RELPATH)
             staged_holder[0] = None
@@ -589,6 +595,7 @@ def run_profiles(root: Path, args: argparse.Namespace, flag: str, document: dict
     drift = [k for k, (s, _) in results.items() if s == "drift"]
     errors = [k for k, (s, _) in results.items() if s == "error"]
     skipped = [k for k, (s, _) in results.items() if s == "not-configurable"]
+    busy = [k for k, (s, _) in results.items() if s == BUSY]
     for key, (status, detail) in results.items():
         say(f"  {status:16} {key}: {detail.splitlines()[-1] if detail else ''}")
         if status in ("drift", "error"):
@@ -606,6 +613,10 @@ def run_profiles(root: Path, args: argparse.Namespace, flag: str, document: dict
             say("    python3 tools/scripts/census_profiles.py --write")
             say("    git add docs/status/consumption-profiles.json")
         return EXIT_DRIFT
+    if busy:
+        say("census_profiles: a profile was not measured, because the host is busy (exit 75: no lease for its "
+            f"configure). Nothing is known about it; run the check again: {', '.join(busy)}")
+        return EXIT_HOST_BUSY
     if skipped:
         say(f"census_profiles: NOT CHECKED here: {', '.join(skipped)}")
         return EXIT_NOT_CONFIGURABLE

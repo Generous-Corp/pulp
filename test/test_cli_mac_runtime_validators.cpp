@@ -22,6 +22,10 @@ namespace mr = pulp::cli::mac_runtime;
 
 namespace {
 
+void write_macho_magic(const fs::path& path) {
+    std::ofstream(path, std::ios::binary).write("\xcf\xfa\xed\xfe", 4);
+}
+
 struct StubEnv {
     std::unordered_set<std::string> existing_paths;
     std::unordered_map<std::string, std::string> path_to_executable;
@@ -418,19 +422,19 @@ TEST_CASE("enumerate_mach_o_payloads picks up dylib + executable",
     auto fwks = tmp / "Contents" / "Frameworks";
     fs::create_directories(macos);
     fs::create_directories(fwks);
-    std::ofstream(macos / "Synth").put('\0');                // bare exec
-    std::ofstream(fwks / "libsupport.dylib").put('\0');       // dylib
-    std::ofstream(fwks / "license.txt").put('\0');            // ignore
+    write_macho_magic(macos / "Synth (Pulp)");
+    write_macho_magic(fwks / "libsupport.dylib");
+    std::ofstream(fwks / "LICENSE").put('\0');
     StubEnv s;
     s.existing_paths.insert(tmp.string());
     auto env = s.build();
     auto payloads = mr::enumerate_mach_o_payloads(tmp, env);
     bool found_exec = false, found_dylib = false;
     for (const auto& p : payloads) {
-        if (p.filename() == "Synth") found_exec = true;
+        if (p.filename() == "Synth (Pulp)")
+            found_exec = true;
         if (p.filename() == "libsupport.dylib") found_dylib = true;
-        // Must not include the .txt file
-        REQUIRE(p.filename() != "license.txt");
+        REQUIRE(p.filename() != "LICENSE");
     }
     REQUIRE(found_exec);
     REQUIRE(found_dylib);
@@ -445,18 +449,40 @@ TEST_CASE("macho validator: pass when codesign + otool happy",
                 std::to_string(seq.fetch_add(1)));
     auto macos = tmp / "Contents" / "MacOS";
     fs::create_directories(macos);
-    std::ofstream(macos / "Synth").put('\0');
+    write_macho_magic(macos / "Synth");
     StubEnv s;
     s.existing_paths.insert(tmp.string());
     s.path_to_executable["codesign"] = "/usr/bin/codesign";
     s.path_to_executable["otool"] = "/usr/bin/otool";
     s.cmd_results["codesign"] = {0, ""};
-    s.cmd_results["otool"] = {0,
-        "cmd LC_BUILD_VERSION\n  minos 13.0\n"};
+    s.cmd_results["otool"] = {0, "Synth:\nLoad command 0\n  cmd LC_BUILD_VERSION\n  minos 13.0\n"};
     auto env = s.build();
     auto r = mr::run_macho_validator(tmp, env);
     REQUIRE(r.status == "pass");
     fs::remove_all(tmp);
+}
+
+TEST_CASE("macho validator: fails when otool cannot inspect a Mach-O", "[cli][mac-validators]") {
+    const auto tmp = fs::temp_directory_path() / "pulp-mac-validator-otool-fail";
+    fs::create_directories(tmp);
+    const auto binary = tmp / "Synth (Pulp)";
+    write_macho_magic(binary);
+    StubEnv s;
+    s.existing_paths.insert(binary.string());
+    s.path_to_executable["codesign"] = "/usr/bin/codesign";
+    s.path_to_executable["otool"] = "/usr/bin/otool";
+    int exit_code = 1;
+    SECTION("nonzero exit") {}
+    SECTION("diagnostic with zero exit") {
+        exit_code = 0;
+    }
+    s.cmd_results["otool"] = {exit_code, "malformed object"};
+    const auto result = mr::run_macho_validator(binary, s.build());
+    CHECK(result.status == "fail");
+    CHECK(result.summary.find("malformed object") != std::string::npos);
+    CHECK(s.commands_run.back().find("otool -m -l ") != std::string::npos);
+    fs::remove(binary);
+    fs::remove(tmp);
 }
 
 TEST_CASE("macho validator: fails when codesign --verify rejects",
@@ -467,14 +493,13 @@ TEST_CASE("macho validator: fails when codesign --verify rejects",
                 std::to_string(seq.fetch_add(1)));
     auto macos = tmp / "Contents" / "MacOS";
     fs::create_directories(macos);
-    std::ofstream(macos / "Synth").put('\0');
+    write_macho_magic(macos / "Synth");
     StubEnv s;
     s.existing_paths.insert(tmp.string());
     s.path_to_executable["codesign"] = "/usr/bin/codesign";
     s.path_to_executable["otool"] = "/usr/bin/otool";
     s.cmd_results["codesign"] = {1, "code object is not signed at all"};
-    s.cmd_results["otool"] = {0,
-        "cmd LC_BUILD_VERSION\n  minos 13.0\n"};
+    s.cmd_results["otool"] = {0, "Synth:\nLoad command 0\n  cmd LC_BUILD_VERSION\n  minos 13.0\n"};
     auto env = s.build();
     auto r = mr::run_macho_validator(tmp, env);
     REQUIRE(r.status == "fail");
@@ -490,14 +515,13 @@ TEST_CASE("macho validator: rejects pre-13.0 minos",
                 std::to_string(seq.fetch_add(1)));
     auto macos = tmp / "Contents" / "MacOS";
     fs::create_directories(macos);
-    std::ofstream(macos / "Synth").put('\0');
+    write_macho_magic(macos / "Synth");
     StubEnv s;
     s.existing_paths.insert(tmp.string());
     s.path_to_executable["codesign"] = "/usr/bin/codesign";
     s.path_to_executable["otool"] = "/usr/bin/otool";
     s.cmd_results["codesign"] = {0, ""};
-    s.cmd_results["otool"] = {0,
-        "cmd LC_BUILD_VERSION\n  minos 11.0\n"};
+    s.cmd_results["otool"] = {0, "Synth:\nLoad command 0\n  cmd LC_BUILD_VERSION\n  minos 11.0\n"};
     auto env = s.build();
     auto r = mr::run_macho_validator(tmp, env);
     REQUIRE(r.status == "fail");

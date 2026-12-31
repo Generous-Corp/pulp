@@ -1,9 +1,12 @@
 #include "../src/scripted_editor_root.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <functional>
+#include <vellum/view/pointer_dispatch.hpp>
 #include <vellum/view/scripted_editor_session.hpp>
 #include <pulp/events/main_thread_dispatcher.hpp>
+#include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/editor_assets.hpp>
 #include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/registry.hpp>
@@ -126,8 +129,38 @@ struct RecordingSession {
     }
 };
 
+// Runs inside each call that a host or a root gets, with a letter for the call.
+std::function<void(char)> on_editor_call;
+void editor_call(char call) {
+    if (const auto run = on_editor_call)
+        run(call);
+}
+
 class RecordingHost final : public ::vellum::view::PluginViewHost {
   public:
+    // With a root, the host holds a press on that root's first view and ends it
+    // as a real host does: with the motion it still has when it detaches, and
+    // with a cancel then or when it is destroyed.
+    explicit RecordingHost(::vellum::view::View* root = nullptr) : root_(root) {
+        if (root_ != nullptr)
+            pressed_.set(root_->child_at(0));
+    }
+    ~RecordingHost() override {
+        if (root_ == nullptr)
+            return;
+        cancel_press();
+        children_at_death = static_cast<int>(root_->child_count());
+    }
+    bool present_first_frame() override {
+        editor_call('f');
+        return true;
+    }
+    void resume_presentation() override {
+        editor_call('r');
+    }
+    std::vector<uint8_t> capture_back_buffer_png() override {
+        return {1};
+    }
     void publish(::vellum::render::GpuSurface* surface) {
         publish_gpu_surface(surface, surface ? GpuSurfaceState::ready : GpuSurfaceState::pending);
     }
@@ -136,15 +169,27 @@ class RecordingHost final : public ::vellum::view::PluginViewHost {
     }
     void attach_to_parent(::vellum::view::NativeViewHandle parent) override {
         attached = parent == this;
+        editor_call('a');
     }
     bool is_attached() const noexcept override {
         return attached;
     }
     void detach() override {
+        if (root_ != nullptr) {
+            if (auto* target = pressed_.live_in(*root_))
+                ::vellum::view::deliver_mouse_drag(*root_, target, {2, 2}, 0, 1);
+            cancel_press();
+        }
         attached = false;
+        editor_call('d');
     }
     void repaint() override {}
-    void set_size(uint32_t, uint32_t) override {}
+    void release_gpu_caches() override {
+        ++cache_releases;
+    }
+    void set_size(uint32_t, uint32_t) override {
+        editor_call('z');
+    }
     Size get_size() const override {
         return {};
     }
@@ -158,11 +203,25 @@ class RecordingHost final : public ::vellum::view::PluginViewHost {
     float design_width = 0;
     float design_height = 0;
     float aspect_ratio = 0;
+    int cache_releases = 0;
     bool attached = false;
+    static inline int children_at_death = -1;
+
+  private:
+    void cancel_press() {
+        auto* const target = pressed_.live_in(*root_);
+        pressed_.reset();
+        if (target != nullptr)
+            ::vellum::view::deliver_mouse_cancel(*root_, target, {2, 2}, 0, 1,
+                                                 ::vellum::view::MouseButton::left);
+    }
+    ::vellum::view::View* root_;
+    ::vellum::view::ViewCapture pressed_;
 };
 
 struct FactoryReset {
     ~FactoryReset() {
+        on_editor_call = {};
         ::vellum::view::PluginViewHost::clear_factory();
     }
 };
@@ -214,6 +273,426 @@ TEST_CASE("Scripted root forwards surface replacement and unsubscribes on close"
     REQUIRE(RecordingSession::attachments.size() == 6);
     host->publish(nullptr);
     REQUIRE(RecordingSession::attachments.size() == 6);
+}
+
+namespace {
+
+constexpr pulp::state::ParamID kGain = 1;
+constexpr pulp::state::ParamID kMix = 2;
+
+// Writes Mix from each of the calls an editor gets, and goes on using what it
+// was given after the write has returned.
+class WritingRoot final : public ::vellum::view::View {
+  public:
+    explicit WritingRoot(pulp::vellum::EditorEnv& env)
+        : env_(env), gain_(env.params.resolve("Gain")), mix_(env.params.resolve("Mix")) {
+        ++live;
+        changes_ = env.params.subscribe([this](auto param, double) {
+            if (param == gain_)
+                write('p');
+        });
+    }
+    ~WritingRoot() override {
+        // The model is still there, and finds nothing once it is cut off.
+        env_.params.begin(mix_);
+        env_.params.end(mix_);
+        --live;
+    }
+    void editor_opened() {
+        write('o');
+    }
+    void editor_idle() {
+        write('i');
+    }
+
+    static inline int live = 0;
+    static inline char write_in = 0;
+
+  private:
+    void write(char call) {
+        if (call != write_in)
+            return;
+        env_.params.set_normalized(mix_, 1.0);
+        env_.params.set_normalized(mix_, 0.5);
+        (void)env_.params.normalized(mix_);
+        (void)env_.request_resize({200, 100, 1.0});
+        request_repaint();
+    }
+
+    pulp::vellum::EditorEnv& env_;
+    ::vellum::value::ParamHandle gain_;
+    ::vellum::value::ParamHandle mix_;
+    ::vellum::value::Subscription changes_;
+};
+
+} // namespace
+
+TEST_CASE("A host may close the editor in the callback of an edit the editor makes",
+          "[pulp-vellum][scripted-wiring][close-in-call]") {
+    const char call = GENERATE('i', 'o', 'p');
+    const bool with_plugin = GENERATE(false, true);
+    CAPTURE(call, with_plugin);
+    FactoryReset reset;
+    auto store = std::make_unique<pulp::state::StateStore>();
+    for (const auto& [id, name] : {std::pair{kGain, "Gain"}, std::pair{kMix, "Mix"}}) {
+        pulp::state::ParamInfo info;
+        info.id = id;
+        info.name = name;
+        info.range = {0.0f, 1.0f, 0.0f};
+        store->add_parameter(info);
+    }
+    auto port = std::make_unique<pulp::format::StateStoreParamPort>(*store);
+    auto context = std::make_unique<Context>(*port);
+    Processor processor;
+    RecordingHost* host = nullptr;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&) {
+            auto result = std::make_unique<RecordingHost>();
+            host = result.get();
+            return result;
+        });
+    using Editor = pulp::vellum::Editor<WritingRoot>;
+    REQUIRE(WritingRoot::live == 0);
+    WritingRoot::write_in = call;
+    auto editor = std::make_unique<Editor>(*context, processor);
+    REQUIRE(host);
+
+    int begins = 0;
+    int live_when_closed = -1;
+    store->set_gesture_callbacks(
+        [&](pulp::state::ParamID) {
+            if (++begins > 1)
+                return;
+            editor.reset();
+            live_when_closed = WritingRoot::live;
+            context.reset();
+            // The order a session uses: the port lets go of the store first.
+            port->disconnect();
+            port.reset();
+            if (with_plugin)
+                store.reset();
+        },
+        {});
+    const pulp::format::NativeParent parent{.kind = pulp::format::NativeParentKind::cocoa_view,
+                                            .handle = host};
+    auto* const raw = editor.get();
+    const bool attached = raw->attach(parent);
+    CHECK(attached == (call != 'o'));
+    if (call == 'i') {
+        raw->idle();
+    } else if (call == 'p') {
+        auto* const raw_store = store.get();
+        store->set_value_rt(kGain, 1.0f);
+        raw_store->pump_listeners();
+    }
+    CHECK(editor == nullptr);
+    // One write reached the host. The tree outlived it, and only it.
+    CHECK(begins == 1);
+    CHECK(live_when_closed == 1);
+    CHECK(WritingRoot::live == 0);
+}
+
+namespace {
+
+// Reports every call that an editor makes to its root.
+template <bool Defers> class CalledRoot final : public ::vellum::view::View {
+  public:
+    explicit CalledRoot(pulp::vellum::EditorEnv&) {}
+    void editor_opened() {
+        editor_call('o');
+    }
+    void editor_idle() {
+        editor_call('i');
+    }
+    void editor_closing() {
+        editor_call('c');
+        request_repaint();
+    }
+    bool editor_defers_presentation() const {
+        return Defers;
+    }
+    bool editor_content_ready() {
+        const bool ready = content_ready;
+        editor_call('q');
+        return ready;
+    }
+    static inline bool content_ready = true;
+};
+
+int calls_that_destroyed = 0;
+
+// Destroys the editor in the first `at` of each thing a host asks of it.
+template <typename Root> void destroy_in(char at) {
+    for (const char asked : {'a', 'i', 's', 'p', 'd', 'x'}) {
+        CAPTURE(at, asked);
+        FactoryReset reset;
+        on_editor_call = {};
+        pulp::state::StateStore store;
+        pulp::format::StateStoreParamPort port(store);
+        Context context(port);
+        Processor processor;
+        RecordingHost* host = nullptr;
+        ::vellum::view::PluginViewHost::set_factory(
+            [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&) {
+                auto result = std::make_unique<RecordingHost>();
+                host = result.get();
+                return result;
+            });
+        // Idle ends a deferred open that attach() has left.
+        Root::content_ready = asked != 'i';
+        auto editor = std::make_unique<pulp::vellum::Editor<Root>>(context, processor);
+        REQUIRE(host);
+        auto* const raw = editor.get();
+        bool destroyed = false;
+        const auto arm = [&] {
+            on_editor_call = [&](char call) {
+                if (call != at || !editor)
+                    return;
+                destroyed = true;
+                editor.reset();
+            };
+        };
+        const pulp::format::NativeParent parent{.kind = pulp::format::NativeParentKind::cocoa_view,
+                                                .handle = host};
+        if (asked == 'a')
+            arm();
+        const bool attached = raw->attach(parent);
+        CHECK(attached == !destroyed);
+        if (asked != 'a')
+            arm();
+        Root::content_ready = true;
+        std::vector<std::uint8_t> png;
+        // The call changes `destroyed`, so its answer is stored before the check.
+        if (asked == 'i') {
+            raw->idle();
+        } else if (asked == 's') {
+            const bool resized = raw->set_size({320, 200, 1.0});
+            CHECK(resized == !destroyed);
+        } else if (asked == 'p') {
+            const bool captured = raw->automation()->capture_png(png);
+            CHECK(captured == !destroyed);
+        } else if (asked == 'd') {
+            raw->detach();
+        } else if (asked == 'x') {
+            raw->invalidate();
+        }
+        CHECK((editor == nullptr) == destroyed);
+        calls_that_destroyed += destroyed;
+        on_editor_call = {};
+    }
+}
+
+} // namespace
+
+TEST_CASE("A host may close the editor in any of its calls",
+          "[pulp-vellum][scripted-wiring][close-in-call]") {
+    const char at = GENERATE('a', 'f', 'o', 'i', 'c', 'd', 'q', 'r', 'z');
+    calls_that_destroyed = 0;
+    destroy_in<CalledRoot<false>>(at);
+    destroy_in<CalledRoot<true>>(at);
+    CHECK(calls_that_destroyed > 0);
+}
+
+namespace {
+
+// Reports when it leaves the tree, and counts the input it gets.
+class LeavingView final : public ::vellum::view::View {
+  public:
+    LeavingView() {
+        ++live;
+    }
+    ~LeavingView() override {
+        --live;
+    }
+    void on_detached() override {
+        editor_call('l');
+    }
+    void on_mouse_drag(::vellum::view::Point) override {
+        ++inputs;
+    }
+    void on_mouse_cancel(::vellum::view::Point) override {
+        ++inputs;
+    }
+    static inline int live = 0;
+    static inline int inputs = 0;
+};
+
+class LeavingRoot final : public ::vellum::view::View {
+  public:
+    explicit LeavingRoot(pulp::vellum::EditorEnv&) {
+        for (int i = 0; i < views; ++i)
+            add_child(std::make_unique<LeavingView>());
+    }
+    void editor_closing() {
+        editor_call('c');
+    }
+    static constexpr int views = 3;
+};
+
+} // namespace
+
+// An editor whose plug-in is gone takes its views out of the tree before it
+// detaches, so that they get no more input. The root's editor_closing(), or a
+// view that leaves, may end the editor before all of them are out.
+TEST_CASE("An editor that ends while it closes leaves no view behind for the host's input",
+          "[pulp-vellum][scripted-wiring][close-in-call]") {
+    const char asked = GENERATE('d', 'x', 'n');
+    // Which view that leaves destroys the editor; 0 is editor_closing().
+    const int leaving = GENERATE(0, 1, 2, 3);
+    CAPTURE(asked, leaving);
+    FactoryReset reset;
+    pulp::state::StateStore store;
+    pulp::format::StateStoreParamPort port(store);
+    Context context(port);
+    Processor processor;
+    RecordingHost* host = nullptr;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View& root, const ::vellum::view::PluginViewHost::Options&) {
+            auto result = std::make_unique<RecordingHost>(&root);
+            host = result.get();
+            return result;
+        });
+    REQUIRE(LeavingView::live == 0);
+    LeavingView::inputs = 0;
+    RecordingHost::children_at_death = -1;
+    auto editor = std::make_unique<pulp::vellum::Editor<LeavingRoot>>(context, processor);
+    REQUIRE(host);
+    REQUIRE(editor->attach({.kind = pulp::format::NativeParentKind::cocoa_view, .handle = host}));
+    if (asked == 'n') {
+        // The plug-in is still there, so the press ends in its view. This shows
+        // that the checks below can see input that arrives.
+        editor.reset();
+        CHECK(RecordingHost::children_at_death == LeavingRoot::views);
+        CHECK(LeavingView::inputs > 0);
+        return;
+    }
+    int left = 0;
+    int live_when_destroyed = -1;
+    on_editor_call = [&](char call) {
+        if (!editor || (leaving == 0 ? call != 'c' : call != 'l' || ++left != leaving))
+            return;
+        editor.reset();
+        live_when_destroyed = LeavingView::live;
+    };
+    port.disconnect();
+    auto* const raw = editor.get();
+    if (asked == 'd')
+        raw->detach();
+    else
+        raw->invalidate();
+    CHECK(editor == nullptr);
+    // Every view outlived the editor, and none outlived the call.
+    CHECK(live_when_destroyed == LeavingRoot::views);
+    CHECK(LeavingView::live == 0);
+    // The host found no view to send the end of its press to.
+    CHECK(RecordingHost::children_at_death == 0);
+    CHECK(LeavingView::inputs == 0);
+}
+
+namespace {
+
+class PressedView final : public ::vellum::view::View {
+  public:
+    void on_mouse_down(::vellum::view::Point) override {
+        ++presses;
+        editor_call('m');
+    }
+    void on_mouse_cancel(::vellum::view::Point) override {
+        ++cancels;
+        editor_call('n');
+    }
+    static inline int presses = 0;
+    static inline int cancels = 0;
+};
+
+class PressedRoot final : public ::vellum::view::View {
+  public:
+    explicit PressedRoot(pulp::vellum::EditorEnv&) {
+        auto view = std::make_unique<PressedView>();
+        view->flex().flex_grow = 1;
+        add_child(std::move(view));
+    }
+};
+
+} // namespace
+
+// An automation request can leave a press open, and closing the editor cancels
+// it. The pressed view may end the editor in either call.
+TEST_CASE("An automation press or its cancel may close the editor",
+          "[pulp-vellum][scripted-wiring][close-in-call]") {
+    const char at = GENERATE('m', 'n', '-');
+    const char asked = GENERATE('d', 'x');
+    const bool plugin_gone = GENERATE(false, true);
+    CAPTURE(at, asked, plugin_gone);
+    FactoryReset reset;
+    pulp::state::StateStore store;
+    pulp::format::StateStoreParamPort port(store);
+    Context context(port);
+    Processor processor;
+    RecordingHost* host = nullptr;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&) {
+            auto result = std::make_unique<RecordingHost>();
+            host = result.get();
+            return result;
+        });
+    PressedView::presses = PressedView::cancels = 0;
+    auto editor = std::make_unique<pulp::vellum::Editor<PressedRoot>>(context, processor);
+    REQUIRE(host);
+    REQUIRE(editor->attach({.kind = pulp::format::NativeParentKind::cocoa_view, .handle = host}));
+    auto* const raw = editor.get();
+    on_editor_call = [&](char call) {
+        if (call == at)
+            editor.reset();
+    };
+    auto* const requests = dynamic_cast<pulp::format::EditorAutomationRequests*>(raw->automation());
+    REQUIRE(requests);
+    const auto down =
+        requests->input_request("{\"type\":\"pointer\",\"phase\":\"down\",\"at\":[10,10]}");
+    CHECK(down.status == pulp::format::AutomationStatus::ok);
+    CHECK(PressedView::presses == 1);
+    if (at == 'm') {
+        CHECK(editor == nullptr);
+        CHECK(PressedView::cancels == 1);
+        on_editor_call = {};
+        return;
+    }
+    REQUIRE(editor);
+    if (plugin_gone)
+        port.disconnect();
+    if (asked == 'd')
+        raw->detach();
+    else
+        raw->invalidate();
+    // A view whose plug-in is gone hears nothing of its press.
+    CHECK(PressedView::cancels == (plugin_gone ? 0 : 1));
+    CHECK((editor == nullptr) == (at == 'n' && !plugin_gone));
+    on_editor_call = {};
+}
+
+TEST_CASE("A host resize that ends the session stops there",
+          "[pulp-vellum][scripted-wiring][close-in-call]") {
+    FactoryReset reset;
+    ::vellum::view::PluginViewHost::set_factory(
+        [](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&) {
+            return std::make_unique<RecordingHost>();
+        });
+    pulp::state::StateStore store;
+    Processor processor;
+    pulp::vellum::EditorFactory<CalledRoot<false>> factory;
+    auto session = pulp::format::ContractEditorSession::create(
+        processor, store, factory, {},
+        pulp::format::ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    on_editor_call = [&](char call) {
+        if (call == 'z')
+            session.reset();
+    };
+    std::uint32_t width = 320;
+    std::uint32_t height = 200;
+    bool snapped = false;
+    CHECK_FALSE(session->set_host_size(width, height, snapped));
+    CHECK(session == nullptr);
 }
 
 TEST_CASE("Scripted root logs its mode when it opens", "[pulp-vellum][scripted-wiring][log]") {
@@ -318,6 +797,31 @@ TEST_CASE("Format-core prewarm reaches the Vellum scheduler with both payload li
     CHECK(prewarm_requests.size() == 1);
 }
 
+TEST_CASE("Hiding an editor returns its unused GPU memory", "[pulp-vellum][scripted-wiring]") {
+    FactoryReset reset;
+    pulp::state::StateStore store;
+    pulp::format::StateStoreParamPort port(store);
+    Context context(port);
+    Processor processor;
+    RecordingHost* host = nullptr;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&) {
+            auto result = std::make_unique<RecordingHost>();
+            host = result.get();
+            return result;
+        });
+    using Root = pulp::vellum::detail::ScriptedEditorRoot<RecordingSession>;
+    pulp::vellum::Editor<Root> editor(context, processor);
+    REQUIRE(host);
+    pulp::format::Editor& contract = editor; // as CLAP's hide call reaches it
+    contract.visibility_changed(true);
+    CHECK(host->cache_releases == 0);
+    contract.visibility_changed(false);
+    CHECK(host->cache_releases == 1);
+    editor.invalidate(); // no host any more
+    contract.visibility_changed(false);
+}
+
 TEST_CASE("Scripted root preserves processor resize bounds and design viewport",
           "[pulp-vellum][scripted-wiring][sizing]") {
     FactoryReset reset;
@@ -387,6 +891,7 @@ struct RegisteredEditorScript {
         assets.script = kEmbeddedScript;
         assets.script_size = sizeof(kEmbeddedScript) - 1;
         pulp::format::register_editor_assets(assets);
+        pulp::format::register_dev_hot_reload_env("PULP_DEV_HOT_RELOAD");
         RecordingSession::options.reset();
         RecordingSession::host_kind.clear();
     }

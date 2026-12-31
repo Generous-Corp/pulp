@@ -18,6 +18,8 @@ lost DNS or had a transfer reset:
     failed the gate.
   * The required Vellum and versioning checks installed PyYAML and fetched
     commits with a single unretried pip or git call.
+  * A server that accepted the connection and then said nothing held a download
+    for as long as the job lasted, so no retry ever started.
 
 The cargo and ccache cases run the step's real script, taken out of build.yml,
 with stubs first on PATH that fail a set number of attempts, so the retry, the
@@ -38,7 +40,9 @@ import stat
 import subprocess
 import tempfile
 import textwrap
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import yaml
@@ -194,6 +198,151 @@ class NoUnretriedCurlInTheBuildJob(unittest.TestCase):
                 if re.search(r"(^|[\s;&|(])curl\s", code) and "--retry-all-errors" not in code:
                     offenders.append(f"{step.get('name')}: {code.strip()[:120]}")
         self.assertEqual(offenders, [], "a curl in the build job lacks --retry-all-errors")
+
+    def test_every_curl_gives_up_on_silence(self) -> None:
+        seen, offenders = 0, []
+        for step in _build_steps():
+            run = re.sub(r"\\\n\s*", " ", step.get("run") or "")
+            for line in run.splitlines():
+                code = line.split("#", 1)[0]
+                if not re.search(r"(^|[\s;&|(])curl\s", code):
+                    continue
+                seen += 1
+                if not re.search(r"--max-time [1-9]|--speed-limit [1-9]\d* --speed-time [1-9]", code):
+                    offenders.append(f"{step.get('name')}: {code.strip()[:120]}")
+        self.assertGreaterEqual(seen, 1)
+        self.assertEqual(offenders, [], "add --speed-limit 1 --speed-time 60")
+
+
+CMAKE_DOWNLOAD = re.compile(
+    r"\b(FetchContent_Declare|ExternalProject_Add|file)\s*\(((?:[^()\"]|\"(?:\\\\.|[^\"\\\\])*\")*)\)", re.IGNORECASE)
+
+
+def _cmake_downloads(text: str) -> list[tuple[str, bool]]:
+    """(arguments, has a limit) of every direct archive or file download."""
+    text = re.sub(r"(?m)(^|\s)#.*$", r"\1", text)
+    found = []
+    for command, arguments in CMAKE_DOWNLOAD.findall(text):
+        words = arguments.split()
+        if words[:1] == ["DOWNLOAD"] if command.lower() == "file" else "URL" in words:
+            limited = re.search(r"\b(INACTIVITY_)?TIMEOUT\s+[1-9]", arguments) is not None
+            found.append((" ".join(words)[:100], limited))
+    return found
+
+
+class _SilentServer(ThreadingHTTPServer):
+    """Accepts every request and never answers."""
+
+    daemon_threads = True
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _SilentHandler)
+        self.requests = 0
+        self.asked, self.stop = threading.Event(), threading.Event()
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.stop.set()
+        self.shutdown()
+        self.server_close()
+
+
+class _SilentHandler(BaseHTTPRequestHandler):
+    def log_message(self, *arguments: object) -> None:
+        pass
+
+    def do_GET(self) -> None:  # noqa: N802 - the name http.server calls
+        self.server.requests += 1
+        self.server.asked.set()
+        self.server.stop.wait()
+
+
+class SilentConnections(unittest.TestCase):
+    """A download whose server has gone silent ends, so that a retry can start."""
+
+    def _environment(self, **extra: str) -> dict[str, str]:
+        kept = {k: v for k, v in os.environ.items()
+                if not k.startswith("GIT_") and not k.lower().endswith("_proxy")}
+        return {**kept, "GIT_TERMINAL_PROMPT": "0", **extra}
+
+    def _run(self, command: list[str], server: _SilentServer, seconds: int, **extra: str) -> int | None:
+        """The exit status, or None when it still waits `seconds` after its first request."""
+        process = subprocess.Popen(command, env=self._environment(**extra), cwd=REPO,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.assertTrue(server.asked.wait(60), "the command never reached the server")
+        try:
+            return process.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            server.close()
+            process.wait()
+            return None
+
+    def test_every_direct_cmake_download_has_a_limit(self) -> None:
+        listing = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "*CMakeLists.txt", "*.cmake"],
+                                 check=True, capture_output=True, text=True,
+                                 encoding="utf-8").stdout.split("\0")[:-1]
+        found = [(path, *download) for path in listing
+                 for download in _cmake_downloads((REPO / path).read_text(encoding="utf-8"))]
+        self.assertGreaterEqual(len(found), 4)  # control: the search finds what the tree has
+        self.assertEqual([entry[:2] for entry in found if not entry[2]], [], "add INACTIVITY_TIMEOUT 60")
+
+    def test_the_search_sees_a_missing_limit(self) -> None:
+        for text in ('file(DOWNLOAD "https://x/a(1)" "${b}" TLS_VERIFY ON)',
+                     'FetchContent_Declare(a\n  URL https://x/a # INACTIVITY_TIMEOUT 60\n)',
+                     'FetchContent_Declare(a URL https://x/a INACTIVITY_TIMEOUT 0)'):
+            with self.subTest(text=text):
+                self.assertEqual([limited for _, limited in _cmake_downloads(text)], [False])
+
+    def test_the_dependency_module_limits_git(self) -> None:
+        cmake = shutil.which("cmake")
+        if cmake is None:
+            self.skipTest("needs CMake")
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "print.cmake"
+            script.write_text(
+                f'include("{REPO.as_posix()}/tools/cmake/PulpFetchContent.cmake")\n'
+                'message("$ENV{GIT_HTTP_LOW_SPEED_LIMIT} $ENV{GIT_HTTP_LOW_SPEED_TIME}")\n', encoding="utf-8")
+            for extra, expected in (({}, "1 60"), ({"GIT_HTTP_LOW_SPEED_TIME": "7"}, "1 7")):
+                with self.subTest(extra=extra):
+                    proc = subprocess.run([cmake, "-P", str(script)], env=self._environment(**extra),
+                                          capture_output=True, text=True, encoding="utf-8", timeout=60)
+                    self.assertEqual((proc.returncode, proc.stderr.strip()), (0, expected))
+
+    def test_a_silent_clone_ends_during_configure(self) -> None:
+        cmake = shutil.which("cmake")
+        if cmake is None:
+            self.skipTest("needs CMake")
+        for module, ends in ((True, True), (False, False)):  # the second is the control
+            with self.subTest(module=module), tempfile.TemporaryDirectory() as tmp:
+                server = _SilentServer()
+                self.addCleanup(server.close)
+                line = f'include("{REPO.as_posix()}/tools/cmake/PulpFetchContent.cmake")\n' if module else ""
+                (Path(tmp) / "CMakeLists.txt").write_text(
+                    "cmake_minimum_required(VERSION 3.24)\nproject(t NONE)\n" + line +
+                    "include(FetchContent)\nFetchContent_Declare(d GIT_REPOSITORY "
+                    f"http://127.0.0.1:{server.server_port}/d.git GIT_TAG main)\nFetchContent_MakeAvailable(d)\n",
+                    encoding="utf-8")
+                extra = {"GIT_HTTP_LOW_SPEED_TIME": "1"} if module else {}
+                status = self._run([cmake, "-S", tmp, "-B", f"{tmp}/build"], server, 120 if module else 5, **extra)
+                self.assertEqual(status is not None, ends)
+                if ends:
+                    self.assertNotEqual(status, 0)
+                    self.assertGreaterEqual(server.requests, 2, "the clone was not retried")
+
+    def test_net_retry_ends_a_silent_fetch(self) -> None:
+        for wrapped in (True, False):  # the second is the control
+            with self.subTest(wrapped=wrapped):
+                server = _SilentServer()
+                self.addCleanup(server.close)
+                command = ["git", "ls-remote", f"http://127.0.0.1:{server.server_port}/d.git"]
+                extra = {}
+                if wrapped:
+                    command = ["bash", str(NET_RETRY), *command]
+                    extra = {"GIT_HTTP_LOW_SPEED_TIME": "1", "PULP_NET_RETRY_DELAY_SECS": "0"}
+                status = self._run(command, server, 60 if wrapped else 3, **extra)
+                self.assertEqual(status, 128 if wrapped else None)
+                if wrapped:
+                    self.assertGreaterEqual(server.requests, 3)
 
 
 def _stub(bindir: Path, name: str, body: str) -> None:

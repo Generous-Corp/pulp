@@ -1377,8 +1377,10 @@ public:
         // most once per poll (~5 ms), far less often than a block.
         gpu_audio::GpuAudioTransport* tp = gpu_active_.load(std::memory_order_acquire);
         do {
-            gpu_in_use_.store(tp, std::memory_order_release);
-            gpu_audio::GpuAudioTransport* again = gpu_active_.load(std::memory_order_acquire);
+            // Sequentially consistent, like the worker's clear and its read of
+            // gpu_in_use_: otherwise both sides can miss each other's store.
+            gpu_in_use_.store(tp, std::memory_order_seq_cst);
+            gpu_audio::GpuAudioTransport* again = gpu_active_.load(std::memory_order_seq_cst);
             if (again == tp) break;
             tp = again;
         } while (true);
@@ -1806,7 +1808,7 @@ private:
     // Each freed stack's destructor joins the transport's worker thread, so we free
     // OUTSIDE stack_mutex_ to keep the UI accessors (which take it) from stalling.
     void reclaim_retired() {
-        gpu_audio::GpuAudioTransport* in_use = gpu_in_use_.load(std::memory_order_acquire);
+        gpu_audio::GpuAudioTransport* in_use = gpu_in_use_.load(std::memory_order_seq_cst);
         std::vector<std::unique_ptr<GpuStack>> to_free;
         {
             std::lock_guard<std::mutex> lock(stack_mutex_);
@@ -1823,7 +1825,7 @@ private:
 
     void rebuild_gpu_stack(int rooms, const std::vector<float>& base_ir) {
         // Stop the audio thread from using the current stack before retiring it.
-        gpu_active_.store(nullptr, std::memory_order_release);
+        gpu_active_.store(nullptr, std::memory_order_seq_cst);
         gpu_engine_active_.store(false, std::memory_order_release);
         {
             std::lock_guard<std::mutex> lock(stack_mutex_);
@@ -2257,7 +2259,7 @@ private:
             }
         } else {  // Engine == CPU: stop the GPU path, keep the stack built.
             if (gpu_active_.load(std::memory_order_relaxed) != nullptr) {
-                gpu_active_.store(nullptr, std::memory_order_release);
+                gpu_active_.store(nullptr, std::memory_order_seq_cst);
                 gpu_engine_active_.store(false, std::memory_order_release);
             }
         }

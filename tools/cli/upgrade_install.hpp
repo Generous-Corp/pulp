@@ -250,6 +250,8 @@ inline PathEnsureOutcome ensure_mcp_binary_env_in_profile(
         if (in) {
             std::string content((std::istreambuf_iterator<char>(in)),
                                 std::istreambuf_iterator<char>());
+            // Windows cannot replace a file that is still open.
+            in.close();
             std::istringstream marker_lines(content);
             std::string marker_line;
             std::size_t line_number = 0;

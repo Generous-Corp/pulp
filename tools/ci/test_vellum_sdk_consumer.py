@@ -366,6 +366,46 @@ class PickArtifactTests(unittest.TestCase):
                 vsc.pick_artifact(artifacts)
 
 
+class AttemptNameTests(unittest.TestCase):
+    """Vellum names the evidence after the run attempt that uploaded it."""
+
+    @staticmethod
+    def _artifact(artifact_id, suffix, expired=False):
+        return {"id": artifact_id, "name": "vellum-gpu-macos-arm64-evidence" + suffix, "expired": expired}
+
+    def test_a_run_with_an_attempt_name_is_selected(self):
+        run, artifact = vsc.select_run([_run(1)], lambda r: [self._artifact(9, "-attempt-1")])
+        self.assertEqual((run["id"], artifact["id"]), (1, 9))
+
+    def test_a_reuse_chain_ends_at_an_attempt_name(self):
+        queue = _run(20, event="merge_group", branch="gh-readonly-queue/main/pr-1-abc")
+        run, artifact = vsc.select_run(
+            [_run(30)], lambda r: [self._artifact(9, "-attempt-2")] if r["id"] == 20 else [],
+            fetch_reuse_source=lambda r: (TREE, 20) if r["id"] == 30 else None, fetch_run=lambda _: queue)
+        self.assertEqual((run["id"], artifact["id"]), (20, 9))
+
+    def test_the_newest_attempt_wins_by_number(self):
+        artifacts = [self._artifact(2, "-attempt-2"), self._artifact(10, "-attempt-10"), self._artifact(1, "")]
+        self.assertEqual(vsc.pick_artifact(artifacts)["id"], 10)
+
+    def test_an_expired_newest_attempt_is_not_replaced_by_an_older_one(self):
+        artifacts = [self._artifact(1, "-attempt-1"), self._artifact(2, "-attempt-2", expired=True)]
+        with self.assertRaisesRegex(vsc.ResolveError, "none of the newest 1"):
+            vsc.select_run([_run(1)], lambda r: artifacts)
+
+    def test_two_artifacts_of_the_newest_attempt_are_refused(self):
+        artifacts = [self._artifact(1, "-attempt-1"), self._artifact(2, "-attempt-2"), self._artifact(3, "-attempt-2")]
+        with self.assertRaisesRegex(vsc.ResolveError, "none of the newest 1"):
+            vsc.select_run([_run(1)], lambda r: artifacts)
+        with self.assertRaisesRegex(vsc.ResolveError, "found 2"):
+            vsc.pick_artifact(artifacts)
+
+    def test_other_names_are_not_the_evidence(self):
+        for suffix in ("-attempt-", "-attempt-0", "-attempt-1-old", "-attempt-x", "-old"):
+            with self.subTest(suffix=suffix), self.assertRaises(vsc.ResolveError):
+                vsc.pick_artifact([self._artifact(1, suffix)])
+
+
 class VerifyArchiveTests(unittest.TestCase):
     def _dir(self, payload=b"sdk", listed=None):
         d = Path(tempfile.mkdtemp())
@@ -787,6 +827,14 @@ class JudgeTests(unittest.TestCase):
 
     def test_inconclusive_when_the_break_fails_for_another_reason(self):
         other = "knob_panel.cpp:5:3: error: use of undeclared identifier 'oops'"
+        self.assertEqual(vsc.judge(0, 1, other, self.HEADER)[0], vsc.INCONCLUSIVE)
+
+    def test_gcc_wording_is_the_same_break(self):
+        gcc = "consumer.cpp:1:10: fatal error: vellum/canvas/canvas.hpp: No such file or directory"
+        self.assertEqual(vsc.judge(0, 1, gcc, self.HEADER)[0], vsc.CONFIRMED)
+
+    def test_another_header_missing_under_gcc_is_not_this_break(self):
+        other = "fatal error: vellum/view/view.hpp: No such file or directory"
         self.assertEqual(vsc.judge(0, 1, other, self.HEADER)[0], vsc.INCONCLUSIVE)
 
     def test_another_missing_header_is_not_this_break(self):

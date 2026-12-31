@@ -122,9 +122,24 @@ def is_probe_dir(parts: tuple[str, ...]) -> bool:
     return False
 
 
+def is_text_mesh(path: Path) -> bool:
+    """Whether a `.obj` file is a Wavefront mesh, which fetched sources ship,
+    rather than compiler output. Meshes are text; COFF objects hold NUL bytes
+    from their header on. An empty or unreadable file is not a mesh."""
+    if path.suffix != ".obj":
+        return False
+    try:
+        with path.open("rb") as stream:
+            head = stream.read(4096)
+    except OSError:
+        return False
+    return bool(head) and b"\0" not in head
+
+
 def compile_evidence(build: Path) -> list[str]:
     """What in ``build`` shows a compile ran: a `.ninja_log`, or an object file
-    outside CMake's configure-time probe directories. Empty after a pure configure."""
+    outside CMake's configure-time probe directories. Text `.obj` meshes do not
+    count. Empty after a pure configure."""
     found = []
     if (build / ".ninja_log").exists():
         found.append(".ninja_log (ninja ran a build step)")
@@ -134,7 +149,7 @@ def compile_evidence(build: Path) -> list[str]:
             dirnames[:] = []
             continue
         for name in filenames:
-            if name.endswith(OBJECT_SUFFIXES):
+            if name.endswith(OBJECT_SUFFIXES) and not is_text_mesh(Path(dirpath) / name):
                 found.append((rel / name).as_posix())
     return sorted(found)
 
@@ -228,6 +243,20 @@ def run_child(cmd: list[str], root: Path, env: dict[str, str] | None = None,
     return proc.returncode, text or ""
 
 
+def first_cmake_error(lines: list[str]) -> str:
+    """CMake's first error on one line, or "". The callers keep only the end of a
+    long log, and CMake prints hundreds of lines after the error that stopped it."""
+    for i, line in enumerate(lines):
+        if line.startswith("CMake Error"):
+            parts = [line.strip()]
+            for more in lines[i + 1:i + 12]:
+                if more.startswith(("CMake ", "Call Stack", "-- ")):
+                    break
+                parts.append(more.strip())
+            return " ".join(part for part in parts if part)[:400]
+    return ""
+
+
 def _run(cmd: list[str], root: Path, env: dict[str, str] | None = None) -> str:
     """Run one setup or configure step; "" on success, else why not."""
     shown = " ".join(cmd[:4])
@@ -240,7 +269,8 @@ def _run(cmd: list[str], root: Path, env: dict[str, str] | None = None) -> str:
     if rc != 0:
         for line in lines[-15:]:
             say(f"  {line}")
-        return f"`{shown} …` exited {rc}"
+        cause = first_cmake_error(lines)
+        return f"`{shown} …` exited {rc}" + (f": {cause}" if cause else "")
     # The lease the governor granted is the evidence the share was bounded.
     for line in lines:
         if line.startswith("[governed-build]"):

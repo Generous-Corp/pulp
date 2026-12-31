@@ -663,7 +663,7 @@ no-op and exits 0 so cross-platform scripts do not need OS conditionals.
 
 Checks are platform-gated — only relevant checks run on each OS:
 - **macOS**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, AudioUnitSDK, optional AAX SDK/validator, build state
-- **Linux**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, ALSA dev headers, build state
+- **Linux**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, ALSA dev headers, X11 and fontconfig dev headers, build state
 - **Windows**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, optional AAX SDK/validator, build state
 
 Mode-specific checks:
@@ -1456,8 +1456,10 @@ pulp design --build-dir /tmp/pulp-design-parity-build
 ```
 
 `pulp design` now configures/builds `pulp-design-tool` on demand before launch. When run inside
-a Pulp checkout it loads `examples/design-tool/design-tool-core.js` from that checkout and builds
-into that checkout's `build/` directory. The design-tool UI is split across `design-tool-*.js`
+a Pulp checkout it loads `examples/design-tool/design-tool-core.js` from that checkout. It builds in
+that checkout's `build/` when that is already configured with Pulp's own UI, and otherwise in
+`build-design/`, configured with `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`, because the tool cannot be
+built on Vellum's UI. The design-tool UI is split across `design-tool-*.js`
 concern modules; the entry module is the path you pass, and the host loads its sibling modules in
 order from the same directory.
 
@@ -1886,7 +1888,12 @@ request (1–300000 ms, default 3000); each stage receives only the time remaini
 Use a value longer than the operation's own schema-level timeout for offline work.
 `artifact` reauthorizes every chunk against original
 receipt/grant lineage. Human output and `--json` describe the same result;
-usage errors exit 2 and broker/policy/operation failures exit 1.
+usage errors exit 2 and broker/policy/operation failures exit 1. A failed operation prints
+why. An operation the instance does not declare is refused as `capability-unavailable`
+before a grant is requested, whatever `--profile` or `--grant` says. With an SDK whose UI
+comes from Vellum, a refusal of one of the
+[operations that UI does not serve yet](capability-control.md#operations-a-vellum-ui-does-not-serve-yet)
+also names the tracking issue and what to use instead.
 
 ### trace
 
@@ -2049,6 +2056,15 @@ JSX, or Google DESIGN.md source files into generated Pulp UI code. Runnable
 HTML auto-detects its source, so `--from` is optional for that lane.
 
 Pass `--project` to import into a Vellum project using `vellum import` options.
+Both `--project ./editor` and `--project=./editor` select that route even
+when the legacy helper is installed. The bundled CLI can import directly
+from the unpacked SDK. It checks the importer against the pinned archive
+and requires a matching project version. A verified project also needs the
+same artifact, platform and source commit. Local development projects keep
+their unverified identity. A missing importer or a mismatched pin stops the
+command before it changes the design. Use `PULP_VELLUM_CLI` to select a
+separate Vellum installation.
+
 For browser HTML, Vellum detects the Claude Design fingerprint. With a
 Vellum CLI that supports `--fail-on-unbound-interactions`, the flag requires
 authored gestures to have resolved native bindings before writing the import.
@@ -2390,8 +2406,19 @@ pulp audio scope --input-wav tone.wav --window 2048 [--json scope.json] [--png s
 pulp audio spectrogram <file> --png <out.png> [--fft 2048 --hop 512 --window hann --scale linear|log|mel --db-range 90 --start s --end s --channel n --width px --height px --json <sidecar> --absolute-paths]
 pulp audio waveform <file> --png <out.png> [--start s --end s --channel n --width px --height px --select a,b --json <sidecar> --absolute-paths]
 pulp audio validate summarize <file.wav> [--json] [--absolute-paths]
-pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>]
-pulp audio validate compare <a.wav> <b.wav> [--mode null|spectral] [--tolerance <dbfs>]
+pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
+pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase <hz,...> [--channel <n>] [--group-delay-expect <samples> [--group-delay-tolerance <samples>]] [--json]
+pulp audio validate doctor <file.wav> --aliasing --fundamental <hz> [--harmonics <n>]
+    [--max-alias-hz <hz>] [--max-alias-db <dBc>] [--channel <n>] [--offset <n>]
+    [--length <n>] [--json]
+pulp audio validate doctor <file.wav> --sidebands --carrier <hz> --modulation <hz>
+    [--max-order <n>] [--max-residual-db <dBc>] [--fft-length <n>]
+    [--channel <n>] [--offset <n>] [--json]
+pulp audio validate doctor <wet.wav> --latency --reference <dry.wav>
+    [--reported-samples <n>] [--latency-policy delayed-null|marker]
+    [--latency-tolerance <n>] [--latency-expect <n>] [--latency-max-delay <n>]
+    [--latency-marker <n>] [--latency-intrinsic <n>] [--json]
+pulp audio validate compare <reference.wav> <candidate.wav> [--mode null|spectral] [--tolerance <dbfs>] [--json]
 pulp audio validate assert <audio-run-dir-or-assertions.json>
 pulp audio compare <reference.wav> <candidate.wav> [--profile tonal-balance|added-hf|noise-roughness|graininess|stereo-width|transient-integrity] [--reference-role peer|golden] [--align none|latency|varispeed:R|stretch:R|pitch:S|ratio:auto] [--threshold <t>] [--json report.json]
 pulp audio plugin-inspect --plugin <bundle> [--format clap|vst3|au|auv3|lv2]
@@ -2450,8 +2477,8 @@ same mistake as reading it as a pass.
 | `spectrogram` | Display-only spectrogram PNG of an audio file (STFT over memory-mapped windows, linear/log/mel axis, fixed palette, burned-in footer) with a `pulp.audio.image.v1` sidecar. Exit `2` when there is nothing to render |
 | `waveform` | Display-only peak waveform PNG from `WaveformOverview` levels with red clip markers at or above full scale, plus the same sidecar. Exit `2` when there is nothing to render |
 | `validate summarize` | Decode a WAV and print an agent-readable signal summary (peak/RMS/DC/dominant pitch); `--json` emits `pulp.audio.summarize.v1` with the input named by basename unless `--absolute-paths` |
-| `validate doctor` | Offline Audio Doctor over a WAV: THD/THD+N (`--thd`) and/or spectrum magnitude at checkpoints (`--response`); writes a JSON curve artifact |
-| `validate compare` | Sample-residual (null) verdict between two WAVs; exits nonzero past tolerance. `--mode spectral` currently applies a looser default tolerance to the same residual (a true spectral-distance metric is a later slice) |
+| `validate doctor` | Read THD/THD+N (`--thd`) or spectrum magnitude (`--response`) from one WAV. Use `--phase` with a dry reference for transfer phase and group delay. Use `--latency` with paired dry/wet files to compare measured delay with a reported sample count. Aliasing (`--aliasing`) reports resolved fold components, detection floor, residual and model limits. Sidebands (`--sidebands`) classify carrier ± modulation harmonics and residual in dBc. Loudness (`--loudness`) reports LUFS/LRA/sample and true peak with per-reading availability. |
+| `validate compare` | Check the worst channel of two WAVs against a dBFS limit. Use `null` for the peak sample difference or `spectral` for the RMS difference between whole-record magnitudes. |
 | `validate assert` | Re-check a stored `assertions.json` (or an `audio-run/` dir holding one); exits nonzero on any failing assertion |
 | `compare` | Advisory, agent-facing before/after judgment between two WAVs (measure → compare → judge). Delegates to the opt-in [Audio Quality Lab](../guides/audio-quality-lab.md) tool (no DSP links into the CLI); level-matches, runs one `--profile` axis (`tonal-balance` \| `added-hf` \| `noise-roughness` \| `graininess` \| `stereo-width` \| `transient-integrity`), prints a typed evidence envelope + verdict. Exits nonzero **only** when it could not measure (invalid), never for a judgment — distinct from the pass/fail `validate compare` gate. Prints an install hint + exit 1 when the tool is absent |
 | `plugin-inspect` | Load a third-party plugin in a disposable worker and emit `pulp.audio.plugin-inspect.v1` JSON: identity, buses, latency, tail, and every host-visible parameter's ID, plain range, current/default value, and flags |
@@ -2460,6 +2487,219 @@ same mistake as reading it as a pass.
 Useful `excerpt-find` flags: `--text`, `--input`, `--model`, `--recursive`, `--top`, `--window-ms`, `--hop-ms`, `--min-score`, `--max-candidates-per-file`, `--bundle-out`, `--dry-run`. Inputs are WAV files or directories of WAV files today; unsupported files are reported as skipped. The `model`/`excerpt-find`/`read-bundle` subcommands accept `--json` for machine-readable output.
 
 The `validate` subcommands are the offline analysis CLI over captured audio. They analyze decoded WAV files and re-check `assertions.json` manifests (or directories containing one) with the reusable `pulp::audio-analysis` library — they do **not** instantiate a plugin (the generic CLI is not tied to a `Processor`; controlled-stimulus render is the test-side `RenderScenario`). The `assertions.json` schema is a `{"schema_version", "assertions": [...]}` document where each entry names a `check` (`not_silent`, `silent`, `no_nan_inf`, `peak_below`, `frequency_near`), a `file` (relative to the JSON), and the check's named tolerance.
+
+Aliasing and sideband Doctor runs accept only their own operation fields. A
+foreign flag or empty argument returns exit 2, with the same typed JSON refusal
+when `--json` is present, even if the flag appears before `--aliasing` or
+`--sidebands`. These two operations admit WAV input through a strict one-open
+callback and refuse a header that declares frames missing from the file. Other
+validate paths retain their existing decode policy.
+
+**Measure latency from paired captures**
+
+Use `--latency` when a dry reference and a wet capture already exist. The
+files must have the same sample rate, channel count and frame count. Pass the
+host or plug-in report with `--reported-samples`, including zero. The result
+uses the same latency-evidence schema as `audio render --latency-report` and
+adds an `availability` status with a reason for each reading. Each WAV must fit
+within 64 MiB when decoded to float and contain at most 64 channels.
+
+```sh
+pulp audio validate doctor wet.wav --latency --reference dry.wav \
+    --reported-samples 13 --json
+```
+
+`delayed-null` searches for the delay that best nulls the wet file against the
+dry file. Use it only for a declared bypass or fully dry path driven by
+broadband noise starting from rest. Search delays from zero to
+`--latency-max-delay`. The default starts at the smaller of 8192 and half the
+frame count. It drops as needed to leave 64 frames for scoring and stay within
+2³¹ sample comparisons. Read `max_delay_samples` for the actual search limit.
+An explicit limit must fit both constraints and be between 3 and 65536 samples.
+If the expected delay lies beyond the search, use a shorter recording and
+set a limit that covers it. The winning
+delay must explain the search window and the full capture to within −60 dB,
+and beat the next integer delay by at least 12 dB in the search window.
+
+Use `--latency-policy marker` for one known onset. The measured delay is the
+output onset frame minus `--latency-marker` and `--latency-intrinsic` (both
+default to zero). Each file must have one contiguous region with an absolute
+sample value of at least 0.001 on any channel. Exclude unrelated clicks.
+
+`delta_samples` is measured minus reported. Use `--latency-expect` to
+check the report against an intended value too. Both checks allow
+`--latency-tolerance` samples of error (default zero). A measured mismatch
+exits 1. A missing report,
+ambiguous delay, non-finite sample, mismatched pair or unsupported policy exits
+2 with the reason preserved in JSON. Paired files cannot prove that a host
+latency query remained stable during the render. Use `audio render
+--latency-report` for that direct bundle-level observation.
+
+In MCP, call `pulp_audio_validate` with
+`{"operation":"latency","file":"wet.wav","reference":"dry.wav","reported_samples":13}`.
+
+**Compare two captures**
+
+Use `null` (the default) to catch changes in timing, phase or polarity.
+Use `spectral` when a change in phase alone is acceptable. Both preserve gain.
+Pass the reference first and the candidate second.
+
+```sh
+pulp audio validate compare reference.wav candidate.wav --mode spectral --tolerance -60 --json
+```
+
+In MCP call `pulp_audio_validate` with
+`{"operation":"compare","reference":"reference.wav","file":"candidate.wav","mode":"spectral","tolerance":-60}`.
+Use finite samples and match rates, channel counts and frame counts.
+Spectral and JSON comparisons refuse WAVs with missing frames, even if
+the readable part matches the other file.
+Spectral accepts 1 to 4,194,304 frames. Include the complete tail.
+A shifted impulse has the same magnitude spectrum, but truncating a
+shifted waveform can change it. A spectral pass alone cannot establish
+sample alignment or polarity.
+
+For each channel, spectral takes an unscaled double-precision FFT of all
+`L` frames, padded with zeros to the next power of two `N`. It retains
+DC and applies no taper. Subtract bin magnitudes, square the differences
+and sum them, counting DC and Nyquist once and other positive bins twice.
+The RMS distance is `sqrt(sum / (N * L))` by Parseval normalization. A
+silent side still counts against an active one. Channel pairs with both
+RMS levels at or below −200 dBFS are unavailable. If all pairs are silent,
+repeat with a signal above that floor.
+
+`residual_dbfs` reports the worst available channel's distance, or the
+peak absolute sample difference for null. `worst_channel` and the null
+`worst_frame` are zero-based. Pass requires a residual strictly below
+`--tolerance`. Equality fails. Defaults are −60 dBFS for spectral and
+−120 dBFS for null. Spectral and JSON comparisons accept limits above
+the −200 dBFS display floor through 0 dBFS inclusive.
+
+Exit 0 means pass. Exit 1 retains the evidence for a failed assertion.
+Exit 2 means the comparison could not be measured. Check `reason` and
+each reading's `availability`. Unavailable measurements are omitted.
+For a decode error inspect the file with `pulp audio inspect`. MCP
+retains the report in `structuredContent` for both nonzero exits.
+The separate `pulp audio compare` command provides an advisory judgment.
+
+**Measure the delay of a filter at several frequencies**
+
+Render a broadband impulse through the filter. Keep the dry impulse and
+the wet response aligned on the same timeline. Include the tail in both
+files. Match sample rate, frame count (2 to 524288) and channel count.
+Select the same zero-based channel on each side, default 0.
+
+```sh
+pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --group-delay-expect 7 --group-delay-tolerance 0.01 --json
+```
+
+This checks for seven samples of lag at both frequencies. Omit the
+expectation to measure without applying a limit. The tolerance defaults to
+0.01 samples and applies to absolute delay error at every checkpoint.
+In MCP, call `pulp_audio_validate` with
+`{"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750,6000],"group_delay_expect":7,"group_delay_tolerance":0.01}`.
+
+The Doctor returns the requested `checkpoints` only. The `curve` array is
+empty. Ask for 1 to 128 frequencies between DC and Nyquist. Each point
+includes the requested `hz` and the nearest FFT bin `measured_hz`. The FFT
+uses a rectangular window and pads both records to a power of two at least
+twice their length. Keep absolute group delay below half that FFT size for
+unambiguous phase. A common delay cancels in the output/input ratio.
+
+Read `availability` for each measurement. Weak reference or output energy
+and transfer bins more than 60 dB below the peak can leave a gap. A gap
+prevents unwrapping `phase_rad` from DC, even where delay in samples and
+seconds is still valid. A failed expectation returns 1 and retains the
+numbers. Missing evidence returns 2 with a reason. Unavailable readings
+are omitted. MCP returns the same report in `structuredContent` and sets
+`isError` for both nonzero outcomes.
+
+`doctor --aliasing` fits the requested fundamental and harmonic series jointly. Harmonics
+below Nyquist are classified as legitimate, while higher harmonics are folded and
+classified as aliases. `--max-alias-hz` qualifies the audible band and defaults to
+20,000 Hz. The output keeps `detection_floor_db` separate from a measured
+`worst_alias_db`; a clean run omits worst-alias dB/Hz/index instead of reporting a
+sentinel. Colliding or edge landings, silence, an invalid band, or a series with no
+fold site return exit 2. `--harmonics` must include at least one harmonic at or above
+Nyquist. Thresholds are maximum dBc values, so `--max-alias-db -80` fails a component
+above -80 dBc. For low-level renders, use `--wav-format float32` so file
+quantization does not become the residual-noise floor.
+
+`doctor --sidebands` expects a steady carrier and modulation frequency. It reports
+the carrier's own power, the combined carrier ± k·modulation sidebands through
+`--max-order` (default 8), and residual in-band energy, all in dBc. A missing carrier,
+negative modulation, invalid FFT length, or capture too short for the FFT returns
+exit 2. `--max-residual-db` is a maximum dBc threshold. The two operation flags are
+mutually exclusive and both operation-specific frequency fields are required.
+
+The sideband measurement band is fixed at 20 Hz to 20 kHz. The evaluator requires
+a sample rate of at least 40 kHz, so a 24 kHz spur at 96 kHz is outside this
+measurement band and cannot establish a pass or failure.
+
+The sideband gate refuses unresolved expected lines, a tolerance that claims every
+usable in-band bin, a capture shorter than the requested FFT, an out-of-band or
+unresolvable carrier, and impractical FFT or order sizes. A spur outside the carrier
+window cannot establish carrier energy. Explicit `--modulation 0` remains the
+unmodulated control, and residual bins stay available for the negative control.
+
+Aliasing gates cover modeled harmonic orders only. For example, an injected 15.2 kHz
+fold from H8 at -20 dBc is outside `--harmonics 7`. The residual then exposes a
+model-limited measurement and the command returns exit 2 with `model_limited: true`.
+It must not call the capture alias-free. Increase the modeled order and rerun. If the
+refusal is caused by quantization residual, render the capture with
+`--wav-format float32` and rerun. A
+clean coherent 4.1 kHz fixture omits `worst_alias_*` scalars when no resolved peak
+clears the residual, while retaining `detection_floor_db`, `noise_db`, and
+per-component availability.
+
+`validate doctor --loudness --json` reports `integrated_lufs`, `lra_lu`, and
+`true_peak_dbtp` when each reading is available. It also reports the sample peak
+as `sample_peak_dbfs`. The `availability` object keeps an `available` flag and
+a reason for every reading, including partial results on exit 2.
+The Doctor envelope also identifies `analyzer: "loudness"` and a basename
+`scenario`, and uses the shared Doctor `schema_version`. By default JSON
+reasons contain the input basename rather than a local absolute path.
+`duration_seconds` and `frames` describe the decoded programme. A final partial
+100 ms hop may be zero-padded for the meter, and `padded_frames` records how
+many zeros were used. Eligibility always uses the real frame count, so a file
+one sample below 400 ms cannot produce integrated LUFS and a file one sample
+below 3 s cannot produce LRA. Both minima also require the corresponding
+four or thirty complete hops of real samples after rounding the hop length
+to the nearest frame.
+
+Loudness range (LRA) estimates the 95th minus the 10th percentile in
+0.01 LU bins. Following [EBU Tech 3342 (2023), §§3.1 and 5](https://tech.ebu.ch/docs/tech/tech3342.pdf#page=7),
+the meter averages the linear energy of three-second windows at or above
+−70 LUFS. It sets the relative gate 20 LU below the loudness of that mean.
+Integrated LUFS has its own gate over 400 ms windows. The EBU file example
+recommends at least 1.5 s of trailing silence. Pulp adds no such tail.
+Only a partial final hop receives padding. Short programmes and transitions
+into silence can affect the percentile estimates.
+
+For example, run `pulp audio validate doctor levels.wav --loudness --lra-max 15 --json`
+on a 48 kHz mono float WAV with a 1 kHz sine at −12 dBFS peak for 6 s
+followed by −33 dBFS for 12 s. The range is about 21 LU, so the command
+returns 1 and `limits.lra_max.passed` is false. A 22 LU maximum passes.
+For an unavailable range, check `availability.lra_lu.reason` and capture
+at least three seconds of signal above the absolute gate.
+
+Optional limits are
+`--integrated-lufs-min`, `--integrated-lufs-max`, `--lra-max`, and
+`--true-peak-max`. When all required readings are available, a measured limit
+failure exits 1. If any required reading is unavailable, the command exits 2
+even when another measured limit fails, while preserving the failed limit and
+the unavailable reading in the report. Invalid or mixed flags, non-finite or
+contradictory limits, malformed input, and unreadable files also refuse with
+exit 2. With `--json`, every refusal carries `exit_code`, `available`, `reason`,
+and the per-reading availability map, while unavailable numeric result fields
+are omitted. Empty limit tokens and underflowing values such as `1e-400` are
+invalid and also return exit 2. The `methodology` field records the analyzers,
+default L/R/C/LFE/Ls/Rs/Lrs/Rrs channel mapping, LFE exclusion, and padding
+policy separately from the result reason. A valid WAV whose final frame is
+truncated is refused before decoding, even though the low-level decoder can
+recover complete frames from it.
+Finite float samples above the analyzer contract limit of `1e6` are refused
+before measuring, so sample peak, integrated loudness, LRA, and true peak do not
+disagree. Ordinary above-0 dBFS float samples below that limit remain valid.
 
 `sampler-mip build` is an offline asset-production command for strict ranged
 WAV and uncompressed AIFF/AIFF-C sources. It rejects inputs or decoded outputs
@@ -2484,11 +2724,33 @@ positive-octave ratio may select an available mip. Loop, reverse, non-exact, and
 missing-level cases stay on the base source and use the normal interpolation or
 ratio-tracking-sinc policy.
 
+For CLAP, `plugin-inspect` reports the selected descriptor's instrument and effect flags. The input and output counts are the channel widths of the first declared audio ports. A synth with no audio input reports zero inputs. A synth that also accepts external audio reports its declared input width. When the instance lacks an audio ports extension, the host retains the supplied channel counts, which default to stereo. When a missing ID falls back to the first descriptor, the host discards the previous plug-in's cached channel counts.
+
+Routing tools should read `PluginSlot::info()` after loading. Even when the ID matches, Pulp refreshes MIDI input, MIDI output and sidechain flags from the selected plug-in. A note-effect descriptor can supply MIDI flags when note ports are unavailable. If the instance exposes note ports, the first port in each direction must support CLAP notes or MIDI for that direction to be available.
+
 `plugin-inspect` and `render` load arbitrary vendor code only in disposable child processes with bounded timeouts. This is crash/hang containment, not a security sandbox for malicious software. `plugin-inspect` is the discovery step; its parameter IDs and plain-domain ranges feed `render`.
 
-`render` takes an explicit `--plugin <bundle>`, drives it through `pulp::host::PluginSlot` block-by-block, writes a WAV, and emits the same `pulp::audio-analysis` metrics JSON as `validate summarize --json` (`--manifest <file>` to a file, `--json` to stdout). Drive it with `--input-signal silence|sine:<hz>[,<dbfs>]|noise[:<seed>]|impulse[:<frame>]` or `--input <file.wav>`, `--param <id>=<value>[@frame]`, and `--midi note:<note>,<vel>,<on>[,<off>]`. Use `--warmup-ms`, repeatable `--initial-param <id>=<value>`, and `--settle-ms` when asynchronous initialization or parameter smoothing must finish before capture; AU defaults are conservative but configurable. `--tail-ms` continues with silent input, and `--wav-format float32` avoids analysis quantization.
+`render` takes an explicit `--plugin <bundle>`, drives it through `pulp::host::PluginSlot` block-by-block, writes a WAV, and emits the same `pulp::audio-analysis` metrics JSON as `validate summarize --json` (`--manifest <file>` to a file, `--json` to stdout). Drive it with `--input-signal` (below) or `--input <file.wav>`, `--param <id>=<value>[@frame]`, and `--midi note:<note>,<vel>,<on>[,<off>]`. Use `--warmup-ms`, repeatable `--initial-param <id>=<value>`, and `--settle-ms` when asynchronous initialization or parameter smoothing must finish before capture; AU defaults are conservative but configurable. `--tail-ms` continues with silent input, and `--wav-format float32` avoids analysis quantization.
 
-**`--param` and `--initial-param` values are in the PLAIN parameter domain** (the parameter's native `min..max`), **not normalized `[0,1]`**. An `@frame` suffix on `--param` delivers the change sample-accurately (LV2 control ports remain block-rate by format contract). Use `--in-channels 0` for instruments.
+Choose one `--input-signal` or the identical MCP `pulp_audio_render.input_signal`.
+The original choices are `silence`, `sine:<hz>[,<dbfs>]`, `noise[:<seed>]` and
+`impulse[:<frame>]`. For the following inputs use zero-based frame positions,
+frequencies above zero and below Nyquist, and −200 to 0 dBFS peak per component.
+
+| Example | What reaches the plug-in |
+|---|---|
+| `step:240,-12` | DC starting at frame 240 |
+| `burst:1000,240,480,-12` | 1 kHz sine from phase zero for 480 frames starting at 240. Fit at least two frames inside the render. |
+| `stepped-levels:1000,-36,-6,-36` | Phase-continuous sine across 2–127 levels. The stimulus frame count must divide evenly among levels. |
+| `log-sweep:20,18000,-18` | Exponential sine over the stimulus, at least two frames, distinct endpoints |
+| `multitone:250,-20,1000,-20,4000,-20` | Raw sum of 2–64 distinct frequency and level pairs. Leave headroom. |
+| `twin-tone:60,-12,7000,-24` | Exactly two distinct tones, individually scaled |
+| `pink-noise:42` | Filtered noise, scale 0.5, independent channel streams from a required unsigned 64-bit seed. Peak is unbounded by the scale. |
+
+Use `--duration-frames` for exact boundaries. Tail frames are silent at the
+input. The latency proof still uses the original noise or impulse policies.
+
+**`--param` and `--initial-param` values are in the PLAIN parameter domain** (the parameter's native `min..max`), **not normalized `[0,1]`**. An `@frame` suffix on `--param` delivers the change sample-accurately (LV2 control ports remain block-rate by format contract). For CLAP instruments without an audio input, `render` selects zero input channels automatically when the input signal is silence. This includes MIDI-only renders. An explicit `--in-channels` or an audio source still has to match the plug-in. Use `--in-channels 0` to request a zero-input render explicitly.
 
 #### Proving reported latency (`--latency-report`)
 
@@ -2516,10 +2778,11 @@ pulp audio render --plugin My.clap --out /tmp/o.wav --duration-ms 500 \
 Two policies:
 
 - **`delayed-null`** (the default with `noise`) nulls the output against the
-  input delayed by *D*, sweeping *D*. It checks **every sample**, so a
-  one-sample misreport fails. It requires the plugin to be in a declared
-  pass-through / bypass / fully-dry mode for the render — arrange that with
-  `--param`.
+  input delayed by *D*, sweeping *D*. The common window begins at the maximum
+  search delay to allow filter settling. A one-sample misreport fails at
+  zero tolerance. Set the plugin to pass-through, bypass or fully dry using
+  `--param`. To check the start of a saved recording too, use Audio Doctor
+  with `--latency --reference`.
 - **`marker`** (the default with `impulse`) finds the single onset in the output
   and subtracts its position in the input. Weaker (one onset, not every sample),
   but it works for plugins that *reshape* the signal — a convolver, a filter —
@@ -2546,9 +2809,9 @@ file appeared. The same evidence, with the same verdict, is what
 was drawn from: `null_depth_db` (how completely the delayed input explained the
 output — a pure delay line reaches the -200 dB floor; an STFT that reconstructs
 the signal nulls to about -137 dB) and `ambiguity_margin_db` (how much worse the
-best *competing* delay scored). A pass with a 2 dB margin cleared the bar but is
-one small change away from being a coin flip; read the numbers, don't just read
-the verdict.
+best *competing* delay scored). The default policy requires a margin of at
+least 12 dB. A 2 dB margin is inconclusive even if the winning delay produces
+a deep null. Try a broadband noise stimulus.
 
 **Pinning the intended value (`--latency-expect <n>`).** By default the proof is
 *self-consistency*: the audio is delayed by exactly what the plugin reports,
@@ -2725,6 +2988,11 @@ samples.
 **Status**: usable
 
 Manage the pinned Pulp SDK installation at `~/.pulp/sdk*/` used by standalone projects. `pulp create` and `pulp build` already pull the SDK in transparently when needed; `pulp sdk` is the explicit control surface.
+
+The SDK public-surface policy explains what belongs in the shared SDK and what
+belongs in a consumer repository. Read
+[`SDK public surface`](sdk-public-surface.md) before adding an installed public
+header or changing the consumption inventory.
 
 ```bash
 pulp sdk                                      # Show help
@@ -3110,24 +3378,32 @@ that exists:
 
 1. `$PULP_VELLUM_CLI`. When it is set but names a missing file, nothing else is
    tried.
-2. `vellum` on `PATH`.
-3. The Vellum an installed Pulp SDK carries for `pulp.lock`'s pinned version,
+2. The Vellum an installed Pulp SDK carries for `pulp.lock`'s pinned version,
    `<prefix>/share/pulp/vellum-sdk/<version>/vellum_cli.py`. `<prefix>` is
    found from the real path of the running CLI, and the script runs under
    `python3` with `VELLUM_SDK_ROOT` set to that directory. Only the pinned
    version's directory is used, and only when neither that directory nor the
    script is a symlink to somewhere else.
-4. For a CLI running from a build tree configured with Vellum's UI, the Vellum
+3. For a CLI running from a build tree configured with Vellum's UI, the Vellum
    SDK that build links.
+4. `vellum` on `PATH`, only when `vellum --version` reports the pinned version.
 
-When none exists, the command exits 2 and prints the commands that install
-the pinned Vellum:
+When none exists, or the one on `PATH` is another version, the command exits 2,
+names the version it found and the one it needs, and prints the commands that
+install the pinned Vellum:
 
 ```bash
 bootstrap_dir="$(mktemp -d)"
 gh release download v<version> --repo Generous-Corp/vellum --pattern install.sh --dir "$bootstrap_dir"
 sh "$bootstrap_dir/install.sh" --version <version>
 ```
+
+To use another version on purpose, set `PULP_VELLUM_CLI` to its path.
+
+`pulp import-design --project <directory>` uses the pinned archive's importer
+directly. In that project-import mode, `VELLUM_SDK_ROOT` and `VELLUM_BACKEND`
+are cleared so the archive cannot inherit an unrelated activated SDK or
+backend.
 
 ### upgrade
 

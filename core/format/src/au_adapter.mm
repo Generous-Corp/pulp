@@ -68,6 +68,7 @@
 #include <limits>
 #import <mach/mach_time.h>
 #include <memory>
+#include <pulp/format/detail/main_thread_timer.hpp>
 #include <pulp/events/plugin_main_thread.hpp>
 #include <pulp/format/adapter_boundary.hpp>
 #include <pulp/format/editor_prewarm.hpp>
@@ -447,6 +448,27 @@ struct ScopedAuV3HostWriting {
 
 // ── AUAudioUnit subclass ───────────────────────────────────────────────────
 
+// This file is built without ARC, so weak references go through the runtime.
+extern "C" {
+id objc_initWeak(id* location, id object);
+id objc_loadWeakRetained(id* location);
+void objc_destroyWeak(id* location);
+}
+
+namespace {
+struct PulpWeakUnit {
+    explicit PulpWeakUnit(id unit) {
+        objc_initWeak(&slot, unit);
+    }
+    ~PulpWeakUnit() {
+        objc_destroyWeak(&slot);
+    }
+    PulpWeakUnit(const PulpWeakUnit&) = delete;
+    PulpWeakUnit& operator=(const PulpWeakUnit&) = delete;
+    id slot = nil;
+};
+} // namespace
+
 @interface PulpAudioUnit : AUAudioUnit {
     pulp::format::au::AUBridge _bridge;
     // Captured by AUv3 view controllers. They may outlive this AUAudioUnit
@@ -456,6 +478,8 @@ struct ScopedAuV3HostWriting {
     // Declared after _bridge so it is destroyed before the processor and store
     // its editors reach; -dealloc also closes them first, explicitly.
     pulp::format::ContractSessionRegistry _contractSessions;
+    // Reports Processor::flag_state_dirty(). -dealloc stops it first.
+    pulp::format::detail::StateDirtyWatch _stateDirty;
     AUAudioUnitBus *_inputBus;
     AUAudioUnitBus *_outputBus;
     AUAudioUnitBusArray *_inputBusArray;
@@ -765,6 +789,19 @@ struct ScopedAuV3HostWriting {
 
     pulp::runtime::log_info("AU: initialized '{}' (in:{} out:{})",
         desc.name, desc.default_input_channels(), desc.default_output_channels());
+    // Weak, so a tick that races the last release finds nil instead of handing
+    // observers a unit that is already deallocating.
+    auto weakUnit = std::make_shared<PulpWeakUnit>(self);
+    _stateDirty.start(*_bridge.processor, [weakUnit] {
+        // Released even when an observer throws.
+        struct Retained {
+            PulpAudioUnit* unit;
+            ~Retained() {
+                [unit release];
+            }
+        } const strong{objc_loadWeakRetained(&weakUnit->slot)};
+        [strong.unit pulpReportStateDirty];
+    });
     return self;
 }
 
@@ -1400,6 +1437,8 @@ struct ScopedAuV3HostWriting {
 
 // Symmetric teardown of the MainThreadDispatcher backend installed in init.
 - (void)dealloc {
+    _stateDirty.stop();
+
     // Contract editors still open in a retained view close in order (gestures
     // released, detached, destroyed) while the processor and store exist.
     _contractSessions.close_all();
@@ -1930,6 +1969,38 @@ struct ScopedAuV3HostWriting {
             bridge->param_events.sort();
         } // end MIDI-input no-alloc scope
 
+        // Forward what is in midi_out to the host via the AUv3
+        // MIDIOutputEventBlock. The block is installed by the host on an
+        // ARC-managed retained property; we capture it via `self` at
+        // block-creation time so the retain cycle stays safe.
+        const auto forward_midi_out = [&] {
+            if (midi_out.size() > 0) {
+                AUMIDIOutputEventBlock outBlock = self.MIDIOutputEventBlock;
+                if (outBlock) {
+                    for (const auto& e : midi_out) {
+                        const auto blockSampleTime =
+                            (timestamp && (timestamp->mFlags & kAudioTimeStampSampleTimeValid) != 0)
+                                ? timestamp->mSampleTime
+                                : static_cast<AUEventSampleTime>(AUEventSampleTimeImmediate);
+                        const AUEventSampleTime sampleTime = static_cast<AUEventSampleTime>(
+                            pulp::format::detail::au_event_sample_time(
+                                blockSampleTime, e.sample_offset,
+                                static_cast<int64_t>(AUEventSampleTimeImmediate)));
+                        uint8_t bytes[3] = {0, 0, 0};
+                        const uint32_t n = e.message.length();
+                        if (n >= 1)
+                            bytes[0] = e.data()[0];
+                        if (n >= 2)
+                            bytes[1] = e.data()[1];
+                        if (n >= 3)
+                            bytes[2] = e.data()[2];
+                        // cable = 0 (single-port AUv3), length = short-msg size.
+                        outBlock(sampleTime, 0, static_cast<NSInteger>(n), bytes);
+                    }
+                }
+            }
+        };
+
         // Bypass short-circuit. Consult the plugin's Bypass parameter when it
         // has one; otherwise the bridge-local atomic the host wrote via
         // setShouldBypassEffect:. When bypassed we skip `processor_->process()`
@@ -1937,9 +2008,7 @@ struct ScopedAuV3HostWriting {
         //   * effects (input_channels > 0): copy input → output per
         //     channel, padding extra outputs with silence;
         //   * instruments / generators: zero-fill (no input to copy).
-        // MIDI output is intentionally empty when bypassed — matches
-        // every DAW's expectation that a bypassed effect does not emit
-        // arpeggiator notes or MIDI FX into the host's bus.
+        // Bypass emits only releases for MIDI the processor left held.
         const bool bypassed = (bridge->bypass_param_id != 0)
             ? (bridge->store.get_value(bridge->bypass_param_id) >= 0.5f)
             : bridge->bypass_flag.load(std::memory_order_acquire);
@@ -1960,6 +2029,11 @@ struct ScopedAuV3HostWriting {
             // implementorValueProvider reads the store live, so the host
             // reflects the settled value on its next poll.
             bridge->store.reset_triggers_rt();
+            // The processor cannot end what it left sounding while it is bypassed.
+            if (bridge->panic_state) {
+                bridge->panic_state->release_held(midi_out);
+                forward_midi_out();
+            }
             bridge->timing_block_skipped = true;
             bridge->refused_event_reset_pending =
                 bridge->refused_event_reset_pending || event_admission.refused != 0;
@@ -1990,7 +2064,9 @@ struct ScopedAuV3HostWriting {
             NSInteger time_sig_denominator = 0;
             double current_beat_position = 0.0;
             NSInteger sample_offset_to_next_beat = 0;
-            double current_measure_downbeat_position = 0.0;
+            // NaN, not zero: a host that returns YES without writing the
+            // downbeat must not look like a bar starting at the origin.
+            double current_measure_downbeat_position = std::numeric_limits<double>::quiet_NaN();
             const BOOL ok = musicalContextBlock(
                 &tempo_bpm,
                 &time_sig_numerator,
@@ -2012,6 +2088,7 @@ struct ScopedAuV3HostWriting {
                 ctx.position_beats = current_beat_position;
                 ctx.transport_validity.set(
                     pulp::format::TransportField::BeatPosition);
+                pulp::format::detail::set_host_bar_start(ctx, current_measure_downbeat_position);
             }
         }
         bool timing_has_transport = false;
@@ -2322,28 +2399,7 @@ struct ScopedAuV3HostWriting {
             });
         }
 
-        // Forward any MIDI the Processor emitted to the host via the AUv3
-        // MIDIOutputEventBlock. The block is installed by the host on an
-        // ARC-managed retained property; we capture it via `self` at
-        // block-creation time so the retain cycle stays safe.
-        if (midi_out.size() > 0) {
-            AUMIDIOutputEventBlock outBlock = self.MIDIOutputEventBlock;
-            if (outBlock) {
-                for (const auto& e : midi_out) {
-                    const AUEventSampleTime sampleTime =
-                        static_cast<AUEventSampleTime>(pulp::format::detail::au_event_sample_time(
-                            timestamp->mSampleTime, e.sample_offset,
-                            static_cast<int64_t>(AUEventSampleTimeImmediate)));
-                    uint8_t bytes[3] = {0, 0, 0};
-                    const uint32_t n = e.message.length();
-                    if (n >= 1) bytes[0] = e.data()[0];
-                    if (n >= 2) bytes[1] = e.data()[1];
-                    if (n >= 3) bytes[2] = e.data()[2];
-                    // cable = 0 (single-port AUv3), length = short-msg size.
-                    outBlock(sampleTime, 0, static_cast<NSInteger>(n), bytes);
-                }
-            }
-        }
+        forward_midi_out();
 
         return noErr;
     };
@@ -2475,6 +2531,24 @@ struct ScopedAuV3HostWriting {
     NSMutableDictionary *state = [[super fullState] mutableCopy] ?: [NSMutableDictionary new];
     state[@"pulpState"] = nsData;
     return state;
+}
+
+// Apple documents no "state changed" notice. These are the observable keys for
+// the saved state, with currentPreset for hosts that only follow that.
+- (void)pulpReportStateDirty {
+    // As in AU v2, a preset notice must not interrupt an automation gesture.
+    if (!_stateDirty.take(_bridge.store.open_gesture_count() != 0))
+        return;
+    [self willChangeValueForKey:@"fullState"];
+    [self willChangeValueForKey:@"fullStateForDocument"];
+    [self willChangeValueForKey:@"currentPreset"];
+    [self didChangeValueForKey:@"currentPreset"];
+    [self didChangeValueForKey:@"fullStateForDocument"];
+    [self didChangeValueForKey:@"fullState"];
+}
+
+- (void)pulpPublishStateDirty {
+    _stateDirty.poll();
 }
 
 - (void)setFullState:(NSDictionary<NSString *, id> *)fullState {

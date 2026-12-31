@@ -53,7 +53,10 @@ if(NOT WIN32)
     pulp_reload_host_ui(pulp-test-reload-data-display)
     add_dependencies(pulp-test-reload-data-display pulp-reload-logic-meter)
     target_compile_definitions(pulp-test-reload-data-display PRIVATE
+        PULP_RELOAD_DEV_WATCHER=1
         RELOAD_LOGIC_METER="$<TARGET_FILE:pulp-reload-logic-meter>")
+    set_property(TARGET pulp-test-reload-data-display
+        PROPERTY PULP_RELOAD_DEV_WATCHER_OVERRIDE ON)
     catch_discover_tests(pulp-test-reload-data-display
         PROPERTIES LABELS "pr;format;reload;data-display")
 endif()

@@ -3,6 +3,13 @@
 # than only where PULP_HAS_RACK is set. Where a Rack install would widen a
 # check (test_pack_links, test_prompt_fidelity) the test says so and still
 # asserts everything that does not need it.
+add_executable(pulp-test-rack-module-descriptor test_rack_module_descriptor.cpp)
+target_compile_features(pulp-test-rack-module-descriptor PRIVATE cxx_std_20)
+target_include_directories(pulp-test-rack-module-descriptor PRIVATE
+    "${CMAKE_SOURCE_DIR}/core/format/include")
+add_test(NAME pulp-test-rack-module-descriptor COMMAND pulp-test-rack-module-descriptor)
+set_tests_properties(pulp-test-rack-module-descriptor PROPERTIES LABELS "rack;format" TIMEOUT 30)
+
 if(Python3_Interpreter_FOUND)
     add_test(NAME rack-archive-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/rack/test_archive.py")
@@ -43,6 +50,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME rack-generation-lock-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/rack/test_generation_lock.py")
     set_tests_properties(rack-generation-lock-selftest PROPERTIES LABELS "rack;selftest" TIMEOUT 300)
+    add_test(NAME rack-generation-reliability-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/rack/test_generation_reliability.py")
+    set_tests_properties(rack-generation-reliability-selftest PROPERTIES LABELS "rack;selftest" TIMEOUT 120)
     add_test(NAME rack-prompt-fidelity-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/rack/test_prompt_fidelity.py")
     set_tests_properties(rack-prompt-fidelity-selftest PROPERTIES LABELS "rack;selftest" TIMEOUT 600)

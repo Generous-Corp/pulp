@@ -68,6 +68,8 @@ import { readInteractionPlan } from "./interaction_plan.mjs";
 import {
   armCleanupDeadline,
   createCaptureProgress,
+  pageAnswerLimitMs,
+  pageLoss,
 } from "./lifecycle.mjs";
 import { evaluateDesignTokens } from "./tokens.mjs";
 import { evaluateDocumentCanvas } from "./document_canvas.mjs";
@@ -1418,8 +1420,9 @@ async function runCapture(options) {
     : new Map();
   const authorized = await authorizeInput(rootPath, inputPath);
   const sourceBytes = await readFile(authorized.input);
-  const profileDir = await createEmptyProfile(
-    options.values.get("--profile-dir"));
+  const profileArg = options.values.get("--profile-dir");
+  let profileDir = await createEmptyProfile(profileArg);
+  const profileDirs = [profileDir];
   await mkdir(outputDir, { recursive: true });
 
   const progress = createCaptureProgress("loopback-server");
@@ -1429,6 +1432,7 @@ async function runCapture(options) {
   const browserCustody = createBrowserCustody();
   let cdp;
   let browser;
+  let restarted = false;
   let cleanupPromise;
   const cleanup = () => {
     cleanupPromise ??= (async () => {
@@ -1436,12 +1440,14 @@ async function runCapture(options) {
       await browserCustody.release();
       await denyProxy?.close();
       await server?.close();
-      await rm(profileDir, {
-        force: true,
-        recursive: true,
-        maxRetries: 3,
-        retryDelay: 50,
-      });
+      for (const directory of profileDirs) {
+        await rm(directory, {
+          force: true,
+          recursive: true,
+          maxRetries: 3,
+          retryDelay: 50,
+        });
+      }
     })();
     return cleanupPromise;
   };
@@ -1452,7 +1458,8 @@ async function runCapture(options) {
     cleanup,
     onExpiring: () => {
       expiry.phase = progress.phase;
-      expiry.summary = progress.describe();
+      expiry.summary = progress.describe() +
+        (restarted ? "; the browser had been restarted once" : "");
     },
     onExpired: () => exitAfterCleanupDeadline(expiry, outputDir, browser),
   });
@@ -1462,7 +1469,6 @@ async function runCapture(options) {
     if (!allowNetwork || resolvedExternalOrigins.size === 0) {
       denyProxy = await serveDenyProxy();
     }
-    progress.enterPhase("browser-launch");
     // The page is laid out and rastered at `dpr` through
     // Emulation.setDeviceMetricsOverride, but Chrome composites a
     // backdrop-filter against the browser's own device scale. Headless runs
@@ -1473,72 +1479,96 @@ async function runCapture(options) {
     // emulation does, so it follows the capture scale if DPR 2 stops being the
     // only one accepted above.
     const deviceScaleArgs = [`--force-device-scale-factor=${dpr}`];
-    launched = await launchBrowser(
-      browserPath, profileDir, timeoutMs,
-      (child) => browserCustody.adopt(child),
-      denyProxy
-        ? [
-            ...deviceScaleArgs,
-            "--disable-quic",
-            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-            `--proxy-server=${denyProxy.url}`,
-            `--proxy-bypass-list=<-loopback>;${server.origin}`,
-          ]
-        : [
-            ...deviceScaleArgs,
-            "--disable-quic",
-            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-            `--host-resolver-rules=${
-              hostResolverRules(resolvedExternalOrigins)}`,
-          ]);
-    cdp = new Cdp(launched.pipe, timeoutMs, progress);
-    await cdp.open();
-    await cdp.attachToPage();
+    let healthMonitor;
+    let responseStatuses;
+    let networkGuard;
+    let pendingNetwork;
+    // Launches a browser and loads the page. Its `crashed` promise settles when
+    // this page's renderer crashes.
+    const openPage = async () => {
+      progress.enterPhase("browser-launch");
+      launched = await launchBrowser(
+        browserPath, profileDir, timeoutMs,
+        (child) => browserCustody.adopt(child),
+        denyProxy
+          ? [
+              ...deviceScaleArgs,
+              "--disable-quic",
+              "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+              "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+              `--proxy-server=${denyProxy.url}`,
+              `--proxy-bypass-list=<-loopback>;${server.origin}`,
+            ]
+          : [
+              ...deviceScaleArgs,
+              "--disable-quic",
+              "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+              `--host-resolver-rules=${
+                hostResolverRules(resolvedExternalOrigins)}`,
+            ]);
+      cdp = new Cdp(launched.pipe, timeoutMs, progress);
+      await cdp.open();
+      await cdp.attachToPage();
+      const crashed = new Promise((resolve) => {
+        cdp.on("Inspector.targetCrashed", resolve);
+      });
 
-    progress.enterPhase("page-configuration");
-    browser = reportBrowser(await cdp.call("Browser.getVersion"));
-    const expectedBrowser = {
-      product: canonicalBrowserProduct(
-        options.values.get("--browser-product") ?? ""),
-      version: options.values.get("--browser-version") ?? "",
-      protocol_version: options.values.get("--browser-protocol-version") ?? "",
-      build_hash: options.values.get("--browser-build-hash") ?? "",
+      progress.enterPhase("page-configuration");
+      browser = reportBrowser(await cdp.call("Browser.getVersion"));
+      const expectedBrowser = {
+        product: canonicalBrowserProduct(
+          options.values.get("--browser-product") ?? ""),
+        version: options.values.get("--browser-version") ?? "",
+        protocol_version: options.values.get("--browser-protocol-version") ?? "",
+        build_hash: options.values.get("--browser-build-hash") ?? "",
+      };
+      if ((expectedBrowser.product &&
+           browser.product !== expectedBrowser.product) ||
+          (expectedBrowser.version && browser.version !== expectedBrowser.version) ||
+          (expectedBrowser.protocol_version &&
+           browser.protocol_version !== expectedBrowser.protocol_version) ||
+          (expectedBrowser.build_hash &&
+           browser.build_hash !== expectedBrowser.build_hash)) {
+        const error = new Error(
+          `selected browser identity changed during capture: expected ` +
+          `${expectedBrowser.product}/${expectedBrowser.version} ` +
+          `protocol=${expectedBrowser.protocol_version} ` +
+          `build=${expectedBrowser.build_hash}, got ` +
+          `${browser.product}/${browser.version} ` +
+          `protocol=${browser.protocol_version} build=${browser.build_hash}`);
+        error.code = "browser-identity-drift";
+        throw error;
+      }
+      await configurePage(cdp, initialWidth, initialHeight, dpr);
+      await installDynamicWorkTracker(cdp);
+      healthMonitor = installCaptureHealthMonitor(cdp);
+      responseStatuses = recordResponseStatuses(cdp);
+      networkGuard = installNetworkGuard(
+        cdp, server.origin, allowedExternalOrigins, server.privatePrefix);
+      await networkGuard.enable();
+      const requests = new Set();
+      pendingNetwork = requests;
+      cdp.on("Network.requestWillBeSent", ({ requestId }) => {
+        requests.add(requestId);
+      });
+      cdp.on("Network.loadingFinished", ({ requestId }) => {
+        requests.delete(requestId);
+      });
+      cdp.on("Network.loadingFailed", ({ requestId }) => {
+        requests.delete(requestId);
+      });
+
+      progress.enterPhase("navigation");
+      const loaded = cdp.waitFor("Page.loadEventFired");
+      const navigation = await cdp.call("Page.navigate", {
+        url: server.entryUrl,
+      });
+      if (navigation.errorText) {
+        throw new Error(`navigation failed: ${navigation.errorText}`);
+      }
+      await loaded;
+      return { crashed };
     };
-    if ((expectedBrowser.product &&
-         browser.product !== expectedBrowser.product) ||
-        (expectedBrowser.version && browser.version !== expectedBrowser.version) ||
-        (expectedBrowser.protocol_version &&
-         browser.protocol_version !== expectedBrowser.protocol_version) ||
-        (expectedBrowser.build_hash &&
-         browser.build_hash !== expectedBrowser.build_hash)) {
-      const error = new Error(
-        `selected browser identity changed during capture: expected ` +
-        `${expectedBrowser.product}/${expectedBrowser.version} ` +
-        `protocol=${expectedBrowser.protocol_version} ` +
-        `build=${expectedBrowser.build_hash}, got ` +
-        `${browser.product}/${browser.version} ` +
-        `protocol=${browser.protocol_version} build=${browser.build_hash}`);
-      error.code = "browser-identity-drift";
-      throw error;
-    }
-    await configurePage(cdp, initialWidth, initialHeight, dpr);
-    await installDynamicWorkTracker(cdp);
-    const healthMonitor = installCaptureHealthMonitor(cdp);
-    const responseStatuses = recordResponseStatuses(cdp);
-    const networkGuard = installNetworkGuard(
-      cdp, server.origin, allowedExternalOrigins, server.privatePrefix);
-    await networkGuard.enable();
-    const pendingNetwork = new Set();
-    cdp.on("Network.requestWillBeSent", ({ requestId }) => {
-      pendingNetwork.add(requestId);
-    });
-    cdp.on("Network.loadingFinished", ({ requestId }) => {
-      pendingNetwork.delete(requestId);
-    });
-    cdp.on("Network.loadingFailed", ({ requestId }) => {
-      pendingNetwork.delete(requestId);
-    });
 
     // Each page-settle round first settles the Web Animations and videos the
     // page has by then, so a moving one, including one started mid-settle by
@@ -1548,18 +1578,33 @@ async function runCapture(options) {
       beforeSample: () => freezeMotion(cdp, { declareSources: false }),
     });
 
-    progress.enterPhase("navigation");
-    const loaded = cdp.waitFor("Page.loadEventFired");
-    const navigation = await cdp.call("Page.navigate", {
-      url: server.entryUrl,
-    });
-    if (navigation.errorText) {
-      throw new Error(`navigation failed: ${navigation.errorText}`);
-    }
-    await loaded;
-
+    // A page that is lost before it answered once has given the capture
+    // nothing yet, so one fresh browser may start over, under the same
+    // deadline. A second loss fails the capture.
+    let { crashed } = await openPage();
     progress.enterPhase("page-settle");
-    await disableMotion(cdp);
+    let loss = await pageLoss(
+      () => disableMotion(cdp), crashed, pageAnswerLimitMs(timeoutMs));
+    if (loss) {
+      writeSync(process.stderr.fd,
+        `[browser-capture] the loaded page is lost: ${loss}; ` +
+        "restarting the browser once\n");
+      restarted = true;
+      progress.enterPhase("browser-restart");
+      await browserCustody.discard();
+      profileDir = await createEmptyProfile(
+        profileArg ? `${profileArg}-restart` : undefined);
+      profileDirs.push(profileDir);
+      ({ crashed } = await openPage());
+      progress.enterPhase("page-settle");
+      loss = await pageLoss(() => disableMotion(cdp), crashed);
+    }
+    if (loss) {
+      const error = new Error(
+        `the loaded page is lost: ${loss}; the browser had been restarted once`);
+      error.code = "browser-page-lost";
+      throw error;
+    }
     const firstSettle = await settleFrozen({
       networkIdle: () => pendingNetwork.size === 0,
       // Runnable design frameworks can briefly plateau before their
@@ -2277,10 +2322,18 @@ async function runCapture(options) {
     const snapshotBytes = await progress.time("serialize:dom-snapshot", () =>
       Buffer.from(serializeJson({
         ...sanitizedSnapshot,
+        // Bounds have been normalized to CSS pixels. Record Chrome's launch
+        // scale separately so a reader knows which grid painted those bounds.
+        // An older, emulation-only capture could have this same PNG size.
+        paintDeviceScale: dpr,
         computedStyleNames: COMPUTED_STYLES,
         formControlTheme,
         documentCanvas,
       }), "utf8"));
+    // Bind measured font metrics to the exact snapshot whose layout they
+    // describe. Consumers can reject a stale sidecar before using its scale.
+    const snapshotSha256 = sha256(snapshotBytes);
+    platformFontReport.snapshot_sha256 = snapshotSha256;
     const interactionReportBytes = interactionReport
       ? serializeJson(interactionReport)
       : "";
@@ -2430,7 +2483,7 @@ async function runCapture(options) {
           snapshot.documents?.[0]?.layout?.nodeIndex?.length ?? 0,
         paint_order: true,
         snapshot_asset: "dom-snapshot.json",
-        snapshot_sha256: sha256(snapshotBytes),
+        snapshot_sha256: snapshotSha256,
       }],
       assets: [{
         id: "reference:browser",

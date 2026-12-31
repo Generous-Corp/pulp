@@ -1226,10 +1226,18 @@ def _event_projection(contract: Contract) -> tuple[dict[str, Any] | None, str | 
         return None, "event-class-v2 profile declarations must be unique"
     if len(omit_labels) != 1:
         return None, "event-class-v2 requires exactly one legacy omit label"
-    if any(label in matching[0].expect for label in labels):
-        return None, "pre-dispatch selector already contains an event-class label"
-    if any(label not in matching[0].expect for label in omit_labels):
-        return None, "omit_labels contains a label absent from the base selector"
+    # build.yml rewrites a selector only when it lacks the event's own class. A
+    # selector that carries one therefore reaches that event as written, so it
+    # may hold neither an omit label nor a second class label.
+    carried = [label for label in labels if label in matching[0].expect]
+    if carried and (len(carried) > 1
+                    or any(label in matching[0].expect for label in omit_labels)):
+        return None, ("pre-dispatch selector carries an event-class label together "
+                      "with an omit label or a second class label")
+    # Otherwise the rewrite drops both kinds before appending this event's class,
+    # so neither is part of the base.
+    base = [label for label in matching[0].expect
+            if label not in omit_labels and label not in labels]
     tiers = [{key: row[key] for key in ("label", "workflow", "runner_group_id")}
              for row in classes]
     return {
@@ -1241,8 +1249,7 @@ def _event_projection(contract: Contract) -> tuple[dict[str, Any] | None, str | 
         "lease_priority": {row["event"]: row["lease_priority"] for row in classes},
         "pulp_lane": {
             "assignment_mode": spec["assignment_mode"],
-            "base_labels": [label for label in matching[0].expect
-                            if label not in omit_labels],
+            "base_labels": base,
             "omit_labels": omit_labels,
             "repo": spec["repo"],
             "runner_group_id": tiers[0]["runner_group_id"],
@@ -1736,7 +1743,14 @@ def _check_lane(
         ))
         return findings
 
-    if actual != lane.expect:
+    # A GitHub-hosted label routes the same whether it is stored as a bare string
+    # or a one-element array.
+    def routed(value: Any) -> Any:
+        if isinstance(value, str) and value in contract.github_hosted_labels:
+            return [value]
+        return value
+
+    if routed(actual) != routed(lane.expect):
         findings.append(Finding(
             ERROR, "drift", lane.variable,
             f"live value {json.dumps(actual)} != contracted {json.dumps(lane.expect)}. "

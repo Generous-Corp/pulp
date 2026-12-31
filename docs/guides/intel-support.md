@@ -248,3 +248,9 @@ it — **with a reason** — in `tools/scripts/intel_canary_allowlist.txt`. Do
 **not** weaken the lint: a finding on a healthy tree is a real regression to fix
 at the source. See the `.agents/skills/intel-canary` skill for the maintenance
 contract.
+
+## The UI comes from Vellum
+
+The Intel release SDK serves its UI from the pinned Vellum SDK, as the Apple
+silicon SDK does. Vellum's Intel SDK has no web output files, RmlUi, Node, native
+design tools, authoring command or C host library. Pulp links none of them.

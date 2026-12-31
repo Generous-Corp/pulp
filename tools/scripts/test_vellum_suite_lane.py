@@ -4,7 +4,10 @@ scan and the generated lane project."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -37,9 +40,11 @@ class AccountTests(unittest.TestCase):
 
     def test_an_option_gated_entry_is_still_retired(self) -> None:
         self.list.write_text('set(_l\n    "pulp-test-gpu|pulp-ui|PULP_ENABLE_GPU"\n'
+                             '    "pulp-test-mac-gpu|pulp-ui|APPLE+PULP_ENABLE_GPU"\n'
                              '    "pulp-test-cli|control-full:pulp-standalone"\n)\n',
                              encoding="utf-8")
-        self.assertEqual(lane.retired_ui_suites(self.list), {"pulp-test-gpu": "pulp-ui"})
+        self.assertEqual(lane.retired_ui_suites(self.list),
+                         {"pulp-test-gpu": "pulp-ui", "pulp-test-mac-gpu": "pulp-ui"})
 
     def test_complete_manifest_passes(self) -> None:
         manifest = {"pulp-test-a": {"disposition": "lane"}, "pulp-test-b": {"disposition": "lane-queued"}}
@@ -95,6 +100,14 @@ class RespellTests(unittest.TestCase):
         self.assertEqual(lane.blockers(["SkString s;\nauto t = SkString(\"x\");\n"]), ["vellum-side-skia"])
         self.assertEqual(lane.blockers(['#include "include/core/SkCanvas.h"\n']), ["vellum-side-skia"])
         self.assertEqual(lane.blockers(["#include <pulp/view/view.hpp>\nSkiaThing x;\n"]), [])
+
+    def test_audio_respelling_moves_legacy_svg_declarations_to_provider_namespace(self) -> None:
+        source = ('#include <pulp/view/musical_typing_keyboard.hpp>\n'
+                  'namespace pulp::view::detail { const char* musical_typing_typing_svg_b64(); }\n')
+        out = lane.respell(source)
+        self.assertIn("#include <pulp/vellum_audio/musical_typing_keyboard.hpp>", out)
+        self.assertIn("namespace pulp::vellum_audio::detail", out)
+        self.assertNotIn("namespace vellum::view::detail", out)
 
 
 class GenerateTests(unittest.TestCase):
@@ -152,12 +165,56 @@ class GenerateTests(unittest.TestCase):
         with self.assertRaisesRegex(lane.LaneError, "no recorded registration"):
             lane.generate(self.reg, {"pulp-test-x": {"disposition": "lane"}}, self.root / "out", self.root / "c")
 
+    def test_cases_newer_than_the_pinned_vellum_are_left_out_and_named(self) -> None:
+        guard, (header, _) = next(iter(lane.NEWER_API.items()))
+        source = self.root / "src/test/test_a.cpp"
+        source.write_text(f"int old_case;\n#ifndef {guard}\nint new_case;\n#endif\n", encoding="utf-8")
+        build = self.root / "build"
+        build.mkdir()
+        sdk = self.root / "sdk"
+        (build / "CMakeCache.txt").write_text(f"Vellum_DIR:PATH={sdk}/lib/cmake/Vellum\n", encoding="utf-8")
+        include = lane.sdk_include_from_cache(build)
+        manifest = {"pulp-test-a": {"disposition": "lane"}}
+
+        def run() -> tuple[bool, str]:
+            log = io.StringIO()
+            with contextlib.redirect_stdout(log):
+                lane.generate(self.reg, manifest, self.root / "out", self.root / "c", sdk_include=include)
+            suites = json.loads((self.root / "out/suites.json").read_text(encoding="utf-8"))
+            return guard in suites[0]["definitions"], log.getvalue()
+
+        # Without the header nothing is known, so nothing is left out quietly.
+        with self.assertRaisesRegex(lane.LaneError, "cannot tell what the pinned Vellum has"):
+            run()
+        (include / header).parent.mkdir(parents=True)
+        (include / header).write_text("/// EditorCallScope is only named here.\n", encoding="utf-8")
+        left_out, log = run()
+        self.assertTrue(left_out)
+        self.assertIn(f"NOT RUN: the cases of pulp-test-a under {guard}", log)
+        (include / header).write_text("class EditorCallScope {\n};\n", encoding="utf-8")
+        self.assertEqual(run(), (False, ""))
+
+    def test_the_guards_in_the_tests_are_the_ones_the_lane_knows(self) -> None:
+        # A misspelt guard would never be defined, so its cases would not build.
+        sources = [(lane.REPO / path).read_text(encoding="utf-8") for path in (
+            "test/test_view_lifecycle_contract.cpp", "test/test_widget_bridge_dispatch_global_key.cpp")]
+        used = {name for text in sources for name in re.findall(r"\bPULP_LANE_VELLUM_LACKS_\w+", text)}
+        self.assertEqual(used, set(lane.NEWER_API))
+
     def test_empty_lane_generates_a_zero_suite_guard(self) -> None:
         out = self.root / "empty-out"
         lane.generate(self.reg, {}, out, self.root / "catch2")
         cmake = (out / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("if(_count GREATER 0)", cmake)
         self.assertIn("endif()\n", cmake)
+
+    def test_installed_lane_attaches_png_helper_only_to_affected_suites(self) -> None:
+        cmake = lane._lane_cmake(self.root / "catch2", self.root / "src/test", self.root / "src")
+        self.assertIn('if(APPLE AND (_name STREQUAL "pulp-test-auto-ui"', cmake)
+        self.assertIn('OR _name STREQUAL "pulp-test-css-gradient-interpolation"', cmake)
+        self.assertIn('"' + str(self.root / "src/test/png_rgba_decode_apple.cpp") + '"', cmake)
+        self.assertEqual(cmake.count("png_rgba_decode_apple.cpp"), 1)
+        self.assertEqual(cmake.count('"-framework ImageIO"'), 1)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,9 @@
 #include "host_run_loop_lease.hpp"
 
 #include <pulp/events/main_thread_dispatcher.hpp>
+#include <pulp/events/plugin_main_thread.hpp>
 #include <pulp/platform/main_thread.hpp>
+#include <pulp/runtime/log.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -250,6 +252,39 @@ bool post_to_main_thread(std::function<void()>& fn) {
     fn = std::move(*box);
     return false;
 #endif
+}
+
+void StateDirtyWatch::begin_polls() {
+    state_->backend = events::register_plugin_backend();
+    schedule(state_);
+}
+
+void StateDirtyWatch::end_polls() {
+    if (state_->backend != 0) {
+        events::unregister_plugin_backend(state_->backend);
+        state_->backend = 0;
+    }
+}
+
+void StateDirtyWatch::schedule(const std::shared_ptr<State>& state) {
+    const bool posted = events::MainThreadDispatcher::call_async_after(
+        [state] {
+            bool again = true;
+            try {
+                again = poll(*state);
+            } catch (...) {
+                // A host listener threw. The dispatcher would swallow it and
+                // the chain would end, losing every later change.
+                runtime::log_warn("Unsaved-state check: telling the host threw; still checking");
+            }
+            if (again)
+                schedule(state);
+        },
+        kPollIntervalMs);
+    // Without a backend no poll is expected and the adapter's own host
+    // callbacks deliver the flag.
+    if (!posted && events::MainThreadDispatcher::has_backend())
+        runtime::log_warn("Unsaved-state check: the main thread refused it, so it has stopped");
 }
 
 } // namespace pulp::format::detail

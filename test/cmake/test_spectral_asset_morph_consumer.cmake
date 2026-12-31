@@ -47,3 +47,7 @@ execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${_build}"
 if(NOT _listing MATCHES "Total Tests: 2([^0-9]|$)")
     message(FATAL_ERROR "Public consumer expected two tests:\n${_listing}")
 endif()
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

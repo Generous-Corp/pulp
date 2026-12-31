@@ -547,6 +547,73 @@ def _fenced_line_indices(lines: list[str]) -> set[int]:
     return masked
 
 
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+
+
+def markdown_section_lines(text: str) -> dict[str, set[int]]:
+    """Heading anchor -> the 0-based lines of its section, subsections included.
+
+    Anchors are GitHub's: lower case, punctuation dropped, spaces as hyphens.
+    Lines inside a closed code fence are never headings. Headings that share an
+    anchor share an entry.
+    """
+    lines = text.splitlines()
+    fenced = _fenced_line_indices(lines)
+    sections: dict[str, set[int]] = {}
+    open_sections: list[tuple[int, str]] = []
+    for index, line in enumerate(lines):
+        found = None if index in fenced else _HEADING_RE.match(line)
+        if found is not None:
+            level = len(found.group(1))
+            open_sections = [item for item in open_sections if item[0] < level]
+            anchor = re.sub(r"[^\w\- ]", "", found.group(2).lower()).replace(" ", "-")
+            open_sections.append((level, anchor))
+        for _, anchor in open_sections:
+            sections.setdefault(anchor, set()).add(index)
+    return sections
+
+
+def git_changed_sections(base: str, head: str, path: str) -> tuple[set[str], set[str]] | None:
+    """Anchors of a markdown file: those ``base...head`` changed, and all of them.
+
+    A section is changed when a line was added to it at ``head`` or removed from
+    it at the merge base, so adding, deleting or renaming a section names it. The
+    second set holds every anchor of either side.
+
+    None when the changed lines cannot be told: git failed, the page is not
+    UTF-8 text, or the diff shows no lines (a binary file or a mode change). The
+    caller must then treat the whole page as changed.
+    """
+    def git(*arguments: str) -> str:
+        return _run_git(["git", *arguments], check=True, capture_output=True,
+                        text=True, encoding="utf-8").stdout
+
+    try:
+        merge_base = git("merge-base", base, head).strip()
+        diff = git("diff", "--no-ext-diff", "--no-color", "--no-renames", "--unified=0",
+                   merge_base, head, "--", path)
+        # A page that one side does not have is empty there.
+        pages = [git("show", f"{revision}:{path}") if git("ls-tree", "--name-only", revision, "--", path) else ""
+                 for revision in (merge_base, head)]
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+    touched: tuple[set[int], set[int]] = (set(), set())
+    for hunk in re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", diff, re.MULTILINE):
+        for side, start, count in ((0, hunk[1], hunk[2]), (1, hunk[3], hunk[4])):
+            first = int(start) - 1
+            touched[side].update(range(first, first + int(count if count is not None else 1)))
+    if not any(touched):
+        return None
+    changed: set[str] = set()
+    known: set[str] = set()
+    for text, lines in zip(pages, touched):
+        for anchor, owned in markdown_section_lines(text).items():
+            known.add(anchor)
+            if owned & lines:
+                changed.add(anchor)
+    return changed, known
+
+
 def _parse_trailer_block(body: str) -> dict[str, list[str]]:
     trailers = _run_git(
         ["git", "interpret-trailers", "--parse"],

@@ -6,7 +6,7 @@
 // a plugin. Verbs:
 //   summarize <file.wav> [--json]          — agent-readable signal summary
 //   doctor    <file.wav> [--thd] [--response f1,f2,...] [options]
-//   compare   <a.wav> <b.wav> [--mode null|spectral] [--tolerance <dbfs>]
+//   compare   <reference.wav> <candidate.wav> [--mode null|spectral] [--tolerance <dbfs>] [--json]
 //   assert    <dir-or-assertions.json>     — re-check stored assertions
 //
 // Existing `pulp audio model/excerpt-find/read-bundle` behavior is untouched;

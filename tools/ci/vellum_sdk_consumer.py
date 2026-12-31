@@ -5,7 +5,7 @@ Three subcommands back the `vellum-sdk-consumer` workflow:
 
 resolve
     Find the newest successful "Locked macOS GPU proof" push run on Vellum
-    main, download its `vellum-gpu-macos-arm64-evidence` artifact, check the
+    main, download its `vellum-gpu-macos-arm64-evidence-attempt-N` artifact, check the
     SDK archive against the artifact's SHA256SUMS, unpack it, and write a
     receipt naming the run id, head sha, artifact id, archive sha256 and the
     Pulp commit checked. With --skip-if-unchanged or --previous-receipt it
@@ -61,7 +61,10 @@ GPU_WORKFLOW_NAME = "Locked macOS GPU proof"
 # the API lists for this path (`repos/Generous-Corp/vellum/actions/workflows`).
 GPU_WORKFLOW_PATH = ".github/workflows/gpu-macos.yml"
 GPU_WORKFLOW_ID = 318592245
+# Vellum adds `-attempt-N` with the run attempt that uploaded it. Runs from
+# before that change carry the bare name.
 EVIDENCE_ARTIFACT = "vellum-gpu-macos-arm64-evidence"
+EVIDENCE_ARTIFACT_RE = re.compile(re.escape(EVIDENCE_ARTIFACT) + r"(?:-attempt-([1-9][0-9]*))?")
 ARCHIVE_PREFIX = "vellum-sdk-"
 ARCHIVE_SUFFIX = "-darwin-arm64.tar.gz"
 RECEIPT_SCHEMA = "pulp.vellum-sdk-consumer.receipt.v1"
@@ -120,6 +123,17 @@ def _api(path: str, token: str, *, raw: bool = False):
     except urllib.error.URLError as error:
         raise ResolveError(f"GET {path}: {error.reason}") from error
     return body if raw else json.loads(body)
+
+
+def newest_evidence(artifacts: list[dict]) -> list[dict]:
+    """The evidence artifacts of the newest attempt that uploaded any.
+
+    A failed attempt uploads evidence too, so an older attempt never stands in
+    for a newer one, even when the newer one has expired."""
+    found = [(int(match.group(1) or 0), artifact) for artifact in artifacts
+             if (match := EVIDENCE_ARTIFACT_RE.fullmatch(artifact.get("name") or ""))]
+    newest = max((attempt for attempt, _ in found), default=0)
+    return [artifact for attempt, artifact in found if attempt == newest]
 
 
 def pick_run(runs: list[dict]) -> dict:
@@ -203,7 +217,7 @@ def _reuse_chain(run: dict, fetch_artifacts, fetch_run, fetch_reuse_source,
     chain = [run["id"]]
     current = run
     for _ in range(max_depth):
-        matches = [a for a in fetch_artifacts(current) if a.get("name") == EVIDENCE_ARTIFACT]
+        matches = newest_evidence(fetch_artifacts(current))
         live = [a for a in matches if not a.get("expired")]
         if len(live) == 1:
             return current, live[0]
@@ -270,8 +284,7 @@ def select_run(runs: list[dict], fetch_artifacts, limit: int = RUN_SEARCH_LIMIT,
         raise ResolveError(f"no successful '{GPU_WORKFLOW_NAME}' push run on {VELLUM_REPO} main")
     chain_errors = []
     for run in candidates[:limit]:
-        live = [a for a in fetch_artifacts(run)
-                if a.get("name") == EVIDENCE_ARTIFACT and not a.get("expired")]
+        live = [a for a in newest_evidence(fetch_artifacts(run)) if not a.get("expired")]
         if len(live) == 1:
             return run, live[0]
         if fetch_reuse_source is not None and fetch_run is not None:
@@ -293,7 +306,7 @@ def run_contains_commit(token: str, minimum: str, head: str) -> bool:
 
 
 def pick_artifact(artifacts: list[dict]) -> dict:
-    matches = [a for a in artifacts if a.get("name") == EVIDENCE_ARTIFACT]
+    matches = newest_evidence(artifacts)
     if len(matches) != 1:
         raise ResolveError(f"expected one '{EVIDENCE_ARTIFACT}' artifact, found {len(matches)}")
     if matches[0].get("expired"):
@@ -656,9 +669,11 @@ def judge(clean_rc: int, broken_rc: int, broken_stderr: str, header: str) -> tup
     if broken_rc == 0:
         return NOT_CONFIRMED, f"the compile still succeeds with {header} renamed; the lane cannot see this break"
     leaf = "/".join(Path(header).parts[1:]) or header
-    if f"{leaf}' file not found" not in broken_stderr:
+    # clang quotes the header and says "file not found"; gcc leaves it bare.
+    wordings = (f"{leaf}' file not found", f"{leaf}: No such file or directory")
+    if not any(wording in broken_stderr for wording in wordings):
         return INCONCLUSIVE, f"the planted-break compile failed, but not on a missing {leaf}"
-    return CONFIRMED, f"renaming {header} fails the compile with '{leaf}' file not found"
+    return CONFIRMED, f"renaming {header} fails the compile: {leaf} is missing"
 
 
 def negative_control(args: argparse.Namespace) -> int:
@@ -695,7 +710,8 @@ def negative_control(args: argparse.Namespace) -> int:
         print("--- clean compile stderr ---\n" + clean_run.stderr[-4000:], file=sys.stderr)
         print("--- planted-break compile stderr ---\n" + broken_run.stderr[-4000:], file=sys.stderr)
     else:
-        first = next((l for l in broken_run.stderr.splitlines() if "file not found" in l), "")
+        first = next((l for l in broken_run.stderr.splitlines()
+                      if "file not found" in l or "No such file or directory" in l), "")
         print(f"negative-control: compiler said: {first.strip()}")
     return verdict
 

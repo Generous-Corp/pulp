@@ -356,6 +356,15 @@ its ABI shape rather than as the only implemented backend. Patterns to mirror:
 - Pick factory descriptor by `info.unique_id` when set, else first
   available. Then fill the returned `PluginInfo` with any missing
   name / vendor / version / id fields from the descriptor.
+- Use the same descriptor classification for a scan, a path load and an
+  exact load. Inspect audio and note ports after initialization. Some
+  instruments accept external audio. Only a declared absence of audio input
+  ports establishes zero inputs. Preserve supplied channel counts when
+  a matching instance lacks the audio ports extension. Clear cached MIDI
+  and sidechain flags on every load, even on an ID match. A note-effect
+  descriptor can declare MIDI support. When note ports are available,
+  check the first port in each direction for a dialect the host supports.
+  Exercise both matching and fallback IDs with `pulp-test-clap-identity`.
 - The slot must own the `clap_host_t` it exposes to the plug-in; the
   plug-in stores the pointer and will deref it later.
 - After a successful `CLAP_EXT_STATE` restore, clear any cached host
@@ -1940,6 +1949,13 @@ rate change.
   should identify `<plugin>`, not the `seeAlso` object. Keep parser coverage
   in `test/test_plugin_info_metadata.cpp` or `test/test_lv2_host_discovery.cpp`
   when changing `core/host/src/scanner.cpp`.
+- On Windows, VST3 and CLAP each have two standard folders: the user's
+  `%LOCALAPPDATA%\Programs\Common\<format>` and the shared
+  `C:\Program Files\Common Files\<format>`. Installers that run without
+  administrator rights use the first, so `PluginScanner::default_paths` must
+  return both. Scanner path strings use UTF-8. Decode them before filesystem
+  access and use the wide Windows loader so discovery and loading work
+  regardless of the active code page.
 - LV2 invalid-bundle tests deliberately use placeholder `.so` / `.dylib` files.
   Keep the loader's magic-byte preflight before `dlopen` / `LoadLibrary` so
   invalid modules fail quickly and consistently on Windows instead of waiting
@@ -2148,6 +2164,10 @@ The non-obvious parts:
   nullptr for every extension before editors existed, so a plugin could not call
   back at all. `request_show`/`request_hide` are denied — Pulp only creates
   embedded editors. Deny rather than pretend.
+- **Ask a CLAP plug-in `can_resize` only while its GUI exists.** The answer
+  belongs to a created GUI, so discovery checks the window API alone, and
+  `resize_hints_changed` is ignored before `create`, after `destroy`, and while
+  an off-thread close waits to be acknowledged.
 - **The thread rules are ASYMMETRIC, and getting this backwards is the easy
   mistake.** Every `clap_plugin_gui` call (`create`, `hide`, `destroy`,
   `can_resize`, `set_size`…) is `[main-thread]`. But the `clap_host_gui`
@@ -2627,7 +2647,13 @@ Users can drag a row out of `PluginManagerPanel` and drop it onto a
 graph editor surface to add a plugin node. The panel itself stays
 surface-agnostic — it emits `on_row_drag_start` / `on_row_drag_end`
 callbacks with the row payload, and hosts wire the drop into whichever
-graph the cursor landed on.
+graph the cursor landed on. The Vellum panel (`pulp::vellum_graph`) also emits
+`on_row_drag_cancel` when a started drag is cancelled, for example because its
+window closed: tear down the drop preview there and add nothing.
+
+Any Vellum view whose `on_mouse_up` commits something (a drop, a connection, a
+selection) must override `on_mouse_cancel`. The base class forwards a cancel to
+`on_mouse_up`, so without the override a cancel commits.
 
 Panel contract:
 
@@ -3744,6 +3770,15 @@ Android branch in `core/host/CMakeLists.txt` defines `HAVE_COPY_FILE_RANGE=0`.
 The `android-build` job runs only on main pushes (it is skipped for
 `pull_request` and `merge_group`), so a host-side C break shows up only there.
 
+### NOMINMAX is defined as empty on Windows
+
+`core/host/CMakeLists.txt` passes `NOMINMAX=`, not `NOMINMAX`, to
+`pulp-host-lilv`, like the root build and `pulp_add_plugin()`. A bare `NOMINMAX`
+defines it as `1`, so a source with its own plain `#define NOMINMAX` gets MSVC
+warning C4005 (macro redefinition), an error under `/WX`. Keep the `=` in any
+new Windows target. A header that defines `NOMINMAX` itself, such as
+`dl_shim.hpp`, still needs `#ifndef` around it: SDK users may set their own value.
+
 ## Saved identity documents
 
 `GraphSerializer::to_saved_document` writes saved-identity v7: the graph
@@ -3848,3 +3883,17 @@ data member for it. Reference: `docs/reference/runtime-environment.md`.
 ## AUv3 slot: a republished tree must not re-queue a pending host write
 
 `AuV3Slot::set_parameter` queues each host write in a 1024-slot queue that the next block drains, and remembers it so a republished parameter tree can be given the same value. The replay in `build_parameters()` used to queue the write a second time even when no block had run since, so a late republish (a unit republishes its tree about 2 ms after a format change; `prepare()` waits only 25 ms of quiet) took a slot from a later host edit and added one to `dropped_parameter_edit_count()`. A write is now replayed through the queue only when a block has drained since it was queued (`blocks_drained_`) or it never fit. A test that counts drops against the queue capacity must not assume the tree is quiet; `test_plugin_slot_auv3.mm` republishes mid-loop with the tree unit to pin the count.
+
+## Forwarding the bar start to a hosted plug-in
+
+Each slot sends `bar_start_beats` when `TransportField::BarStart` is set.
+Without it the CLAP, VST3 and AU v3 slots count bars of the current meter from
+beat 0. Those formats have no way to say which it was, so a Pulp plug-in nested
+in a Pulp host marks either one as host-supplied. The LV2 slot counts from beat
+0 only for a context with no validity mask; with a mask and no bar start it
+leaves `time:barBeat` out.
+
+LV2 sends `time:Position` only on a change, so `transport_needs_send` must count
+a moved bar start as one, and also a change between a host, counted and omitted
+`time:barBeat`; otherwise the plug-in keeps an old bar line. `bar_beat_source()`
+is the one place that decides which of the three a context gets.

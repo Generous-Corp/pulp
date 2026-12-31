@@ -80,11 +80,16 @@ struct ReferenceRegistration {
     std::string reason;
 };
 
+int browser_validation_device_scale(const pulp::view::DesignIR& ir);
+
+bool uses_full_surface_reference(const pulp::view::DesignIR& ir, int reference_width,
+                                 int reference_height, int rendered_width, int rendered_height);
+
 /// Resolve the region of the reference that corresponds to the render, from the
 /// IR the render was built from. Pure: no file I/O and no image decoding, so
 /// the registration rule is testable without a renderer.
 ///
-/// In order: an explicit crop on `options`; the root's
+/// In order: an explicit crop on `options`; a matching materialized surface; the root's
 /// `browser_authored_frame_*` attributes scaled by
 /// `browser_device_scale_factor`; the identity rect when the reference already
 /// is the size of the render. Otherwise it refuses.

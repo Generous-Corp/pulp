@@ -152,6 +152,12 @@ function(pulp_patch_choc_v8 choc_source_dir)
                         iterator (key.ToLocalChecked());
                 }")
 
+    # V8 16 returns the callback's data as Local<Data>. registerFunction stores an
+    # Int32 there, so the cast is exact; older V8 already returns Local<Value>.
+    _pulp_choc_apply_patch(_pulp_choc_v8 "V8 native-callback data"
+"        auto data = info.Data()->Int32Value (localContext);"
+"        auto data = info.Data().As<v8::Value>()->Int32Value (localContext);")
+
     if(_pulp_choc_v8_crlf OR NOT _pulp_choc_v8 STREQUAL _pulp_choc_v8_original)
         _pulp_choc_write_header("${_pulp_choc_v8_header}" "${_pulp_choc_v8}")
         message(STATUS "Pulp: applied CHOC V8 compatibility patch")
@@ -267,6 +273,40 @@ inline value::Value parseWithNumberTokenParser (std::string_view text, NumberTok
     if(_pulp_choc_json_crlf OR NOT _pulp_choc_json STREQUAL _pulp_choc_json_before)
         _pulp_choc_write_header("${_pulp_choc_json_header}" "${_pulp_choc_json}")
         message(STATUS "Pulp: applied CHOC exact numeric token hook")
+    endif()
+endfunction()
+
+# choc::json::parse(std::string_view) and parseValue(std::string_view) both go
+# through the (pointer, length) overload, which validated `length` bytes and then
+# parsed until a null terminator. A view with no terminator was read past its
+# end. The overload now validates and parses an owned, terminated copy. Parsed
+# values own their strings and ParseError holds a line and column, so nothing
+# returned refers to the copy. The UTF8Pointer overloads take a terminated string
+# by contract and are unchanged.
+function(pulp_patch_choc_json_bounded_input choc_source_dir)
+    set(_pulp_choc_json_header "${choc_source_dir}/choc/text/choc_JSON.h")
+    if(NOT EXISTS "${_pulp_choc_json_header}")
+        message(FATAL_ERROR "Pulp: CHOC JSON header not found for the bounded-input patch")
+    endif()
+    _pulp_choc_read_header("${_pulp_choc_json_header}" _pulp_choc_json _pulp_choc_json_crlf)
+    set(_pulp_choc_json_before "${_pulp_choc_json}")
+
+    _pulp_choc_apply_patch(_pulp_choc_json "JSON length-bounded parse"
+[==[    if (auto error = text::findInvalidUTF8Data (text, numbytes))
+        throwParseError ("Illegal UTF8 data", text::UTF8Pointer (text), text::UTF8Pointer (error));
+
+    return parse (text::UTF8Pointer (text), parseBareValue);]==]
+[==[    // The parser stops at a null, which the caller's buffer need not contain.
+    const std::string bounded (text, numbytes);
+
+    if (auto error = text::findInvalidUTF8Data (bounded.data(), bounded.size()))
+        throwParseError ("Illegal UTF8 data", text::UTF8Pointer (bounded.c_str()), text::UTF8Pointer (error));
+
+    return parse (text::UTF8Pointer (bounded.c_str()), parseBareValue);]==])
+
+    if(_pulp_choc_json_crlf OR NOT _pulp_choc_json STREQUAL _pulp_choc_json_before)
+        _pulp_choc_write_header("${_pulp_choc_json_header}" "${_pulp_choc_json}")
+        message(STATUS "Pulp: applied CHOC JSON bounded-input patch")
     endif()
 endfunction()
 

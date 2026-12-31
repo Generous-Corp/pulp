@@ -10,12 +10,18 @@
 #include <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
+#include <pthread.h>
 
 // The view's backing layer. Metal releases a presented drawable from a worker
 // on its notification queue, which opens an implicit Core Animation transaction
 // there that nothing commits, and that transaction keeps the layer alive until
 // the worker thread exits. The drawable's presented handler runs afterwards on
 // the same worker, so flushing there commits it.
+//
+// The handler must not flush on the main thread. Metal can run the handler
+// there, and flushing there can crash the host during a resize. The main run
+// loop commits that thread's transaction itself; worker threads have no run
+// loop to commit for them.
 @interface PulpMetalLayer : CAMetalLayer
 @end
 
@@ -23,7 +29,8 @@
 - (id<CAMetalDrawable>)nextDrawable {
     id<CAMetalDrawable> drawable = [super nextDrawable];
     [drawable addPresentedHandler:^(id<MTLDrawable>) {
-      [CATransaction flush];
+      if (pthread_main_np() == 0)
+          [CATransaction flush];
     }];
     return drawable;
 }

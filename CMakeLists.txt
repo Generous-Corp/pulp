@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.308.0
+    VERSION 1.332.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -402,6 +402,9 @@ if(MSVC)
     # target-locally after this directory option and remain exception-free.
     add_compile_options(
         "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:/EHsc>"
+        # Read sources, and store string literals, as UTF-8. Otherwise MSVC uses
+        # the machine's code page, and "\u2014" is not the text Pulp expects.
+        "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:/utf-8>"
         "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:/W4>"
         "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:/wd4100>")
 else()
@@ -454,7 +457,7 @@ if(MSVC AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
 endif()
 
 if(WIN32)
-    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
+    add_compile_definitions(NOMINMAX= WIN32_LEAN_AND_MEAN)
 endif()
 
 # ── Build acceleration (optional) ──────────────────────────────────────────
@@ -678,6 +681,7 @@ set(_pulp_standalone_core_sources
     core/format/src/standalone.cpp
     core/format/src/standalone_control_host.cpp
     core/format/src/null_audio_device.cpp
+    core/format/src/standalone_audio_midi_settings.cpp
     core/format/src/standalone_settings_model.cpp
     core/format/src/standalone_updater.cpp
     core/format/src/test_signal.cpp)
@@ -873,15 +877,12 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
             "For a stripped build set -DPULP_PROFILE=release (tools/cmake/PulpProfiles.cmake).")
     endif()
     enable_testing()
-    # ctest runs every registered test with PULP_TEST_OFFSCREEN=1 unless the
-    # caller already set it, so window hosts present into a transparent,
-    # non-activating window instead of on the user's screen. A caller opts in
-    # to visible windows with PULP_TEST_SHOW_WINDOWS=1 (see
-    # pulp/platform/test_visibility.hpp).
-    file(WRITE "${CMAKE_BINARY_DIR}/pulp_test_offscreen.cmake"
-        "if(NOT DEFINED ENV{PULP_TEST_OFFSCREEN})\n    set(ENV{PULP_TEST_OFFSCREEN} 1)\nendif()\n")
+    # Tests keep their windows off the user's screen.
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
-        "${CMAKE_BINARY_DIR}/pulp_test_offscreen.cmake")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpTestOffscreen.cmake")
+    # No test's temporary repository starts background git maintenance.
+    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpTestGitMaintenance.cmake")
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     # The D3 manifest describes the GPU-backed Vellum extraction graph. Keep
     # its positive graph receipt/gate on GPU-enabled configurations: the
@@ -919,7 +920,8 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         # manifest an earlier configure left behind.
         set_tests_properties(pulp.vellum-closure-boundary PROPERTIES
             FIXTURES_SETUP pulp-vellum-closure-manifest
-            LABELS "pr")
+            LABELS "pr"
+            RESOURCE_LOCK pulp_python_heavy_selftests)
         if(NOT _pulp_closure_retired)
             add_test(NAME pulp.vellum-closure-gate
                 COMMAND "${Python3_EXECUTABLE}"
@@ -1137,6 +1139,8 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS AND
     if(TARGET pulp-control-broker)
         add_dependencies(pulp-control-broker pulp-control-standalone-host)
     endif()
+    include(${PULP_ROOT_DIR}/tools/cmake/PulpVellumRuntime.cmake)
+    pulp_set_vellum_runtime_rpath(pulp-control-standalone-host "${CMAKE_INSTALL_LIBEXECDIR}/pulp")
     install(TARGETS pulp-control-standalone-host
         RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/pulp
         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
@@ -1592,6 +1596,9 @@ if(ANDROID)
         )
         target_link_libraries(pulp-jni PRIVATE pulp::render)
     endif()
+    if(PULP_ANDROID_VELLUM_UI)
+        target_link_libraries(pulp-jni PRIVATE pulp-vellum-android)
+    endif()
     # Ensure all static library symbols are included (needed for JNI registration)
     # Ensure JNI exports from static libs are included in the shared lib.
     # Without --whole-archive, the linker strips "unused" JNI_OnLoad and
@@ -1631,6 +1638,7 @@ endif()
 
 # ── SDK Install Rules ──────────────────────────────────────────────────────
 # Shared SDK install/export rules live in tools/cmake/PulpInstallRules.cmake.
+include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpSkiaCache.cmake)  # pulp_install_skia_tree
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpInstallRules.cmake)
 
 # Match the target names exported by find_package(Pulp) for source consumers.

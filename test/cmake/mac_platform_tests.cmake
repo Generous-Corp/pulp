@@ -373,6 +373,7 @@ if(TARGET pulp-native AND NOT _pulp_retired)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_native_sdk_consumer.cmake)
     set_tests_properties(cmake-native-sdk-consumer PROPERTIES
         LABELS "cmake;sdk;native-surface"
+        RESOURCE_LOCK pulp_sdk_install
         COST 60
         TIMEOUT 600)
 endif()

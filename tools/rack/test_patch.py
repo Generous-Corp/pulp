@@ -17,6 +17,7 @@ otherwise look perfect.
 """
 from __future__ import annotations
 
+import copy
 import glob
 import json
 import os
@@ -24,6 +25,7 @@ import re
 import shutil
 import sys
 import tempfile
+from unittest import mock
 
 # The production default belongs in Application Support; a test corpus never
 # does. Set this before importing patch.py because its attempt root is resolved
@@ -132,13 +134,105 @@ def check_identity_repair() -> tuple:
     return bad, ran
 
 
+def check_lfo_offset_switch() -> tuple:
+    """Only newly authored, measured Offset switches may be snapped."""
+    spec = {"id": 0, "name": "Offset", "min": 0, "max": 1, "default": 1}
+    inventory = {"Fundamental": {"version": "2.6.4", "name": "Fundamental", "modules": {
+        model: {"params": [spec], "name": model, "hp": 10,
+                "inputs": [], "outputs": [], "tags": ["LFO"]}
+        for model in ("LFO", "LFO2")}}}
+    graph = {"version": "2.6.6", "cables": [], "modules": [
+        mod(i, "Fundamental", model, params=[{"id": 0, "value": raw}])
+        for i, (model, raw) in enumerate([
+            ("LFO", 0.4999999), ("LFO2", 0.499999999),  # float32 rounds to 0.5
+            ("LFO", 0.5), ("LFO2", 0.5000001)])]}
+    expected = copy.deepcopy(graph)
+    for module, held in zip(expected["modules"], [0, 1, 1, 1]):
+        module["params"][0]["value"] = held
+
+    bad = ran = 0
+
+    def check(ok, description):
+        nonlocal bad, ran
+        ran += 1
+        if not ok:
+            bad += 1
+            print(f"  WRONG  LFO Offset: {description}")
+
+    hint = "Offset[0..1,d=1] (switch: 0 or 1)"
+    check(P.render_inventory(inventory, None).count(hint) == 2, "missing switch hint")
+    unknown = copy.deepcopy(inventory)
+    unknown["Fundamental"]["version"] = "2.6.5"
+    check(hint not in P.render_inventory(unknown, None), "unmeasured hint")
+
+    candidate = copy.deepcopy(graph)
+    repairs = P.repair_measured_lfo_offset_switches(
+        candidate, inventory, fresh_generation=True)
+    check(len(repairs) == 4 and candidate == expected, "float32 switch boundary")
+    check(not P.repair_measured_lfo_offset_switches(
+        candidate, inventory, fresh_generation=True), "second repair")
+    candidate = copy.deepcopy(graph)
+    check(not P.repair_measured_lfo_offset_switches(
+        candidate, inventory, fresh_generation=False) and candidate == graph,
+        "refinement modified")
+
+    def unchanged(reason, *, specs=None, params=None, model="LFO",
+                  plugin="Fundamental", version="2.6.4"):
+        inv = {plugin: {"version": version, "modules": {
+            model: {"params": specs if specs is not None else [spec]}}}}
+        patch = {"modules": [mod(1, plugin, model, params=params if params
+                                is not None else [{"id": 0, "value": 0.5}])],
+                 "cables": []}
+        before = copy.deepcopy(patch)
+        check(not P.repair_measured_lfo_offset_switches(
+            patch, inv, fresh_generation=True) and patch == before, reason)
+
+    unchanged("wrong version", version="2.6.5")
+    unchanged("wrong plugin", plugin="Other")
+    unchanged("wrong model", model="Other")
+    unchanged("repeated control", specs=[spec, spec])
+    for key, value in (("name", "Offset CV"), ("min", -1), ("max", 2),
+                       ("default", 0), ("id", False), ("id", 0.0),
+                       ("min", False), ("max", True), ("default", True),
+                       ("maxValue", 2), ("unit", "V")):
+        unchanged(f"wrong spec {key}={value!r}", specs=[{**spec, key: value}])
+    raw = {"id": 0, "value": 0.5}
+    unchanged("repeated value", params=[raw, raw])
+    for extra in ({"unit": "V"}, {"physical": 0.5}, {"id": False}, {"id": 0.0}):
+        unchanged(f"nonraw param {extra}", params=[{**raw, **extra}])
+    for value in (-1, 1.01, True, float("nan"), float("inf"), "0.5", None, 0, 1):
+        unchanged(f"invalid or discrete {value!r}", params=[{"id": 0, "value": value}])
+
+    # Exercise the actual generator up to lint, with no provider or Rack.
+    class AtLint(Exception):
+        pass
+
+    for base, wanted in ((None, expected), (graph, graph)):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "response.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("```json patch\n" + json.dumps(graph) + "\n```\n")
+            with mock.patch.dict(os.environ, {"FORGE_ATTEMPT_DIR": root}), \
+                    mock.patch.object(P, "prepare_and_lint", side_effect=AtLint) as lint, \
+                    mock.patch.object(P, "ask_model", side_effect=AssertionError("provider")), \
+                    mock.patch.object(P, "audibility", side_effect=AssertionError("audio")):
+                try:
+                    P.generate("a simple utility patch", inventory, None,
+                               response_file=path, base_patch=copy.deepcopy(base))
+                except AtLint:
+                    check(lint.call_args.args[0] == wanted, "wrong values at lint")
+                else:
+                    check(False, "generation did not reach lint")
+    return bad, ran
+
+
 def voice(**over):
     """A patch that works: oscillator into filter into output."""
     p = {"version": "2.6.6",
          "modules": [mod(1, "Fundamental", "VCO"),
                      mod(2, "Fundamental", "VCF", (10, 0)),
                      mod(3, "Core", "AudioInterface2", (20, 0))],
-         "cables": [cable(1, 1, 0, 2, 0), cable(2, 2, 0, 3, 0)]}
+         "cables": [cable(1, 1, 0, 2, 3), cable(2, 2, 0, 3, 0)]}
     p.update(over)
     return p
 
@@ -159,10 +253,10 @@ CASES = [
         "cables": [cable(1, 1, 0, 2, 1), cable(2, 2, 0, 3, 0)]}, True, None),
     ("modules from several vendors mixed", {
         "version": "2.6.6",
-        "modules": [mod(1, "ForgeModular", "LFO"),
+        "modules": [mod(1, "ForgeModular", "VCO"),
                     mod(2, "Fundamental", "VCF", (10, 0)),
                     mod(3, "Core", "AudioInterface2", (20, 0))],
-        "cables": [cable(1, 1, 0, 2, 1), cable(2, 2, 0, 3, 0)]}, True, None),
+        "cables": [cable(1, 1, 0, 2, 3), cable(2, 2, 0, 3, 0)]}, True, None),
     ("a stereo pair into the interface", {
         "version": "2.6.6",
         "modules": [mod(1, "Fundamental", "VCO"),
@@ -2057,14 +2151,16 @@ def check_bundled_pack_repair() -> tuple:
 #: An invented library for the fetch planner, kept apart from BRAND_CAT so
 #: that adding a plugin here to test a bound cannot quietly change what the
 #: expansion tests above are counting.
+_FETCH_TEST_ARCHES = ["mac-arm64", "mac-x64"]
 FETCH_CAT = {
-    "AcmeOne": {"brand": "Acme Audio", "arches": ["mac-arm64"], "version": "2.1"},
-    "AcmeTwo": {"brand": "Acme Audio", "arches": ["mac-arm64"], "version": "2.2"},
-    "AcmeThree": {"brand": "Acme Audio", "arches": ["mac-arm64"], "version": "2.3"},
-    "AcmePaid": {"brand": "Acme Audio", "arches": ["mac-arm64"], "version": "2.4",
+    "AcmeOne": {"brand": "Acme Audio", "arches": _FETCH_TEST_ARCHES, "version": "2.1"},
+    "AcmeTwo": {"brand": "Acme Audio", "arches": _FETCH_TEST_ARCHES, "version": "2.2"},
+    "AcmeThree": {"brand": "Acme Audio", "arches": _FETCH_TEST_ARCHES, "version": "2.3"},
+    "AcmeIntel": {"brand": "Acme Audio", "arches": ["mac-x64"], "version": "2.4"},
+    "AcmePaid": {"brand": "Acme Audio", "arches": _FETCH_TEST_ARCHES, "version": "2.4",
                  "premium": True},
     "AcmeOld": {"brand": "Acme Audio", "arches": ["win-x64"], "version": "1.0"},
-    "Zephyr": {"brand": "Zephyr", "arches": ["mac-arm64"], "version": "3.0"},
+    "Zephyr": {"brand": "Zephyr", "arches": _FETCH_TEST_ARCHES, "version": "3.0"},
 }
 
 FETCH_MIDX = {
@@ -2072,6 +2168,7 @@ FETCH_MIDX = {
     "AcmeTwo": {"Basin": {"name": "Basin", "tags": ["Reverb"],
                           "description": "A plate reverb"}},
     "AcmeThree": {"Wire": {"name": "Wire", "tags": ["Utility"], "description": ""}},
+    "AcmeIntel": {"Gain": {"name": "Gain", "tags": ["Amplifier"], "description": ""}},
     "AcmePaid": {"Gold": {"name": "Gold", "tags": ["Filter"], "description": ""}},
     "AcmeOld": {"Relic": {"name": "Relic", "tags": ["Mixer"], "description": ""}},
     # A module called exactly "Acme", published by somebody who is not Acme.
@@ -2081,6 +2178,12 @@ FETCH_MIDX = {
                            "description": ""},
                "Acme": {"name": "Acme", "tags": ["Blank"], "description": ""}},
 }
+
+
+def _mock_build_environment(root: str):
+    """Keep simulated installs and their process-lifetime locks off the live pack."""
+    return mock.patch.dict(os.environ, RACK_PLUGIN_DIR=os.path.join(root, "plugins"),
+                           FORGE_GENERATION_LOCK_DIR=os.path.join(root, "locks"))
 
 
 def check_named_is_fetched() -> tuple:
@@ -2120,24 +2223,24 @@ def check_named_is_fetched() -> tuple:
     # so the same case also has to fetch fewer than every plugin this maker
     # has that could be fetched — which is the behaviour, rather than its
     # current number.
-    ran += 1
-    obtainable = [s for s, e in FETCH_CAT.items()
-                  if e["brand"] == "Acme Audio" and "mac-arm64" in e["arches"]
-                  and not e.get("premium")]
-    got = plan("a drone from Acme Audio")
-    if not got["fetch"]:
-        bad += 1
-        print("  WRONG  naming a maker with nothing installed fetched nothing "
-              "— the mention is decoration again")
-    elif (len(got["fetch"]) > P.BRAND_FETCH_PLUGIN_LIMIT or
-          len(got["fetch"]) >= len(obtainable)):
-        bad += 1
-        print(f"  WRONG  naming a maker fetched {len(got['fetch'])} of this "
-              f"maker's {len(obtainable)} obtainable plugins. A preference is "
-              f"not a licence to download a catalogue: {slugs(got)}")
-    else:
-        print(f"  ok     a named maker is fetched, bounded to "
-              f"{len(got['fetch'])} of {len(obtainable)} plugin(s)")
+    for machine, expected_count in (("x86_64", 4), ("arm64", 3)):
+        ran += 1
+        with mock.patch("platform.machine", return_value=machine):
+            obtainable = {s for s, e in FETCH_CAT.items()
+                          if e["brand"] == "Acme Audio" and P.rack_arch() in e["arches"]
+                          and not e.get("premium")}
+            fetched = slugs(plan("a drone from Acme Audio"))
+        if len(obtainable) != expected_count:
+            bad += 1
+            print(f"  WRONG  {machine} counted {len(obtainable)} eligible catalogue rows, "
+                  f"expected {expected_count}")
+        elif (not fetched or not obtainable.issuperset(fetched) or
+              len(fetched) > P.BRAND_FETCH_PLUGIN_LIMIT or len(fetched) >= len(obtainable)):
+            bad += 1
+            print(f"  WRONG  {machine} fetched {fetched} from {sorted(obtainable)} "
+                  "under the named-maker bound")
+        else:
+            print(f"  ok     {machine} fetched {len(fetched)} of {len(obtainable)} eligible plugins")
 
     # ── never_buy, and never a plugin this machine cannot load ───────────────
     #
@@ -2157,8 +2260,7 @@ def check_named_is_fetched() -> tuple:
               f"{paid['blocked']}")
     else:
         print("  ok     a paid, unowned plugin is named and never bought")
-    if "AcmeOld" in slugs(got) or "AcmeOld" in slugs(plan(
-            "a mixer from Acme Audio")):
+    if "AcmeOld" in slugs(plan("a mixer from Acme Audio")):
         bad += 1
         print("  WRONG  a plugin with no build for this machine was fetched")
     else:
@@ -2246,7 +2348,7 @@ def check_named_is_fetched() -> tuple:
     # ── what is already here is not fetched again ────────────────────────────
     ran += 1
     have = {s: {"name": s, "modules": dict(FETCH_MIDX[s])}
-            for s in ("AcmeOne", "AcmeTwo", "AcmeThree")}
+            for s in ("AcmeOne", "AcmeTwo", "AcmeThree", "AcmeIntel")}
     quiet = plan("a drone from Acme Audio", inv=have)
     if slugs(quiet):
         bad += 1
@@ -2296,7 +2398,7 @@ def check_named_is_fetched() -> tuple:
     P.ensure_audibility_sdk = fake_sdk
     toolpaths.missing_prerequisites = lambda *args, **kwargs: []
     try:
-        with tempfile.TemporaryDirectory() as out_dir:
+        with tempfile.TemporaryDirectory() as out_dir, _mock_build_environment(out_dir):
             P.main(["patch.py", "build", "@Acme Audio a drone", "--out",
                     os.path.join(out_dir, "fetch-test.vcv")])
     except Stop:
@@ -3712,7 +3814,7 @@ def check_default_output_write_probe() -> tuple:
              toolpaths.missing_prerequisites)
     old_home = os.environ.get("HOME")
     try:
-        with tempfile.TemporaryDirectory() as home:
+        with tempfile.TemporaryDirectory() as home, _mock_build_environment(home):
             os.environ["HOME"] = home
             P.inventory = lambda: {}
             P.catalog = lambda *args, **kwargs: {}
@@ -4618,6 +4720,7 @@ def main():
     repair_bad, repair_ran = \
         test_deterministic_repair.check_deterministic_repairs()
     identity_bad, identity_ran = check_identity_repair()
+    lfo_bad, lfo_ran = check_lfo_offset_switch()
     # Lives in its own file (test_patch.py is far over the size ceiling), and
     # is called HERE as well as from its own main() -- before the skip below,
     # for the reason stated at the top of this function.
@@ -4646,11 +4749,11 @@ def main():
     # another lane's checks while the total still reads healthy.
     acq_bad += (vp_bad + mel_bad + domain_bad + beh_bad + aff_bad +
                 activation_bad + horizon_bad + repair_bad + intent_bad +
-                identity_bad +
+                identity_bad + lfo_bad +
                 ln_bad + rl_bad + ip_bad + rp_bad + sf_bad + hand_bad)
     acq_ran += (vp_ran + mel_ran + domain_ran + beh_ran + aff_ran +
                 activation_ran + horizon_ran + repair_ran + intent_ran +
-                identity_ran +
+                identity_ran + lfo_ran +
                 ln_ran + rl_ran + ip_ran + rp_ran + sf_ran + hand_ran)
     layout_bad += parts_bad + acq_bad; layout_ran += parts_ran + acq_ran
 
@@ -4691,6 +4794,10 @@ def main():
 
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        # A developer may be recording a real request. Stub calls must
+        # neither fill that file nor collide on their second prompt.
+        with mock.patch.dict(os.environ):
+            os.environ.pop("FORGE_MODEL_PROMPT_RECORD", None)
+            sys.exit(main())
     finally:
         shutil.rmtree(_TEST_ATTEMPT_ROOT, ignore_errors=True)

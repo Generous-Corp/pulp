@@ -241,6 +241,9 @@ if(PULP_BUILD_TESTS)
     # on build directory") and race the product build's cargo. The last path
     # component stays `target` so the upgrade guard still recognizes these
     # binaries as cargo build artifacts.
+    #
+    # Whichever of them runs first also compiles the crate and its dependencies,
+    # which takes minutes on a small runner, so each sets its own TIMEOUT.
     set(_pulp_rs_test_target_dir "${CMAKE_CURRENT_BINARY_DIR}/cargo-test/target")
 
     add_test(NAME pulp-rust-gpu-trace-analysis-unit
@@ -251,7 +254,7 @@ if(PULP_BUILD_TESTS)
             --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
             trace_gpu_analysis)
     set_tests_properties(pulp-rust-gpu-trace-analysis-unit
-        PROPERTIES RESOURCE_LOCK pulp-rs-cargo-test LABELS "trace;gpu;rust")
+        PROPERTIES RESOURCE_LOCK pulp-rs-cargo-test LABELS "trace;gpu;rust" TIMEOUT 900)
     add_test(NAME pulp-rust-gpu-trace-analysis-integration
         COMMAND ${CMAKE_COMMAND} -E env ${_pulp_rs_cargo_env} "RUSTC=${RUSTC_EXECUTABLE}"
             ${Python3_EXECUTABLE}
@@ -262,6 +265,7 @@ if(PULP_BUILD_TESTS)
     set_tests_properties(pulp-rust-gpu-trace-analysis-integration PROPERTIES
         RESOURCE_LOCK pulp-rs-cargo-test
         LABELS "trace;gpu;rust"
+        TIMEOUT 900
         SKIP_RETURN_CODE 77)
     add_test(NAME pulp-rust-gpu-trace-analysis-ctest-selftest
         COMMAND ${Python3_EXECUTABLE}
@@ -279,7 +283,7 @@ if(PULP_BUILD_TESTS)
             --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
             stale_cli)
     set_tests_properties(pulp-rust-stale-cli-guard
-        PROPERTIES RESOURCE_LOCK pulp-rs-cargo-test LABELS "cli;rust")
+        PROPERTIES RESOURCE_LOCK pulp-rs-cargo-test LABELS "cli;rust" TIMEOUT 900)
 
     # The whole crate's unit and integration tests. Only named slices above
     # used to run, which left ~94% of them (about 1,120 of 1,200) unexecuted

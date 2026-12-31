@@ -1439,6 +1439,7 @@ EOF
         s.WriteUtf8 (isolate, result.data(), len);
         return result;
     }
+        auto data = info.Data()->Int32Value (localContext);
             {
                 using IteratorType = decltype (iterator);
 
@@ -1491,6 +1492,8 @@ EOF
         "the v8ToChoc property walk no longer uses Array::Iterate"
     check "$(grep -c 'i < names->Length()' "$v8h")" "1" \
         "the index-loop property walk is applied exactly once"
+    check "$(grep -c -F 'info.Data().As<v8::Value>()->Int32Value' "$v8h")" "1" \
+        "the native-callback data cast is applied exactly once"
     check "$(grep -c "popIf ('+')" "$jsonh")" "1" "the JSON exponent patch is applied exactly once"
     check "$(grep -c 'dispatch_queue_set_specific' "$watchh")" "1" \
         "the file watcher queue tag is applied exactly once"
@@ -1524,6 +1527,7 @@ EOF
         'utf8|auto len = s.Utf8Length (isolate);|V8 UTF-8 string conversion' \
         'iterate|using IteratorType = decltype (iterator);|V8 v8ToChoc property walk' \
         'static|loadStaticModule (c, specifier);|V8 static-module instantiate callback' \
+        'callback|auto data = info.Data()|V8 native-callback data' \
         'json|popIf (.-.);|JSON exponent parser' \
         'watchtag|FSEventStreamStart (eventStream);|file watcher queue tag' \
         'watchdrain|FSEventStreamInvalidate (eventStream);|file watcher drain on destruction'

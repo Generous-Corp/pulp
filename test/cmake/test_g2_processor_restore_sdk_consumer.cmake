@@ -67,3 +67,7 @@ run_step(build "${CMAKE_COMMAND}" -E env PULP_BUILD_JOBS=1
 run_step(consumer "${_build}/pulp-processor-restore-consumer")
 run_step(ctest "${CMAKE_CTEST_COMMAND}" --test-dir "${_build}" --output-on-failure)
 message(STATUS "G2 installed-SDK restoration and graph v4 emission proof complete")
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

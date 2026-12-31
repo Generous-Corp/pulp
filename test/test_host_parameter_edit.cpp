@@ -737,3 +737,21 @@ TEST_CASE("a one-shot made inside another one-shot's listener is judged on its o
         }
     }
 }
+
+TEST_CASE("a store listener removed by an earlier listener of the same write is not called",
+          "[state][host-parameter-edit]") {
+    pulp::state::StateStore store;
+    pulp::state::ParamInfo info;
+    info.id = 1;
+    info.name = "Gain";
+    info.range = {0.0f, 1.0f, 0.0f};
+    store.add_parameter(info);
+    int late = 0;
+    pulp::state::ListenerToken second;
+    const auto first = store.add_listener([&](pulp::state::ParamID, float) { second.reset(); },
+                                          pulp::state::ListenerThread::Audio);
+    second = store.add_listener([&](pulp::state::ParamID, float) { ++late; },
+                                pulp::state::ListenerThread::Audio);
+    store.set_value(1, 1.0f);
+    CHECK(late == 0);
+}

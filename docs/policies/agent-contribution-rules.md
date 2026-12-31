@@ -2,6 +2,17 @@
 
 Rules for AI agents and automated tools contributing to the Pulp repository.
 
+## Shared SDK boundary
+
+Before adding a public header, search the current SDK, its help and tests.
+Record why the existing primitives need an extension, which consumers use it,
+and how a new control reaches the unified controls, tests and indexed help.
+Keep product or example code and assets in consumer projects.
+
+Run `python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`
+on the committed change. Review the [SDK public surface](../reference/sdk-public-surface.md)
+for the exact scope of the automated check and the remaining review duties.
+
 ## What Counts As a Public-Facing Change
 
 A change is public-facing if it affects:

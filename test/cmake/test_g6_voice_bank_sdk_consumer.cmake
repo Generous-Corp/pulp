@@ -96,3 +96,7 @@ run_step(build "${CMAKE_COMMAND}" -E env PULP_BUILD_JOBS=1
 run_step(positive "${_build}/pulp-g6-voice-bank-consumer")
 run_step(ctest "${CMAKE_CTEST_COMMAND}" --test-dir "${_build}" --output-on-failure)
 message(STATUS "G6 installed public graph voice-bank consumer proof complete")
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

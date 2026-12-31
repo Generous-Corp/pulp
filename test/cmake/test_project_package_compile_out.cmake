@@ -207,7 +207,7 @@ endforeach()
 # the real server smoke tolerates the intentionally absent Timeline tools.
 execute_process(
     COMMAND "${CMAKE_COMMAND}" --build "${_compile_out_build}"
-        --target pulp-test-mcp-server pulp-mcp --parallel 8
+        --target pulp-test-mcp-server pulp-mcp --parallel 4
     RESULT_VARIABLE _mcp_build_result
     OUTPUT_VARIABLE _mcp_build_output
     ERROR_VARIABLE _mcp_build_error)

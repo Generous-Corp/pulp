@@ -8,6 +8,15 @@ requires:
 
 # CLI Maintenance
 
+## SDK reference documentation
+
+When CLI help documents the shared SDK, keep the reusable public-surface
+boundary visible in `docs/reference/sdk-public-surface.md` and link it from the
+`sdk` section of `docs/reference/cli.md`. Product or example behavior belongs
+to the consuming repository. A docs-only CLI reference update still runs the
+CLI maintenance skill-sync check, so update this note when that boundary or its
+navigation changes.
+
 ## Project design import delegation
 
 `pulp import-design --project` forwards to `vellum import` before resolving
@@ -17,11 +26,34 @@ interaction plan and strict unresolved-binding flag as well as Vellum's
 exit code. Verify strict import against a Vellum CLI that provides
 `--fail-on-unbound-interactions`; older bundles lack that flag.
 
+For project imports from an unpacked SDK, `cli_delegate.cpp` checks the
+pinned staging receipt, importer files and project identity before letting
+Vellum find its own Python dispatcher. Setting `VELLUM_SDK_ROOT` would
+select an activated installation and require its install manifest and
+backend launchers. Keep that mode for an actual activation, including one
+with a malformed manifest. Run `cli-vellum-design-forward` in a pinned
+Vellum build and look for the real staged project import in verbose CTest
+output as well as the stub arguments and exit codes.
+
 ## Silent validation
+
+Keep `--input-signal` and MCP `input_signal` in sync. Validate time and
+frequency fields after resolving duration and rate so flag order is immaterial.
+Keep legacy noise on its original sequence when adding seeded generators.
 
 Use `pulp audio render` for offline plugin audio. Standalone smoke and plugin
 validator launches pass `PULP_AUDIO_DEVICE=null` alongside their headless
 settings.
+
+For `pulp audio validate doctor`, keep operation-specific flags isolated. The
+aliasing and sidebands handlers reject foreign flags and empty arguments with
+typed exit 2 JSON, while summarize, phase and compare retain their legacy decode
+policy. Keep the CLI and MCP operation fields synchronized through the shared
+`pulp_audio_validate` route.
+
+For AAX validation, use the shared runner and require a fresh result JSON for
+each selected test. The process exit code and console banner alone cannot
+confirm completion.
 
 ## Plugin benchmark delegation
 
@@ -49,6 +81,9 @@ opposite failure modes:
 - **`optional`** — advisory everywhere, including `pulp doctor`'s exit code. For
   things that are a speedup, not a requirement (e.g. the Google Android CLI
   accelerator).
+  `git-lfs` is optional only outside a source checkout: a project made from an
+  installed SDK has no LFS files, so `pulp create` must work without it. Before
+  adding a required check, ask whether such a project needs the tool.
 - **`release_only`** — still gates `pulp doctor`, but must NOT gate commands
   that merely build or scaffold. For credentials and capabilities needed to
   PUBLISH.
@@ -85,6 +120,12 @@ So a new environment check goes in `cli_doctor_helpers.cpp`, and adding one to
 the Rust crate would ship a check nobody reaches. Verify the split rather than
 assuming it: run the built `./build/pulp doctor` and confirm the C++ check names
 appear in its output.
+
+The Linux development packages an SDK user needs are one table there,
+`kDevPackages`. Each row is checked by preprocessing its headers with the
+compiler, not with `pkg-config`, which a machine with only the documented
+packages does not have. Keep the table and the install lines of
+`docs/guides/platforms/linux.md` the same; the install consumer smoke runs both.
 
 The WidgetBridge doctor row keeps its own list of the generator's input files
 (`input_rels`). When the generator reads a capability table from a new header,
@@ -432,7 +473,7 @@ In that mode `pulp-cpp` loads a Vellum dylib: its GPU recipes link
 keeps that library inside the bundled Vellum SDK
 (`share/pulp/vellum-sdk/<version>/sdk/lib`), not in `lib/`, so `pulp-cli`
 carries a second install rpath to that directory (`tools/cli/CMakeLists.txt`,
-`tools/cli/cmake/PulpCliVellumRuntime.cmake`). The CLI's own install script
+`tools/cmake/PulpVellumRuntime.cmake`). The CLI's own install script
 (`tools/cli/cmake_install.cmake`, the CLI-only staging surface) also copies the
 provider and the Vellum libraries it loads (found by following `otool -L`) to
 that path when they are not already there; `cli-only-install-launches`
@@ -616,6 +657,15 @@ creates no targets, so link-graph assertions there are vacuous; a link-closure
 proof belongs in an in-tree fixture that calls the real `pulp_add_plugin` (see
 `test/fixtures/no_editor_link_floor`).
 
+### Unpack with the platform tar helper
+
+Git Bash on Windows puts GNU tar first on `PATH`. GNU tar treats
+`C:\x.tar.gz` as a remote path. In C++, pass `pulp::cli::tar_executable()`
+from `tools/cli/tar_program.hpp` to the process API with arguments from
+`pulp::cli::tar_extract_arguments()`. In Rust, use `install::tar_program()`.
+These helpers select `System32\tar.exe` when available on Windows and `tar`
+elsewhere. `chrome_for_testing.rs` still runs a bare `tar`.
+
 ### `pulp graph` is split across `tools/cli/cmd_graph*.cpp`
 
 `cmd_graph.cpp` is the dispatcher, the single-document handlers (inspect,
@@ -753,7 +803,7 @@ once passed while no CLI command could produce a diff input.
 `pulp ui` runs `tools/ui-build/ui_build.py` only when the checkout carries it;
 otherwise `forward_to_vellum()` (`cli_delegate.cpp`) passes the arguments and
 exit status to `vellum ui`. The Vellum CLI is `$PULP_VELLUM_CLI` when set, else
-`vellum` on PATH, else the Vellum an installed SDK carries:
+the Vellum an installed SDK carries:
 `<prefix>/share/pulp/vellum-sdk/<pin>/vellum_cli.py`, run by `python3` with
 `VELLUM_SDK_ROOT` set to that directory, the way Vellum's own launcher runs it.
 `<prefix>` comes from the real path of the running `pulp-cpp`, and `<pin>` is
@@ -762,20 +812,25 @@ pulp.lock's version compiled in as `PULP_VELLUM_PINNED_VERSION`
 `cli_delegate.cpp` must call). Only that exact directory counts, never another
 staged version, and only when the directory is its own real path and
 `vellum_cli.py` resolves directly inside it, so a symlink cannot point the CLI
-at a script elsewhere. When nothing resolves the command exits 2 and prints the
+at a script elsewhere. `vellum` on PATH comes last and runs only when its
+`--version` is the pin: an older one there used to win and fail with an unknown
+command. When nothing resolves, or PATH holds another version (the message names
+both), the command exits 2 and prints the
 `gh release download` plus `install.sh --version <pin>` lines for the pinned
 Vellum. Never fall back to a silent success.
 
 A CLI in a build tree has no bundled SDK, so a build with
 `PULP_UI_FROM_VELLUM_IN_TREE` writes `tools/cli/vellum-sdk-root` naming the SDK
-it links, and `build_tree_vellum_sdk_root()` reads it last. The file is never
+it links, and `build_tree_vellum_sdk_root()` reads it after the bundle and
+before PATH. The file is never
 installed. In that mode `pulp design-debug` and `pulp export-tokens` forward
 too. `forward_design_debug()` sets `VELLUM_DESIGN_DEBUG`, because the pinned Vellum
 looks for the tool in `<root>/bin` and installs it in `<root>/sdk/bin`, and
 passes Pulp's design-tool script, which Vellum's SDK does not carry. The
 `cli-vellum-design-forward` ctest covers both.
 
-`pulp import-design` is different: when `find_build_binary()` finds no
+`pulp import-design` without a project keeps the legacy file grammar.
+When `find_build_binary()` finds no
 `pulp-import-design`, it exits 2 and prints the `vellum import` spelling
 (`import_design_moved.cpp`) without running anything. Vellum imports into a
 Vellum project with its own grammar, so translating flags would hide that the
@@ -786,7 +841,8 @@ The `cli-vellum-forward` ctest copies `pulp-cpp` outside the build tree, so the
 sibling importer is not found, and runs it against a stub `vellum` that records
 its argv. It then lays the copy out as an installed SDK with a stub
 `vellum_cli.py` and, with `PATH=/usr/bin:/bin`, checks that the bundle is
-reached, that `$PULP_VELLUM_CLI` and PATH still win, that a symlinked script,
+reached and beats an old `vellum` on PATH, that `$PULP_VELLUM_CLI` still wins,
+that without the bundle PATH is used only at the pinned version, that a symlinked script,
 a symlinked pin directory or another version is refused, and (the negative
 control) that with no bundle the install command is printed with exit 2.
 
@@ -824,6 +880,16 @@ failing to compile or linking around it; all but `pulp doctor gpu` and
   become `md-lint`/`md-diff`), and the live tool exits 2 naming `vellum dev`.
 - `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
   failed check and names `vellum screenshot --bundle B --output editor.png`.
+
+A configure the CLI runs either names the UI or follows the platform's default
+on purpose. `pulp build`, `pulp dev`, `pulp loop`, an in-tree `pulp create`,
+`setup.sh` and `tools/scripts/setup.sh` follow it: they build the developer's
+tree. `pulp ship` carries the UI over from the build directory's cache. These
+name `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF` because what they build needs Pulp's own
+UI: the checkout SDK (`ensure_checkout_sdk`), the `forge-dev` and `trace` SDK
+profiles, and `pulp design`, which uses `build/` only when that already has
+Pulp's own UI and otherwise makes `build-design/`. A new configure of a Pulp
+checkout needs the same choice.
 
 The macros are only defined when 0, and each source defaults it to 1, so the
 default build's compile lines do not change. `cmake-vellum-ui-in-tree-real`
@@ -1804,6 +1870,15 @@ audit` operational, and have live commands fail explicitly with
 `control-unavailable`. Pin both sides with an inspector-off shell-out test and a
 forge-dev SDK build/probe.
 
+The operations a Vellum-UI Standalone does not serve are listed three times: `kVellumControlGaps`
+(`tools/cli/control_vellum_guidance.hpp`), `vellum_mode_control_guidance()` in `pulp_mcp.cpp`, and the
+`contract` branch of `PulpPlugin.cmake`. When one starts being served, remove it from all three and from
+the table in `docs/reference/capability-control.md`. Add guidance only to a typed `not_built` or
+`capability-unavailable`: a consent or connection failure is not evidence that the target lacks it.
+Both front ends compare the operation with the instance record's `capabilities`
+(`tools/cli/control_target_capabilities.hpp`) before they request a grant. Keep that order: the broker
+grants the part of a profile the target has and then answers `permission-denied`, which hides the gap.
+
 `control capabilities` is the offline catalog verb: it answers "what can be
 called and what gates it" with no broker connection and no live instance, the
 same admission shape as `profiles`. Its `--json` prints
@@ -2302,6 +2377,12 @@ Do not replace this with `runtime::run_process`: that helper captures unbounded
 output until the child exits, regressing streaming and parent memory use. The
 shell-out coverage pins both the release-smoke `import-design --help` invocation
 and a literal `%PULP_DELEGATE_EXPAND%` argument so a return to `cmd.exe` fails.
+
+**Close a file before you replace it.** Windows refuses to rename onto a file
+that is still open, even when only this process has it open. An `std::ifstream`
+holds the file until it is destroyed or closed, so call `close()` before
+`std::filesystem::rename` puts the new version in its place. macOS and Linux
+accept the rename, so only a Windows run shows the mistake.
 
 ### A CLI subcommand that renders shells out to `pulp-screenshot`
 
@@ -3775,10 +3856,13 @@ Key layout:
   because no released CLI can be upgraded to it yet.
 - **`tools/scripts/build_migration_index.py`** — standalone Python
   codegen. Parses the TOML frontmatter, escapes the Markdown body for
-  a C++ string literal, sorts entries by parsed semver, and writes
+  C++ string literals, sorts entries by parsed semver, and writes
   `tools/cli/generated/migration_index.cpp`. Runs from
   `tools/cli/CMakeLists.txt` via `add_custom_command`; also invokable
-  directly for iteration.
+  directly for iteration. A long text becomes several adjacent literals:
+  MSVC before 14.51 (all of Visual Studio 2022) rejects one of more than
+  16380 bytes, and the hosted release runner has a newer compiler, so CI
+  would not notice.
 - **`tools/cli/migration_index.hpp`** — schema (`MigrationEntry`),
   `EvalContext`, `evaluate_applies_if`, `entries_for_hop`,
   `applicable_entries`, `render_notes_text`, `render_notes_json`.
@@ -3868,6 +3952,13 @@ Plumbing:
 
 Gotchas:
 
+- **Download on Windows through `powershell_download()`**
+  (`tools/cli/powershell_download.hpp`). A plain `Invoke-WebRequest` draws a
+  progress bar that made the SDK take about eight minutes instead of seconds.
+- **Move an unpacked SDK, do not copy it.** `move_directory_contents()`
+  (`tools/cli/move_directory.hpp`) renames it into `~/.pulp/sdk/<version>`, which
+  is on the same volume. A copy writes thousands of files a second time, and on
+  Windows that is a large part of a first `pulp create`.
 - **Don't compare the local filename against the URL filename.** They're
   intentionally different — local pins the version (so cache lookup
   misses on stale tarballs), URL doesn't (because that's the GitHub
@@ -3893,7 +3984,9 @@ Gotchas:
 - **`--profile forge-dev-vellum` is forge-dev in Vellum UI mode.** It passes the six
   Vellum UI mode options (the set CMakeLists.txt requires together) plus
   `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF` and `PULP_VELLUM=pinned`, under its
-  own `forge-vellum-v1` root. Two traps: `PulpVellumResolve.cmake` prefers a
+  own `forge-vellum-v1` root. The other profiles pass
+  `PULP_UI_FROM_VELLUM_IN_TREE=OFF` explicitly, because their validator refuses
+  the mode and the source default can differ per platform. Two traps: `PulpVellumResolve.cmake` prefers a
   Vellum from the caller's `CMAKE_PREFIX_PATH` or `Vellum_DIR` over the pinned
   release, so the configure runs under `env -u` for those (and `PULP_UI`,
   `PULP_VELLUM`); and the C++ validator only reads markers, so the install also
@@ -4223,6 +4316,11 @@ WITHOUT opening a real audio device — `prepare_render_state()` then
 under the RT trap build). Keep the extraction behavior-preserving — the full
 standalone suite (start/apply-config/transport) is the regression gate.
 
+Direct test-signal output must reuse the block generated for processor input.
+Keep the processor call so MIDI and transport still arrive. The callback test
+in `test/test_standalone_rt.cpp` compares a known sine against uneven blocks
+and a repeated generator reset at 44.1, 48, 96 and 192 kHz.
+
 ## A CTest case that shells out to a CLI command must not require `planning/`
 
 The `planning` submodule is private and optional — a public clone, a fresh
@@ -4336,6 +4434,41 @@ has to tell "your plugin is bad" from "I could not measure your plugin" — thos
 call for different responses, and collapsing both into 1 destroys the
 distinction the analyzers went to some trouble to draw. New verbs that wrap a
 refusing analyzer should follow the same mapping.
+
+For paired measurements, keep `audio validate doctor --phase` and
+`pulp_audio_validate` on the same Doctor report. Preserve `exit_code` and
+each reading's availability on failures. A gap can invalidate unwrapped
+phase while leaving usable group delay. Test both gates, the top-level help
+path and MCP from a directory outside the checkout.
+
+For `doctor --latency`, reuse `LatencyEvidence` and the render evaluators.
+Keep measured, reported and intended samples distinct. A caller-supplied
+report leaves host observation unobservable. Preserve explicit zeroes and
+refuse a silent scoring window even when only one delay nulls perfectly.
+Require one marker region in each saved file. Controlled renders can
+use the first output onset for a known multi-tap response.
+
+Keep `audio validate compare` and `pulp_audio_validate` operation `compare`
+on the same verdict. The CLI takes reference then candidate. MCP `file` is
+the candidate. Check the same gain error at two dBFS limits. A shifted
+impulse should pass `spectral` and fail `null`. Preserve the human null
+output. The separate `pulp_audio_compare` tool stays advisory.
+
+The loudness doctor follows the same envelope. Use a strict finite parser for
+new limits so an empty token or an underflow such as `1e-400` cannot become
+zero, and keep the existing parser for legacy doctor verbs. Include the shared
+Doctor `schema_version`, `analyzer`, and basename `scenario` fields. Omit
+unavailable numeric readings on exit 2, keep the per-reading availability
+reasons, and redact absolute input paths from JSON reasons unless an explicit
+absolute-path mode exists. The default BS.1770 channel order is
+L/R/C/LFE/Ls/Rs/Lrs/Rrs for supported layouts, with LFE excluded from
+loudness. Pair the CLI controls with the `pulp_audio_validate` MCP route.
+
+Check `--lra-max 15` with a 1 kHz sine at −12 dBFS for 6 s then −33 dBFS
+for 12 s. Expect 21 LU and exit 1. Using integrated LUFS to gate LRA
+discards the quiet section and can yield a false pass. Derive the threshold
+from the mean energy of eligible three-second windows. Preserve the real
+frame count when completing a partial hop.
 
 Catch the refusal narrowly. The spectral analyzers throw `std::invalid_argument`
 from `require()` and nothing else — no other exception type reaches the CLI from
@@ -4571,6 +4704,18 @@ you which one you shipped.
 
 ## `pulp audio render --in-channels/--out-channels` must reach the slot before prepare()
 
+For CLAP, preserve the difference between an omitted input width and an
+explicit `--in-channels 2`. After loading the slot in the worker, a silent
+source with no declared audio inputs can use zero inputs automatically.
+Verify that MIDI renders then match explicit `--in-channels 0` and that
+explicit stereo and non-silent sources still fail on a zero-input plug-in.
+
+When `plugin-inspect` disagrees with cached MIDI or sidechain flags, compare
+the loaded instance with a fresh scan of the same descriptor. Test a matching
+ID with absent port extensions as well as fallback to a different ID. The
+matching load preserves supplied channel widths but clears stale routing
+flags before reading the descriptor and the instance's extensions.
+
 These flags are not just buffer sizing. An AU negotiates its stream format when it is initialized,
 so the requested widths have to be handed to the slot via
 `set_preferred_channel_layout(inputs, outputs)` *before* `slot->prepare(...)`. Without that the AU
@@ -4739,6 +4884,10 @@ rules when touching it:
   talked into a weaker gate set; keep `release_scan_gates_from_cache` in step
   with `pulp_release_artifact_active_gates` in
   `tools/cmake/PulpReleaseArtifactScan.cmake` (same precedence rules).
+  `release_scan_gates` also enforces shipping policy. A development
+  profile may record `PULP_RELOAD_DEV_WATCHER=1` with `PULP_DEV_BUILD=OFF`.
+  The CLI still checks `reload-ship` in that case. Exercise both a clean
+  bundle and a planted watcher marker with the `ship check` shellout test.
 - A guard that does not apply (no scanner, no gate, no cache, a Windows
   host) **says so and proceeds**; one that ran and found a marker **refuses**
   as `forbidden-marker`; one that ran and could not reach a verdict (a
@@ -4832,7 +4981,7 @@ dropping the call or the include fails it, and
 `pulp-vellum-adapter-probe-result-parser` feeds the parser malformed output.
 Exit 4 from
 diagnose-gpu only means the capability was unavailable: the selected Vellum
-(`PULP_VELLUM_CLI` or PATH) may be older than the probe, so doctor gpu says the
+(`PULP_VELLUM_CLI`) may be older than the probe, so doctor gpu says the
 check is unavailable and leaves the reason to Vellum's report, never claiming
 the probe ran.
 

@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/toolchain/test_generate.py",
   "inputs": [
+   "CMakeLists.txt",
    "experimental/pulp-rs/rust-toolchain.toml",
    "tools/cmake",
    "tools/deps/manifest.json",

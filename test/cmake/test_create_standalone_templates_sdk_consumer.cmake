@@ -149,3 +149,7 @@ foreach(_variant "AppConsumer|app" "BareConsumer|bare")
 endforeach()
 file(REMOVE_RECURSE "${_projects}")
 message(STATUS "create standalone templates (${_ui} SDK): ok")
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

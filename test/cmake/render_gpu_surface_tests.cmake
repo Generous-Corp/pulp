@@ -117,6 +117,8 @@
         # pulp::render carries Skia privately.
         # pulp::view for the SvgPathWidget gradient-stroke raster proof.
         add_executable(pulp-test-skia-surface test_skia_surface.cpp)
+        target_compile_definitions(pulp-test-skia-surface PRIVATE
+            PULP_DEV_BUILD=$<BOOL:${PULP_DEV_BUILD}>)
         target_link_libraries(pulp-test-skia-surface PRIVATE pulp::render pulp::view Catch2::Catch2WithMain)
         if(PULP_HAS_SKIA)
             target_compile_definitions(pulp-test-skia-surface PRIVATE PULP_HAS_SKIA=1)
@@ -1037,6 +1039,63 @@
                         TIMEOUT 180)
                 endif()
             endif()
+
+            # Private A2 provider proof. This target is admitted only with
+            # the exact Dawn receipt and never exposes a public session or
+            # dispatcher. It drives the provider-owned program through the
+            # ordinary shared-I/O arena.
+            add_executable(pulp-gpu-dawn-shared-io-a2-probe
+                test_gpu_dawn_shared_io_a2.cpp)
+            target_link_libraries(pulp-gpu-dawn-shared-io-a2-probe PRIVATE
+                pulp::gpu-audio Catch2::Catch2WithMain pulp-test-gpu-expectation)
+            target_include_directories(pulp-gpu-dawn-shared-io-a2-probe PRIVATE
+                "${PROJECT_SOURCE_DIR}/core/gpu_audio/src"
+                ${SKIA_INCLUDE_DIRS})
+            target_compile_definitions(pulp-gpu-dawn-shared-io-a2-probe PRIVATE
+                PULP_GPU_AUDIO_EXPECTED_DAWN_SHA="${_pulp_gpu_audio_expected_dawn_sha}")
+            add_dependencies(pulp-gpu-dawn-shared-io-a2-probe
+                pulp-gpu-dawn-shared-io-provider-probe)
+            # Bind the A2 executable separately from the shared-I/O smoke probe.
+            set(_a2_probe pulp-gpu-dawn-shared-io-a2-probe)
+            set(_a2_prelink "${_pulp_gpu_audio_identity_dir}/$<CONFIG>/a2-pre-link.json")
+            set(_a2_bound "${_pulp_gpu_audio_identity_dir}/$<CONFIG>/a2-bound.json")
+            set(_a2_tool "${PROJECT_SOURCE_DIR}/tools/scripts/gpu_audio_provider_identity.py")
+            set(_a2_identity
+                --manifest "${PROJECT_SOURCE_DIR}/tools/deps/manifest.json"
+                --platform darwin-arm64 --skia-dir "${SKIA_DIR}"
+                --dawn-header "${_pulp_gpu_audio_dawn_header}"
+                --dawn-library "${PULP_SKIA_DAWN_ARCHIVE}"
+                --configured-receipt "${_pulp_gpu_audio_configure_receipt}")
+            set(_a2_linked ${_a2_identity} --prelink-receipt "${_a2_prelink}"
+                --executable "$<TARGET_FILE:${_a2_probe}>")
+            # Both probes bind the same provider. Relink on the same manifest,
+            # archive, header and identity-tool changes.
+            get_target_property(_a2_inputs pulp-gpu-dawn-shared-io-provider-probe LINK_DEPENDS)
+            set_property(TARGET ${_a2_probe} APPEND PROPERTY LINK_DEPENDS ${_a2_inputs})
+            add_custom_command(TARGET ${_a2_probe} PRE_LINK
+                BYPRODUCTS "${_a2_prelink}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${_pulp_gpu_audio_identity_dir}/$<CONFIG>"
+                COMMAND "${Python3_EXECUTABLE}" "${_a2_tool}" prelink ${_a2_identity}
+                    --result "${_a2_prelink}" VERBATIM)
+            add_custom_command(TARGET ${_a2_probe} POST_BUILD
+                BYPRODUCTS "${_a2_bound}"
+                COMMAND "${Python3_EXECUTABLE}" "${_a2_tool}" bind ${_a2_linked}
+                    --result "${_a2_bound}" VERBATIM)
+            add_test(NAME pulp-gpu-dawn-shared-io-a2-identity
+                COMMAND "${Python3_EXECUTABLE}" "${_a2_tool}" verify ${_a2_linked}
+                    --receipt "${_a2_bound}")
+            set_tests_properties(pulp-gpu-dawn-shared-io-a2-identity PROPERTIES
+                FIXTURES_REQUIRED pulp_gpu_dawn_shared_io_provider_identity
+                FIXTURES_SETUP pulp_gpu_dawn_shared_io_a2_identity
+                TIMEOUT 60)
+            add_test(NAME pulp-gpu-dawn-shared-io-a2-probe
+                COMMAND pulp-gpu-dawn-shared-io-a2-probe)
+            set_tests_properties(pulp-gpu-dawn-shared-io-a2-probe PROPERTIES
+                FIXTURES_REQUIRED pulp_gpu_dawn_shared_io_a2_identity
+                RESOURCE_LOCK pulp_gpu
+                SKIP_RETURN_CODE 77
+                TIMEOUT 60)
+
             pulp_gpu_proof_end()
         endif()
 
@@ -1048,6 +1107,17 @@
     unset(_pulp_gpu_audio_target_arch_count)
     unset(_pulp_gpu_audio_target_archs)
     unset(_pulp_gpu_audio_target_is_arm64)
+
+    # Measures A2 on this Mac at the host's real rate and writes the calibration
+    # record (tooling, not a test). A full run takes hours and needs an idle GPU
+    # and a clean checkout built with PULP_GPU_AUDIO_STAMP_SOURCE=ON.
+    add_executable(pulp-gpu-a2-calibrate EXCLUDE_FROM_ALL
+        "${PROJECT_SOURCE_DIR}/tools/gpu_a2_calibrate/main.cpp"
+        support/a2_calibration_session.cpp support/a2_calibration_run.cpp
+        support/a2_calibration_fixture.cpp)
+    target_link_libraries(pulp-gpu-a2-calibrate PRIVATE pulp::gpu-audio pulp::runtime)
+    target_include_directories(pulp-gpu-a2-calibrate PRIVATE
+        "${PROJECT_SOURCE_DIR}/core/gpu_audio/src" "${PROJECT_SOURCE_DIR}/test")
 
     # GPU roofline / occupancy harness (tooling, not a test): drives every
     # MAC-dense compute pass and prints a ranked GMAC/s-vs-roofline + occupancy

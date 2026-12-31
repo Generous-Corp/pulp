@@ -132,11 +132,11 @@ class ExpectedLibraryPath(unittest.TestCase):
         expected = {
             "android-arm64-v8a": (
                 "skia-build-android-arm64-v8a-gpu-release.zip",
-                "d3918db7623dad9835c8ac171ff5d75b75a9b6322672329df7845fedc0957734",
+                "3937ef24b187020a5dfa46fea6c0412b7c11eb277d32676a607afee543039d65",
             ),
             "android-x86_64": (
                 "skia-build-android-x86_64-gpu-release.zip",
-                "17d5a1784ad8cb143cc7b02a6e10064f9c7bf04ddfbd9c994fd0fdb5232643b1",
+                "a912b1b6c70b5acdc8220834940a918f9ccf199b7645d5e3aa739b44844c9162",
             ),
         }
         for platform, (asset_name, digest) in expected.items():
@@ -194,7 +194,7 @@ class ExpectedLibraryPath(unittest.TestCase):
     def test_default_darwin_keeps_the_normal_manifest_asset(self):
         repo_root = SCRIPT.parents[2]
         _, asset = fetch_skia.manifest_asset("darwin-arm64", repo_root)
-        self.assertIn("chrome/m158-attested.2/", asset["url"])
+        self.assertIn("chrome/m161-attested.3/", asset["url"])
 
     def test_darwin_closure_resolves_m161_attested3_and_rejects_digest_mismatch(self):
         repo_root = SCRIPT.parents[2]

@@ -32,7 +32,7 @@ GATES = (HERE / "gates.sh").read_text(encoding="utf-8")
 for _key in list(os.environ):
     if _key.startswith(("LEASED_BUILD_", "PULP_GATE_CALLER_LEASE", "PULP_TARTCI_LEASE_")) or _key in (
         "PULP_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL", "CTEST_PARALLEL_LEVEL",
-        "CARGO_BUILD_JOBS", "PULP_DIFF_COVER_TEST_JOBS",
+        "CARGO_BUILD_JOBS", "PULP_DIFF_COVER_TEST_JOBS", "PULP_GATES_GATE_HOST_CAP_S",
     ):
         os.environ.pop(_key)
 
@@ -58,10 +58,9 @@ lane = "sync-job" if "--sync-job" in sys.argv else next(
 if lane in os.environ.get("FAIL_LANES", "").split(","):
     print("FAIL: deliberately failing selftest in lane " + lane)
     sys.exit(1)
-if lane in os.environ.get("FAIL_THEN_HANG_LANES", "").split(","):
+if lane in os.environ.get("FAIL_THEN_TIMEOUT_LANES", "").split(","):
     print("   1/2 broken ... ***Failed 0.01 sec", flush=True)
-    import time
-    time.sleep(60)
+    sys.exit(124)
 if lane in os.environ.get("HANG_LANES", "").split(","):
     import time
     time.sleep(60)
@@ -93,7 +92,7 @@ class GateHostPythonLanes(unittest.TestCase):
             subprocess.run(cmd, cwd=self.root, check=True, capture_output=True)
         self.record = self.root.parent / "record.txt"
 
-    def run_blocks(self, role: str, *, fail: str = "", hang: str = "", fail_then_hang: str = "", **env: str) -> tuple[subprocess.CompletedProcess, list[str]]:
+    def run_blocks(self, role: str, *, fail: str = "", hang: str = "", fail_then_timeout: str = "", **env: str) -> tuple[subprocess.CompletedProcess, list[str]]:
         fake = self.root.parent / "tartci"
         fake.write_text(tartci(role), encoding="utf-8")
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
@@ -102,7 +101,11 @@ class GateHostPythonLanes(unittest.TestCase):
             ROOT={self.root}; PYTHON=python3; BASE=HEAD
             source "$ROOT/tools/scripts/gate_host_policy.sh"
             fail=0; failed_gates=(); gate_fail() {{ fail=1; failed_gates+=("$1"); }}
-            not_checked_log="$(mktemp)"
+            not_checked_log="$ROOT/not-checked.log"
+            : > "$not_checked_log"
+            stage_begin() {{ :; }}
+            stage_end() {{ :; }}
+            record_ctest_failures() {{ :; }}
             ci_covered_suites=""
             {COVERED}
             {HEAD}
@@ -114,7 +117,7 @@ class GateHostPythonLanes(unittest.TestCase):
         proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True, encoding="utf-8", check=False,
                               env={**os.environ, "PULP_TARTCI_BIN": str(fake), "RECORD": str(self.record),
                                    "FAIL_LANES": fail, "HANG_LANES": hang,
-                                   "FAIL_THEN_HANG_LANES": fail_then_hang, **env})
+                                   "FAIL_THEN_TIMEOUT_LANES": fail_then_timeout, **env})
         calls = self.record.read_text(encoding="utf-8").splitlines() if self.record.exists() else []
         return proc, calls
 
@@ -165,7 +168,12 @@ class GateHostPythonLanes(unittest.TestCase):
         for lane in ("manifest", "sync-job"):
             with self.subTest(lane=lane):
                 self.record.unlink(missing_ok=True)
-                proc, _ = self.run_blocks("dev-overflow", fail_then_hang=lane, PULP_GATES_GATE_HOST_CAP_S="1")
+                # Supply the failing log and timeout status together. With a real
+                # one-second deadline the interpreter can time out before the
+                # marker exists, testing the opposite case on a loaded VM.
+                # The tests above exercise real timeouts without a failure.
+                proc, _ = self.run_blocks("dev-overflow", fail_then_timeout=lane)
+                self.assertIn("broken ... ***Failed", proc.stderr)
                 self.assertIn("RESULT fail=1", proc.stdout, proc.stderr)
                 self.assertNotIn(f"[{lane}] NOT CHECKED", proc.stdout)
 
@@ -292,6 +300,23 @@ class RunCappedTests(unittest.TestCase):
     def run_capped(self, seconds: float, *cmd: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", str(seconds), "--", *cmd],
                               capture_output=True, text=True, encoding="utf-8", check=False)
+
+    def test_a_group_of_which_only_a_zombie_is_left_still_reports_the_cap(self) -> None:
+        # A child leaves its own exited child unreaped in the group and moves to a session of its own.
+        # macOS then refuses to signal the group (EPERM), which must not replace the timeout status.
+        leader = ("import os, time\n"
+                  "if os.fork() == 0:\n"
+                  "    if os.fork() == 0:\n"
+                  "        os._exit(0)\n"
+                  "    os.setsid()\n"
+                  "    time.sleep(12)\n"
+                  "    os._exit(0)\n"
+                  "time.sleep(60)\n")
+        proc = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "1", "--",
+                               sys.executable, "-c", leader],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding="utf-8",
+                              env={**os.environ, "PULP_RUN_CAPPED_GRACE": "1"}, timeout=60)
+        self.assertEqual(proc.returncode, 124, proc.stderr)
 
     @unittest.skipUnless(taskpolicy_background_allowed(), "taskpolicy -b is not permitted on this host")
     @unittest.skipUnless(priority_change_allowed(), "setpriority is denied on this host")

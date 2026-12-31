@@ -32,7 +32,8 @@ L4_PATHS = [
 class PrepushAffectedTests(unittest.TestCase):
     def setUp(self) -> None:
         clean_env = {k: v for k, v in os.environ.items()
-                     if not k.startswith(("LEASED_BUILD_", "PULP_TARTCI_LEASE_", "PULP_GATE_CALLER_LEASE"))}
+                     if not k.startswith(("LEASED_BUILD_", "PULP_TARTCI_LEASE_", "PULP_GATE_CALLER_LEASE"))
+                     and k != gate.selftests.GATES_BUILD_DIR_ENV}
         self.enterContext(patch.dict(os.environ, clean_env, clear=True))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -44,10 +45,17 @@ class PrepushAffectedTests(unittest.TestCase):
         (self.build / "build.ninja").touch()
 
     def test_finds_the_current_gate_tree_next_to_empty_build(self) -> None:
+        self.assertNotIn(gate.selftests.GATES_BUILD_DIR_ENV, os.environ)
         (self.root / "build").mkdir()
         self.assertEqual(gate.find_build(self.root, None), self.build)
         self.assertEqual(gate.find_build(self.root, "build-gate"), self.build)
         self.assertIsNone(gate.find_build(self.root, "build-empty"))
+
+    def test_explicit_requested_build_dir_still_selects_a_foreign_mock(self) -> None:
+        foreign = self.root / "foreign-build"
+        foreign.mkdir()
+        (foreign / "CTestTestfile.cmake").touch()
+        self.assertEqual(gate.find_build(self.root, str(foreign)), foreign)
 
     def test_no_configured_tree_is_not_checked(self) -> None:
         (self.build / "CTestTestfile.cmake").unlink()
@@ -202,8 +210,30 @@ class PrepushAffectedTests(unittest.TestCase):
         )
         (self.build / "CTestTestfile.cmake").write_text(
             f'add_test([=[source failure]=] "{sys.executable}" "{script}")\n', encoding="utf-8")
-        with patch.object(inventory, "project_working_diff", return_value=plan):
+        reports = self.build / "prepush-affected-junit"
+        reports.mkdir()
+        (reports / "batch-9.xml").write_text("from an earlier run", encoding="utf-8")
+        error = io.StringIO()
+        with (patch.object(inventory, "project_working_diff", return_value=plan),
+              contextlib.redirect_stderr(error)):
             self.assertEqual(gate.main(["--root", str(self.root)]), 1)
+        self.assertIn("prepush-affected-tests: FAILED: source failure\n", error.getvalue())
+        self.assertIn(f"1 of 1 test(s) did not pass; CTest reports: {reports}\n", error.getvalue())
+        self.assertEqual([path.name for path in reports.glob("*.xml")], ["batch-0.xml"])
+
+    def test_every_test_that_did_not_pass_is_named_with_its_reason(self) -> None:
+        results = {"passed": ["ok"], "failed": ["bad"], "skipped": ["late"], "notrun": ["self"],
+                   "excluded_or_absent": ["gone"], "unbuilt": {"stale": "bin/tool"}}
+        tests = ["ok", "bad", "late", "self", "gone", "stale", "lost"]
+        error = io.StringIO()
+        with (patch.object(gate.runner, "run_budgeted", return_value=results),
+              contextlib.redirect_stderr(error)):
+            self.assertEqual(gate.run_tests(self.build, tests, 1.0, 1), 1)
+        lines = [line.removeprefix("prepush-affected-tests: ") for line in error.getvalue().splitlines()]
+        self.assertEqual(lines[:-1], [
+            "FAILED: bad", "NOT IN THE CTEST REPORT: gone", "NOT RUN (time budget): late",
+            "NO RESULT: lost", "SKIPPED BY THE TEST: self", "UNBUILT PREREQUISITE: stale"])
+        self.assertTrue(lines[-1].startswith("6 of 7 test(s) did not pass; "))
 
     def test_policy_target_does_not_compile_for_source_only_fixture(self) -> None:
         artifact = self.build / "irrelevant"

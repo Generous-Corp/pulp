@@ -70,8 +70,10 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME graph-paced-timing-matrix-wall-clock COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/test_graph_paced_timing_matrix.py"
         MissCounterTest.test_planted_sleep_must_register_misses_and_control_must_not)
+    # Alone in a parallel run: its unplanted control counts missed deadlines, and
+    # the tests beside it add real ones.
     set_tests_properties(graph-paced-timing-matrix-wall-clock PROPERTIES
-        LABELS "tools;selftest;graph;performance" TIMEOUT 120)
+        LABELS "tools;selftest;graph;performance" TIMEOUT 120 RUN_SERIAL TRUE)
     # macos_merge_group_bootstrap.sh: the merge-group `macos` verdict. A failed
     # or missing dependency fails closed; a cancelled classify (never given a
     # runner) is classified in-job, and the verdict proceeds on that answer.
@@ -134,6 +136,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME vellum-pin-bump-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/ci/test_vellum_pin_bump.py")
     set_tests_properties(vellum-pin-bump-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    # vellum-pin-check.yml: main's scripts judge the pulp.lock a pull request
+    # proposes, and the evidence reader accepts only that run.
+    add_test(NAME vellum-pin-check-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/ci/test_vellum_pin_check.py" "${CMAKE_SOURCE_DIR}/pulp.lock")
+    set_tests_properties(vellum-pin-check-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     # bundle_vellum_sdk.py: lock-pinned darwin-arm64 archive verification,
     # safe extraction, staging refusal, and NOTICE merge idempotence.
     add_test(NAME vellum-sdk-bundle-selftest COMMAND ${Python3_EXECUTABLE}
@@ -146,6 +153,13 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME vellum-resolve-selftest COMMAND ${Python3_EXECUTABLE}
         "tools/scripts/test_vellum_resolve.py")
     set_tests_properties(vellum-resolve-selftest PROPERTIES
+        LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        ENVIRONMENT "PULP_TEST_CMAKE=${CMAKE_COMMAND}")
+    # PulpVellumUiDefault.cmake and release_build_matrix.py: which platforms get
+    # their UI from Vellum, from the same two files, and the source default.
+    add_test(NAME vellum-ui-default-selftest COMMAND ${Python3_EXECUTABLE}
+        "tools/scripts/test_vellum_ui_default.py")
+    set_tests_properties(vellum-ui-default-selftest PROPERTIES
         LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         ENVIRONMENT "PULP_TEST_CMAKE=${CMAKE_COMMAND}")
     # vellum_version_gate.py: the pinned Vellum version appears only in pulp.lock.

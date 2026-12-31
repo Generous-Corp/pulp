@@ -40,6 +40,8 @@ struct FakeClapPlugin {
     bool set_parent_ok = true;
     bool show_ok = true;
     bool resizable = true;
+    bool gui_created = false;
+    int invalid_resize_queries = 0;
 
     uint32_t width = 640;
     uint32_t height = 480;
@@ -88,10 +90,15 @@ bool CLAP_ABI fake_gui_get_preferred_api(const clap_plugin_t*, const char**, boo
 bool CLAP_ABI fake_gui_create(const clap_plugin_t* p, const char*, bool) {
     auto* f = fake_from(p);
     f->calls.push_back("create");
+    f->gui_created = f->create_ok;
     return f->create_ok;
 }
 
-void CLAP_ABI fake_gui_destroy(const clap_plugin_t* p) { fake_from(p)->calls.push_back("destroy"); }
+void CLAP_ABI fake_gui_destroy(const clap_plugin_t* p) {
+    auto* f = fake_from(p);
+    f->gui_created = false;
+    f->calls.push_back("destroy");
+}
 
 bool CLAP_ABI fake_gui_set_scale(const clap_plugin_t* p, double) {
     fake_from(p)->calls.push_back("set_scale");
@@ -109,6 +116,8 @@ bool CLAP_ABI fake_gui_get_size(const clap_plugin_t* p, uint32_t* w, uint32_t* h
 
 bool CLAP_ABI fake_gui_can_resize(const clap_plugin_t* p) {
     auto* f = fake_from(p);
+    if (!f->gui_created)
+        ++f->invalid_resize_queries;
     f->calls.push_back("can_resize");
     return f->resizable;
 }
@@ -549,17 +558,52 @@ TEST_CASE("CLAP host relays the handler's refusal to the plugin", "[clap][editor
     slot->destroy_hosted_editor(std::move(ed));
 }
 
-TEST_CASE("CLAP editor asks can_resize before the size query", "[clap][editor]") {
-    // clap/ext/gui.h documents create -> set_scale -> can_resize -> get_size.
+TEST_CASE("CLAP can_resize is queried only during the created GUI lifetime", "[clap][editor]") {
     FakeClapPlugin fake;
     auto slot = make_slot(fake);
     REQUIRE(slot != nullptr);
+    auto* gui =
+        static_cast<const clap_host_gui_t*>(fake.host->get_extension(fake.host, CLAP_EXT_GUI));
+    REQUIRE(gui != nullptr);
+    auto queries = [&] { return std::count(fake.calls.begin(), fake.calls.end(), "can_resize"); };
 
+    // No live GUI means no resize capability. Discovery must only ask about the API.
+    gui->resize_hints_changed(fake.host);
+    CHECK(queries() == 0);
     ParentView parent;
     auto ed = slot->create_hosted_editor(parent.handle());
     REQUIRE(ed != nullptr);
-    REQUIRE(fake.index_of("can_resize") < fake.index_of("get_size"));
+    CHECK(ed->resizable);
+    CHECK(fake.index_of("create") < fake.index_of("can_resize"));
+    CHECK(fake.index_of("can_resize") < fake.index_of("get_size"));
+    const auto opened = queries();
+    gui->resize_hints_changed(fake.host);
+    CHECK(queries() == opened + 1);
 
+    SECTION("host closes the editor") {
+        slot->destroy_hosted_editor(std::move(ed));
+    }
+    SECTION("an off-thread close has deferred destruction") {
+        std::thread closer([&] { gui->closed(fake.host, true); });
+        closer.join();
+        gui->resize_hints_changed(fake.host);
+        slot->destroy_hosted_editor(std::move(ed));
+    }
+    SECTION("plugin loses its GUI while the host still has a container") {
+        gui->closed(fake.host, true);
+        gui->resize_hints_changed(fake.host);
+        slot->destroy_hosted_editor(std::move(ed));
+    }
+    gui->resize_hints_changed(fake.host);
+    CHECK(queries() == opened + 1);
+    CHECK(fake.invalid_resize_queries == 0);
+
+    // Reopening queries this instance afresh, even if the last one was resizable.
+    fake.resizable = false;
+    ed = slot->create_hosted_editor(parent.handle());
+    REQUIRE(ed != nullptr);
+    CHECK_FALSE(ed->resizable);
+    CHECK(queries() == opened + 2);
     slot->destroy_hosted_editor(std::move(ed));
 }
 

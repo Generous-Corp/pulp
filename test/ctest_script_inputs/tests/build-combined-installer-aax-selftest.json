@@ -4,6 +4,7 @@
   "entry": "tools/scripts/test_build_combined_installer_aax.py",
   "inputs": [
    "tools/scripts/build_combined_installer.sh",
+   "tools/scripts/sign_aax.sh",
    "tools/scripts/test_build_combined_installer_aax.py"
   ],
   "kind": "python"

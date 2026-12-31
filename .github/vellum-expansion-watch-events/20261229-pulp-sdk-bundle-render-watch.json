@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261229-pulp-sdk-bundle-render-watch",
+  "created_at": "2026-12-29T09:12:12Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "Bundle checks read the load commands of binaries that use the Vellum renderer. Packaging and renderer ownership stay where they are.",
+  "tests": [
+    "python3 test/cmake/test_macos_bundle_otool.py",
+    "ctest --test-dir build -R pulp-test-cli-mac-runtime-validators",
+    "python3 tools/scripts/test_build_combined_installer.py",
+    "python3 tools/scripts/test_release_artifact_contents.py",
+    "python3 tools/scripts/test_version_bump_surfaces.py",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

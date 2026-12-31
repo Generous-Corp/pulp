@@ -255,6 +255,18 @@ class ConfigureOnlyTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertEqual(self.temp_trees(), [])
 
+    def test_a_failed_step_names_the_first_cmake_error(self) -> None:
+        # What stopped the configure is followed by more lines than any caller keeps.
+        shown = ("CMake Error at tools/cmake/A.cmake:7 (message):\n  the pin is\n\n  missing\nCall Stack (most recent call first):\n"
+                 "  CMakeLists.txt:3 (include)\nCMake Error at B.cmake:1 (add_library):\n  a later one\n" + "-- more\n" * 40)
+        for text, want in ((shown, "` exited 1: CMake Error at tools/cmake/A.cmake:7 (message): the pin is missing"),
+                           ("[governed-build] no lease\n", "` exited 1")):
+            log = self.tmp / "configure.log"
+            log.write_text(text, encoding="utf-8")
+            why = configure_only._run(["sh", "-c", 'cat "$0"; exit 1', str(log)], self.root)  # noqa: SLF001
+            self.assertTrue(why.endswith(want), why)
+            self.assertNotIn("\n", why)
+
     def test_a_configure_that_compiles_is_refused(self) -> None:
         for planted, expected in (({"FAKE_CMAKE_COMPILES": "1"}, "core/CMakeFiles/pulp-core.dir/a.cpp.o"),
                                   ({"FAKE_CMAKE_NINJA_LOG": "1"}, ".ninja_log")):
@@ -290,6 +302,21 @@ class ConfigureOnlyTests(unittest.TestCase):
             (build / rel).parent.mkdir(parents=True, exist_ok=True)
             (build / rel).write_bytes(b"")
         self.assertEqual(configure_only.compile_evidence(build), sorted(planted))
+
+    def test_text_meshes_are_not_objects_but_binary_and_empty_files_are(self) -> None:
+        build = self.tmp / "meshes"
+        mesh = b"# mesh\nmtllib a.mtl\nv 0.0 1.0 0.0\nf 1 1 1\n"
+        coff = b"\x64\x86\x01\x00" + bytes(16)
+        files = {"_deps/models-src/cube.obj": mesh,
+                 "_deps/models-src/real.obj": coff,
+                 "_deps/models-src/empty.obj": b"",
+                 "core/CMakeFiles/core.dir/a.cpp.obj": coff,
+                 "core/CMakeFiles/core.dir/text.cpp.o": mesh}
+        for rel, data in files.items():
+            (build / rel).parent.mkdir(parents=True, exist_ok=True)
+            (build / rel).write_bytes(data)
+        self.assertEqual(configure_only.compile_evidence(build),
+                         sorted(set(files) - {"_deps/models-src/cube.obj"}))
 
     def test_a_build_command_is_refused_before_configuring(self) -> None:
         for command in (["cmake", "--build", "{build}"], ["/usr/bin/ninja", "-C", "{build}"],
@@ -429,7 +456,9 @@ TERM_CHILD = ("import os, pathlib, signal, sys, time\n"
               "def on_term(*_):\n"
               "    (out / 'child-term').write_text('x', encoding='utf-8'); sys.exit(143)\n"
               "signal.signal(signal.SIGTERM, on_term)\n"
-              "(out / 'child-pid').write_text(str(os.getpid()), encoding='utf-8')\n"
+              # Publish by rename: the test reads child-pid as soon as it exists.
+              "(out / 'child-pid.tmp').write_text(str(os.getpid()), encoding='utf-8')\n"
+              "os.replace(out / 'child-pid.tmp', out / 'child-pid')\n"
               "time.sleep(120)\n")
 
 # A caller that imports run_child and installs no SIGTERM handler of its own.

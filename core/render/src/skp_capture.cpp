@@ -373,6 +373,7 @@ SkpCaptureResult maybe_capture_skp_from_env(
     int width, int height,
     const std::function<void(canvas::Canvas&)>& paint,
     skgpu::graphite::Context* graphite_context) {
+#if PULP_DEV_BUILD
     const char* dir = std::getenv("PULP_SKP_CAPTURE_DIR");
     if (dir == nullptr || dir[0] == '\0') {
         SkpCaptureResult r;
@@ -413,6 +414,16 @@ SkpCaptureResult maybe_capture_skp_from_env(
                            result.reason);
     }
     return result;
+#else
+    // A release library neither reads the variable nor names it.
+    (void)width;
+    (void)height;
+    (void)paint;
+    (void)graphite_context;
+    SkpCaptureResult r;
+    r.reason = "frame capture from the environment needs a development build";
+    return r;
+#endif
 }
 
 } // namespace pulp::render

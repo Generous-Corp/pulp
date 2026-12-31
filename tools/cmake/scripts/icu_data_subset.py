@@ -45,7 +45,7 @@ from pathlib import Path
 
 # Bump when the keep/drop policy or the rewrite changes, so cached outputs
 # from an older policy are not reused.
-POLICY_VERSION = 3
+POLICY_VERSION = 4
 
 # Item path prefixes (after the "icudtNNl/" package name) that only ICU
 # services absent from a Pulp binary read. The display-name entry points
@@ -76,6 +76,11 @@ DROPPED_ROOT_ITEMS = frozenset({
 DROPPED_ROOT_SUFFIXES = (".cnv", ".cfu")
 
 _CMND_MAGIC = (0xDA, 0x27)
+
+# Header flag that lets the linker dead-strip per symbol. The skia-builder data
+# object lacks it, so ld keeps the whole package once any object in the archive
+# names icudtNN_dat, even when the code that names it is itself stripped.
+_MH_SUBSECTIONS_VIA_SYMBOLS = 0x2000
 _ITEM_ALIGN = 16
 
 
@@ -259,7 +264,8 @@ def replace_macho_payload(obj: bytes, payload: bytes) -> bytes:
 
     The symbol and string tables move by the size difference; symbol values
     are section-relative in this object (the section address is 0), so they
-    need no change.
+    need no change. The result is marked so the linker can drop the data from
+    a binary in which nothing live refers to it.
     """
     lay = _macho_layout(obj)
     if len(payload) % 8:
@@ -271,6 +277,8 @@ def replace_macho_payload(obj: bytes, payload: bytes) -> bytes:
     struct.pack_into("<Q", out, seg + 32, vmsize + delta)
     struct.pack_into("<Q", out, seg + 48, filesize + delta)
     struct.pack_into("<Q", out, lay["sect_off"] + 40, len(payload))
+    flags = struct.unpack_from("<I", out, 24)[0]
+    struct.pack_into("<I", out, 24, flags | _MH_SUBSECTIONS_VIA_SYMBOLS)
     symoff, nsyms, stroff, strsize = struct.unpack_from("<IIII", out, lay["symtab"] + 8)
     struct.pack_into("<II", out, lay["symtab"] + 8, symoff + delta, nsyms)
     struct.pack_into("<I", out, lay["symtab"] + 16, stroff + delta)
