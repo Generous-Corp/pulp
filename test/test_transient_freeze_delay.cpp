@@ -480,6 +480,29 @@ TEST_CASE("PitchedFeedbackDelay computes min delay from the loop processor's lat
     REQUIRE(std::abs(best - (50 + 101)) <= 1);
 }
 
+TEST_CASE("PitchedFeedbackDelay honors a short configured maximum delay",
+          "[signal][pitched-delay][bounds]") {
+    PitchedFeedbackDelay delay;
+    PitchedFeedbackDelay::Config config;
+    config.max_delay_seconds = 0.01f;
+    delay.prepare(kSr, config);
+    delay.set_delay_ms(1000.0f);
+    delay.set_feedback(0.0f);
+
+    std::vector<float> input(2048, 0.0f), output(2048, 0.0f);
+    input[0] = 1.0f;
+    const float* inputs[] = {input.data()};
+    float* outputs[] = {output.data()};
+    delay.process(inputs, outputs, static_cast<int>(output.size()));
+
+    int peak = 0;
+    for (int i = 1; i < static_cast<int>(output.size()); ++i)
+        if (std::abs(output[static_cast<std::size_t>(i)]) >
+            std::abs(output[static_cast<std::size_t>(peak)]))
+            peak = i;
+    REQUIRE(std::abs(peak - static_cast<int>(kSr * config.max_delay_seconds)) <= 1);
+}
+
 TEST_CASE("PitchedFeedbackDelay stays bounded at maximum feedback",
           "[signal][pitched-delay]") {
     PitchedFeedbackDelay delay;

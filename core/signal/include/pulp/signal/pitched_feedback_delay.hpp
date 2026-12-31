@@ -71,6 +71,8 @@ public:
         ring_size_ = 1;
         while (ring_size_ < static_cast<int>(config.max_delay_seconds * sample_rate) + 8)
             ring_size_ <<= 1;
+        max_delay_samples_ = std::max(
+            1, static_cast<int>(config.max_delay_seconds * sample_rate));
         ring_mask_ = ring_size_ - 1;
         ring_.assign(static_cast<size_t>(config.channels) * ring_size_, SampleType{0});
         chunk_in_.assign(static_cast<size_t>(config.channels) * kMaxChunk, SampleType{0});
@@ -93,7 +95,7 @@ public:
     void set_delay_ms(float ms) {
         delay_target_ = std::clamp(static_cast<double>(ms) * 0.001 * sample_rate_,
                                    static_cast<double>(min_delay_samples()),
-                                   static_cast<double>(ring_size_ - 4));
+                                   static_cast<double>(max_delay_samples_));
         // Before the stream starts there is nothing to glide from.
         if (write_pos_ == 0) delay_current_ = delay_target_;
     }
@@ -199,6 +201,7 @@ private:
     double sample_rate_ = 48000.0;
     int ring_size_ = 0;
     int ring_mask_ = 0;
+    int max_delay_samples_ = 1;
 
     std::vector<SampleType> ring_;
     std::vector<SampleType> chunk_in_;
