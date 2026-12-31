@@ -3424,6 +3424,29 @@
         ]
       },
       {
+        "name": "music",
+        "disposition": "excluded",
+        "arguments": [],
+        "subcommands": [
+          {
+            "name": "rules check",
+            "arguments": [
+              {
+                "name": "file",
+                "kind": "positional",
+                "required": true
+              },
+              {
+                "name": "--json",
+                "kind": "flag",
+                "required": false
+              }
+            ],
+            "subcommands": []
+          }
+        ]
+      },
+      {
         "name": "overflow",
         "disposition": "pulp-owned",
         "arguments": [],
