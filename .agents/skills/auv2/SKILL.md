@@ -1920,3 +1920,17 @@ of the song, 4/4 included, and it can still land inside the current bar, where
 the containment check accepts it. Do not fold it back by whole bars: that is
 wrong once a second such meter follows. The adapter drops the field when the
 runtime context names REAPER. AU v3 is not adjusted; REAPER's AU v3 was not measured.
+
+## Track name
+
+`AUBase` stores `kAudioUnitProperty_ContextName` itself and never calls
+`SetProperty` for it; `PropertyChanged` is the hook, on all three adapter bases.
+Removing the property calls no virtual, so the last name stays.
+
+## Host identifier
+
+`kAudioUnitProperty_AUHostIdentifier` is not handled by `AUBase`: each adapter
+takes it in `SetProperty` and describes it in `GetPropertyInfo`, then publishes
+it as `Processor::host_name()`. Do not seed that from
+`runtime_context().host_reported_name`, which is the process's identifier and in
+Logic names the AU hosting process.

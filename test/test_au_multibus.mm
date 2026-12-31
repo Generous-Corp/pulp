@@ -17,6 +17,7 @@
 
 #include <array>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace {
@@ -359,4 +360,72 @@ TEST_CASE("AU v3 renders at the width the host negotiated", "[au][auv3][bus][for
         [unit deallocateRenderResources];
         [unit release];
     }
+}
+
+TEST_CASE("AUv3 contextName reaches the processor", "[au][auv3][host-track]") {
+    static pulp::format::Processor* processor = nullptr;
+    ScopedFactoryRegistration factory([]() -> std::unique_ptr<pulp::format::Processor> {
+        auto made = create_multibus();
+        processor = made.get();
+        return made;
+    });
+    @autoreleasepool {
+        PulpAudioUnit* unit = make_unit('TstB');
+        CHECK(processor->host_track_info().empty());
+        unit.contextName = @"Break\n";
+        CHECK(processor->host_track_info().name == "Break");
+        CHECK([unit.contextName isEqualToString:@"Break\n"]);
+        unit.contextName = @"";
+        REQUIRE(processor->host_track_info().name);
+        CHECK(processor->host_track_info().name->empty());
+        unit.contextName = nil;
+        CHECK_FALSE(processor->host_track_info().name);
+
+        // Set off the main thread, it is delivered on the main queue.
+        dispatch_group_t group = dispatch_group_create();
+        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+          unit.contextName = @"Later";
+        });
+        dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+        dispatch_release(group);
+        CHECK_FALSE(processor->host_track_info().name);
+        for (int i = 0; i < 200 && !processor->host_track_info().name; ++i)
+            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        CHECK(processor->host_track_info().name == "Later");
+        [unit release];
+    }
+}
+
+TEST_CASE("AUv3 contextName queued off the main thread survives the host releasing the unit",
+          "[au][auv3][host-track]") {
+    static std::vector<std::string> events;
+    struct Reporting : MultiBusProcessor {
+        ~Reporting() override {
+            events.push_back("destroyed");
+        }
+        void on_host_track_info_changed(const pulp::format::HostTrackInfo& info) override {
+            events.push_back(info.name.value_or("-"));
+        }
+    };
+    events.clear();
+    ScopedFactoryRegistration factory(
+        []() -> std::unique_ptr<pulp::format::Processor> { return std::make_unique<Reporting>(); });
+    @autoreleasepool {
+        PulpAudioUnit* unit = make_unit('TstB');
+        dispatch_group_t group = dispatch_group_create();
+        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+          @autoreleasepool {
+              unit.contextName = @"Gone";
+          }
+        });
+        dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+        dispatch_release(group);
+        [unit release]; // the host is done with it before the main queue runs
+    }
+    CHECK(events.empty()); // the queued block still holds the unit
+    for (int i = 0; i < 200 && events.size() < 2; ++i)
+        @autoreleasepool {
+            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        }
+    CHECK(events == std::vector<std::string>{"Gone", "destroyed"});
 }

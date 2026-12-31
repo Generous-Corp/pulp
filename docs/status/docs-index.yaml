@@ -309,6 +309,11 @@ docs:
     kind: guide
     summary: Plugin format adapters — CLAP, VST3, AU v2, optional AAX entry points, param sync, MIDI, state
 
+  - slug: host-track-info
+    path: guides/host-track-info.md
+    kind: guide
+    summary: Track name, colour and role from the host — HostTrackInfo, change callbacks, and what each format reports
+
   - slug: midi-fx
     path: guides/midi-fx.md
     kind: guide

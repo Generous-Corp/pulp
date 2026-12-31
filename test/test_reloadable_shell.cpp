@@ -221,3 +221,59 @@ TEST_CASE("ReloadableShell with no logic path runs as passthrough", "[reload][sh
     REQUIRE(shell.contention_blocks() >= 1);
     shell.release();
 }
+
+TEST_CASE("ReloadableShell hands the host's facts to its logic", "[reload][shell][host-track]") {
+    // "<host name>|<track name>", read inside the logic library.
+    struct Probe : pulp::format::reload::ReloadableShellCore {
+        using ReloadableShellCore::ReloadableShellCore;
+        std::string logic_reads() const {
+            const auto bytes =
+                with_active_logic([](format::Processor& p) { return p.serialize_plugin_state(); });
+            return {bytes.begin(), bytes.end()};
+        }
+    };
+    const fs::path watched = fs::path(RELOAD_WATCH_DIR) / "pulp_shell_watched_track.dylib";
+    install(RELOAD_LOGIC_UNITY, watched, /*tick=*/0);
+    Probe shell(watched.string());
+    state::StateStore store;
+    shell.define_parameters(store);
+    shell.set_state_store(&store);
+
+    format::HostTrackInfo info;
+    info.name = "Break";
+    shell.set_host_track_info(info); // before the logic is installed in the slot
+    shell.set_host_name("Logic Pro");
+    format::PrepareContext context;
+    context.sample_rate = 48000.0;
+    context.max_buffer_size = 64;
+    context.input_channels = 2;
+    context.output_channels = 2;
+    shell.prepare(context);
+    CHECK(shell.logic_reads() == "Logic Pro|Break");
+
+    shell.set_host_name("MainStage");
+    info.name = "Drums";
+    shell.set_host_track_info(info);
+    CHECK(shell.logic_reads() == "MainStage|Drums");
+
+    // A reloaded logic is a new processor. It is told without waiting for the
+    // host's next change, and still hears that one.
+    install(RELOAD_LOGIC_COMPATIBLE, watched, /*tick=*/1);
+    REQUIRE(shell.reload_now().ok());
+    CHECK(shell.logic_reads() == "MainStage|Drums");
+    info.name = "Bass";
+    shell.set_host_track_info(info);
+    CHECK(shell.logic_reads() == "MainStage|Bass");
+
+    // The same through the background watcher.
+    const auto before = shell.editor_reload_generation();
+    install(RELOAD_LOGIC_UNITY, watched, /*tick=*/2);
+    for (int i = 0; i < 100 && shell.editor_reload_generation() == before; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    REQUIRE(shell.editor_reload_generation() > before);
+    CHECK(shell.logic_reads() == "MainStage|Bass");
+
+    shell.release();
+    std::error_code ec;
+    fs::remove(watched, ec);
+}

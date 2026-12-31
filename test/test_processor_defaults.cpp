@@ -22,7 +22,10 @@
 
 #include <array>
 #include <limits>
+#include <memory>
+#include <string>
 #include <thread>
+#include <vector>
 
 using namespace pulp::format;
 using Catch::Matchers::WithinAbs;
@@ -1774,3 +1777,167 @@ TEST_CASE("Arming one opted-out monitor keeps another monitor's recorded read",
     (void)second_processor.param_events();
     CHECK(second.read_while_opted_out());
 }
+
+// The host-track value type, its string sanitizer, and delivery through
+// Processor. Each format adapter's own suite covers its delivery.
+namespace host_track_tests {
+
+using namespace pulp;
+using namespace pulp::format;
+
+namespace {
+
+class Plain : public Processor {
+  public:
+    PluginDescriptor descriptor() const override {
+        return {.name = "Plain", .manufacturer = "Pulp", .bundle_id = "com.pulp.plain"};
+    }
+    void define_parameters(state::StateStore&) override {}
+    void prepare(const PrepareContext&) override {}
+    void process(audio::BufferView<float>&, const audio::BufferView<const float>&,
+                 midi::MidiBuffer&, midi::MidiBuffer&, const ProcessContext&) override {}
+};
+
+class Recording : public Plain {
+  public:
+    void on_host_track_info_changed(const HostTrackInfo& info) override {
+        seen.push_back(info);
+    }
+    std::vector<HostTrackInfo> seen;
+};
+
+HostTrackInfo named(std::string name) {
+    HostTrackInfo info;
+    info.name = std::move(name);
+    return info;
+}
+
+} // namespace
+
+TEST_CASE("host strings are made safe", "[format][host-track]") {
+    CHECK(sanitize_host_string("Break") == "Break");
+    CHECK(sanitize_host_string("caf\xC3\xA9 \xF0\x9F\xA5\x81") == "caf\xC3\xA9 \xF0\x9F\xA5\x81");
+    // C0, DEL, C1 and the line separator go; NUL ends the string.
+    CHECK(sanitize_host_string("a\x01\t\n\x7F\xC2\x85\xE2\x80\xA8z") == "az");
+    CHECK(sanitize_host_string(std::string_view("ab\0cd", 5)) == "ab");
+    // Bad input becomes U+FFFD: stray continuation, overlong, encoded
+    // surrogate, past U+10FFFF, truncated sequence.
+    const std::string bad = "\xEF\xBF\xBD";
+    CHECK(sanitize_host_string("\x80") == bad);
+    CHECK(sanitize_host_string("\xC0\xAF") == bad);
+    CHECK(sanitize_host_string("\xED\xA0\x80") == bad);
+    CHECK(sanitize_host_string("\xF4\x90\x80\x80") == bad);
+    CHECK(sanitize_host_string("x\xE2\x82") == "x" + bad);
+    CHECK(sanitize_host_string("\xC3x") == bad + "x");
+}
+
+TEST_CASE("host strings are cut on a code point boundary", "[format][host-track]") {
+    CHECK(sanitize_host_string("ab\xC3\xA9", 3) == "ab");
+    CHECK(sanitize_host_string("ab\xC3\xA9", 4) == "ab\xC3\xA9");
+    CHECK(sanitize_host_string(std::string(2000, 'x')).size() == kMaxHostTrackStringBytes);
+}
+
+TEST_CASE("UTF-16 host strings convert, surrogates included", "[format][host-track]") {
+    const auto convert = [](std::u16string text) {
+        return sanitize_host_string_utf16(text.data(), text.size());
+    };
+    const std::string bad = "\xEF\xBF\xBD";
+    CHECK(convert(u"Br\u00E9ak \U0001F941") == "Br\xC3\xA9"
+                                               "ak \xF0\x9F\xA5\x81");
+    CHECK(convert({u'a', char16_t{0xD800}, u'b'}) == "a" + bad + "b");
+    CHECK(convert({char16_t{0xDC00}}) == bad);
+    CHECK(convert({u'a', char16_t{0xD83E}}) == "a" + bad);
+    // A pair split by the unit limit is a lone high surrogate.
+    const std::u16string pair = u"\U0001F941";
+    CHECK(sanitize_host_string_utf16(pair.data(), 1) == bad);
+    CHECK(convert({u'a', u'\u0001', u'b', u'\0', u'c'}) == "ab");
+    CHECK(sanitize_host_string_utf16(nullptr, 8).empty());
+}
+
+TEST_CASE("a processor the host has told nothing reports nothing", "[format][host-track]") {
+    Plain processor;
+    CHECK(processor.host_track_info().empty());
+    CHECK_FALSE(processor.host_track_info().name.has_value());
+    // "Not provided" and "provided as empty" stay apart.
+    REQUIRE(processor.set_host_track_info(named("")));
+    REQUIRE(processor.host_track_info().name.has_value());
+    CHECK(processor.host_track_info().name->empty());
+}
+
+TEST_CASE("track changes reach the processor and subscribers once", "[format][host-track]") {
+    Recording processor;
+    std::vector<std::string> heard;
+    REQUIRE(processor.set_host_track_info(named("Break\n"))); // before any editor
+    CHECK(processor.host_track_info().name == "Break");
+
+    auto subscription = processor.subscribe_host_track_info([&](const HostTrackInfo& info) {
+        // The processor was told first and the getter already agrees.
+        CHECK(processor.seen.back() == info);
+        CHECK(processor.host_track_info() == info);
+        heard.push_back(info.name.value_or("-"));
+    });
+    CHECK(subscription.active());
+    CHECK(heard.empty()); // no replay
+
+    CHECK_FALSE(processor.set_host_track_info(named("Break"))); // unchanged
+    CHECK(processor.set_host_track_info(named("Drums")));
+    CHECK(processor.set_host_track_info(HostTrackInfo{})); // name withdrawn
+    CHECK(heard == std::vector<std::string>{"Drums", "-"});
+    CHECK(processor.seen.size() == 3);
+
+    subscription.reset();
+    CHECK_FALSE(subscription.active());
+    CHECK(processor.set_host_track_info(named("Bass")));
+    CHECK(heard.size() == 2);
+}
+
+TEST_CASE("track information is per instance", "[format][host-track]") {
+    Recording first;
+    Recording second;
+    first.set_host_track_info(named("Break"));
+    CHECK(second.host_track_info().empty());
+    CHECK(second.seen.empty());
+}
+
+TEST_CASE("a subscriber may unsubscribe or publish from its callback", "[format][host-track]") {
+    Recording processor;
+    int first_calls = 0;
+    std::vector<std::string> later;
+    HostTrackInfoSubscription once;
+    HostTrackInfoSubscription other;
+    once = processor.subscribe_host_track_info([&](const HostTrackInfo&) {
+        ++first_calls;
+        once.reset();
+    });
+    other = processor.subscribe_host_track_info(
+        [&](const HostTrackInfo& info) { later.push_back(*info.name); });
+    processor.set_host_track_info(named("a"));
+    processor.set_host_track_info(named("b"));
+    CHECK(first_calls == 1);
+    CHECK(later == std::vector<std::string>{"a", "b"});
+
+    // A newer value published mid-delivery replaces the older one for the
+    // listeners not yet called.
+    later.clear();
+    other.reset();
+    auto rename = processor.subscribe_host_track_info([&](const HostTrackInfo& info) {
+        if (info.name == "c")
+            processor.set_host_track_info(named("d"));
+    });
+    other = processor.subscribe_host_track_info(
+        [&](const HostTrackInfo& info) { later.push_back(*info.name); });
+    processor.set_host_track_info(named("c"));
+    CHECK(later == std::vector<std::string>{"d"});
+}
+
+TEST_CASE("a track subscription may outlive its processor", "[format][host-track]") {
+    HostTrackInfoSubscription subscription;
+    {
+        auto processor = std::make_unique<Plain>();
+        subscription = processor->subscribe_host_track_info([](const HostTrackInfo&) {});
+    }
+    CHECK_FALSE(subscription.active());
+    subscription.reset();
+}
+
+} // namespace host_track_tests

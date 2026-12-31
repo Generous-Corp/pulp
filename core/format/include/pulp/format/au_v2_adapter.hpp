@@ -283,6 +283,11 @@ public:
                              bool& outWritable) override;
     OSStatus GetProperty(AudioUnitPropertyID inID, AudioUnitScope inScope,
                          AudioUnitElement inElement, void* outData) override;
+    /// AUBase stores kAudioUnitProperty_ContextName itself and only announces
+    /// it here.
+    void PropertyChanged(AudioUnitPropertyID inID, AudioUnitScope inScope,
+                         AudioUnitElement inElement) override;
+
     OSStatus SetProperty(AudioUnitPropertyID inID, AudioUnitScope inScope,
                          AudioUnitElement inElement, const void* inData,
                          UInt32 inDataSize) override;
