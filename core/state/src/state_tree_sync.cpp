@@ -366,7 +366,10 @@ std::vector<uint8_t> StateTreeSynchroniser::encode(const std::vector<SyncDelta>&
         buf.push_back(static_cast<uint8_t>(d.type));
         append_string(buf, d.path);
         append_string(buf, d.key);
-        buf.push_back(static_cast<uint8_t>(d.child_index & 0xFF));
+        const auto child_index = static_cast<int16_t>(
+            std::clamp(d.child_index, static_cast<int>(std::numeric_limits<int16_t>::min()),
+                       static_cast<int>(std::numeric_limits<int16_t>::max())));
+        append_u16(buf, static_cast<uint16_t>(child_index));
         append_property_value(buf, d.value);
     }
 
@@ -390,8 +393,10 @@ std::vector<SyncDelta> StateTreeSynchroniser::decode(const uint8_t* data, size_t
         if (!read_string(data, size, pos, d.path)) break;
         if (!read_string(data, size, pos, d.key)) break;
 
-        if (pos >= size) break;
-        d.child_index = static_cast<int8_t>(data[pos++]);
+        uint16_t encoded_child_index = 0;
+        if (!read_u16(data, size, pos, encoded_child_index))
+            break;
+        d.child_index = static_cast<int16_t>(encoded_child_index);
 
         if (!read_property_value(data, size, pos, d.value)) break;
 
