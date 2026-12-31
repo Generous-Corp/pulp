@@ -231,6 +231,11 @@ function(_pulp_vellum_user_dir out variable below_home)
         if(_home STREQUAL "")
             set(_home "$ENV{USERPROFILE}")
         endif()
+        if(_home STREQUAL "")
+            message(FATAL_ERROR
+                "PULP_UI=vellum keeps the Vellum SDK below your home directory, but neither HOME nor "
+                "USERPROFILE is set. Set one of them, or set ${variable} to a directory.")
+        endif()
         set(_dir "${_home}/${below_home}")
     endif()
     cmake_path(SET _dir "${_dir}")

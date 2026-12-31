@@ -296,13 +296,25 @@ class VellumResolveTests(ResolveCase):
     @needs_darwin_arm64
     def test_without_home_the_user_profile_holds_the_staging(self) -> None:
         # PowerShell and cmd set USERPROFILE and no HOME.
-        profile = self.base / "profile"
+        profile = self.base / "a profile"
         result = self.configure("-DPULP_UI=vellum", env={
             "HOME": "", "USERPROFILE": str(profile), "PULP_VELLUM_SDK_ROOT": "", "PULP_VELLUM_SDK_CACHE": ""})
         self.assertConfigured(result)
         staged = f"{profile}/.local/share/pulp/vellum/{PINNED}/share/pulp/vellum-sdk/1.0.0/sdk"
         self.assertIn(staged, result.fixture_line())
         self.assertTrue((profile / ".cache/pulp/vellum-sdk").is_dir())
+
+    @needs_darwin_arm64
+    def test_without_any_home_configure_stops(self) -> None:
+        # Never a directory in the root of the drive.
+        for variable, other in (("PULP_VELLUM_SDK_ROOT", "PULP_VELLUM_SDK_CACHE"),
+                                ("PULP_VELLUM_SDK_CACHE", "PULP_VELLUM_SDK_ROOT")):
+            with self.subTest(missing=variable):
+                result = self.configure("-DPULP_UI=vellum", env={
+                    "HOME": "", "USERPROFILE": "", variable: "", other: str(self.base / "set")})
+                self.assertRefused(result, "neither HOME nor USERPROFILE is set",
+                                   f"set {variable} to a directory")
+                self.assertEqual(result.calls, [])
 
     @needs_darwin_arm64
     def test_a_staging_without_a_manifest_is_staged_again(self) -> None:
