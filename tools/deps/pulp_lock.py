@@ -9,6 +9,7 @@ import json
 import re
 import sys
 import tarfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,8 @@ LOCK = ROOT / "pulp.lock"
 HEX40 = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 TAG = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+PHONE_PLATFORMS = ("ios-device-arm64", "ios-simulator-arm64", "android-arm64-v8a", "android-x86_64")
+PLATFORM_RECORD = "sdk/mirror/share/provenance/platform/record.json"
 
 
 def _reject_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -35,6 +38,53 @@ def loads(text: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("lock root must be an object")
     return value
+
+
+def _phone_platform_error(expected: str) -> str | None:
+    if expected.startswith(("ios-", "android-")) and expected not in PHONE_PLATFORMS:
+        return f"unknown phone platform {expected!r}; known: {', '.join(PHONE_PLATFORMS)}"
+    return None
+
+
+def _platform_record_error(raw: bytes, expected: str) -> str | None:
+    try:
+        record = loads(raw.decode("utf-8"))
+    except ValueError as exc:  # also a decoding error or a repeated key
+        return f"the Vellum SDK's platform record is not valid: {exc}"
+    if record.get("schema") != "vellum.framework-platform-closure.v1":
+        return "the Vellum SDK's platform record has an invalid schema"
+    if record.get("platform") != expected:
+        return f"Vellum SDK platform mismatch: record {record.get('platform')!r}, expected {expected!r}"
+    return None
+
+
+def archive_platform_error(archive: Path, expected: str) -> str | None:
+    """Why a phone SDK archive is not one for ``expected``; None when it is, or for another platform.
+
+    The lock's digest proves the bytes. This refuses a digest pinned under the
+    wrong device, simulator or Android ABI.
+    """
+    if expected not in PHONE_PLATFORMS:
+        return _phone_platform_error(expected)
+    try:
+        with tarfile.open(archive, "r:gz") as bundle:
+            records = [member for member in bundle.getmembers() if member.name == PLATFORM_RECORD]
+            if len(records) != 1 or not records[0].isfile():
+                return f"a phone Vellum SDK must contain exactly one file {PLATFORM_RECORD}"
+            raw = bundle.extractfile(records[0]).read()
+    except (OSError, EOFError, zlib.error, tarfile.TarError) as exc:
+        return f"cannot read the Vellum SDK's platform record: {exc}"
+    return _platform_record_error(raw, expected)
+
+
+def tree_platform_error(root: Path, expected: str) -> str | None:
+    """The same for an extracted archive at ``root``."""
+    if expected not in PHONE_PLATFORMS:
+        return _phone_platform_error(expected)
+    record = root / PLATFORM_RECORD
+    if record.is_symlink() or not record.is_file():
+        return f"a phone Vellum SDK must contain exactly one file {PLATFORM_RECORD}"
+    return _platform_record_error(record.read_bytes(), expected)
 
 
 def load(path: Path = LOCK) -> dict[str, Any]:
@@ -107,6 +157,10 @@ def validate(lock: dict[str, Any], *, tag_sha: str | None = None,
             continue
         if digest != entry.get("digest"):
             errors.append(f"{field} digest mismatch: lock {entry.get('digest')}, file {digest}")
+        if field == "sdk":
+            problem = archive_platform_error(path, platform)
+            if problem:
+                errors.append(problem)
     if sdk_archive is not None and not errors:
         # The staging manifest the archive produces is what an install checks a
         # staged copy against; the lock anchors it.
