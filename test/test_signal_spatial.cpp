@@ -115,6 +115,22 @@ TEST_CASE("direction smoothing avoids a sample jump while circling the listener"
     CHECK(largest_step < 0.1f);
 }
 
+TEST_CASE("non-finite direction controls are sanitized", "[signal][spatial][direction][negative-control]") {
+    BinauralPanner panner;
+    panner.prepare(kSampleRate, HrtfSet::computed_spherical_head(), 8);
+    panner.set_direction(std::numeric_limits<float>::quiet_NaN(),
+                         std::numeric_limits<float>::infinity());
+    std::array<float, 8> input{};
+    input.fill(1.0f);
+    std::array<float, 8> left{};
+    std::array<float, 8> right{};
+    panner.process(input.data(), left.data(), right.data(), static_cast<int>(input.size()));
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        CHECK(std::isfinite(left[i]));
+        CHECK(std::isfinite(right[i]));
+    }
+}
+
 TEST_CASE("HRTF loader rejects malformed input without allocating",
           "[signal][spatial][hrtf][negative-control]") {
     const std::array<std::byte, 4> truncated{};

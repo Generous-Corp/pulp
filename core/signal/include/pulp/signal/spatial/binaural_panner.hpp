@@ -34,6 +34,10 @@ template <typename SampleType = float> class BinauralPannerT {
     }
 
     void set_direction(float azimuth_rad, float elevation_rad) noexcept {
+        if (!std::isfinite(azimuth_rad))
+            azimuth_rad = 0.0f;
+        if (!std::isfinite(elevation_rad))
+            elevation_rad = 0.0f;
         target_azimuth_ = std::clamp(azimuth_rad, -kHalfPi, kHalfPi);
         target_elevation_ = std::clamp(elevation_rad, -kHalfPi, kHalfPi);
     }
