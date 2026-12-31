@@ -574,7 +574,10 @@ void PresetLibrary::load_program_map_locked() {
 
 bool PresetLibrary::ensure_program_map_locked() {
     if (!program_map_ready_) {
+        // The edits first, then the presets: an edit whose preset is not listed
+        // yet would be taken for one that was renamed.
         store_.reload_if_changed();
+        rebuild_locked();
         load_program_map_locked();
     }
     return program_map_ready_;

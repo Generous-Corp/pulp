@@ -19,11 +19,13 @@
 #include "preset_test_sandbox.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -530,6 +532,66 @@ TEST_CASE("program numbers survive a library that runs out of memory", "[state][
             CHECK(found->favourite);
         });
     }
+}
+
+TEST_CASE("a late look at the program map leaves another preset's edits alone",
+          "[state][json-text]") {
+    pulp::test::PresetTestSandbox folder("pulp-json-text");
+    const auto overlay = folder.root / "library.json";
+    state::StateStore values;
+    values.add_parameter({.id = 1, .name = "Level", .range = {0.0f, 1.0f, 0.5f}});
+    state::PresetManager here(values, "Pulp Test", "JSON Text"),
+        there(values, "Pulp Test", "JSON Text");
+    REQUIRE(here.save("Plain"));
+    values.set_value(1, 0.25f);
+    REQUIRE(here.save("Other"));
+    const state::BankProgram number{0, 7};
+    using Library = state::PresetLibrary;
+    {
+        Library first(here, overlay);
+        REQUIRE(first.set_favourite("user:Other", true));
+    }
+    const auto good = read(overlay);
+    std::unique_ptr<Library> library;
+    const auto open = [&] {
+        library = std::make_unique<Library>(here, overlay);
+        return true;
+    };
+    const auto refresh = [&] {
+        library->refresh();
+        return true;
+    };
+    const bool while_refreshing = GENERATE(false, true);
+    CAPTURE(while_refreshing);
+    fail_each_request(
+        [&] {
+            library.reset();
+            std::error_code ec;
+            fs::remove(here.user_presets_dir() / "Copy.json", ec);
+            write(overlay, good);
+            if (while_refreshing)
+                open();
+        },
+        while_refreshing ? unless_thrown(false, std::function<bool()>(refresh))
+                         : unless_thrown(false, std::function<bool()>(open)),
+        [&](bool, bool) {
+            if (!library)
+                return;
+            // Another instance saves a preset with the values of "Plain".
+            values.set_value(1, 0.5f);
+            REQUIRE(there.save("Copy"));
+            {
+                Library other(there, overlay);
+                REQUIRE(other.set_favourite("user:Copy", true));
+                REQUIRE(other.assign_program(number, "user:Copy"));
+            }
+            library->set_bank_name(0, "Mine");
+            Library after(there, overlay);
+            CHECK(after.program_of("user:Copy") == number);
+            CHECK_FALSE(after.program_of("user:Plain"));
+            CHECK(after.find("user:Copy")->favourite);
+            CHECK_FALSE(after.find("user:Plain")->favourite);
+        });
 }
 
 TEST_CASE("a program map is whole or throws when memory runs out", "[state][json-text]") {
