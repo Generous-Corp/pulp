@@ -9,6 +9,22 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13330"></a>
+## [1.333.0] - 2026-12-31
+
+- release/version bump ([#14612](https://github.com/Generous-Corp/pulp/pull/14612))
+- lane/pulp win smoke vs ([#14609](https://github.com/Generous-Corp/pulp/pull/14609))
+- bot/vellum pin v0.2.16 ([#14592](https://github.com/Generous-Corp/pulp/pull/14592))
+- lane/pulp ruleset read pr ([#14605](https://github.com/Generous-Corp/pulp/pull/14605))
+- fix/https client responses ([#14603](https://github.com/Generous-Corp/pulp/pull/14603))
+- lane/dsp audit sampler 6 ([#14600](https://github.com/Generous-Corp/pulp/pull/14600))
+- lane/pulp tempo sampler lock observer ([#14599](https://github.com/Generous-Corp/pulp/pull/14599))
+- docs/cli reference audio audit 20261231 ([#14601](https://github.com/Generous-Corp/pulp/pull/14601))
+- web/w1 size budget ([#14595](https://github.com/Generous-Corp/pulp/pull/14595))
+- engines/dettato manifest pr ([#14594](https://github.com/Generous-Corp/pulp/pull/14594))
+- fix/state never overwritten 20261229 ([#14535](https://github.com/Generous-Corp/pulp/pull/14535))
+- fix/null test nonfinite ([#14591](https://github.com/Generous-Corp/pulp/pull/14591))
+
 <a id="v13320"></a>
 ## [1.332.0] - 2026-12-31
 
@@ -15514,6 +15530,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.333.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.333.0
 [1.332.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.332.0
 [1.331.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.331.0
 [1.330.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.330.0
