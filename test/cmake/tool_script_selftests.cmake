@@ -3,6 +3,16 @@
 # helpers). Each is self-contained: it reads only the source tree and
 # fixtures, so it runs on any configured build.
 if(Python3_Interpreter_FOUND)
+    # The YAML registry and the runtime's compiled table are two public
+    # representations of the same problem contract; check parity in the gate
+    # and exercise malformed inputs in the companion self-test.
+    add_test(NAME problem-code-registry-check COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/check_problem_codes.py")
+    add_test(NAME problem-code-registry-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_check_problem_codes.py")
+    set_tests_properties(problem-code-registry-check problem-code-registry-selftest
+        PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+
     add_test(NAME skia-release-notes-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_skia_release_notes.py")
     set_tests_properties(skia-release-notes-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
