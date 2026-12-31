@@ -17709,7 +17709,7 @@ struct MbedTlsSession {
   std::string hostname;     // For client: set via set_sni
   std::string sni_hostname; // For server: received from client via SNI callback
 
-  // Local change, as in later upstream versions: Mbed TLS cannot peek, so
+  // Local change, taken from upstream 0.73.0: Mbed TLS cannot peek, so
   // is_peer_closed() has to read a byte. If that byte is application data, it
   // is kept here and the next read() returns it.
   unsigned char peeked_byte = 0;
@@ -18456,7 +18456,10 @@ inline bool is_peer_closed(session_t session, socket_t sock) {
 
   // Check if there's already decrypted data available in the TLS buffer
   // If so, the connection is definitely alive
-  if (pending(session) > 0) { return false; }
+  if (msession->has_peeked_byte ||
+      mbedtls_ssl_get_bytes_avail(&msession->ssl) > 0) {
+    return false;
+  }
 
   // Set socket to non-blocking to avoid blocking on read
   detail::set_nonblocking(sock, true);

@@ -234,11 +234,15 @@ bool send_text(tls::session_t session, const std::string& text) {
            static_cast<ssize_t>(text.size());
 }
 
-// Answers one TLS upload after its first piece, and only then reads the rest.
+constexpr const char* kEarlyBody = "the whole answer";
+
+// Answers one TLS request once it has read the given part of the request's
+// body, and only then reads the rest.
 class EarlyAnswer : public Listener {
   public:
-    EarlyAnswer() : context_(server_context()) {
-        // Small enough that the client cannot send its whole body at once.
+    explicit EarlyAnswer(std::size_t body_before_answer)
+        : context_(server_context()), body_before_answer_(body_before_answer) {
+        // Small enough that the client cannot send a large body at once.
         const int size = 64 * 1024;
         REQUIRE(::setsockopt(socket_.get(), SOL_SOCKET, SO_RCVBUF, &size, sizeof size) == 0);
         served_ = std::async(std::launch::async, [this] { return serve(); });
@@ -260,25 +264,36 @@ class EarlyAnswer : public Listener {
         if (!session || tls::accept(session.get()).code != tls::ErrorCode::Success)
             return false;
 
-        std::array<char, 16 * 1024> buffer;
-        tls::TlsError error;
-        std::string head;
-        while (head.find("\r\n\r\n") == std::string::npos) {
+        std::string request;
+        const auto read_more = [&] {
+            std::array<char, 16 * 1024> buffer;
+            tls::TlsError error;
             const auto size = tls::read(session.get(), buffer.data(), buffer.size(), error);
-            if (size <= 0)
+            if (size > 0)
+                request.append(buffer.data(), static_cast<std::size_t>(size));
+            return size > 0;
+        };
+        while (request.find("\r\n\r\n") == std::string::npos)
+            if (!read_more())
                 return false;
-            head.append(buffer.data(), static_cast<std::size_t>(size));
-        }
-        if (!send_text(session.get(), "HTTP/1.1 100 Continue\r\n\r\n") ||
-            tls::read(session.get(), buffer.data(), buffer.size(), error) <= 0 ||
-            !send_text(session.get(), "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nearly"))
+        if (request.find("100-continue") != std::string::npos &&
+            !send_text(session.get(), "HTTP/1.1 100 Continue\r\n\r\n"))
             return false;
-        while (tls::read(session.get(), buffer.data(), buffer.size(), error) > 0) {
+        const auto body = request.find("\r\n\r\n") + 4;
+        while (request.size() < body + body_before_answer_)
+            if (!read_more())
+                return false;
+        const std::string answer = kEarlyBody;
+        if (!send_text(session.get(), "HTTP/1.1 200 Early\r\nContent-Length: " +
+                                          std::to_string(answer.size()) + "\r\n\r\n" + answer))
+            return false;
+        while (read_more()) {
         }
         return true;
     }
 
     TlsContext context_;
+    const std::size_t body_before_answer_;
     std::future<bool> served_;
 };
 
@@ -483,8 +498,37 @@ TEST_CASE("Checking a TLS connection keeps the data that has arrived", "[runtime
     REQUIRE(received == text);
 }
 
+TEST_CASE("A TLS answer that arrives before the client looks for it is read in full",
+          "[runtime][http][tls]") {
+    const std::string body = "field=value";
+    EarlyAnswer server(body.size());
+    httplib::SSLClient client("localhost", server.port());
+    client.load_ca_cert_store(certificate().cert_pem.data(), certificate().cert_pem.size());
+    client.set_read_timeout(10);
+    int fd = -1;
+    client.set_socket_options([&](int socket) { fd = socket; });
+
+    // Runs between the end of the request and the check of the connection, and
+    // holds the client there until the answer has arrived.
+    bool arrived = false;
+    const auto result = client.Post("/", body, "text/plain", [&](std::size_t, std::size_t) {
+        pollfd waiting{fd, POLLIN, 0};
+        arrived = ::poll(&waiting, 1, 10000) == 1;
+        return true;
+    });
+    REQUIRE(arrived);
+    CAPTURE(httplib::to_string(result.error()));
+    REQUIRE(result);
+    REQUIRE(result->version == "HTTP/1.1");
+    REQUIRE(result->status == 200);
+    REQUIRE(result->reason == "Early");
+    REQUIRE(result->body == kEarlyBody);
+    client.stop();
+    REQUIRE(server.served());
+}
+
 TEST_CASE("A TLS answer that arrives during the upload is read in full", "[runtime][http][tls]") {
-    EarlyAnswer server;
+    EarlyAnswer server(1);
     HttpRequest request;
     request.url = "https://localhost:" + std::to_string(server.port()) + "/upload";
     request.method = "POST";
@@ -493,7 +537,7 @@ TEST_CASE("A TLS answer that arrives during the upload is read in full", "[runti
     const auto response = detail::http_request_trusting(request, certificate().cert_pem);
     CAPTURE(response.error);
     REQUIRE(response.status_code == 200);
-    REQUIRE(response.body == "early");
+    REQUIRE(response.body == kEarlyBody);
     REQUIRE(server.served());
 }
 
