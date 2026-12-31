@@ -3,7 +3,7 @@
 // Set on Windows, where Vellum's libraries exist in Release only
 // (_pulp_vellum_check_msvc_runtime in PulpVellumEditorPackage.cmake).
 #ifdef PULP_VELLUM_NO_DEBUG_LIBRARIES
-#error "This Vellum package has no debug libraries. Build Release, or RelWithDebInfo for debug information."
+#error "This Vellum package has no debug libraries. Build Release or RelWithDebInfo."
 #endif
 
 namespace pulp::format {
