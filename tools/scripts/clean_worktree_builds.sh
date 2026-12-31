@@ -35,11 +35,14 @@
 #      not move HEAD, so the merge proof above cannot see one.
 #   4. IDLE — nothing under the build directory modified in the last
 #      PULP_WORKTREE_BUILD_IDLE_HOURS hours (default 2).
+#   4b. HAND-MADE: no document or other file in it that no build can make
+#      again (build_hand_made.py). An ignore rule hides such a file from git.
+#      The kept directory and the file are listed, so commit or move the file.
 #   5. QUIET — the shared build-directory exclusion lock is held by this
 #      reaper, and no other live process names, holds open, or has its cwd in
 #      the worktree.
 #
-# Each condition is individually imperfect; requiring all five is what makes the
+# Each condition is individually imperfect; requiring all of them makes the
 # combination safe. It is conservative in one direction only: a directory that
 # cannot be proven finished is kept.
 #
@@ -358,6 +361,20 @@ build_is_idle() {
     return 0
 }
 
+# A document saved in an ignored build directory is work, and no other gate sees
+# it. Prints the reason to keep the directory and returns 1, or returns 0. A
+# search that fails for any reason keeps it.
+holds_no_hand_made_file() {
+    local build="$1" worktree="$2" hand rc=0
+    hand="$(python3 "${SCRIPT_DIR}/build_hand_made.py" "${build}" "${worktree}" 2>/dev/null)" || rc=$?
+    case "${rc}" in
+        0) return 0 ;;
+        1) echo "holds a hand-made file: ${hand}" ;;
+        *) echo "could not be searched for hand-made files" ;;
+    esac
+    return 1
+}
+
 path_identity() {
     case "$(uname -s 2>/dev/null || true)" in
         Darwin) stat -f '%d:%i' "$1" 2>/dev/null ;;
@@ -510,6 +527,7 @@ reap_pinned_build() (
     pinned_worktree_is_safe "${wt}" "${expected_identity}" "${roots_file}" \
         "${expected_head}" "${expected_branch}" "${expected_tip}" || return 13
     build_is_idle "${ARTIFACT_NAME}" || return 14
+    holds_no_hand_made_file "${wt}/${ARTIFACT_NAME}" "${wt}" >/dev/null || return 21
     capture_process_snapshot "${PS_SNAPSHOT}" || return 15
     activity_is_quiet_for "${wt}" || return 16
     [ ! -e "${quarantine}" ] || return 17
@@ -973,6 +991,14 @@ while IFS= read -r artifact_row; do
             continue
         fi
         note_skip "modified within ${IDLE_HOURS}h" "${build}"
+        continue
+    fi
+
+    # 4b. HAND-MADE.
+    if ! hand_made="$(holds_no_hand_made_file "${build}" "${wt}")"; then
+        # Said without --verbose: somebody has to commit or move that file.
+        [ "${VERBOSE}" -eq 1 ] || echo "  keeping (${hand_made})	${build}"
+        note_skip "${hand_made}" "${build}"
         continue
     fi
 
