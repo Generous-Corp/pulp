@@ -52,6 +52,12 @@ inline bool doctor_check_gates_project_creation(const DoctorCheck& check) {
     return !check.optional && !check.release_only && !check.checkout_health;
 }
 
+#ifdef _WIN32
+// Command that prints one vswhere property of the newest Visual Studio with a
+// C++ compiler, for exec_output.
+std::string visual_studio_query(const std::string& property);
+#endif
+
 // `only_filter`: case-insensitive substring. When non-empty,
 // individual probes whose name doesn't match are SKIPPED — no process
 // spawn, no file IO — so `pulp doctor --only git` runs only git probes

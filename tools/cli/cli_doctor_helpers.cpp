@@ -328,6 +328,17 @@ static bool sdk_config_ready(const fs::path& sdk_dir) {
     return fs::exists(sdk_dir / "lib" / "cmake" / "Pulp" / "PulpConfig.cmake");
 }
 
+#ifdef _WIN32
+std::string visual_studio_query(const std::string& property) {
+    return "\"%ProgramFiles(x86)%\\Microsoft Visual Studio\\Installer\\vswhere.exe\""
+           " -latest -products * -requiresAny"
+           " -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+           " -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+           " -property " +
+           property + " 2>nul";
+}
+#endif
+
 std::vector<DoctorCheck> run_doctor_checks(const fs::path& active_root, bool standalone_mode,
                                            const std::string& only_filter) {
     std::vector<DoctorCheck> checks;
@@ -349,20 +360,17 @@ std::vector<DoctorCheck> run_doctor_checks(const fs::path& active_root, bool sta
             c.fix = "xcode-select --install";
         }
 #elif defined(_WIN32)
-        auto ver = first_line(exec_output("cl 2>&1"));
+        // Without cl.exe the shell answers with its own error text on stderr.
+        const bool has_cl = !find_executable_in_path("cl").empty();
+        auto ver = has_cl ? first_line(exec_output("cl 2>&1")) : std::string{};
         if (!ver.empty()) {
             c.passed = true;
             c.detail = ver;
         } else {
-            auto vswhere = exec_output(
-                "\"%ProgramFiles(x86)%\\Microsoft Visual Studio\\Installer\\vswhere.exe\""
-                " -latest -requiresAny"
-                " -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
-                " -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64"
-                " -property displayName 2>nul");
+            auto vswhere = first_line(exec_output(visual_studio_query("displayName")));
             if (!vswhere.empty()) {
                 c.passed = true;
-                c.detail = vswhere + " (CLI auto-selects the Visual Studio generator when cl.exe is not on PATH)";
+                c.detail = vswhere + " (cl.exe is not on PATH; CMake finds this installation)";
             } else {
                 c.fix = "Install Visual Studio Build Tools 2022+:\n"
                         "    https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022\n"

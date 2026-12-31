@@ -16,8 +16,13 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "../tools/cli/cli_common.hpp"
+#include "../tools/cli/cli_doctor.hpp"
 
+#include <pulp/runtime/system.hpp>
+
+#include <cctype>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 
 TEST_CASE("yaml_value reads plain and list-item scalars", "[cli][yaml][docs][issue-643]") {
@@ -147,7 +152,40 @@ TEST_CASE("shell_quote leaves cmd.exe metacharacters inert inside quotes",
     REQUIRE(shell_quote(std::string("a&b|c<d>e")) == "\"a&b|c<d>e\"");
 }
 
+TEST_CASE("exec_output runs a quoted program with a redirect", "[cli][shell-quote]") {
+    // The special characters make cmd.exe drop the outer quotes, so without
+    // shell_command_line this runs a program named after the text up to the
+    // first space and gives no output.
+    const auto dir = std::filesystem::temp_directory_path() / "pulp quoted (program)";
+    std::filesystem::create_directories(dir);
+    const auto script = dir / "say.cmd";
+    std::ofstream(script) << "@echo [%~1] [%~2]\n";
+    CHECK(exec_output(shell_quote(script) + " \"one two\" three 2>nul") == "[one two] [three]");
+    CHECK(exec_output(shell_quote(script) + " \"one two\" \"three\"") == "[one two] [three]");
+    CHECK(exec_output(shell_quote(script)) == "[] []");
+    CHECK(exec_output("echo plain 2>nul").rfind("plain", 0) == 0);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("the doctor's Visual Studio query answers", "[cli][shell-quote][doctor]") {
+    const auto root = pulp::runtime::get_env("ProgramFiles(x86)").value_or("");
+    if (!std::filesystem::exists(std::filesystem::path(root) /
+                                 "Microsoft Visual Studio/Installer/vswhere.exe"))
+        SKIP("no Visual Studio installer on this machine");
+    // This test was built with a C++ compiler, but perhaps not Visual Studio's.
+    const auto version = exec_output(visual_studio_query("installationVersion"));
+    INFO(version);
+    REQUIRE_FALSE(version.empty());
+    CHECK(std::isdigit(static_cast<unsigned char>(version.front())));
+    CHECK_FALSE(exec_output(visual_studio_query("displayName")).empty());
+}
+
 #else  // POSIX
+
+TEST_CASE("shell_command_line leaves a POSIX command alone", "[cli][shell-quote]") {
+    REQUIRE(shell_command_line("\"/a b/c\" 2>/dev/null") == "\"/a b/c\" 2>/dev/null");
+    REQUIRE(exec_output("\"echo\" \"one two\" 2>/dev/null") == "one two");
+}
 
 TEST_CASE("shell_quote escapes backslash and quote on POSIX", "[cli][shell-quote][issue-776]") {
     REQUIRE(shell_quote(std::string("/usr/bin/git")) == "\"/usr/bin/git\"");
