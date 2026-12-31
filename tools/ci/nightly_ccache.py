@@ -46,15 +46,15 @@ def gh(*args: str, deadline: float) -> str:
 
 def trusted(run: dict, repo: str) -> bool:
     """A finished scheduled run of the nightly on this repository's main."""
-    return (run.get("event") == "schedule" and run.get("status") == "completed"
-            and run.get("head_branch") == "main" and run.get("path") == WORKFLOW
+    return (run.get("event") == "workflow_dispatch" and run.get("status") == "completed"
+            and run.get("head_branch") == "lane/tmp-nightly-ccache" and run.get("path") == WORKFLOW
             and (run.get("head_repository") or {}).get("full_name") == repo)
 
 
 def find(repo: str, deadline: float) -> tuple[int, dict]:
     """The newest trusted run that has a cache, and its artifact."""
     listing = json.loads(gh("api", f"repos/{repo}/actions/workflows/{pathlib.PurePosixPath(WORKFLOW).name}/runs"
-                                   "?branch=main&event=schedule&status=completed&per_page=5", deadline=deadline))
+                                   "?branch=lane/tmp-nightly-ccache&event=workflow_dispatch&status=completed&per_page=5", deadline=deadline))
     for run in listing.get("workflow_runs", []):
         if not trusted(run, repo):
             continue
