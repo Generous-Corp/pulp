@@ -683,6 +683,9 @@ def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: 
                     raise ValueError(f"the pinned Vellum SDK {tag}: {problem}")
             staged_digest = staging_root / "pulp-sdk-digest.txt"
             staged_digest.write_text(digest + "\n", encoding="utf-8")
+            # unsafe_entry refuses a file its group may write, which umask 002 makes.
+            for added in (staged_manifest, staged_digest):
+                added.chmod(0o644)
             pending.write_text(sdk_root.name + "\n", encoding="utf-8")
             staged_integrations.rename(integration_dest)
             _publish_step()
