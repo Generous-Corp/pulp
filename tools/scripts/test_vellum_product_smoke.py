@@ -606,6 +606,27 @@ class VellumProductSmokeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             product_smoke.check_gpu_probe(probe, 2)
 
+    def test_refused_software_adapter_is_unmeasured(self) -> None:
+        def refused(name: str = "Microsoft Basic Render Driver") -> dict:
+            probe = self.software_probe(name)
+            probe["numeric_sample_count"] = 0
+            for step in probe["passes"]:
+                step.update(verdict="unverified", work_completed=False, expected=None, observed=None,
+                            absolute_error=None, code="stft_software_adapter_refused")
+            return probe
+
+        self.assertIn("SKIP (UNMEASURED)", product_smoke.check_gpu_probe(refused(), 2))
+        hardware = refused("Apple M3")
+        hardware["adapter"]["class"] = "hardware"
+        failed = refused()
+        failed["verdict"] = "fail"
+        partial = refused()
+        partial["passes"][1]["work_completed"] = True
+        for name, probe, returncode in (("hardware", hardware, 2), ("failed", failed, 1),
+                                        ("partial", partial, 2), ("exit code", refused(), 0)):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                product_smoke.check_gpu_probe(probe, returncode)
+
     def test_gpu_command_fails_when_probe_emits_no_receipt(self) -> None:
         stderr = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(stderr):

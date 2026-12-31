@@ -211,6 +211,13 @@ RecipeRun run_gpu_audio_stft_recipe(const RunOptions& options) {
 
     gpu_audio::GpuStft stft;
     const bool prepared = stft.prepare(count, signal::WindowFunction::Type::hann, 0.0f, gpu.get());
+    if (prepared && !stft.gpu_available() && capabilities.adapter_info_authentic &&
+        adapter_class(capabilities.adapter_type) == AdapterClass::software) {
+        unverified_passes(run.result, recipe, "stft_software_adapter_refused");
+        run.result.recommendations.emplace_back(
+            "GPU audio does not run on a software renderer. Repeat on a machine with a GPU.");
+        return run;
+    }
     const auto expected_window = signal::WindowFunction::generate<float>(
         static_cast<int>(count), signal::WindowFunction::Type::hann);
     const bool window_matches = prepared && stft.gpu_available() && stft.fft_size() == count &&

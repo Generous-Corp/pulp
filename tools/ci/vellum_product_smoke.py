@@ -39,6 +39,8 @@ STFT_DISABLED_CODES = (
     "stft_window_mismatch", "stft_forward_failed",
     "stft_magnitude_invalid", "cpu_fft_oracle_mismatch",
 )
+# GPU audio does no work on a software renderer, and says so for every stage.
+STFT_REFUSED_CODE = "stft_software_adapter_refused"
 GPU_TESTS = (
     "GpuConvolver matches direct convolution",
     "GpuStft analyze magnitude matches CPU windowed FFT",
@@ -292,6 +294,11 @@ def check_gpu_probe(report: dict, returncode: int, *, disabled: bool = False) ->
     if verdict == "unavailable" and passes[0]["code"] == "gpu_stft_adapter_unavailable":
         # The producer also emits this receipt after device or pipeline setup fails.
         raise ValueError("GPU audio STFT initialization failed; adapter absence is unconfirmed")
+
+    if (software and not disabled and returncode == 2 and verdict == "unverified" and
+            all(step["code"] == STFT_REFUSED_CODE and step["verdict"] == "unverified" and
+                step["work_completed"] is False for step in passes)):
+        return f"SKIP (UNMEASURED): GPU audio refuses the software adapter ({name or 'unnamed'})"
 
     sample_count = report["numeric_sample_count"]
     oracle = passes[-1]
