@@ -1526,20 +1526,30 @@ TEST_CASE("native version probes preserve a pending upgrade for the next command
     const auto sdk = repo_project_version_for_shellout_tests();
     const auto marker = home / "pending-upgrade";
     const auto pending = "{\"version\":\"" + sdk + "\",\"staged_at\":1,\"binary\":\"\"}\n";
+    const auto binary = home / pulp_binary().filename();
+    const auto tombstone = fs::path(binary.string() + ".pulp.old");
+    REQUIRE(fs::copy_file(pulp_binary(), binary));
     write_text(marker, pending);
-    const auto probe = run_pulp_in_directory(home, {"version"});
-    REQUIRE(probe.exit_code == 0);
-    CHECK(probe.stdout_output.find("Pulp SDK version: " + sdk) != std::string::npos);
-    CHECK(probe.stderr_output.empty());
-    CHECK(read_file(marker) == pending);
+    write_text(tombstone, "old binary");
+    {
+        ScopedCurrentPath cwd(home);
+        const auto probe = exec(binary.string(), {"version"}, 30000);
+        REQUIRE_FALSE(probe.timed_out);
+        REQUIRE(probe.exit_code == 0);
+        CHECK(probe.stdout_output.find("Pulp SDK version: " + sdk) != std::string::npos);
+        CHECK(probe.stderr_output.empty());
+        CHECK(read_file(marker) == pending);
+        CHECK(read_file(tombstone) == "old binary");
 
-    // A missing project is a real error. This explicit command must also
-    // recognize the same marker, or the preservation check is vacuous.
-    const auto check = run_pulp_in_directory(home, {"version", "check"});
-    CHECK(check.exit_code == 1);
-    CHECK(check.stderr_output.find("not in a Pulp project directory") != std::string::npos);
-    CHECK(check.stderr_output.find("upgraded to v" + sdk) != std::string::npos);
-    CHECK_FALSE(fs::exists(marker));
+        // Outside a project this explicit command must still process both files.
+        const auto check = exec(binary.string(), {"version", "check"}, 30000);
+        REQUIRE_FALSE(check.timed_out);
+        CHECK(check.exit_code == 1);
+        CHECK(check.stderr_output.find("not in a Pulp project directory") != std::string::npos);
+        CHECK(check.stderr_output.find("upgraded to v" + sdk) != std::string::npos);
+        CHECK_FALSE(fs::exists(marker));
+        CHECK_FALSE(fs::exists(tombstone));
+    }
     fs::remove_all(home);
 }
 
