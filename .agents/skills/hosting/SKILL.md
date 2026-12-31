@@ -348,6 +348,9 @@ factory lifetime, parameter metadata, automation, MIDI, and state patterns.
 VST3 / AU / LV2 also have real loaders, so treat CLAP as a reference for
 its ABI shape rather than as the only implemented backend. Patterns to mirror:
 
+- On Windows `dl_shim.hpp` also looks for a plug-in's own DLLs beside the
+  plug-in, which a plain `LoadLibrary` does not; a plug-in with a Vellum UI
+  brings several.
 - `dlopen(RTLD_LAZY | RTLD_LOCAL)`; on macOS resolve
   `<bundle>.clap/Contents/MacOS/<name>` before `dlopen`.
 - `dlsym("clap_entry")`; call `entry->init(path)` exactly once before
