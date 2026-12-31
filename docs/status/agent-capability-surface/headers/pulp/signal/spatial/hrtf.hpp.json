@@ -1,0 +1,9 @@
+{
+  "domain": "signal",
+  "source": "core/signal/include/pulp/signal/spatial/hrtf.hpp",
+  "fingerprint": "sha256:43fb302e821efeb8ddc67dc1c1d6ac1da531fddcc60143913a342d10587b1727",
+  "include": "pulp/signal/spatial/hrtf.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Compact HRTF data and computed spherical-head fallback used by the spatial panner. This is fixed DSP support with no independent installed agent capability claim."
+}
