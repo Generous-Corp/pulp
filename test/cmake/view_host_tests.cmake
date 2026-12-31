@@ -478,9 +478,9 @@ if(NOT IOS AND NOT ANDROID)
     endif()
     catch_discover_tests(pulp-test-isolated-scanner)
 endif()
-# How the hosts load a plug-in library on Windows. The two fixtures get a
-# directory of their own, away from the test program.
-if(WIN32)
+# How the hosts load a plug-in library. The two fixtures get a directory of
+# their own, away from the test program.
+if(NOT IOS AND NOT ANDROID)
     add_library(pulp-test-dl-shim-leaf SHARED fixtures/dl_shim_library.cpp)
     add_library(pulp-test-dl-shim-dependent MODULE fixtures/dl_shim_library.cpp)
     target_compile_definitions(pulp-test-dl-shim-dependent PRIVATE PULP_DL_SHIM_FIXTURE_DEPENDENT=1)
@@ -488,11 +488,12 @@ if(WIN32)
     set_target_properties(pulp-test-dl-shim-leaf pulp-test-dl-shim-dependent PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dl-shim/$<CONFIG>"
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dl-shim/$<CONFIG>")
-    pulp_add_test_suite(pulp-test-dl-shim-windows LIBRARIES pulp::host)
-    target_compile_definitions(pulp-test-dl-shim-windows PRIVATE
-        PULP_DL_SHIM_FIXTURE_LEAF_PATH="$<TARGET_FILE:pulp-test-dl-shim-leaf>"
-        PULP_DL_SHIM_FIXTURE_DEPENDENT_PATH="$<TARGET_FILE:pulp-test-dl-shim-dependent>")
-    add_dependencies(pulp-test-dl-shim-windows pulp-test-dl-shim-dependent)
+    pulp_add_test_suite(pulp-test-dl-shim
+        LIBRARIES pulp::host
+        COMPILE_DEFINITIONS
+            PULP_DL_SHIM_FIXTURE_LEAF_PATH="$<TARGET_FILE:pulp-test-dl-shim-leaf>"
+            PULP_DL_SHIM_FIXTURE_DEPENDENT_PATH="$<TARGET_FILE:pulp-test-dl-shim-dependent>")
+    add_dependencies(pulp-test-dl-shim pulp-test-dl-shim-dependent)
 endif()
 # Hosted editor API
 pulp_add_test_suite(pulp-test-hosted-editor GROUP pulp-test-group-view-host-hosting
