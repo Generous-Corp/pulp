@@ -71,8 +71,7 @@ public:
         ring_size_ = 1;
         while (ring_size_ < static_cast<int>(config.max_delay_seconds * sample_rate) + 8)
             ring_size_ <<= 1;
-        max_delay_samples_ = std::max(
-            1, static_cast<int>(config.max_delay_seconds * sample_rate));
+        max_delay_samples_ = std::max(1, static_cast<int>(config.max_delay_seconds * sample_rate));
         ring_mask_ = ring_size_ - 1;
         ring_.assign(static_cast<size_t>(config.channels) * ring_size_, SampleType{0});
         chunk_in_.assign(static_cast<size_t>(config.channels) * kMaxChunk, SampleType{0});

@@ -197,7 +197,7 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 REVIEWED_HEADERS: list[dict[str, Any]] = [
     {
         'include': 'pulp/signal/pitched_feedback_delay.hpp',
-        'fingerprint': 'sha256:49a99a53e05dd916ec8e2afbba449daaff22dd789a5bae769b19ab8e558dd45d',
+        'fingerprint': 'sha256:94b608d7e4f04d13b349f02f947a396b959ac94574dc110b1087e7c05196822f',
         'disposition': 'infrastructure',
         'capability_keys': [],
         'rationale': 'Prepared feedback delay infrastructure with bounded ring storage and optional in-loop processing; no independent installed agent capability.',
