@@ -28,6 +28,11 @@ EXPECTED_ACCEPTED_AT = "2026-08-11T07:11:14Z"
 SHA40 = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 EVENT_ID = re.compile(r"^20[0-9]{6}-[a-z0-9]+(?:-[a-z0-9]+)*$")
+# `uses: owner/action@<full SHA>`, with or without a version comment. A reusable
+# workflow is code that runs in the caller's place, so its path never matches.
+ACTION_PIN = re.compile(
+    rb"(?P<use> *(?:- +)?uses: (?!\S*/\.github/)[\w.-]+(?:/[\w.-]+)+)@[0-9a-f]{40}(?: +# *v?[\w.-]+)?"
+)
 EXPECTED_COUNTERPART = {
     "proposal_id": "full-design-import-render-v1",
     "repository": "danielraffel/vellum",
@@ -464,6 +469,29 @@ def _changes(root: pathlib.Path, base: str, head: str) -> list[tuple[str, str]]:
     return [(values[i], values[i + 1]) for i in range(0, len(values), 2)]
 
 
+def _only_moves_action_pins(root: pathlib.Path, base: str, head: str, path: str) -> bool:
+    """Whether a workflow differs only in which commit its existing actions use.
+
+    Such a change keeps every step, input and permission of the watched
+    workflow, so it needs no watch event. Anything else in the file counts.
+    """
+    if not re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", path):
+        return False
+    raw = _git(root, "diff", "--raw", "--no-renames", base, head, "--", path).stdout.split()
+    if len(raw) < 5 or raw[0] != b":100644" or raw[1] != b"100644" or raw[4] != b"M":
+        return False
+    sides = [_git(root, "show", f"{commit}:{path}").stdout.split(b"\n") for commit in (base, head)]
+    if len(sides[0]) != len(sides[1]):
+        return False
+    for old, new in zip(*sides):
+        if old == new:
+            continue
+        before, after = ACTION_PIN.fullmatch(old), ACTION_PIN.fullmatch(new)
+        if not before or not after or before["use"] != after["use"]:
+            return False
+    return True
+
+
 def _matches(path: str, selector: str) -> bool:
     candidates = {selector}
     pending = [selector]
@@ -773,7 +801,11 @@ def verify(root: pathlib.Path, base: str | None = None, head: str | None = None)
                 if event_changes:
                     raise WatchError("watch events require the installed acceptance")
             else:
-                affected = _affected(scopes, changed_paths)
+                allowed = _affected(scopes, changed_paths)
+                affected = _affected(scopes, {
+                    path for path in changed_paths
+                    if not _only_moves_action_pins(root, base, head, path)
+                })
                 covered: set[str] = set()
                 claimants: dict[str, list[str]] = {}
                 contents: dict[str, Any] = {}
@@ -799,11 +831,14 @@ def verify(root: pathlib.Path, base: str | None = None, head: str | None = None)
                 )
                 if shared_errors:
                     raise WatchError("; ".join(shared_errors))
-                if covered != affected:
+                # An event for a workflow whose action pins moved is allowed,
+                # not needed.
+                if not affected <= covered <= allowed:
                     raise WatchError(
                         "watch event family coverage differs; "
                         f"affected={sorted(affected)} covered={sorted(covered)}"
                     )
+                affected = covered
         return {
             "status": "pass",
             "state": "active" if scopes is not None else "inactive",

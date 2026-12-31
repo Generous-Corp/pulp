@@ -1,0 +1,18 @@
+{
+ "name": "pulp-test-dl-shim",
+ "record": {
+  "data": "none",
+  "inputs": [],
+  "kind": "compiled",
+  "runtime_targets": [
+   "pulp-test-dl-shim-dependent"
+  ],
+  "sources": [],
+  "spawning_sources": [
+   "test/test_dl_shim.cpp"
+  ],
+  "spawns": "declared",
+  "undeclared_sources": []
+ },
+ "scanned": true
+}
