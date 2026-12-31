@@ -9,9 +9,9 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
-#include <mutex>
-#include <memory>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <optional>
 
 #if defined(__APPLE__)
@@ -22,8 +22,8 @@ namespace pulp::audio::mac {
 
 /// Convert a CoreAudio host tick count without wrapping the signed nanosecond
 /// result. The timebase is captured before rendering starts.
-inline std::optional<std::int64_t> coreaudio_host_time_ns(
-    std::uint64_t ticks, std::uint32_t numer, std::uint32_t denom) noexcept {
+inline std::optional<std::int64_t> coreaudio_host_time_ns(std::uint64_t ticks, std::uint32_t numer,
+                                                          std::uint32_t denom) noexcept {
     if (denom == 0 || numer == 0)
         return std::nullopt;
     const auto scaled = static_cast<unsigned __int128>(ticks) * numer;

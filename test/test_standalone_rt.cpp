@@ -106,17 +106,19 @@ public:
 };
 
 class HostTimeProbeProcessor final : public format::Processor {
-public:
+  public:
     format::PluginDescriptor descriptor() const override {
-        return {.name = "HostTimeProbe", .manufacturer = "PulpTest",
-                .bundle_id = "com.pulp.test.host-time", .version = "1.0.0",
+        return {.name = "HostTimeProbe",
+                .manufacturer = "PulpTest",
+                .bundle_id = "com.pulp.test.host-time",
+                .version = "1.0.0",
                 .category = format::PluginCategory::Effect,
-                .input_buses = {{"Input", 1}}, .output_buses = {{"Output", 1}}};
+                .input_buses = {{"Input", 1}},
+                .output_buses = {{"Output", 1}}};
     }
     void define_parameters(state::StateStore&) override {}
     void prepare(const format::PrepareContext&) override {}
-    void process(audio::BufferView<float>& output,
-                 const audio::BufferView<const float>& input,
+    void process(audio::BufferView<float>& output, const audio::BufferView<const float>& input,
                  midi::MidiBuffer&, midi::MidiBuffer&,
                  const format::ProcessContext& context) override {
         last_host_time_ns = context.host_time_ns;
@@ -338,14 +340,16 @@ TEST_CASE("Standalone projects per-block host time into ProcessContext",
     audio::BufferView<const float> input;
     audio::BufferView<float> output(output_ptrs, 1, rendered.size());
 
-    audio::CallbackContext valid{.sample_rate = 48'000.0, .buffer_size = 256,
-                                 .host_time_ns = 123456789, .host_time_valid = true};
+    audio::CallbackContext valid{.sample_rate = 48'000.0,
+                                 .buffer_size = 256,
+                                 .host_time_ns = 123456789,
+                                 .host_time_valid = true};
     StandaloneRenderTestAccess::render(app, input, output, valid);
     REQUIRE(host_time_probe->last_host_time_ns == 123456789);
     REQUIRE(host_time_probe->last_host_time_valid);
 
-    audio::CallbackContext invalid{.sample_rate = 48'000.0, .buffer_size = 128,
-                                   .host_time_ns = 0, .host_time_valid = false};
+    audio::CallbackContext invalid{
+        .sample_rate = 48'000.0, .buffer_size = 128, .host_time_ns = 0, .host_time_valid = false};
     output = audio::BufferView<float>(output_ptrs, 1, 128);
     StandaloneRenderTestAccess::render(app, input, output, invalid);
     REQUIRE(host_time_probe->last_host_time_ns == 0);
