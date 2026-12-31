@@ -16,6 +16,7 @@
 
 #import "../core/format/src/au_audio_unit.h"
 #include "support/recording_contract_editor.hpp"
+#include "support/state_keeper_scenarios.hpp"
 
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/processor.hpp>
@@ -34,7 +35,7 @@ bool g_has_factory = true;
 // The editor size the processor declares (Processor::editor_size()).
 std::pair<std::uint32_t, std::uint32_t> g_editor_size{400, 300};
 
-class ContractProcessor final : public pulp::format::Processor {
+class ContractProcessor final : public pulp::test::StateKeeperProcessor {
   public:
     ContractProcessor() : has_factory_(g_has_factory) {}
     pulp::format::PluginDescriptor descriptor() const override {
@@ -282,6 +283,31 @@ TEST_CASE("the AU v3 view controller opens, resizes and closes a contract editor
     [controller release];
     [window close];
     [window release];
+}
+
+TEST_CASE("the AU v3 controller counts a window only when its contract editor opened",
+          "[auv3][editor-host][au-v3-contract][controller][state-keeper]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    g_has_factory = true;
+    const bool opens = GENERATE(false, true);
+    pulp::test_support::contract_config().attach_succeeds = opens;
+    ScopedFactoryRegistration registration(create_processor);
+    PulpAudioUnit* unit = make_unit();
+    NSViewController* controller = nil;
+    pulp::test::check_state_keeper_window(
+        *[unit pulpStateKeeper], *[unit pulpStore],
+        *static_cast<ContractProcessor*>([unit pulpProcessor]), opens, [&] {
+            @autoreleasepool {
+                controller = make_controller(unit);
+                CHECK((contract_view_of(controller) != nil) == opens);
+            }
+        });
+    [controller release];
+    [unit release];
+    // The controller deallocs a turn of the run loop later.
+    REQUIRE(pulp::test_support::MainLoop().run_until([] { return contract_log().live == 0; }));
+    reset_contract_recording();
 }
 
 TEST_CASE("releasing the AU v3 controller closes its contract editor in order",

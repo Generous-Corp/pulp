@@ -61,7 +61,7 @@ startup.
 
 ## When a save or a load fails
 
-The VST3 and CLAP adapters keep saved work from being replaced by
+The VST3, CLAP and Audio Unit adapters keep saved work from being replaced by
 less than it was (`plugin_state_io::StateKeeper`):
 
 - **`serialize_plugin_state()` throws.** The save writes the payload last saved
@@ -72,7 +72,8 @@ less than it was (`plugin_state_io::StateKeeper`):
   payload and keeps the current parameter values, even where the payload sets
   parameters itself.
 - **The store or the payload is 4 GiB or larger.** The host is told the save
-  failed and nothing is written.
+  failed and nothing is written. AU v3 cannot report that, so its `fullState` is
+  `nil`.
 - **A new instance refuses the state it is given**, for example a project saved
   by a newer version. The host is told the load failed, where the format allows
   it, and the next save writes the same bytes back. That holds only while every
@@ -580,7 +581,9 @@ The AU adapter stores Pulp state alongside the standard AU state dictionary:
 - **Save:** Calls `AUEffectBase::SaveState()` (or `MusicDeviceBase::SaveState()`),
   then adds a `CFData` entry under the key `"pulp-state-v2"`. It lists only the
   parameters that differ from their declared defaults, followed by any non-empty
-  `Processor::serialize_plugin_state()` bytes, and ends in a CRC-32.
+  `Processor::serialize_plugin_state()` bytes, and ends in a CRC-32. When the plug-in
+  failed to save its bytes and older ones are written instead, the entry is the
+  `"pulp-state"` envelope, which can say that its parameters are the newer part.
 - **Load:** Calls the base `RestoreState()`, then reads `"pulp-state-v2"`; when
   that is absent it reads the `"pulp-state"` envelope earlier versions wrote
   (parameter store plus plugin payload), so older sessions still load. Either

@@ -17,6 +17,7 @@
 #import <CoreAudioKit/CoreAudioKit.h>
 
 #include <pulp/format/detail/editor_environment.hpp>
+#include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log.hpp>
 // The create_view() editor (ViewBridge on a PluginViewHost) exists only with
@@ -344,6 +345,8 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
     uint32_t designW = w, designH = h;
     _sizeHints = {};
     if (processor && store) {
+        pulp::format::plugin_state_io::WindowAttempt window(
+            [(PulpAudioUnit*)self.audioUnit pulpStateKeeper], *store, *processor);
         _bridge = std::make_unique<pulp::format::ViewBridge>(
             *processor, *store,
             [(PulpAudioUnit *)self.audioUnit pulpOwnerAlive],
@@ -353,6 +356,7 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
             pulp::runtime::log_error("AU mac: ViewBridge::open failed ({})", err);
             _bridge.reset();
         } else {
+            window.opened();
             root = _bridge->view();
             const auto& hints = _bridge->size_hints();
             _sizeHints = hints;
@@ -414,6 +418,8 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
 - (void)openContractEditorForProcessor:(pulp::format::Processor*)processor
                                  store:(pulp::state::StateStore*)store {
     __unsafe_unretained PulpAUMacViewController* controller = self;
+    pulp::format::plugin_state_io::WindowAttempt window(
+        [(PulpAudioUnit*)self.audioUnit pulpStateKeeper], *store, *processor);
     PULP_AUV3_CONTRACT_VIEW_CLASS* view = [PULP_AUV3_CONTRACT_VIEW_CLASS
         openViewForProcessor:processor
                        store:store
@@ -431,6 +437,7 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
         pulp::runtime::log_error("AU mac: the contract editor did not open");
         return;
     }
+    window.opened();
 #if !__has_feature(objc_arc)
     _contractView = [view retain];
 #else

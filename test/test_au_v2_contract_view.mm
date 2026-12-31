@@ -13,6 +13,7 @@
 #import <AudioUnit/AUCocoaUIView.h>
 
 #include "support/recording_contract_editor.hpp"
+#include "support/state_keeper_scenarios.hpp"
 
 #include <pulp/format/au_v2_common.hpp>
 #include <pulp/format/contract_editor_session.hpp>
@@ -53,7 +54,7 @@ namespace {
 
 constexpr pulp::state::ParamID kGain = 1;
 
-class ContractProcessor final : public pulp::format::Processor {
+class ContractProcessor final : public pulp::test::StateKeeperProcessor {
   public:
     explicit ContractProcessor(bool has_factory) : has_factory_(has_factory) {}
     pulp::format::PluginDescriptor descriptor() const override {
@@ -94,6 +95,7 @@ class ContractProcessor final : public pulp::format::Processor {
 struct FakeInstance {
     pulp::state::StateStore store;
     std::unique_ptr<ContractProcessor> processor;
+    pulp::format::plugin_state_io::StateKeeper keeper;
     pulp::runtime::AliveToken alive;
     std::unique_ptr<pulp::format::ContractSessionRegistry> sessions =
         std::make_unique<pulp::format::ContractSessionRegistry>();
@@ -120,6 +122,7 @@ OSStatus fake_get_property(void*, AudioUnitPropertyID id, AudioUnitScope, AudioU
     ctx->store = &g_instance->store;
     ctx->owner_alive = g_instance->alive.capture();
     ctx->contract_sessions = g_instance->sessions.get();
+    ctx->state_keeper = &g_instance->keeper;
     *io_size = sizeof(*ctx);
     return noErr;
 }
@@ -202,6 +205,27 @@ TEST_CASE("AU v2 advertises the contract view factory under its unique name",
     REQUIRE([cls conformsToProtocol:@protocol(AUCocoaUIBase)]);
     CFRelease(info.mCocoaAUViewBundleLocation);
     CFRelease(info.mCocoaAUViewClass[0]);
+}
+
+TEST_CASE("AU v2 counts a window only when its contract editor opened",
+          "[auv2][editor-host][au-contract][state-keeper]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    const int failure = GENERATE(0, 1, 2);
+    contract_config().factory_builds_editor = failure != 1;
+    contract_config().attach_succeeds = failure != 2;
+    FakeInstance instance(true);
+    g_instance = &instance;
+    AudioUnit au = fake_audio_unit();
+    pulp::test::check_state_keeper_window(instance.keeper, instance.store, *instance.processor,
+                                          failure == 0, [&] {
+                                              @autoreleasepool {
+                                                  CHECK((open_view(au) != nil) == (failure == 0));
+                                              }
+                                          });
+    AudioComponentInstanceDispose(au);
+    g_instance = nullptr;
+    reset_contract_recording();
 }
 
 TEST_CASE("AU v2 fits an oversized fixed-design editor before attaching it",
