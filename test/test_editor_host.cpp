@@ -426,6 +426,7 @@ TEST_CASE("a disconnected ParamPort outlives its store", "[editor-host][param-po
 
 TEST_CASE("editor aspect constraints stay bounded at extreme ratios and dimensions",
           "[editor-host][resize][bounds]") {
+    using pulp::format::detail::constrain_to_hints;
     const auto max = std::numeric_limits<std::uint32_t>::max();
     for (const auto [ratio, expected_width, expected_height] :
          {std::tuple{1.0e-6, std::uint32_t{4295}, max},
