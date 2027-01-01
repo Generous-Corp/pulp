@@ -170,6 +170,11 @@ function Remove-PulpStage($Stage) {
     Remove-Item -LiteralPath $Retired -Recurse -Force
 }
 
+function Sync-PulpFile($Path) {
+    $stream = [IO.File]::Open($Path, 'Open', 'ReadWrite', 'ReadWrite')
+    try { $stream.Flush($true) } finally { $stream.Dispose() }
+}
+
 function Install-PulpFiles($Source, $Destination) {
     $Stage = Join-Path $Destination '.pulp-install'
     if (Test-Path -LiteralPath $Stage) {
@@ -183,10 +188,17 @@ function Install-PulpFiles($Source, $Destination) {
         if (Get-Process -Id $OwnerId -ErrorAction SilentlyContinue) {
             throw "Pulp installer $OwnerId is running. Wait before retrying."
         }
-        if ([IO.File]::Exists("$Stage\state") -and [IO.File]::ReadAllText("$Stage\state") -cne 'committed') {
-            throw "Interrupted installation. Stop Pulp updates. Read $Stage\plan.json. For files missing from Staged whose live SHA256 still matches, restore Backup from old for Exists=true and delete additions for Exists=false. Keep changed files. Remove only empty new directories, then remove $Stage and retry."
+        if ((Test-Path -LiteralPath "$Stage\state") -or (Test-Path -LiteralPath "$Stage\old")) {
+            try {
+                $saved = [IO.File]::ReadAllText("$Stage\plan.json") | ConvertFrom-Json
+                if (!$saved -or !$saved[0].Path -or [IO.File]::ReadAllText("$Stage\state") -cne 'committed') { throw "Unverified state" }
+            } catch {
+                throw "Interrupted installation. Preserve $Stage. Stop updates and inspect plan.json, old and undo. For moved files still matching SHA256, restore backups or remove additions. Keep changed files and any unclear plan."
+            }
         }
-        New-Item -ItemType Directory -Path "$Stage\retiring" -ErrorAction Stop | Out-Null
+        try { New-Item -ItemType Directory -Path "$Stage\retiring" -ErrorAction Stop | Out-Null } catch {
+            throw "Stale cleanup marker. Saved files remain in $Stage. Stop installers. Before retrying run [IO.Directory]::Delete('$($Stage.Replace("'", "''"))\retiring')"
+        }
         if ([IO.File]::ReadAllText("$Stage\pid") -cne "pulp-v1 $OwnerId") { throw "Installer changed. Retry." }
         Remove-PulpStage $Stage
     }
@@ -236,13 +248,15 @@ function Install-PulpFiles($Source, $Destination) {
                 [IO.File]::Copy($Item.FullName, $New)
             }
             $Plan += [pscustomobject]@{
-                Path = $Live; Staged = $New; Backup = $Old
+                Path = $Live; Staged = $New; Backup = $Old; Undo = "$Stage\undo\$Name"
                 Directory = $Item.PSIsContainer; Exists = [bool]$Previous
                 SHA256 = if (!$Item.PSIsContainer) { (Get-FileHash -LiteralPath $New -Algorithm SHA256).Hash }
             }
         }
         ConvertTo-Json -InputObject $Plan | Set-Content -LiteralPath "$Stage\plan.json" -Encoding UTF8
         [IO.File]::WriteAllText("$Stage\state", "swapping")
+        Sync-PulpFile "$Stage\plan.json"
+        Sync-PulpFile "$Stage\state"
         $Swapping = $true
         foreach ($Step in $Plan) {
             try {
@@ -250,6 +264,7 @@ function Install-PulpFiles($Source, $Destination) {
                     [void][IO.Directory]::CreateDirectory($Step.Path)
                 } elseif ($Step.Exists) {
                     [IO.File]::Replace($Step.Staged, $Step.Path, $Step.Backup)
+                    Sync-PulpFile $Step.Backup
                 } else {
                     [IO.File]::Move($Step.Staged, $Step.Path)
                 }
@@ -259,30 +274,30 @@ function Install-PulpFiles($Source, $Destination) {
         }
         [IO.File]::WriteAllText("$Stage\done", "committed")
         [IO.File]::Replace("$Stage\done", "$Stage\state", "$Stage\prior-state")
+        Sync-PulpFile "$Stage\state"
         $Swapping = $false
     } finally {
         # PowerShell runs finally on Ctrl+C. Use the actual rename results
         # so a stop just after a move cannot skip that file during rollback.
-        if ($Swapping -and [IO.File]::ReadAllText("$Stage\state") -ne "committed") {
+        if ($Swapping -and [IO.File]::ReadAllText("$Stage\state") -eq "committed") {
+            $RestoreFailed = $true
+        } elseif ($Swapping) {
             for ($Index = $Plan.Count - 1; $Index -ge 0; $Index--) {
                 $Step = $Plan[$Index]
                 try {
                     if ($Step.Directory) {
                         if ([IO.Directory]::Exists($Step.Path)) { [IO.Directory]::Delete($Step.Path) }
-                    } elseif ((![IO.File]::Exists($Step.Staged) -or
-                               ([IO.File]::Exists($Step.Backup) -and [IO.File]::Exists($Step.Path))) -and
-                              (([IO.File]::GetAttributes($Step.Path) -band [IO.FileAttributes]::ReparsePoint) -or
-                               (Get-FileHash -LiteralPath $Step.Path -Algorithm SHA256).Hash -ne $Step.SHA256)) {
-                        throw "Leaving changed file $($Step.Path) in place."
-                    } elseif ([IO.File]::Exists($Step.Backup)) {
+                    } elseif (![IO.File]::Exists($Step.Staged) -or [IO.File]::Exists($Step.Backup)) {
                         if ([IO.File]::Exists($Step.Path)) {
-                            [IO.File]::Replace($Step.Backup, $Step.Path, $Step.Staged)
-                        } else {
-                            [IO.File]::Move($Step.Backup, $Step.Path)
+                            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Step.Undo))
+                            [IO.File]::Move($Step.Path, $Step.Undo)
+                            if (([IO.File]::GetAttributes($Step.Undo) -band [IO.FileAttributes]::ReparsePoint) -or
+                                (Get-FileHash -LiteralPath $Step.Undo -Algorithm SHA256).Hash -ne $Step.SHA256) {
+                                [IO.File]::Move($Step.Undo, $Step.Path)
+                                throw "Leaving changed file $($Step.Path) in place."
+                            }
                         }
-                    } elseif (![IO.File]::Exists($Step.Staged)) {
-                        if ($Step.Exists) { throw "Original unavailable at $($Step.Backup)" }
-                        [IO.File]::Delete($Step.Path)
+                        if ($Step.Exists) { [IO.File]::Move($Step.Backup, $Step.Path) }
                     }
                 } catch {
                     $RestoreFailed = $true
@@ -291,7 +306,7 @@ function Install-PulpFiles($Source, $Destination) {
             }
         }
         if ($RestoreFailed) {
-            [Console]::Error.WriteLine("Restore incomplete. Recover remaining originals from $Stage\old.")
+            [Console]::Error.WriteLine("Restore incomplete. Preserve current files and both $Stage\old and $Stage\undo.")
         } else {
             Remove-PulpStage $Stage
         }
