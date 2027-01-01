@@ -2493,9 +2493,6 @@ pulp audio validate doctor wet.wav --aliasing --fundamental 1000 --json
 pulp audio validate doctor wet.wav --sidebands --carrier 1000 --modulation 7 --json
 pulp audio validate doctor wet.wav --loudness --json
 
-# Check a complete offline WAV against the default render rules
-pulp audio validate gate wet.wav --json
-
 # Compare whole-record spectra rather than sample alignment
 pulp audio validate compare reference.wav candidate.wav --mode spectral --json
 ```
@@ -2508,17 +2505,14 @@ unavailable. The command registry in
 [`docs/status/cli-commands.yaml`](../status/cli-commands.yaml) carries the
 machine-readable option and MCP mapping.
 
-`audio validate gate` is CLI-only. Its `pulp.audio.render-gate.v1` JSON report
-binds the whole WAV snapshot by SHA-256 and separates measured failures from
-unavailable facts. Measurement exits 0 for pass, 1 for failure and 2 for
-unavailable input or facts. Invalid syntax can exit 1 before measurement.
-The report describes an offline file, not an inspected plug-in run.
-An exact digital zero has a measured negative-infinity dB reading: its numeric
-field is omitted and `facts.availability` marks it available with a reason.
-Two zero-energy tail windows remain unavailable because their ratio is undefined.
-Missing or incomplete WAVs return the same report family with unavailable facts;
-the input digest is present only when complete encoded bytes were read.
-The launcher still applies its general engine version check to `validate gate`.
+`audio validate gate` is CLI-only. Its `pulp.audio.render-gate.v1` report
+binds the offline WAV snapshot by SHA-256, not an inspected plug-in run.
+Pass exits 0, measured failure 1, and unavailable input or facts 2; syntax errors exit 1.
+Digital zero has a measured negative-infinity dB reading; its numeric field is omitted, and
+`facts.availability` gives the reason. Two zero tail windows are unavailable
+because their ratio is undefined. Missing or incomplete WAVs keep typed
+unavailable facts; a digest appears only after all encoded bytes are read.
+The launcher applies its general engine version check to `validate gate`.
 Its specialized validation report for explicit overrides covers `doctor` and
 `compare`; `gate` uses the general release identity path.
 

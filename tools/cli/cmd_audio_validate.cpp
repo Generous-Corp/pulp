@@ -43,6 +43,7 @@
 #include <new>
 #include <optional>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -489,7 +490,15 @@ int run_gate(const std::vector<std::string>& args) {
         if (encoded.size() >= 8 && layout.riff_size > encoded.size() - 8)
             return gate_unavailable(input, input_sha256,
                                     "gate could not decode complete WAV envelope", json_output);
-        if (layout.has_warning(pulp::audio::LayoutWarningKind::chunk_past_eof))
+        const auto inspected = pulp::audio::inspect_audio_file_layout(
+            std::span<const std::uint8_t>(encoded.data(), encoded.size()));
+        const bool incomplete_chunk =
+            std::any_of(inspected.regions.begin(), inspected.regions.end(), [](const auto& region) {
+                return region.actual_size < region.declared_size ||
+                       region.note == "shorter than a chunk header";
+            });
+        if (layout.has_warning(pulp::audio::LayoutWarningKind::chunk_past_eof) ||
+            inspected.regions_truncated || incomplete_chunk)
             return gate_unavailable(input, input_sha256, "gate could not decode complete WAV chunk",
                                     json_output);
         auto strict_limits = limits;
