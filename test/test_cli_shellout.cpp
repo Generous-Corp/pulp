@@ -3799,8 +3799,8 @@ TEST_CASE("native upgrade reports cached versions and never replaces tools",
             CHECK(r.stderr_output.find(
                       "If the Rust launcher works, run: pulp upgrade --install --to " + sdk) !=
                   std::string::npos);
-            CHECK(r.stderr_output.find(" --dir='" + root.string() + "/user'\\''s bin' --version=" +
-                                       sdk) != std::string::npos);
+            CHECK(r.stderr_output.find(" --dir='" + root.string() +
+                                       "/user'\\''s bin' --version=" + sdk) != std::string::npos);
             CHECK(run({"--cli-only", sdk}).exit_code == 2);
             CHECK(run({sdk}).exit_code == 2);
             CHECK(run({"--install", "--to", "bad"}).exit_code == 2);
