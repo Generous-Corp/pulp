@@ -53,6 +53,7 @@ export default class PulpWAM {
     this._pending = new Map(); // id -> {kind, resolve, reject, timer}
     this._reqId = 0;
     this._destroyed = false;
+    this._initializing = false;
   }
 
   get isWebAudioModule() { return true; }
@@ -66,6 +67,20 @@ export default class PulpWAM {
   get vendor() { return this._descriptor?.vendor || "Pulp"; }
 
   async initialize(state) {
+    if (this._destroyed) throw new Error("PulpWAM was destroyed");
+    if (this._initializing || this._initialized) throw new Error("PulpWAM is already initializing or initialized");
+    this._initializing = true;
+    try {
+      return await this._initialize(state);
+    } catch (error) {
+      this.destroy();
+      throw error;
+    } finally {
+      this._initializing = false;
+    }
+  }
+
+  async _initialize(state) {
     // One addModule: the processor module imports the SINGLE_FILE DSP factory
     // (served alongside as ./wam-dsp.js) and awaits it at top level, so the
     // Module is ready before the AudioWorkletProcessor constructs.

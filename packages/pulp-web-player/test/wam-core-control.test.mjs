@@ -52,6 +52,32 @@ await rejectedSlow;
 lateHandler({ data: { type: "descriptor", json: JSON.stringify({ inputChannels: 4, outputChannels: 4 }) } });
 assert.equal(lateNode.disconnected, true, "late metadata cannot revive a rejected node");
 
+const concurrent = new PulpWAM(ctx, { processor: "http://localhost/wam-processor.js" });
+const firstReady = concurrent.initialize();
+firstReady.catch(() => {});
+await Promise.resolve();
+const firstNode = lastNode;
+const secondRejected = assert.rejects(concurrent.initialize(), /already initializing/,
+  "a second direct initialize cannot replace descriptor ownership");
+await Promise.resolve();
+assert.equal(lastNode, firstNode, "concurrent initialize must not construct a second node");
+firstNode.port.onmessage({ data: { type: "descriptor", json: JSON.stringify({ inputChannels: 2, outputChannels: 2 }) } });
+assert.equal(await firstReady, concurrent);
+await secondRejected;
+concurrent.destroy();
+
+const direct = new PulpWAM(ctx, { processor: "http://localhost/wam-processor.js" });
+const directFailed = assert.rejects(direct.initialize(), /timed out/, "direct initialize refuses missing metadata");
+await Promise.resolve();
+const directNode = lastNode;
+const directHandler = directNode.port.onmessage;
+await directFailed;
+assert.equal(directNode.closed, true, "direct timeout closes its port");
+assert.equal(directNode.disconnected, true, "direct timeout disconnects its node");
+directHandler({ data: { type: "descriptor", json: JSON.stringify({ inputChannels: 2, outputChannels: 2 }) } });
+assert.equal(direct.descriptor, null, "late metadata cannot populate a timed-out direct instance");
+assert.equal(direct.audioNode, null);
+
 descriptor = { type: "descriptor", json: JSON.stringify({ inputChannels: 4, outputChannels: 4 }) };
 const wide = await PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js", channelCount: 4 });
 assert.equal(lastNode.options.outputChannelCount[0], 4);
