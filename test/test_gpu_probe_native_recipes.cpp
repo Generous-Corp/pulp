@@ -188,9 +188,8 @@ TEST_CASE("GPU STFT reports a forced refusal before classifying the adapter",
         for (const auto& pass : run.result.passes) {
             REQUIRE(pass.verdict == probe::Verdict::unavailable);
             REQUIRE_FALSE(pass.work_completed);
-            REQUIRE(pass.code == (force == GpuAudioForce::Software
-                                      ? "stft_forced_software"
-                                      : "stft_forced_unavailable"));
+            REQUIRE(pass.code == (force == GpuAudioForce::Software ? "stft_forced_software"
+                                                                   : "stft_forced_unavailable"));
         }
     }
 }
