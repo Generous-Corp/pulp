@@ -59,7 +59,7 @@ std::array<std::vector<float>, 2> render(int partition) {
             REQUIRE(output[ch][t] == 0.0f);
         for (int t = 0; t < length - latency; ++t) {
             const double delta = output[ch][t + latency] - input[ch][t];
-            signal += input[ch][t] * input[ch][t];
+            signal += static_cast<double>(input[ch][t]) * input[ch][t];
             error += delta * delta;
         }
         REQUIRE(error / signal < 1e-10);

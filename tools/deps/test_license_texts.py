@@ -112,6 +112,34 @@ class BundledTextTests(unittest.TestCase):
                     self.assertIn(phrase, generated(name))
 
 
+class SourceHostTests(unittest.TestCase):
+    """Only the URL's host decides whether an upstream is GitHub."""
+
+    COMMIT = "0" * 40
+    HOSTILE = (
+        "https://evil.example//github.com/x",
+        "https://evil.example/?u=//github.com/x",
+        "https://evil.example/github.com/x",
+        "https://github.com.evil.example/x",
+    )
+
+    def test_a_github_remote_is_read_from_the_raw_host(self) -> None:
+        address = bundled.source_address("https://github.com/o/r.git", self.COMMIT, "LICENSE")
+        self.assertEqual(address, f"https://github.com/o/r/blob/{self.COMMIT}/LICENSE")
+        with mock.patch.object(bundled, "download", return_value=b"text") as download:
+            self.assertEqual(bundled.read_source(address), "text")
+        download.assert_called_once_with(f"https://raw.githubusercontent.com/o/r/{self.COMMIT}/LICENSE")
+
+    def test_github_elsewhere_in_the_url_is_not_github(self) -> None:
+        for remote in self.HOSTILE:
+            with self.subTest(remote=remote):
+                address = bundled.source_address(remote, self.COMMIT, "LICENSE")
+                self.assertEqual(address, f"{remote}/+/{self.COMMIT}/LICENSE")
+                with mock.patch.object(bundled, "download", return_value=b"dGV4dA==") as download:
+                    self.assertEqual(bundled.read_source(address), "text")
+                download.assert_called_once_with(address + "?format=TEXT")
+
+
 class SdkLicenseExpressionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.manifest, self.texts, errors = notices.build_manifest(

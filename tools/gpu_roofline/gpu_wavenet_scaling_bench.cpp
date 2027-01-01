@@ -214,13 +214,13 @@ std::vector<double> cpu_reference(const ModelShape& m, const std::vector<float>&
     std::vector<double> cur(T); // array input, input_size channels, sample-major
     for (std::size_t t = 0; t < T; ++t)
         cur[t] = x[t];
-    uint32_t cur_ch = 1;
+    std::size_t cur_ch = 1;
     std::vector<double> head_in; // previous array's head output (head_size == channels)
     std::size_t off = 0;
     std::vector<double> out(T, 0.0);
     for (std::size_t ai = 0; ai < m.arrays.size(); ++ai) {
         const auto& a = m.arrays[ai];
-        const uint32_t C = a.channels, K = a.kernel;
+        const std::size_t C = a.channels, K = a.kernel;
         std::vector<double> act(T * C, 0.0);
         for (std::size_t t = 0; t < T; ++t)
             for (uint32_t oc = 0; oc < C; ++oc) {
@@ -229,7 +229,7 @@ std::vector<double> cpu_reference(const ModelShape& m, const std::vector<float>&
                     acc += w[off + oc * cur_ch + ic] * cur[t * cur_ch + ic];
                 act[t * C + oc] = acc;
             }
-        off += static_cast<std::size_t>(C) * cur_ch;
+        off += C * cur_ch;
         std::vector<double> head(T * C, 0.0);
         if (ai > 0)
             head = head_in;
@@ -247,7 +247,7 @@ std::vector<double> cpu_reference(const ModelShape& m, const std::vector<float>&
                         for (uint32_t ic = 0; ic < C; ++ic)
                             acc += w[cw + oc * C * K + ic * K + k] * act[(t - back) * C + ic];
                     }
-                    acc += w[mw + oc] * x[t];
+                    acc += static_cast<double>(w[mw + oc]) * x[t];
                     z[oc] = acc;
                 }
                 for (uint32_t c = 0; c < C; ++c) {
@@ -264,7 +264,7 @@ std::vector<double> cpu_reference(const ModelShape& m, const std::vector<float>&
             act.swap(next);
             off = lb + C;
         }
-        const uint32_t H = a.head_size;
+        const std::size_t H = a.head_size;
         std::vector<double> hout(T * H);
         for (std::size_t t = 0; t < T; ++t)
             for (uint32_t oc = 0; oc < H; ++oc) {
@@ -273,7 +273,7 @@ std::vector<double> cpu_reference(const ModelShape& m, const std::vector<float>&
                     acc += w[off + oc * C + ic] * head[t * C + ic];
                 hout[t * H + oc] = acc;
             }
-        off += static_cast<std::size_t>(H) * C + (a.head_bias ? H : 0u);
+        off += H * C + (a.head_bias ? H : 0u);
         head_in = hout;
         cur = act;
         cur_ch = C;
