@@ -251,6 +251,16 @@ finite-output check alone can accept a filter that lost its useful history or
 stays silent. Keep this policy local to active filters: bypass and factor-one
 paths have bit-transparent contracts, including nonfinite sample payloads.
 
+## Stretch gain needs partial final overlaps
+
+Measure constant positive and negative inputs through adaptive record stretch.
+Require unity gain at every output sample, including the final overlap, and
+check the rounded output duration independently. Use lengths on both sides of
+a synthesis-hop boundary and crossfade lengths from zero through a full hop.
+A grain reaching the output end can still overlap a later grain. Its window
+must remain complementary wherever that later grain contributes; an exact-hop
+fixture alone cannot establish the partial-tail behavior.
+
 ## Copy-paste prompt
 
 For a ready-to-send prompt that asks another agent to perform this workflow,
