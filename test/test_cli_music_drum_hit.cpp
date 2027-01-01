@@ -4,6 +4,7 @@
 #include "test_cli_shellout_helpers.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <choc/text/choc_JSON.h>
 
 #include <filesystem>
 #include <fstream>
@@ -26,8 +27,16 @@ TEST_CASE("music drum hit renders a named voice and rejects bad controls", "[cli
                               "0.02", "-o", output.string(), "--json"});
     REQUIRE(rendered.exit_code == 0);
     REQUIRE(rendered.stderr_output.empty());
-    REQUIRE(rendered.stdout_output.find("\"engine\":\"kick.oscillator\"") !=
-            std::string::npos);
+    const auto result = choc::json::parse(rendered.stdout_output);
+    REQUIRE(result.isObject());
+    REQUIRE(result["engine"].isString());
+    REQUIRE(result["engine"].getString() == "kick.oscillator");
+    REQUIRE(result["sample_rate"].isInt());
+    REQUIRE(result["sample_rate"].getInt64() == 48000);
+    REQUIRE(result["frames"].isInt());
+    REQUIRE(result["frames"].getInt64() == 960);
+    REQUIRE(result["output"].isString());
+    REQUIRE(result["output"].getString() == output.string());
     REQUIRE(fs::is_regular_file(output));
     std::ifstream wav(output, std::ios::binary);
     std::string header(4, '\0');
