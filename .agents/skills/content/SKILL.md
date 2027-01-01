@@ -43,6 +43,10 @@ kind `sample-banks`, and `exports.sampleBanks`. Bank manifests use
 and their lowercase SHA-256 hashes are verified before decode. Preserve future
 edit, analysis, and playback metadata under namespaced `extensions` keys.
 
+A failed release check can mean a tool is missing or cannot load its runtime.
+Keep the sample and project pin unchanged. Use the complete archive for this
+platform and verify the installed tools before rerunning the measurement.
+
 On Windows, close Pulp tools before replacing them with `install.ps1`.
 If recovery stops, keep `.pulp-install`. Leave the verified content pack
 untouched and check the CLI files before retrying the measurement.
@@ -116,6 +120,11 @@ the shared contract in
 - [`kits`](../kits/SKILL.md) — reusable Pulp code/UI/templates → a project
 - [`content`](../content/SKILL.md) — data-only packs (presets/samples) → an installed plugin
 - [`installable-tools`](../installable-tools/SKILL.md) — machine-level dev/agent tooling under `~/.pulp/tools/`, plus the shared validate-and-uninstall-from-outside-a-checkout bar
+
+`pulp music drum hit` writes a WAV at its selected `-o` path, which may be inside
+a project. That write does not install a content pack or change project
+configuration. Use the content validation and install steps above when handling
+an actual pack.
 
 ## Archive entry names are screened portably
 

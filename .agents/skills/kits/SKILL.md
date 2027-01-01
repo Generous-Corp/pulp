@@ -97,6 +97,9 @@ Developer notes:
   retry the installation with the complete release for this platform.
   With the installed Rust launcher and no rollback override, use
   `pulp upgrade --install --to X.Y.Z` for the intended CLI release.
+- If another upgrade holds `.pulp-upgrade.lock`, wait for it to finish.
+  If it stopped, keep the backups and inspect the installation before
+  removing only an empty lock directory. Leave the kit and its SDK pin intact.
 - On Windows, close Pulp tools before reinstalling. Preserve `.pulp-install`
   if recovery stops. Start MCP again after the repair and compare the same
   kit fixtures before changing project settings.
@@ -148,6 +151,11 @@ the shared contract in
 - [`kits`](../kits/SKILL.md) — reusable Pulp code/UI/templates → a project
 - [`content`](../content/SKILL.md) — data-only packs (presets/samples) → an installed plugin
 - [`installable-tools`](../installable-tools/SKILL.md) — machine-level dev/agent tooling under `~/.pulp/tools/`, plus the shared validate-and-uninstall-from-outside-a-checkout bar
+
+`pulp music drum hit` writes a WAV at its selected `-o` path, which may be inside
+a project. That write does not create or apply a kit or change project
+configuration. Keep the plan, verify and approval steps above for actual kit
+changes.
 
 ## Sample-bank schemas live here, but banks are content, not kits
 

@@ -124,6 +124,29 @@ class YogaOraclePinTests(unittest.TestCase):
         with self.assertRaises(cyop.CheckError):
             cyop.read_pin(self.root / "absent.cmake")
 
+    # --- web UI pin ---------------------------------------------------------
+
+    def test_read_web_ui_pin_skips_the_source_dir_override(self) -> None:
+        path = self._write("web.cmake", """
+            if(DIR)
+                FetchContent_Declare(yoga SOURCE_DIR "${DIR}" SOURCE_SUBDIR yoga)
+            else()
+                FetchContent_Declare(yoga
+                    GIT_REPOSITORY https://github.com/facebook/yoga.git
+                    GIT_TAG v3.2.1)
+            endif()
+        """)
+        self.assertEqual(cyop.read_web_ui_pin(path), "v3.2.1")
+
+    def test_read_web_ui_pin_rejects_a_file_with_no_tag(self) -> None:
+        path = self._write("web.cmake", "FetchContent_Declare(yoga SOURCE_DIR x)\n")
+        with self.assertRaises(cyop.CheckError):
+            cyop.read_web_ui_pin(path)
+
+    def test_main_returns_1_when_the_web_ui_pin_differs(self) -> None:
+        with mock.patch.object(cyop, "read_web_ui_pin", return_value="v0.0.1"):
+            self.assertEqual(cyop.main([]), 1)
+
     # --- oracle parsing -----------------------------------------------------
 
     def test_read_oracle_returns_both_stamps(self) -> None:

@@ -190,6 +190,15 @@ What the layout does not change: a capability row still lives in a shared
 still commits the installed `counts`, so two branches adding capabilities can
 still meet there.
 
+## Sample page ownership review
+
+`pulp/audio/sample_resource.hpp` is reviewed infrastructure. Render reads pin
+one immutable page window without taking shared ownership. Owning snapshots,
+publication and reclamation remain control-side operations. Check the lock
+probe and destruction-thread regression before updating its registry
+fingerprint and surface record. Retired windows can remain owned until a
+publication observes no active readers; do not reclaim them from a callback.
+
 ## Pitched feedback delay review
 
 `pulp/signal/pitched_feedback_delay.hpp` is reviewed infrastructure. The
@@ -2545,3 +2554,10 @@ agent bindings.
 Network, microphone and file access of built plug-ins is not an agent
 capability. It lives in `tools/permissions/permissions.json`, installed beside
 the CMake modules.
+
+## Lo-fi wavetable preparation
+
+`pulp/signal/osc/wt_lofi.hpp` is reviewed playback infrastructure with
+caller-supplied tables. Preparation initializes the default reconstruction
+filter without clearing an already prepared stream. Keep default-path spectral
+coverage and explicit raw-mode checks when refreshing its registry fingerprint.
