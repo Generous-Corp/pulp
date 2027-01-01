@@ -76,7 +76,7 @@ uncalibrated interface: it accepts work without knowing whether the GPU can
 meet a realtime deadline.
 
 `GpuNeuralModelRequest::a2_gpu` connects that session to the neural node. The
-node uses the GPU only when `a2_calibration` holds a record that was measured
+node by default uses the GPU only when `a2_calibration` holds a record that was measured
 with the same model, SDK commit, Dawn revision, Mac model, macOS build and GPU,
 for the same host rate and buffer size, and for at least as many instances. Any
 count below four is checked as four. The slowest measured block plus 20 % must
@@ -103,7 +103,8 @@ without a clean source stamp. It does not measure the node's own worker thread.
 While a plug-in runs, the deadline check on each block covers that part.
 Every host rate and buffer size is measured with four instances, which stand for
 one to four, and every rate also with one, which can be slower than four. If one
-instance fails, or was not measured, A2 stays on the CPU model at that rate.
+instance fails, or was not measured, A2 stays on the CPU model at that rate
+unless the product set `a2_allow_uncalibrated`.
 
 A library built without `PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP` refuses every
 record. Each product must qualify its own measured records and verify delivery

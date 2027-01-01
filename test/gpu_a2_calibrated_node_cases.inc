@@ -362,6 +362,10 @@ TEST_CASE("Consent to an uncalibrated A2 still needs callback times",
     check_refused(setup, NoCallbackTiming);
     setup.host = {.host_sample_rate = 44'100, .host_block_size = 128, .instances = 1};
     check_refused(setup, NoCallbackTiming);
+    // With three blocks in a callback the first is due before it can be submitted.
+    setup.host.min_callback_gap_ns = kGapNs;
+    setup.host.max_blocks_per_callback = 3;
+    check_refused(setup, DeadlineTooTight);
 }
 
 TEST_CASE("A2 runs on an unmeasured GPU only with the caller's consent",
@@ -390,17 +394,25 @@ TEST_CASE("A2 runs on an unmeasured GPU only with the caller's consent",
     CHECK(rig.transport.delivery_snapshot().silence_blocks == 0);
 }
 
-TEST_CASE("Consent changes neither a covered A2 setup nor the shared memory rule",
+TEST_CASE("Consent keeps a record's time budget only if the record covers the GPU",
           "[gpu_audio][neural][a2][calibration][physical]") {
     Setup setup;
     setup.consent = true;
-    Rig covered(setup);
-    if (!covered.on_gpu())
+    setup.calibration = handle(made_up_record(500'000)); // needs 600 ms for each block
+    const bool other_gpu = GENERATE(false, true);
+    int checks = 0;
+    setup.facts = [&](A2CalibrationTarget& running) {
+        running = made_up_machine();
+        if (++checks % 2 == 0 && other_gpu) // the second check knows the device
+            running.gpu_name = "Other GPU";
+    };
+    Rig rig(setup);
+    if (!rig.on_gpu())
         SKIP("no authenticated A2 provider");
-    CHECK(covered.node->a2_status().calibrated);
-    setup.staged = true;
-    setup.calibration = {};
-    check_refused(setup, ProviderUnavailable, GpuAudioUnavailableReason::DeviceInitFailed);
+    CHECK(checks == 2);
+    CHECK(rig.node->a2_status().calibrated == !other_gpu);
+    rig.block(200'000'000); // 400 ms until it is due
+    CHECK(rig.node->a2_status().gpu_active == other_gpu);
 }
 
 TEST_CASE("Every A2 refusal has its own name", "[gpu_audio][a2][calibration]") {
@@ -431,6 +443,10 @@ TEST_CASE("A calibration does not cover a GPU provider that copies its audio",
     }
     // The record and every fact match. With shared memory this setup is accepted.
     CHECK(Rig(Setup{}).node->a2_status().gpu_active);
+    check_refused(staged, GpuA2Refusal::ProviderUnavailable,
+                  GpuAudioUnavailableReason::DeviceInitFailed);
+    staged.consent = true;
+    staged.calibration = {};
     check_refused(staged, GpuA2Refusal::ProviderUnavailable,
                   GpuAudioUnavailableReason::DeviceInitFailed);
 }

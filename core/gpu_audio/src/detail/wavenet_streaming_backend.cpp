@@ -349,11 +349,16 @@ A2Refusal A2StreamingBackend::calibration_refusal(std::uint32_t lead_blocks,
     // each block are still required.
     if (gpu != nullptr && !gpu->imported_memory)
         return A2Refusal::ProviderUnavailable;
+    // A check without a device may have set the budget of a record that the
+    // opened device then failed.
+    needed_ns_ = 0;
     const auto& host = config_.host;
-    return least_delivery_time_ns(host.min_callback_gap_ns, host.max_blocks_per_callback,
-                                  lead_blocks, steady_host(lead_blocks)) == 0
-               ? A2Refusal::NoCallbackTiming
-               : A2Refusal::None;
+    const auto time = least_delivery_time_ns(host.min_callback_gap_ns, host.max_blocks_per_callback,
+                                             lead_blocks, steady_host(lead_blocks));
+    if (time == 0)
+        return A2Refusal::NoCallbackTiming;
+    // One nanosecond stands for a promise that leaves no time at all.
+    return time == 1 ? A2Refusal::DeadlineTooTight : A2Refusal::None;
 }
 
 A2Refusal A2StreamingBackend::record_refusal(std::uint32_t lead_blocks,
