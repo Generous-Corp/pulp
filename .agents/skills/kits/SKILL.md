@@ -97,6 +97,9 @@ Developer notes:
   retry the installation with the complete release for this platform.
   With the installed Rust launcher and no rollback override, use
   `pulp upgrade --install --to X.Y.Z` for the intended CLI release.
+- If another upgrade holds `.pulp-upgrade.lock`, wait for it to finish.
+  If it stopped, keep the backups and inspect the installation before
+  removing only an empty lock directory. Leave the kit and its SDK pin intact.
 - Signed `node-pack` kits must not claim iOS/AUv3 support.
 
 ## Agent Workflow
