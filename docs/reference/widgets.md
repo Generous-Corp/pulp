@@ -199,7 +199,7 @@ lowercase names for serialization and the JS bridge.
 | `MidiKeyboard` | Piano keyboard | range, note on/off, orientation, names, highlight, note callbacks | `midi_keyboard.hpp` |
 | `WaveformView` | Waveform display | sample data or `WaveformOverview`, trigger mode, oscillator preview shape, multi-channel | `widgets.hpp` |
 | `WaveformOverviewView` | Headless waveform overview | min/max peak columns, source-frame viewport for scrub/zoom, configurable line and background colors | `waveform_overview_view.hpp` |
-| `WaveformEditor` | Interactive waveform | selection, zoom/scroll, playhead, named regions, selection callback | `waveform_editor.hpp` |
+| `WaveformEditor` | [Interactive waveform](../guides/waveform-editor.md) | pointer zoom, selection and region edges, markers, progressive loading | `waveform_editor.hpp` |
 | `SpectrumView` | FFT spectrum analyzer | built-in analysis from `push_samples()`, log-frequency axis, window/FFT size/overlap, peak/RMS/power/PSD, bars/line/filled, time-based release; legacy dB-bin input still works | `audio_widgets.hpp` |
 | `SpectrogramView` | Scrolling STFT spectrogram | push frames, history/freq config, colormap, dB range | `widgets.hpp` |
 | `EqCurveView` | Parametric EQ curve | draggable bands (freq/gain/Q/type), spectrum overlay, band callbacks | `eq_curve_view.hpp` |

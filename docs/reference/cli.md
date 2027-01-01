@@ -3288,6 +3288,16 @@ from the configure. The staged install is rejected unless:
 - `check_vellum_sdk_staging.py` finds the bundled Vellum identical, file by
   file, to the lock-verified release archive.
 
+On Apple silicon, every native archive must include an arm64 slice. The
+WebAssembly libraries in the pinned Vellum SDK's `web/view/lib` directory
+remain byte-identical to the release. An archive skips `lipo` only when
+every object has a WebAssembly header. The installer also verifies the
+complete Vellum directory against the pinned archive before publication
+and on every reuse, including when a concurrent install finishes first.
+Keep the verified archive in the cache or point `PULP_VELLUM_SDK_CACHE`
+to the archive directory. If verification fails, the command leaves the
+existing SDK untouched and returns no path.
+
 The other profiles are rejected if they serve UI from Vellum.
 `sdk-provenance.json` records `"profile": "forge-dev-vellum"`,
 `"ui_from_vellum": true` and the Vellum tag and digest, and keeps
