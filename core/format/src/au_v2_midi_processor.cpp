@@ -318,7 +318,10 @@ OSStatus PulpAUMidiProcessor::Initialize()
     // Pre-size the per-block MIDI buffers so the render drain and the
     // Processor's own appends never allocate. Capacity-limited: appends past
     // the reserved bound drop instead of growing the underlying vectors.
-    midi_in_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
+    // Room for a full block and for every release a skipped block left behind.
+    midi_in_.reserve(kMaxEventsPerBlock + SkippedReleases::kMaxEvents, kMaxSysexPerBlock,
+                     kMaxSysexPayloadBytes);
+    skipped_releases_.clear();
     midi_out_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
     midi_in_.set_realtime_capacity_limit(true);
     midi_out_.set_realtime_capacity_limit(true);
@@ -441,6 +444,7 @@ OSStatus PulpAUMidiProcessor::Render(AudioUnitRenderActionFlags& ioActionFlags,
     // Wait-free on the audio thread. add_sysex_copy (not add_sysex(vector))
     // copies into the buffer's pre-reserved realtime payload pool rather than
     // allocating a fresh heap vector per message.
+    skipped_releases_.hand_over(midi_in_);
     while (auto ev = midi_in_queue_.try_pop())
         midi_in_.add(*ev);
     while (auto sx = sysex_in_queue_.try_pop())
@@ -463,8 +467,7 @@ OSStatus PulpAUMidiProcessor::Render(AudioUnitRenderActionFlags& ioActionFlags,
         ProcessContext ctx = make_render_process_context(
             GetOutput(0)->GetStreamFormat().mSampleRate,
             static_cast<int>(inNumberFrames), offline_render_.offline());
-        apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_,
-                                                processor_->runtime_context().host.type);
+        apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_, bar_start_check_);
         block_timing_.publish(ctx, &inTimeStamp, 0);
 
         param_events_.clear();
@@ -524,6 +527,7 @@ OSStatus PulpAUMidiProcessor::Render(AudioUnitRenderActionFlags& ioActionFlags,
                 panic_state_->observe_midi_out(midi_out_);
             skip_mark.observed();
         } else {
+            skipped_releases_.keep(midi_in_);
             midi_out_.clear();
             midi_out_.clear_sysex();
         }

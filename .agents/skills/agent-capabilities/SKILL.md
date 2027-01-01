@@ -176,6 +176,13 @@ What the layout does not change: a capability row still lives in a shared
 still commits the installed `counts`, so two branches adding capabilities can
 still meet there.
 
+## Pitched feedback delay review
+
+`pulp/signal/pitched_feedback_delay.hpp` is reviewed infrastructure. The
+configured maximum delay bounds the echo time. Power-of-two ring padding
+only supports index wrapping. After formatting an edit to this header,
+refresh its registry fingerprint and regenerate its surface record.
+
 ## Convolver lifecycle review
 
 `pulp/signal/convolver.hpp` is reviewed infrastructure. Its synchronous IR
