@@ -17,8 +17,17 @@ class PropertiesFile {
 public:
     PropertiesFile() = default;
 
-    /// Load properties from a JSON file. Returns false if file doesn't exist or is invalid.
+    /// Load properties from a JSON file. Returns false, and keeps the properties
+    /// it had, if the file doesn't exist, is invalid, or memory ran out (see
+    /// unread()).
     bool load(std::string_view path);
+
+    /// True after a load() that ran out of memory: the file may be good, and what
+    /// is in it is not known. Every save() returns false and writes nothing until
+    /// a load() gets an answer.
+    bool unread() const {
+        return unread_;
+    }
 
     /// Save properties to a JSON file. Stores the path for subsequent save() calls.
     bool save(std::string_view path);
@@ -63,8 +72,10 @@ public:
 
 private:
     bool save_to(const std::string& dest) const;
+    friend class ApplicationProperties;
     std::map<std::string, std::string, std::less<>> values_;
     std::string path_;
+    bool unread_ = false;
 };
 
 /// Application-level properties with platform-standard paths.
@@ -85,8 +96,9 @@ public:
     /// Load both user and common settings from their platform paths
     void load();
 
-    /// Save both settings files
-    void save();
+    /// Save both settings files. Returns whether the user file was written; the
+    /// common one often cannot be.
+    bool save();
 
     /// Application name
     const std::string& app_name() const { return app_name_; }

@@ -4032,12 +4032,18 @@ TEST_CASE("MCP audio validation discovery is passive and actionable",
         CHECK(row["available"].getBool() == report["available"].getBool());
         CHECK_FALSE(row["next_step"].getString().empty());
     }
-    for (auto args :
-         {R"({"operation":"list","file":"foo"})", R"({"operation":"list","channel":0})"}) {
+    for (const auto& [args, reason] :
+         {std::pair{R"({"operation":"list","file":"foo"})",
+                    "For discovery pass only operation=list"},
+          std::pair{R"({"operation":"list","channel":0})",
+                    "For discovery pass only operation=list"},
+          std::pair{R"({"operation":"loudness"})", "Pass operation and file as strings"}}) {
         const auto refusal =
             choc::json::parse(handle_request(tool_call("73", "pulp_audio_validate", args)));
-        CHECK(refusal["result"]["structuredContent"]["exit_code"].get<int>() == 2);
-        CHECK(refusal["result"]["isError"].getBool());
+        const auto result = refusal["result"];
+        CHECK(result["structuredContent"]["exit_code"].get<int>() == 2);
+        CHECK(result["structuredContent"]["reason"].getString() == reason);
+        CHECK(result["isError"].getBool());
     }
     CHECK_FALSE(doc["result"]["isError"].getWithDefault<bool>(false));
 }
@@ -4186,7 +4192,7 @@ TEST_CASE("MCP latency keeps clean, faulted and unmeasurable evidence distinct",
 TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
           "[mcp][tools][audio][aliasing][sidebands]") {
     const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
-    require_contains(tools, R"("else":{"required":["file"]})");
+    require_contains(tools, "For every other operation, file is required.");
     require_contains(
         tools, R"("enum":["list","phase","latency","aliasing","sidebands","loudness","compare"])");
     require_contains(tools, "fixed 20 Hz to 20 kHz band");
@@ -4320,9 +4326,14 @@ TEST_CASE("MCP advertises comparison on the shared validator", "[mcp][tools][aud
         const auto required = schema["required"];
         REQUIRE(required.size() == 1);
         CHECK(contains(required, "operation"));
-        CHECK(contains(schema["else"]["required"], "file"));
-        CHECK(schema["if"]["properties"]["operation"]["const"].getString() == "list");
-        CHECK(schema["then"]["maxProperties"].get<int>() == 1);
+        for (const auto* keyword : {"oneOf", "anyOf", "allOf", "not", "if", "then", "else"}) {
+            CAPTURE(keyword);
+            CHECK_FALSE(schema.hasObjectMember(keyword));
+        }
+        const auto description = tool["description"].getString();
+        CHECK(description.find("For list, pass only operation.") != std::string_view::npos);
+        CHECK(description.find("For every other operation, file is required.") !=
+              std::string_view::npos);
         const auto props = schema["properties"];
         CHECK(contains(props["operation"]["enum"], "phase"));
         CHECK(contains(props["operation"]["enum"], "compare"));
