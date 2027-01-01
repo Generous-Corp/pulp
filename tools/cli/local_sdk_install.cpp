@@ -295,19 +295,26 @@ void print_validation_errors(const local_sdk::Validation& validation, const std:
         std::cerr << "  - " << error << "\n";
 }
 
-bool normalize_installed_archives_for_arm64(const fs::path& prefix, std::string& error) {
+bool normalize_installed_archives_for_arm64(const fs::path& prefix,
+                                            const local_sdk::Identity& identity,
+                                            std::string& error) {
     std::size_t checked = 0;
     for (const auto& entry : fs::recursive_directory_iterator(prefix)) {
         if (!entry.is_regular_file() || entry.path().extension() != ".a")
             continue;
+        const auto relative = entry.path().lexically_relative(prefix);
+        // lipo reports valid Wasm objects as an empty archive. Leave these
+        // files to stage_and_verify_pinned_vellum's mandatory byte comparison.
+        if (local_sdk::is_pinned_vellum_web_archive(relative, identity))
+            continue;
         ++checked;
         const auto archs =
             capture_command_text("xcrun lipo -archs " + shell_quote(entry.path()) + " 2>/dev/null");
-        switch (local_sdk::archive_slice_action(entry.path().lexically_relative(prefix), archs)) {
+        switch (local_sdk::archive_slice_action(relative, archs)) {
         case local_sdk::ArchiveSliceAction::Keep:
             break;
         case local_sdk::ArchiveSliceAction::Reject:
-            error = entry.path().filename().string() + " has architectures `" +
+            error = relative.string() + " has architectures `" +
                     (archs.empty() ? "unknown" : archs) + "` with no arm64 slice";
             return false;
         case local_sdk::ArchiveSliceAction::ThinToArm64: {
@@ -589,7 +596,7 @@ fs::path ensure_dev_profile_sdk(const fs::path& repo_root, local_sdk::Profile se
         return {};
     }
     std::string architecture_error;
-    if (!normalize_installed_archives_for_arm64(staging_prefix, architecture_error)) {
+    if (!normalize_installed_archives_for_arm64(staging_prefix, identity, architecture_error)) {
         std::cerr << "Error: staged " << profile << " SDK could not be normalized to arm64: "
                   << architecture_error
                   << "\n";

@@ -4034,11 +4034,13 @@ Gotchas:
   `project(Pulp VERSION ...)` is authoritative (`--version` is refused).
   `--print-path` keeps stdout to the final prefix
   and sends build progress to stderr so command substitution is reliable.
-  The installed prefix is an arm64 contract all the way down: after installation,
-  every static archive is inspected with `lipo`; Pulp-owned universal archives
-  are replaced by their arm64 slice, while the copied, lock-bound
-  `external/skia-build` archives retain their exact bytes. Any archive with no
-  arm64 slice fails the publish. The profile also enables and validates WebView,
+  Inspect every native static archive with `lipo` after installation.
+  Replace Pulp-owned universal archives with their arm64 slice. Preserve
+  the exact bytes of copied, lock-bound `external/skia-build` archives.
+  A missing native arm64 slice fails publication. The `forge-dev-vellum`
+  profile also bundles WebAssembly libraries under the pinned Vellum
+  version's `web/view/lib`. Leave those files to the mandatory byte comparison
+  with the release archive. Never thin them with `lipo` or skip the comparison. The profile also enables and validates WebView,
   and records `features.webview=true` in `sdk-provenance.json`, so imported
   WebView-backed designs can be built by downstream forge consumers without
   silently relying on the source checkout.

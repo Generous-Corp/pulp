@@ -291,6 +291,22 @@ InstallRequest parse_install_arguments(const std::vector<std::string>& args,
     return out;
 }
 
+bool is_pinned_vellum_web_archive(const fs::path& relative_archive, const Identity& identity) {
+    const auto& digest = identity.vellum_sdk_digest;
+    if (!vellum_mode(identity) || relative_archive.extension() != ".a" || digest.size() != 64 ||
+        !std::all_of(digest.begin(), digest.end(),
+                     [](unsigned char c) { return std::isxdigit(c); }))
+        return false;
+    auto version = identity.vellum_tag;
+    if (version.starts_with('v'))
+        version.erase(0, 1);
+    if (version.empty() || version == "." || version == ".." ||
+        version.find_first_of("/\\:") != std::string::npos)
+        return false;
+    const auto web = fs::path("share/pulp/vellum-sdk") / version / "web/view/lib";
+    return relative_archive.parent_path() == web;
+}
+
 ArchiveSliceAction archive_slice_action(const fs::path& relative_archive,
                                         const std::string& lipo_architectures) {
     std::istringstream input(lipo_architectures);

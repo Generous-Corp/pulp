@@ -673,6 +673,50 @@ bool says(const local_sdk::Validation& v, const std::string& needle) {
 
 } // namespace
 
+TEST_CASE("only pinned Vellum web archives are verified outside the native ARM slice pass",
+          "[cli][sdk][forge-dev][web]") {
+    using local_sdk::is_pinned_vellum_web_archive;
+    auto expected = vellum_identity();
+    const fs::path root = "share/pulp/vellum-sdk/0.2.5";
+    const auto wasm = root / "web/view/lib/libskresources.a";
+    CHECK(is_pinned_vellum_web_archive(wasm, expected));
+    CHECK(is_pinned_vellum_web_archive(root / "web/view/lib/libvellum_web_view.a", expected));
+    for (const auto& path :
+         {root / "sdk/lib/libskresources.a", root / "web/view/lib-copy/libskresources.a",
+          root / "web/view/lib/child/libskresources.a", root / "web/view/lib/libskresources.so",
+          root / "web/view/lib/../lib/libskresources.a",
+          root / "web/view/lib/../../../sdk/lib/libskresources.a",
+          fs::path("share/pulp/vellum-sdk/0.2.50/web/view/lib/libskresources.a"),
+          fs::path("external/skia-build/web/view/lib/libskresources.a"),
+          fs::path("lib/libskresources.a")}) {
+        CAPTURE(path);
+        CHECK_FALSE(is_pinned_vellum_web_archive(path, expected));
+        CHECK(local_sdk::archive_slice_action(path, "") == local_sdk::ArchiveSliceAction::Reject);
+    }
+    for (const auto profile : {local_sdk::Profile::forge_dev, local_sdk::Profile::trace}) {
+        auto other = expected;
+        other.profile = profile;
+        CHECK_FALSE(is_pinned_vellum_web_archive(wasm, other));
+    }
+    for (const auto* tag : {"", "v", "v.", "v..", "v/foo", "v0.2.6", "v../0.2.5"}) {
+        auto other = expected;
+        other.vellum_tag = tag;
+        CHECK_FALSE(is_pinned_vellum_web_archive(wasm, other));
+    }
+    for (const auto& digest : {std::string{}, std::string(63, 'a'), std::string(64, 'X')}) {
+        auto other = expected;
+        other.vellum_sdk_digest = digest;
+        CHECK_FALSE(is_pinned_vellum_web_archive(wasm, other));
+    }
+    for (const auto* invalid : {"beta/0.2.5", "a\\b", "C:drive", ".."}) {
+        auto other = expected;
+        other.vellum_tag = "v" + std::string(invalid);
+        const auto nested =
+            fs::path("share/pulp/vellum-sdk") / invalid / "web/view/lib/libskresources.a";
+        CHECK_FALSE(is_pinned_vellum_web_archive(nested, other));
+    }
+}
+
 TEST_CASE("existing development SDK profiles keep their fingerprints", "[cli][sdk][forge-dev]") {
     // Pinned values: adding a profile must not move a forge-dev or trace prefix,
     // or every SDK a developer already built would be rebuilt for nothing.
