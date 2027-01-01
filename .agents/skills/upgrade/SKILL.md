@@ -175,6 +175,15 @@ pass `pulp::cli::tar_executable()` and `pulp::cli::tar_extract_arguments()`
 directly to the process API. In Rust, use `install::tar_program()`. To upgrade
 a CLI that predates this fix, run `pulp upgrade` from PowerShell.
 
+### Public installers
+
+For current releases the installer checks `pulp`, `pulp-cpp` and `pulp-mcp`
+before replacing any of them. Retry a refused archive with the complete
+release. On macOS and Linux, move only the incomplete SDK version directory
+aside before running the printed retry command. Set `PULP_SKIP_SDK_INSTALL=1`
+to skip the SDK. Windows installs only the CLI tools. Check the project pin
+separately.
+
 ## Discovery workflow (`pulp` on PATH is assumed)
 
 The skill shells out to `pulp` — no hardcoded paths, no env-var

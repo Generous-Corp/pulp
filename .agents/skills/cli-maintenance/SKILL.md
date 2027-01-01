@@ -22,6 +22,11 @@ headless and discoverable. The reference page should point agents to
 `pulp audio render`, `pulp audio validate doctor`, and `pulp audio validate
 compare`, including the JSON availability/reason and exit-code contract.
 
+Exercise release checks in an isolated home. A partial archive must fail
+before it replaces the launcher, engine or MCP server. A cache listing
+needs matching version markers and CMake target declarations. Only a
+consumer build tests the libraries and dependencies.
+
 ## Project design import delegation
 
 `pulp import-design --project` forwards to `vellum import` before resolving

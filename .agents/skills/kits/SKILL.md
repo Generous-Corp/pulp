@@ -93,6 +93,8 @@ Developer notes:
   Exit 1 means the peak difference exceeded the example limit of −60 dBFS.
   Exit 2 means the comparison was unavailable. For `version-mismatch`, run
   `pulp doctor --versions --json` before drawing conclusions about the kit.
+  If a CLI archive fails its version check, keep the kit's SDK pin and
+  retry the installation with the complete release for this platform.
 - Signed `node-pack` kits must not claim iOS/AUv3 support.
 
 ## Agent Workflow

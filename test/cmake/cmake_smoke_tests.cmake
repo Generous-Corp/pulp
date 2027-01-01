@@ -1372,6 +1372,10 @@ if(UNIX)
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_installer_checksums.sh)
     set_tests_properties(pulp-installer-checksums PROPERTIES
         LABELS "tooling;installer" TIMEOUT 120)
+    add_test(NAME pulp-installer-release-set
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_install_release_set.py)
+    set_tests_properties(pulp-installer-release-set PROPERTIES
+        LABELS "tooling;installer" TIMEOUT 120)
     add_test(NAME install-control-broker-activation
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_install_control_broker_activation.sh)
     set_tests_properties(install-control-broker-activation PROPERTIES

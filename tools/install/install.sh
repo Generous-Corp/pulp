@@ -10,6 +10,7 @@
 # Environment variables:
 #   PULP_INSTALL_DIR  — install directory (default: ~/.pulp/bin)
 #   PULP_VERSION      — version to install (default: latest)
+#   PULP_SKIP_SDK_INSTALL=1 skips the SDK download.
 #   PULP_NO_MODIFY_PATH — set to 1 to skip shell-profile modification
 #   PULP_INSTALL_ARCHIVE — install this local release archive instead of
 #     downloading one (used by the release smoke)
@@ -19,8 +20,8 @@
 #     macOS health-only broker LaunchAgent when using a custom install root
 #
 # Scope:
-#   Installs Pulp CLI artifacts only. It does not install Shipyard or the
-#   GitHub CLI (`gh`); those are optional source-checkout contributor tools.
+#   Installs Pulp CLI tools and requests the matching SDK by default.
+#   Shipyard and the GitHub CLI are separate contributor tools.
 
 set -e
 
@@ -35,6 +36,8 @@ for arg in "$@"; do
     case "$arg" in
         --version=*) VERSION="${arg#*=}" ;;
         --version)   shift; VERSION="$1" ;;
+        --dir=)      echo "Error: --dir needs a value. Use --dir=. for the current directory." >&2
+                     exit 2 ;;
         --dir=*)     INSTALL_DIR="${arg#*=}" ;;
         --no-modify-path) NO_MODIFY_PATH=1 ;;
         --help|-h)
@@ -44,12 +47,14 @@ for arg in "$@"; do
             echo ""
             echo "Options:"
             echo "  --version <ver>    Install specific version (default: latest)"
-            echo "  --dir <path>       Install directory (default: ~/.pulp/bin)"
+            echo "  --dir=<path>       Install directory (default: ~/.pulp/bin)"
             echo "  --no-modify-path   Don't modify PATH or PULP_MCP_BINARY"
             echo ""
             echo "Environment variables:"
             echo "  PULP_INSTALL_DIR   Install directory"
             echo "  PULP_VERSION       Version to install"
+            echo "  PULP_SKIP_SDK_INSTALL=1"
+            echo "                       Install the CLI without downloading its SDK"
             echo "  PULP_NO_MODIFY_PATH"
             echo "                       Don't modify the shell profile"
             echo "  PULP_ALLOW_UNVERIFIED=1"
@@ -58,7 +63,8 @@ for arg in "$@"; do
             echo "                       Allow macOS broker activation from a custom root"
             echo ""
             echo "Scope:"
-            echo "  Installs Pulp CLI artifacts only."
+            echo "  Current releases require matching pulp, pulp-cpp and pulp-mcp."
+            echo "  Installs CLI tools and requests the matching SDK by default."
             echo "  Does not install Shipyard or GitHub CLI (gh)."
             exit 0
             ;;
@@ -142,7 +148,7 @@ if [ -n "${PULP_INSTALL_ARCHIVE:-}" ]; then
         exit 1
     fi
     TMP_DIR=$(mktemp -d)
-    trap "rm -rf $TMP_DIR" EXIT
+    trap 'rm -rf "$TMP_DIR"' EXIT
     echo "Using local archive $PULP_INSTALL_ARCHIVE"
     cp "$PULP_INSTALL_ARCHIVE" "$TMP_DIR/pulp.tar.gz"
 else
@@ -165,7 +171,7 @@ else
 
     # Create temp directory
     TMP_DIR=$(mktemp -d)
-    trap "rm -rf $TMP_DIR" EXIT
+    trap 'rm -rf "$TMP_DIR"' EXIT
 
     echo "Downloading $DOWNLOAD_URL..."
     if ! curl -fsSL "$DOWNLOAD_URL" -o "$TMP_DIR/pulp.tar.gz"; then
@@ -202,6 +208,89 @@ else
 fi
 
 # ── Install ──────────────────────────────────────────────────────────────────
+
+# Check a private extraction. An existing sibling on PATH or in the install
+# directory must never fill a hole in the incoming release.
+refuse_release() {
+    echo "Error: $1. No tools were replaced. Retry with a complete Pulp CLI archive." >&2
+    exit 1
+}
+
+# The native engine shipped separately from v0.78.0, the MCP server from
+# v0.102.0. The launcher gained --version in v1.310.0. An untagged local
+# archive must satisfy the current layout.
+release_layout() {
+    printf '%s\n' "$1" | awk -F. '
+        NR > 1 { exit 1 }
+        /^latest$/ { next }
+        !/^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$/ { exit 1 }
+        $1 == 0 && $2 < 78 { print "single"; next }
+        $1 == 0 && $2 < 102 { print "dual"; next }
+        $1 == 0 || ($1 == 1 && $2 < 310) { print "companions" }'
+}
+
+# Bound each version check, including a stalled executable. Give probes no
+# access to the installer stream. Read the native version before project info.
+probe_release() (
+    cd "$TMP_DIR/verify" || exit 1
+    unset PULP_USE_CPP PULP_RS_CPP_BINARY PULP_RS_CLI_VERSION PULP_UPGRADE_INSTALL_TARBALL_DIR
+    export PULP_UPDATE_CHECK_DISABLED=1 PULP_NO_UPDATE_CHECK=1 PULP_HOME="$TMP_DIR/probe-home"
+    ulimit -f 16
+    "$1" "$2" </dev/null >../version.out 2>/dev/null &
+    pid=$!
+    tries=0
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$tries" -ge 300 ]; then
+            kill -KILL "$pid" 2>/dev/null || :
+            wait "$pid" 2>/dev/null || :
+            exit 1
+        fi
+        sleep 0.1
+        tries=$((tries + 1))
+    done
+    wait "$pid" || exit 1
+    sed -n '1p' ../version.out
+)
+
+EXPECTED_VERSION=${VERSION#v}
+if [ "$VERSION" = latest ] && [ -z "${PULP_INSTALL_ARCHIVE:-}" ]; then
+    # A valid release URL names the tag even when the user asked for latest.
+    EXPECTED_VERSION=$(printf '%s\n' "$DOWNLOAD_URL" | sed -n 's|.*/releases/download/v\([^/]*\)/[^/]*$|\1|p')
+    [ -n "$EXPECTED_VERSION" ] || refuse_release "Cannot determine the requested release"
+fi
+LAYOUT=$(release_layout "$EXPECTED_VERSION") || refuse_release "Invalid Pulp release tag"
+mkdir "$TMP_DIR/verify"
+tar xzf "$TMP_DIR/pulp.tar.gz" -C "$TMP_DIR/verify"
+for tool in pulp pulp-cpp pulp-mcp; do
+    entry="$TMP_DIR/verify/$tool"
+    # Optional in an old release does not mean unchecked when present.
+    case "$LAYOUT:$tool" in
+        single:pulp-cpp|single:pulp-mcp|dual:pulp-mcp)
+            if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi ;;
+    esac
+    if [ -L "$entry" ] || [ ! -f "$entry" ] || [ ! -s "$entry" ] || [ ! -x "$entry" ]; then
+        refuse_release "Missing or unusable $tool"
+    fi
+done
+if [ -z "$LAYOUT" ]; then
+    LAUNCHER=$(probe_release ./pulp --version) || refuse_release "Cannot run pulp --version"
+    printf '%s\n' "$LAUNCHER" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' ||
+        refuse_release "Invalid pulp version"
+    if [ "$EXPECTED_VERSION" != latest ] && [ "$LAUNCHER" != "$EXPECTED_VERSION" ]; then
+        refuse_release "Expected pulp $EXPECTED_VERSION, received $LAUNCHER"
+    fi
+    EXPECTED_VERSION=$LAUNCHER
+fi
+if [ -f "$TMP_DIR/verify/pulp-cpp" ]; then
+    CPP=$(probe_release ./pulp-cpp version) || refuse_release "Cannot run pulp-cpp version"
+    [ "$CPP" = "Pulp SDK version: $EXPECTED_VERSION" ] ||
+        refuse_release "pulp-cpp does not match pulp $EXPECTED_VERSION"
+fi
+if [ -f "$TMP_DIR/verify/pulp-mcp" ]; then
+    MCP=$(probe_release ./pulp-mcp --version) || refuse_release "Cannot run pulp-mcp --version"
+    [ "$MCP" = "pulp-mcp $EXPECTED_VERSION" ] ||
+        refuse_release "pulp-mcp does not match pulp $EXPECTED_VERSION"
+fi
 
 mkdir -p "$INSTALL_DIR"
 
@@ -296,7 +385,7 @@ fi
 # Verify only after service reconciliation. Running the newly installed CLI
 # earlier would enter the bounded legacy-upgrade recovery path while the fresh
 # installer's broker is still deliberately staged outside the install root.
-INSTALLED_VERSION=$("$INSTALL_DIR/pulp" --version 2>/dev/null || echo "unknown")
+INSTALLED_VERSION=$(probe_release "$INSTALL_DIR/pulp" --version) || INSTALLED_VERSION=unknown
 echo "Installed: pulp $INSTALLED_VERSION"
 
 # ── SDK ──────────────────────────────────────────────────────────────────────
@@ -308,24 +397,57 @@ echo "Installed: pulp $INSTALLED_VERSION"
 #
 # Skippable for power users who want to manage SDKs manually
 # (PULP_SKIP_SDK_INSTALL=1).
-if [ "${PULP_SKIP_SDK_INSTALL:-0}" != "1" ]; then
-    echo ""
-    echo "Installing matching SDK..."
-    if "$INSTALL_DIR/pulp" sdk install >/tmp/pulp-install-sdk.log 2>&1; then
-        SDK_INSTALLED=$("$INSTALL_DIR/pulp" sdk status 2>/dev/null | grep -E '\(downloaded\)' | head -1 | awk '{print $1}')
-        echo "  ✓ SDK ${SDK_INSTALLED:-installed} alongside CLI"
-    else
-        echo "  ⚠ SDK install failed (CLI is fine; run \`pulp sdk install\` manually)"
-        tail -5 /tmp/pulp-install-sdk.log 2>&1 | sed 's/^/    /'
-    fi
-fi
-
-# ── Shell environment ────────────────────────────────────────────────────────
 
 quote_sh_profile_value() {
     QUOTED_VALUE=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
     printf "'%s'" "$QUOTED_VALUE"
 }
+
+# sdk status names the cache directory. A partial extraction can have
+# that name and even a version file without a usable package entry point.
+sdk_files_match() {
+    [ -f "$SDK_CACHE/version.txt" ] &&
+    [ "$(cat "$SDK_CACHE/version.txt")" = "$SDK_TARGET" ] &&
+    [ -f "$SDK_CMAKE/PulpConfig.cmake" ] &&
+    [ -f "$SDK_CMAKE/PulpConfigVersion.cmake" ] &&
+    [ -f "$SDK_CMAKE/PulpTargets.cmake" ] &&
+    grep -Eq '^[[:space:]]*include\(.*PulpTargets\.cmake' "$SDK_CMAKE/PulpConfig.cmake" &&
+    grep -Fqx "set(PACKAGE_VERSION \"$SDK_TARGET\")" "$SDK_CMAKE/PulpConfigVersion.cmake" &&
+    grep -Eq '^[[:space:]]*add_library\(Pulp::' "$SDK_CMAKE/PulpTargets.cmake"
+}
+
+SDK_VERIFIED=0
+if [ "${PULP_SKIP_SDK_INSTALL:-0}" != "1" ]; then
+    echo ""
+    SDK_LOG="$TMP_DIR/sdk-install.log"
+    SDK_TARGET="$EXPECTED_VERSION"
+    SDK_CACHE="${PULP_HOME:-$HOME/.pulp}/sdk/$SDK_TARGET"
+    SDK_CMAKE="$SDK_CACHE/lib/cmake/Pulp"
+    # A retry in an incomplete directory can return the same bad marker or
+    # overwrite the user's files. Preserve that directory for inspection.
+    if { [ ! -e "$SDK_CACHE" ] || sdk_files_match; } && (
+        unset PULP_USE_CPP PULP_RS_CPP_BINARY PULP_RS_CLI_VERSION PULP_UPGRADE_INSTALL_TARBALL_DIR
+        "$INSTALL_DIR/pulp" sdk install --version "$SDK_TARGET" </dev/null >"$SDK_LOG" 2>&1 &&
+        "$INSTALL_DIR/pulp" sdk status </dev/null >"$TMP_DIR/sdk-status" 2>>"$SDK_LOG" &&
+        awk -v ver="v$SDK_TARGET" '$1 == ver && $2 == "(downloaded)" {found=1}
+            END {exit !found}' "$TMP_DIR/sdk-status" &&
+        sdk_files_match
+    ); then
+        SDK_VERIFIED=1
+        echo "Verified SDK v$SDK_TARGET package metadata at $SDK_CACHE."
+        echo "A project can still select another SDK. Check its pin with pulp doctor --versions."
+    else
+        echo "Warning: CLI installed, but the downloaded SDK v$SDK_TARGET could not be confirmed."
+        if [ -e "$SDK_CACHE" ] && ! sdk_files_match; then
+            echo "Incomplete or mismatched SDK cache at $SDK_CACHE."
+            echo "Move only this version directory aside before retrying. Keep other versions and project pins."
+        fi
+        echo "Retry with: $(quote_sh_profile_value "$INSTALL_DIR/pulp") sdk install --version $SDK_TARGET"
+        tail -5 "$SDK_LOG" 2>/dev/null | sed 's/^/    /'
+    fi
+fi
+
+# ── Shell environment ────────────────────────────────────────────────────────
 
 quote_fish_profile_value() {
     QUOTED_VALUE=$(printf '%s' "$1" |
@@ -338,7 +460,7 @@ if [ "$NO_MODIFY_PATH" = "1" ]; then
     echo "Skipping shell-profile modification. Add manually:"
     PATH_VALUE=$(quote_sh_profile_value "$INSTALL_DIR")
     printf '  export PATH=%s:$PATH\n' "$PATH_VALUE"
-    if [ -x "$INSTALL_DIR/pulp-mcp" ]; then
+    if [ -x "$TMP_DIR/verify/pulp-mcp" ] && [ -x "$INSTALL_DIR/pulp-mcp" ]; then
         MCP_VALUE=$(quote_sh_profile_value "$INSTALL_DIR/pulp-mcp")
         printf '  export PULP_MCP_BINARY=%s\n' "$MCP_VALUE"
     fi
@@ -497,7 +619,7 @@ else
         fi
     }
 
-    if [ -x "$INSTALL_DIR/pulp-mcp" ]; then
+    if [ -x "$TMP_DIR/verify/pulp-mcp" ] && [ -x "$INSTALL_DIR/pulp-mcp" ]; then
         if [ "$SHELL_NAME" = "bash" ]; then
             ensure_mcp_profile "$HOME/.bashrc"
             if [ -f "$HOME/.bash_profile" ]; then
@@ -515,7 +637,11 @@ fi
 
 echo ""
 echo "Pulp installed successfully!"
-echo "This installed the Pulp CLI + matching SDK."
+if [ "$SDK_VERIFIED" = 1 ]; then
+    echo "Pulp CLI + matching SDK metadata confirmed. Build your project to verify its dependencies."
+else
+    echo "Pulp CLI installed. Check SDK versions with pulp sdk status."
+fi
 echo "(Shipyard and GitHub CLI are NOT installed by this script.)"
 echo ""
 echo "Get started:"
@@ -524,7 +650,8 @@ echo "  pulp doctor              # check your environment"
 echo "  pulp sdk status          # see installed SDK versions"
 echo ""
 echo "Stay current (or pin a project):"
-echo "  pulp upgrade             # refresh CLI to the latest release"
+echo "  pulp upgrade --check-only  # check for a newer release"
+echo "  pulp upgrade --install     # install CLI tools with the Rust launcher"
 echo "  pulp sdk install         # add the latest SDK (if newer than installed)"
 echo "  pulp project bump <ver>  # pin THIS project to a specific SDK"
 echo ""

@@ -85,6 +85,78 @@ function Confirm-PulpArchive($Archive, $Name, $Sums) {
 
 # ── Install ──────────────────────────────────────────────────────────────────
 
+# Run native probes directly, with closed stdin and no shell/file associations.
+# In particular, do not let a development override identify a different CLI.
+function Get-PulpToolVersion($Path, $Flag) {
+    $Proc = New-Object System.Diagnostics.Process
+    $Info = $Proc.StartInfo
+    $Info.FileName = $Path
+    $Info.Arguments = $Flag
+    $Info.WorkingDirectory = Split-Path -Parent $Path
+    $Info.UseShellExecute = $false
+    $Info.CreateNoWindow = $true
+    $Info.RedirectStandardInput = $true
+    $Info.RedirectStandardOutput = $true
+    $Info.RedirectStandardError = $true
+    $Info.EnvironmentVariables.Remove("PULP_USE_CPP")
+    $Info.EnvironmentVariables.Remove("PULP_RS_CPP_BINARY")
+    $Info.EnvironmentVariables.Remove("PULP_RS_CLI_VERSION")
+    $Info.EnvironmentVariables.Remove("PULP_UPGRADE_INSTALL_TARBALL_DIR")
+    $Info.EnvironmentVariables["PULP_UPDATE_CHECK_DISABLED"] = "1"
+    $Info.EnvironmentVariables["PULP_NO_UPDATE_CHECK"] = "1"
+    $Info.EnvironmentVariables["PULP_HOME"] = Join-Path (Split-Path -Parent $Info.WorkingDirectory) ".version-home"
+    try {
+        [void]$Proc.Start()
+        $Proc.StandardInput.Close()
+        $OutputTask = $Proc.StandardOutput.ReadToEndAsync()
+        $ErrorTask = $Proc.StandardError.ReadToEndAsync()
+        if (-not $Proc.WaitForExit(30000)) {
+            $Proc.Kill()
+            throw "Version check timed out"
+        }
+        if ($Proc.ExitCode -ne 0 -or !$OutputTask.Wait(1000) -or !$ErrorTask.Wait(1000)) {
+            throw "Version check failed"
+        }
+        return ($OutputTask.Result -split "\r?\n")[0]
+    } catch {
+        throw "Cannot check $Path. No tools were replaced. $_"
+    } finally {
+        $Proc.Dispose()
+    }
+}
+
+function Confirm-PulpReleaseSet($Folder, $Target) {
+    $Number = $Target -replace '^v', ''
+    if ($Number -notmatch '^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?\z') {
+        throw "Invalid Pulp release tag '$Target'. No tools were replaced."
+    }
+    $Layout = [version]($Number -replace '[-+].*$', '')
+    # Older pinned releases added the native engine, then the MCP server.
+    $Entries = @(Get-ChildItem -LiteralPath $Folder -Force -Name)
+    $Tools = @("pulp.exe")
+    if ($Layout -ge [version]'0.78.0' -or $Entries -contains "pulp-cpp.exe") { $Tools += "pulp-cpp.exe" }
+    if ($Layout -ge [version]'0.102.0' -or $Entries -contains "pulp-mcp.exe") { $Tools += "pulp-mcp.exe" }
+    foreach ($Name in $Tools) {
+        $Item = Get-Item -LiteralPath (Join-Path $Folder $Name) -ErrorAction SilentlyContinue
+        if (!$Item -or $Item.PSIsContainer -or !$Item.Length -or
+            ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Missing or unusable $Name. No tools were replaced. Retry with a complete Pulp CLI archive."
+        }
+    }
+    if ($Layout -ge [version]'1.310.0' -and
+        (Get-PulpToolVersion (Join-Path $Folder "pulp.exe") "--version") -cne $Number) {
+        throw "pulp.exe does not match release $Number. No tools were replaced."
+    }
+    if ($Tools -contains "pulp-cpp.exe" -and
+        (Get-PulpToolVersion (Join-Path $Folder "pulp-cpp.exe") "version") -cne "Pulp SDK version: $Number") {
+        throw "pulp-cpp.exe does not match release $Number. No tools were replaced."
+    }
+    if ($Tools -contains "pulp-mcp.exe" -and
+        (Get-PulpToolVersion (Join-Path $Folder "pulp-mcp.exe") "--version") -cne "pulp-mcp $Number") {
+        throw "pulp-mcp.exe does not match release $Number. No tools were replaced."
+    }
+}
+
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "pulp-install-$(Get-Random)"
 New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
 
@@ -115,25 +187,27 @@ try {
         throw "This release has no SHA256SUMS file, so its download cannot be checked. Install a newer release, or set PULP_ALLOW_UNVERIFIED=1 to install it anyway."
     }
 
+    $ExpectedRelease = if ($Version -eq "latest") { $Release.tag_name } else { $Version }
+    $VerifyDir = Join-Path $TmpDir "verify"
+    Expand-Archive -LiteralPath $ZipPath -DestinationPath $VerifyDir
+    Confirm-PulpReleaseSet $VerifyDir $ExpectedRelease
+
     # Create install directory
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 
     Write-Host "Extracting to $InstallDir..."
-    Expand-Archive -Path $ZipPath -DestinationPath $InstallDir -Force
-
-    # Verify
-    $PulpExe = Join-Path $InstallDir "pulp.exe"
-    if (Test-Path $PulpExe) {
-        # Windows PowerShell 5 turns redirected stderr into a terminating error
-        # under "Stop". A CLI that refuses --version (up to v1.309.0) must not
-        # end the installation here, before PATH is set.
-        try { $InstalledVersion = & $PulpExe --version 2>$null } catch { $InstalledVersion = $null }
-        if (-not $InstalledVersion) { $InstalledVersion = "unknown" }
-        Write-Host "Installed: pulp $InstalledVersion" -ForegroundColor Green
+    Get-ChildItem -LiteralPath $VerifyDir -Force | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $InstallDir -Recurse -Force
     }
 
+    # Avoid launching the installed binary with developer overrides or open stdin.
+    $PulpExe = Join-Path $InstallDir "pulp.exe"
+    Write-Host "Installed Pulp release $ExpectedRelease at $PulpExe." -ForegroundColor Green
+
     $PulpMcpExe = Join-Path $InstallDir "pulp-mcp.exe"
-    if ((Test-Path $PulpMcpExe) -and (-not $NoModifyPath)) {
+    $HasServer = (Test-Path -LiteralPath (Join-Path $VerifyDir "pulp-mcp.exe") -PathType Leaf) -and
+        (Test-Path -LiteralPath $PulpMcpExe -PathType Leaf)
+    if ($HasServer -and (-not $NoModifyPath)) {
         $PulpRegistryKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Software\Pulp")
         try {
             $CurrentUserMcp = [Environment]::GetEnvironmentVariable("PULP_MCP_BINARY", "User")
@@ -157,7 +231,7 @@ try {
         } finally {
             $PulpRegistryKey.Dispose()
         }
-    } elseif ((Test-Path $PulpMcpExe) -and $NoModifyPath) {
+    } elseif ($HasServer -and $NoModifyPath) {
         Write-Host "Set PULP_MCP_BINARY=$PulpMcpExe before starting Claude Code"
     }
 } finally {
@@ -182,6 +256,7 @@ if (-not $NoModifyPath) {
 Write-Host ""
 Write-Host "Pulp CLI installed successfully!" -ForegroundColor Green
 Write-Host "This installed Pulp only; it did not install Shipyard or GitHub CLI (gh)."
+Write-Host "The Windows installer installs the CLI only. Run pulp sdk status to check SDKs."
 Write-Host ""
 Write-Host "Get started:"
 Write-Host "  pulp create MyPlugin        # create your first plugin"

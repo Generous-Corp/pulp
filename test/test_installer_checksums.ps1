@@ -11,7 +11,7 @@ $work = Join-Path ([IO.Path]::GetTempPath()) "pulp-installer-test-$PID"
 New-Item -ItemType Directory $work | Out-Null
 $shell = (Get-Process -Id $PID).Path
 
-# Any program will do: the installer only asks it for a version.
+# The oldest pin predates the launcher's version flag.
 New-Item -ItemType Directory "$work\payload" | Out-Null
 Copy-Item "$env:SystemRoot\System32\where.exe" "$work\payload\pulp.exe"
 Compress-Archive "$work\payload\pulp.exe" "$work\archive.zip"
@@ -51,9 +51,19 @@ Get-Content -Raw $env:TEST_INSTALLER | Invoke-Expression
 
 $script:failures = 0
 $script:number = 0
-function Test-Install($What, $Status, $Sums, $Allow, $Installs, $Message) {
+function Test-Install($What, $Status, $Sums, $Allow, $Installs, $Message, $Existing = $false) {
     $script:number++
     $target = "$work\install$script:number"
+    $tools = 'pulp.exe', 'pulp-cpp.exe', 'pulp-mcp.exe'
+    $before = @{}
+    if ($Existing) {
+        New-Item -ItemType Directory -Path $target | Out-Null
+        foreach ($tool in $tools) {
+            $path = Join-Path $target $tool
+            Set-Content -LiteralPath $path -Value "previous $tool" -Encoding Ascii
+            $before[$tool] = (Get-FileHash -LiteralPath $path).Hash
+        }
+    }
     Set-Content "$work\status" $Status
     Set-Content "$work\sums" $Sums
     $env:PULP_ALLOW_UNVERIFIED = $Allow
@@ -61,12 +71,26 @@ function Test-Install($What, $Status, $Sums, $Allow, $Installs, $Message) {
     $env:TEST_NO_SERVER = if ($Status -eq 0) { '1' } else { '' }
     $ErrorActionPreference = 'Continue'
     $said = & $shell -NoProfile -ExecutionPolicy Bypass -File "$work\run.ps1" 2>&1 | Out-String
-    $installed = Test-Path "$target\pulp.exe"
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    $changed = @()
+    foreach ($tool in $tools) {
+        $path = Join-Path $target $tool
+        $present = Test-Path -LiteralPath $path -PathType Leaf
+        if ($Existing) {
+            $expected = if ($Installs) { (Get-FileHash -LiteralPath "$work\payload\$tool").Hash } else { $before[$tool] }
+            if (!$present -or (Get-FileHash -LiteralPath $path).Hash -ne $expected) { $changed += $tool }
+        } elseif (!$Installs -and $present) {
+            $changed += $tool
+        } elseif ($Installs -and $tool -eq 'pulp.exe' -and !$present) {
+            $changed += $tool
+        }
+    }
     # The console wraps long messages.
-    if ($installed -eq $Installs -and ($said -replace '\s+', ' ') -match $Message) {
+    if (($code -eq 0) -eq $Installs -and $changed.Count -eq 0 -and ($said -replace '\s+', ' ') -match $Message) {
         Write-Host "  PASS  $What"
     } else {
-        Write-Host "  FAIL  ${What}: installed=$installed, wanted $Installs and '$Message'`n$said"
+        Write-Host "  FAIL  ${What}: exit=$code, unexpected files=$changed, wanted success=$Installs and '$Message'`n$said"
         $script:failures++
     }
 }
@@ -74,6 +98,7 @@ try {
     $env:TEST_PORT = $port
     $env:TEST_INSTALLER = "$root\tools\install\install.ps1"
     $env:PULP_VERSION = '0.0.0-test'
+    Remove-Item Env:PULP_TEST_OLD, Env:PULP_TEST_FAIL -ErrorAction SilentlyContinue
     $env:PULP_NO_MODIFY_PATH = '1'
     Test-Install 'right checksum' 200 "$right  $name" 0 $true 'Checksum verified'
     Test-Install 'wrong checksum' 200 "$wrong  $name" 0 $false 'is wrong'
@@ -83,6 +108,67 @@ try {
     Test-Install 'no checksum file, allowed' 404 '' 1 $true 'without a check'
     Test-Install 'checksum file cannot be fetched' 503 '' 1 $false 'ould not download SHA256SUMS'
     Test-Install 'no connection' 0 '' 1 $false 'ould not download SHA256SUMS'
+
+    # A valid checksum alone cannot detect a wrong or absent sibling.
+    $env:PULP_VERSION = '1.310.0'
+    Test-Install 'incomplete current release' 200 "$right  $name" 0 $false 'pulp-cpp.exe'
+    $cs = Join-Path $work 'fixture.cs'
+    Set-Content -LiteralPath $cs -Value @'
+class Fixture {
+    static int Main(string[] args) {
+        string name = System.IO.Path.GetFileNameWithoutExtension(System.Environment.GetCommandLineArgs()[0]);
+        if (args.Length != 1 || args[0] != (name == "pulp-cpp" ? "version" : "--version")) return 2;
+        string prefix = name == "pulp-cpp" ? "Pulp SDK version: " : name == "pulp-mcp" ? "pulp-mcp " : "";
+        System.Console.WriteLine(prefix + (name == System.Environment.GetEnvironmentVariable("PULP_TEST_OLD") ? "1.309.0" : System.Environment.GetEnvironmentVariable("PULP_VERSION")));
+        return name == System.Environment.GetEnvironmentVariable("PULP_TEST_FAIL") ? 3 : 0;
+    }
+}
+'@
+    $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    & $csc /nologo /target:exe "/out:$work\payload\pulp.exe" $cs
+    if ($LASTEXITCODE -ne 0) { throw "Could not compile the release fixture." }
+    Compress-Archive "$work\payload\pulp.exe" "$work\archive.zip" -Force
+    $right = (Get-FileHash "$work\archive.zip" -Algorithm SHA256).Hash.ToLower()
+    $env:PULP_VERSION = '0.77.0'
+    Test-Install 'single tool pin' 200 "$right  $name" 0 $true 'Pulp CLI installed successfully'
+    $env:PULP_VERSION = '0.78.0'
+    Test-Install 'missing engine' 200 "$right  $name" 0 $false 'pulp-cpp.exe'
+    Copy-Item "$work\payload\pulp.exe" "$work\payload\pulp-cpp.exe"
+    Compress-Archive "$work\payload\*.exe" "$work\archive.zip" -Force
+    $right = (Get-FileHash "$work\archive.zip" -Algorithm SHA256).Hash.ToLower()
+    foreach ($pin in '0.78.0', '0.101.0') {
+        $env:PULP_VERSION = $pin
+        Test-Install "two tools $pin" 200 "$right  $name" 0 $true 'Pulp CLI installed successfully'
+        $env:PULP_TEST_OLD = 'pulp-cpp'
+        Test-Install "mixed tools $pin" 200 "$right  $name" 0 $false 'pulp-cpp.exe does not match'
+        Remove-Item Env:PULP_TEST_OLD
+    }
+    $env:PULP_VERSION = '0.102.0'
+    Test-Install 'missing server' 200 "$right  $name" 0 $false 'pulp-mcp.exe'
+    Test-Install 'missing server keeps installed tools' 200 "$right  $name" 0 $false 'pulp-mcp.exe' $true
+    $env:PULP_VERSION = '1.310.0'
+    Copy-Item "$work\payload\pulp.exe" "$work\payload\pulp-mcp.exe"
+    Compress-Archive "$work\payload\*.exe" "$work\archive.zip" -Force
+    $right = (Get-FileHash "$work\archive.zip" -Algorithm SHA256).Hash.ToLower()
+    foreach ($pin in '0.77.0', '0.101.0') {
+        $env:PULP_VERSION = $pin
+        Test-Install "matching extra tools $pin" 200 "$right  $name" 0 $true 'Pulp CLI installed successfully'
+        $env:PULP_TEST_OLD = 'pulp-mcp'
+        Test-Install "stale extra server $pin" 200 "$right  $name" 0 $false 'pulp-mcp.exe does not match'
+        Remove-Item Env:PULP_TEST_OLD
+    }
+    $env:PULP_VERSION = '1.310.0'
+    Test-Install 'complete release' 200 "$right  $name" 0 $true 'Pulp CLI installed successfully'
+    Test-Install 'complete upgrade replaces all tools' 200 "$right  $name" 0 $true 'Pulp CLI installed successfully' $true
+    foreach ($tool in 'pulp', 'pulp-cpp', 'pulp-mcp') {
+        $env:PULP_TEST_OLD = $tool
+        Test-Install "wrong $tool release" 200 "$right  $name" 0 $false "$tool.exe does not match"
+        Test-Install "wrong $tool keeps installed tools" 200 "$right  $name" 0 $false "$tool.exe does not match" $true
+        Remove-Item Env:PULP_TEST_OLD
+        $env:PULP_TEST_FAIL = $tool
+        Test-Install "failed $tool version keeps installed tools" 200 "$right  $name" 0 $false 'Version check failed' $true
+        Remove-Item Env:PULP_TEST_FAIL
+    }
 } finally {
     Remove-Job $server -Force
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue

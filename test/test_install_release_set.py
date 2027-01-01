@@ -1,0 +1,271 @@
+"""Exercise the public shell installer outside a checkout with a local archive."""
+
+import os
+import shlex
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+INSTALLER = Path(__file__).resolve().parents[1] / "tools/install/install.sh"
+VERSION = "1.310.0"
+TOOLS = ("pulp", "pulp-cpp", "pulp-mcp")
+LAUNCHER = """#!/bin/sh
+echo "$*" >> "$HOME/requests"
+case "$*" in
+    --version) echo 1.310.0 ;;
+    "sdk install --version 1.310.0") test "$STATE" != failed ;;
+    "sdk status")
+        echo '  v1.309.0 (downloaded)'
+        case "$STATE" in
+          old) exit 0 ;;
+          local) echo '  v1.310.0 (local build, darwin-arm64)' ;;
+          suffix) echo '  v1.310.0-dev (downloaded)' ;;
+          bad-status) echo '  v1.310.0 (downloaded)'; exit 3 ;;
+          *) echo '  v1.310.0 (downloaded)' ;;
+        esac ;;
+    *) exit 44 ;;
+esac
+"""
+CPP = '#!/bin/sh\ntest "$1" = version || exit 42\necho "Pulp SDK version: 1.310.0"\n'
+SERVER = '#!/bin/sh\ntest "$1" = --version || exit 43\necho "pulp-mcp 1.310.0"\n'
+
+
+class ReleaseInstall(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="Pulp's release ")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.dest = self.home / "tools" / "bin"
+        self.dest.mkdir(parents=True)
+        self.payload = self.home / "release"
+        self.payload.mkdir()
+        for name, content in zip(TOOLS, (LAUNCHER, CPP, SERVER)):
+            self.executable(self.payload / name, content)
+            self.executable(self.dest / name, f"#!/bin/sh\necho old-{name}\n")
+        self.before = self.identities()
+        (self.home / ".zshrc").write_text("# untouched\n", encoding="utf-8")
+        self.traps = self.home / "stubs"
+        self.traps.mkdir()
+        for cmd in ("curl", "launchctl", "security", "sudo", "open"):
+            self.executable(self.traps / cmd, '#!/bin/sh\necho "$0" >> "$HOME/unexpected"\nexit 88\n')
+
+    @staticmethod
+    def executable(path, content):
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o755)
+
+    def identities(self):
+        return [(p.stat().st_ino, p.read_bytes()) for p in (self.dest / t for t in TOOLS)]
+
+    def install(self, state="skip", version="latest", modify=False, overrides=None, args=()):
+        archive = self.home / "release.tar.gz"
+        with tarfile.open(archive, "w:gz") as package:
+            for entry in self.payload.iterdir():
+                package.add(entry, arcname=entry.name)
+        env = dict(HOME=str(self.home), PATH=f"{self.traps}:/usr/bin:/bin:/usr/sbin",
+                   PULP_INSTALL_DIR=str(self.dest), PULP_INSTALL_ARCHIVE=str(archive),
+                   PULP_NO_MODIFY_PATH=str(int(not modify)), PULP_SKIP_SDK_INSTALL=str(int(state == "skip")),
+                   PULP_VERSION=version, PULP_AUDIO_DEVICE="null", STATE=state, SHELL="/bin/sh")
+        env.update(overrides or {})
+        p = subprocess.run(["sh", INSTALLER, *args], stdin=subprocess.DEVNULL, env=env, cwd=self.home,
+                           capture_output=True, text=True, encoding="utf-8", timeout=25)
+        self.assertFalse((self.home / "unexpected").exists())
+        self.assertEqual((self.home / ".zshrc").read_text(encoding="utf-8"), "# untouched\n")
+        return p
+
+    def test_current(self):
+        p = self.install()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        for name in TOOLS:
+            self.assertEqual((self.dest / name).read_bytes(), (self.payload / name).read_bytes())
+        self.assertNotIn("CLI + matching SDK", p.stdout)
+        self.assertNotIn("sdk install", (self.home / "requests").read_text(encoding="utf-8"))
+        self.assertIn("pulp upgrade --check-only", p.stdout)
+        self.assertIn("pulp upgrade --install", p.stdout)
+
+    def test_refuse_before_replacing(self):
+        for tool in TOOLS:
+            path = self.payload / tool
+            text = path.read_text(encoding="utf-8")
+            for issue in ("missing", "empty", "not-executable", "mismatch", "failed", "link"):
+                with self.subTest(tool=tool, issue=issue):
+                    path.unlink()
+                    if issue == "link":
+                        self.executable(self.home / tool, text)
+                        path.symlink_to(self.home / tool)
+                    elif issue == "empty":
+                        self.executable(path, "")
+                    elif issue == "not-executable":
+                        path.write_text(text, encoding="utf-8")
+                    elif issue == "mismatch":
+                        self.executable(path, text.replace(VERSION, "1.309.0"))
+                    elif issue == "failed":
+                        self.executable(path, text + "exit 1\n")
+                    p = self.install(version=VERSION)
+                    path.unlink(missing_ok=True)
+                    self.executable(path, text)
+                    self.assertNotEqual(p.returncode, 0, p.stdout)
+                    self.assertIn(tool, p.stderr)
+                    self.assertEqual(self.before, self.identities())
+                    self.assertNotIn("installed successfully", p.stdout)
+
+    def test_empty_directory_argument_preserves_the_working_directory(self):
+        project = self.home / "pulp"
+        project.write_text("project file", encoding="utf-8")
+        p = self.install(args=("--dir=",))
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("--dir=.", p.stderr)
+        self.assertEqual(project.read_text(encoding="utf-8"), "project file")
+        self.assertEqual(self.identities(), self.before)
+
+    def test_complete_archive_for_a_different_release(self):
+        p = self.install(version="1.310.1")
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertIn(f"Expected pulp 1.310.1, received {VERSION}", p.stderr)
+        self.assertEqual(self.identities(), self.before)
+        self.assertNotIn("installed successfully", p.stdout)
+
+    def test_bad_pin_cannot_select_a_legacy_layout(self):
+        for tool in TOOLS[1:]:
+            (self.payload / tool).unlink()
+        for pin in ("0.77.0\ninvalid", "invalid\n0.77.0"):
+            with self.subTest(pin=pin):
+                p = self.install(version=pin)
+                self.assertNotEqual(p.returncode, 0, p.stdout)
+                self.assertIn("Invalid Pulp release tag", p.stderr)
+                self.assertEqual(self.identities(), self.before)
+
+    def test_probe_uses_the_incoming_tools(self):
+        overrides = dict(PULP_USE_CPP="1", PULP_RS_CPP_BINARY=str(self.dest / "pulp-cpp"),
+                         PULP_RS_CLI_VERSION="1.309.0", PULP_UPGRADE_INSTALL_TARBALL_DIR=str(self.dest))
+        for name in TOOLS:
+            tool = self.payload / name
+            checks = "".join(f'test -z "${{{key}:-}}" || exit 23\n' for key in overrides)
+            self.executable(tool, tool.read_text(encoding="utf-8").replace("#!/bin/sh\n", "#!/bin/sh\n" + checks))
+        p = self.install(version=VERSION, overrides=overrides)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        for name in TOOLS:
+            self.assertEqual((self.dest / name).read_bytes(), (self.payload / name).read_bytes())
+
+    def test_no_launcher_to_fall_back_to(self):
+        (self.payload / "pulp-mcp").unlink()
+        self.dest = self.home / "new install"
+        p = self.install()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("pulp-mcp", p.stderr)
+        self.assertFalse((self.dest / "pulp").exists())
+
+    def test_matching_sdk(self):
+        broken = ("marker-only", "wrong-version", "no-marker", "empty-config", "only-comment",
+                  "incomplete", "empty-targets", "no-targets", "package-version", "no-version-file")
+        for state in ("ok", "old", "local", "failed", "bad-status", "suffix", *broken):
+            with self.subTest(state=state):
+                (self.home / "requests").unlink(missing_ok=True)
+                sdk = self.home / ".pulp" / "sdk" / VERSION
+                config = sdk / "lib/cmake/Pulp/PulpConfig.cmake"
+                config.parent.mkdir(parents=True, exist_ok=True)
+                marker = sdk / "version.txt"
+                marker.write_text("1.309.0" if state == "wrong-version" else VERSION + "\n", encoding="utf-8")
+                targets = config.with_name("PulpTargets.cmake")
+                package = config.with_name("PulpConfigVersion.cmake")
+                config.write_text('include("${CMAKE_CURRENT_LIST_DIR}/PulpTargets.cmake")\n', encoding="utf-8")
+                targets.write_text("add_library(Pulp::platform STATIC IMPORTED)\n", encoding="utf-8")
+                number = "1.309.0" if state == "package-version" else VERSION
+                package.write_text(f'set(PACKAGE_VERSION "{number}")\n', encoding="utf-8")
+                if state == "empty-config":
+                    config.write_bytes(b"")
+                if state == "only-comment":
+                    config.write_text("# PulpTargets.cmake\n", encoding="utf-8")
+                if state == "empty-targets":
+                    targets.write_bytes(b"")
+                if state in ("incomplete", "no-targets"):
+                    targets.unlink()
+                if state in ("incomplete", "no-version-file"):
+                    package.unlink()
+                if state == "marker-only":
+                    config.unlink()
+                if state == "no-marker":
+                    marker.unlink()
+                pin = self.home / "pulp.toml"
+                pin.write_text('sdk_version = "1.309.0"\n', encoding="utf-8")
+                prior = {f: f.read_bytes() for f in (config, marker, targets, package) if f.exists()}
+                p = self.install(state)
+                self.assertEqual(prior, {f: f.read_bytes() for f in (config, marker, targets, package) if f.exists()})
+                self.assertEqual(pin.read_text(encoding="utf-8"), 'sdk_version = "1.309.0"\n')
+                self.assertEqual(p.returncode, 0, p.stderr)
+                calls = (self.home / "requests").read_text(encoding="utf-8").splitlines()
+                partial = state in broken
+                self.assertEqual(calls.count(f"sdk install --version {VERSION}"), int(not partial))
+                self.assertEqual(calls.count("sdk status"), int(state != "failed" and not partial))
+                if partial:
+                    self.assertIn(str(sdk), p.stdout)
+                    self.assertIn("Move only", p.stdout)
+                    self.assertNotIn("sdk clean", p.stdout)
+                self.assertEqual("CLI + matching SDK" in p.stdout, state == "ok")
+                if state != "ok":
+                    command = next(line.removeprefix("Retry with: ") for line in p.stdout.splitlines()
+                                   if line.startswith("Retry with: "))
+                    self.assertEqual(shlex.split(command),
+                                     [str(self.dest / "pulp"), "sdk", "install", "--version", VERSION])
+
+    def test_single_tool_pin(self):
+        (self.payload / "pulp-mcp").unlink()
+        (self.payload / "pulp-cpp").unlink()
+        self.executable(self.payload / "pulp", "#!/bin/sh\nexit 1\n")
+        p = self.install(version="0.77.0")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("CLI + matching SDK", p.stdout)
+        self.assertNotIn("PULP_MCP_BINARY", p.stdout)
+        self.assertEqual(self.identities()[1:], self.before[1:])
+
+    def test_dual_tool_pins(self):
+        (self.payload / "pulp-mcp").unlink()
+        self.executable(self.payload / "pulp", "#!/bin/sh\nexit 1\n")
+        for version in ("0.78.0", "0.101.0"):
+            with self.subTest(version=version):
+                self.executable(self.payload / "pulp-cpp", CPP.replace(VERSION, version))
+                p = self.install(version=version, modify=version == "0.78.0")
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertNotIn("PULP_MCP_BINARY", p.stdout)
+                self.assertEqual(self.identities()[2], self.before[2])
+                self.assertEqual((self.dest / "pulp-cpp").read_text(encoding="utf-8"), CPP.replace(VERSION, version))
+                for profile in self.home.glob(".*profile"):
+                    self.assertNotIn("PULP_MCP_BINARY", profile.read_text(encoding="utf-8"))
+
+    def test_extra_companions_still_need_to_match(self):
+        for version, extra in (("0.77.0", "pulp-cpp"), ("0.77.0", "pulp-mcp"), ("0.101.0", "pulp-mcp")):
+            with self.subTest(version=version, extra=extra):
+                for name, text in (("pulp-cpp", CPP), ("pulp-mcp", SERVER)):
+                    self.executable(self.payload / name, text.replace(VERSION, version))
+                good = self.install(version=version)
+                self.assertEqual(good.returncode, 0, good.stderr)
+                self.assertIn("PULP_MCP_BINARY", good.stdout)
+                before = self.identities()
+                self.executable(self.payload / extra, CPP if extra == "pulp-cpp" else SERVER)
+                bad = self.install(version=version)
+                self.assertNotEqual(bad.returncode, 0, bad.stdout)
+                self.assertIn(extra, bad.stderr)
+                self.assertEqual(self.identities(), before)
+
+    def test_required_companions(self):
+        (self.payload / "pulp-mcp").unlink()
+        for version in ("0.78.0", "0.101.0", "0.102.0"):
+            for issue in ("missing", "other-version") if version != "0.102.0" else ("missing",):
+                with self.subTest(version=version, issue=issue):
+                    cpp = self.payload / "pulp-cpp"
+                    cpp.unlink(missing_ok=True)
+                    if version == "0.102.0":
+                        self.executable(cpp, CPP.replace(VERSION, version))
+                    elif issue == "other-version":
+                        self.executable(cpp, CPP)
+                    before = self.identities()
+                    p = self.install(version=version)
+                    self.assertNotEqual(p.returncode, 0, p.stdout)
+                    self.assertIn("pulp-mcp" if version == "0.102.0" else "pulp-cpp", p.stderr)
+                    self.assertEqual(self.identities(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
