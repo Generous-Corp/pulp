@@ -673,16 +673,16 @@
       "name": "Gradle Wrapper",
       "category": "tooling",
       "license": "Apache-2.0",
-      "version": "8.11",
+      "version": "8.11.1",
       "source_kind": "vendored",
       "repository": "https://github.com/gradle/gradle.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "v8.11.0"
+        "ref": "v8.11.1"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
-      "notes": "Redistributed Android build bootstrap. gradle-wrapper.jar SHA-256: b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13; the JAR manifest identifies Gradle Wrapper and SPDX Apache-2.0, and META-INF/LICENSE contains the full license.",
+      "notes": "Redistributed Android build bootstrap. gradle-wrapper.jar SHA-256: b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13; the JAR manifest identifies Gradle Wrapper and SPDX Apache-2.0, and META-INF/LICENSE contains the full license. The JAR is byte-identical to the official Gradle 9.3.x wrapper JAR; version is the distribution that gradle-wrapper.properties downloads.",
       "source_files": [
         "android/gradlew",
         "android/gradlew.bat",

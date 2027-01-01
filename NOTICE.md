@@ -390,7 +390,7 @@ Optional native no-JS glTF/GLB parser, fetched only when
 
 ## Gradle Wrapper
 
-Gradle 8.11 wrapper scripts and bootstrap JAR
+Gradle 8.11.1 wrapper scripts and bootstrap JAR
 
 Apache License, Version 2.0
 
