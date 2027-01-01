@@ -644,9 +644,25 @@ class AudioRelease(unittest.TestCase):
             self.assertIn("matching pulp-cpp beside pulp and pulp-mcp", row["next_step"])
         q = self.run_cli(*COMPARE, "null", "--json")
         self.assertEqual(q.returncode, 2, q.stderr)
-        self.refusal(json.loads(q.stdout), self.cli, self.cpp, "binary-missing")
+        refusal = json.loads(q.stdout)
+        self.refusal(refusal, self.cli, self.cpp, "binary-missing")
+        self.assertIn("PULP_RS_CPP_BINARY", refusal["reason"])
         self.refusal(self.call(dict(ARGS, mode="null")), self.mcp, self.cpp, "binary-missing")
         self.assertFalse(self.marker.exists(), "the program on PATH was started")
+
+    @unittest.skipUnless(os.name == "posix", "uses symbolic links")
+    def test_symlinked_launcher_uses_real_installation(self):
+        link = self.home / self.cli.name
+        link.symlink_to(self.cli)
+        self.trap(self.home / self.cpp.name, self.version)
+        args = ("audio", "validate", "list", "--json")
+        q = self.run_cli(*args, command=link)
+        self.assertEqual(q.returncode, 0, q.stderr)
+        self.assertTrue(json.loads(q.stdout)["available"])
+        q = self.run_cli(*COMPARE, "null", "--tolerance", "-60", "--json", command=link)
+        self.assertEqual(q.returncode, 1, q.stderr)
+        self.assertIs(json.loads(q.stdout)["passed"], False)
+        self.assertFalse(self.marker.exists())
 
     @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
     def test_named_build(self):

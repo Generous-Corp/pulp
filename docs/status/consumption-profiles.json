@@ -884,6 +884,7 @@
       "pulp/runtime/interaction_router.hpp",
       "pulp/runtime/ip_address.hpp",
       "pulp/runtime/json_rpc.hpp",
+      "pulp/runtime/json_text.hpp",
       "pulp/runtime/license.hpp",
       "pulp/runtime/log.hpp",
       "pulp/runtime/log_sink.hpp",
