@@ -1605,6 +1605,11 @@ All three AU v2 classes own a `state_restore_gate_` and gate their render:
 * `PulpAUMidiProcessor` emits no MIDI for the block and clears `midi_out_`, so a
   contended block cannot re-deliver the previous block's events.
 
+A contended block has already drained the inbound queue, so each class hands
+that MIDI to `SkippedReleases::keep()`. The next block that runs gets the
+note-offs, pedal up, all notes off and all sound off first, at frame 0. Skipped
+note-ons, other controllers and SysEx are dropped.
+
 If you add a new AU v2 class, give it a gate and pass it to
 `restore_pulp_state()`; the parameter is not optional.
 

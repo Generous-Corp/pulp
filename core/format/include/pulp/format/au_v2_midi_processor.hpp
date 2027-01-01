@@ -256,6 +256,7 @@ private:
     // the audio thread; under flood, excess events are dropped rather than
     // blocking the render.
     runtime::SpscQueue<midi::MidiEvent, 1024> midi_in_queue_;
+    SkippedReleases skipped_releases_; // render thread, and Initialize()
     struct SysexChunk {
         std::array<uint8_t, kMaxSysexPayloadBytes> bytes{};
         uint16_t length = 0;
