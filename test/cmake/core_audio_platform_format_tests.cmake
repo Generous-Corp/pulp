@@ -184,6 +184,11 @@ pulp_add_test_suite(pulp-test-audio-excerpt GROUP pulp-test-group-cap-audio
 # Repo-level audio tooling tests
 pulp_add_test_suite(pulp-test-audio-tools LIBRARIES pulp::tool-audio)
 
+# Offline render facts and gate controls use deterministic decoded WAV files.
+pulp_add_test_suite(pulp-test-audio-facts SOURCES test_audio_facts.cpp
+    LIBRARIES pulp::audio)
+pulp_test_data(pulp-test-audio-facts PATHS test/fixtures/audio_gate)
+
 pulp_add_test_suite(pulp-test-audio-command-table
     SOURCES test_audio_command_table.cpp ${CMAKE_SOURCE_DIR}/tools/cli/audio/audio_command_table.cpp
     LIBRARIES pulp::platform

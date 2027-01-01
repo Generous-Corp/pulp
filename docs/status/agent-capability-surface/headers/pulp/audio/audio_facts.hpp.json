@@ -1,0 +1,9 @@
+{
+  "domain": "audio",
+  "source": "core/audio/include/pulp/audio/audio_facts.hpp",
+  "fingerprint": "sha256:1de396e5756f5684e5dc043cb423f27b148bf1a85d5231c49463eed2eb485c77",
+  "include": "pulp/audio/audio_facts.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Measures decoded audio offline for render validation."
+}

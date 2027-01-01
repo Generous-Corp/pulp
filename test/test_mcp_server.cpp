@@ -4045,11 +4045,26 @@ TEST_CASE("MCP audio validation discovery is passive and actionable",
     const auto doc = choc::json::parse(response);
     const auto report = doc["result"]["structuredContent"];
     REQUIRE(report["schema"].getString() == "pulp.audio.validate-discovery.v1");
-    REQUIRE(report["operations"].size() == 10);
+    REQUIRE(report["operations"].size() == 11);
+    int paired = 0;
+    int cli_only = 0;
+    bool found_gate = false;
     for (const auto row : report["operations"]) {
+        if (row["mcp"].getBool())
+            ++paired;
+        else
+            ++cli_only;
+        if (row["id"].getString() == "gate") {
+            found_gate = true;
+            CHECK_FALSE(row["mcp"].getBool());
+            CHECK(row["next_step"].getString() == "pulp audio validate gate FILE --json");
+        }
         CHECK(row["available"].getBool() == report["available"].getBool());
         CHECK_FALSE(row["next_step"].getString().empty());
     }
+    CHECK(paired == 6);
+    CHECK(cli_only == 5);
+    CHECK(found_gate);
     for (const auto& [args, reason] :
          {std::pair{R"({"operation":"list","file":"foo"})",
                     "For discovery pass only operation=list"},

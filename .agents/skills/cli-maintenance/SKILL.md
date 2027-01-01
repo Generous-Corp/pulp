@@ -56,6 +56,9 @@ Keep `audio validate list` ahead of the update hooks. The launcher, `pulp-cpp`
 and `tools/mcp/mcp_audio_tools.cpp` read the rows from
 `tools/audio_validation_catalog.inc`. This listing starts no measurement engine.
 Only the list operation omits `file` in `pulp_audio_validate`.
+`gate` is a CLI-only discovery row. `pulp audio validate gate FILE [--json]`
+checks WAV format, audio data and outer chunks within the declared RIFF end;
+it does not judge descriptive metadata contents or bytes beyond that end.
 
 Keep the installed launcher and MCP version checks ahead of `audio render`
 and `audio validate` execution. Exercise the paired binaries with the
@@ -4091,11 +4094,16 @@ Gotchas:
   `project(Pulp VERSION ...)` is authoritative (`--version` is refused).
   `--print-path` keeps stdout to the final prefix
   and sends build progress to stderr so command substitution is reliable.
-  The installed prefix is an arm64 contract all the way down: after installation,
-  every static archive is inspected with `lipo`; Pulp-owned universal archives
-  are replaced by their arm64 slice, while the copied, lock-bound
-  `external/skia-build` archives retain their exact bytes. Any archive with no
-  arm64 slice fails the publish. The profile also enables and validates WebView,
+  Inspect every native static archive with `lipo` after installation.
+  Replace Pulp-owned universal archives with their arm64 slice. Preserve
+  the exact bytes of copied, lock-bound `external/skia-build` archives.
+  A missing native arm64 slice fails publication. The `forge-dev-vellum`
+  profile also bundles WebAssembly libraries under the pinned Vellum
+  version's `web/view/lib`. Only archives containing exclusively WebAssembly
+  objects skip `lipo`. Inspect each object and keep the mandatory byte
+  comparison with the release archive on publication and on every reuse,
+  including a concurrent publication. Leave an existing prefix untouched
+  when its archive is missing or the check fails. The profile also validates WebView,
   and records `features.webview=true` in `sdk-provenance.json`, so imported
   WebView-backed designs can be built by downstream forge consumers without
   silently relying on the source checkout.
@@ -4978,6 +4986,14 @@ control, and event edge observations. Keep their `edge_kind` and
 `destination_param` schemas aligned when changing graph probe diagnostics.
 
 ### SignalGraph notation tools
+
+For `graph render --stems`, the CLI stages every stereo WAV beside the final
+destination and publishes with hard links that refuse replacement. A late
+collision can leave some names published, and a competing writer may replace
+one afterward. Keep text and JSON errors explicit about the paths linked before
+failure and the failed destination; only exit 0 confirms a complete set. The
+destination filesystem must support hard links. Exercise a late mix collision
+through the test-only interleaving and keep the other writer's mix intact.
 
 `graph catalog` needs no file. `.pat` inputs use the public graph-patch parser;
 `validate` and `fmt --notation` use strict saved-edge validation. Keep diagnostic
