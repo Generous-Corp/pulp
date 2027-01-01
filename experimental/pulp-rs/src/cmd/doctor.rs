@@ -43,7 +43,13 @@ pub fn run(versions: bool, json: bool, out: &mut impl Write) -> Result<()> {
     // Fast path: `doctor --versions --json` is Rust-native.
     if versions && json {
         let cwd = std::env::current_dir().map_err(|e| CliError::io(".", e))?;
-        let snapshot = diag::collect(&cwd)?;
+        let mut snapshot = diag::collect(&cwd)?;
+        if let Some(message) = crate::audio_pair::warning() {
+            snapshot.findings.push(diag::Finding {
+                severity: diag::Severity::Warn,
+                message,
+            });
+        }
         writeln!(out, "{}", diag::emit_json(&snapshot)).map_err(|e| CliError::io("<stdout>", e))?;
         return Ok(());
     }
@@ -52,6 +58,9 @@ pub fn run(versions: bool, json: bool, out: &mut impl Write) -> Result<()> {
     // --ci, --dry-run, --scan-parents, android, ios) lands on the C++
     // binary via the fallthrough wrapper.
     let argv = crate::fallthrough::current_argv_tail();
+    if versions || argv.len() == 1 {
+        crate::fallthrough::warn_if_mixed();
+    }
     let stub = "pulp-rs doctor: only `--versions --json` is ported in Rust; \
                 install pulp-cpp to run the full doctor.";
     match crate::fallthrough::delegate(&argv)? {

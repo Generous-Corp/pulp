@@ -847,7 +847,7 @@ commands:
 
   - name: version
     status: usable
-    summary: Show, bump, or check version consistency across Pulp framework, plugin, changelog, and generated metadata surfaces.
+    summary: Show versions, bump a version, or check consistency. A plain pulp-cpp version leaves pending upgrades untouched.
     args:
       - name: --json
         kind: flag
@@ -2438,7 +2438,7 @@ commands:
 
   - name: audio
     status: experimental
-    summary: Render a plug-in, validate phase and group delay, aliasing and modulation sidebands, and analyze audio files. Manage offline audio model metadata, read reproducible WAV-first excerpt bundles, build streamed-sampler mip sidecars, run live/offline Audio Scope analysis, and render display-only spectrogram and waveform PNGs with sidecars.
+    summary: Render a plug-in, validate phase and group delay, aliasing and modulation sidebands, and analyze audio files. An installed release mismatch stops render and validate before measurement with exit 2 and recovery instructions. Manage offline audio model metadata, read reproducible WAV-first excerpt bundles, build streamed-sampler mip sidecars, run live/offline Audio Scope analysis, and render display-only spectrogram and waveform PNGs with sidecars.
     subcommands:
       - name: model list
         summary: List registered audio models with backend and tags

@@ -36,6 +36,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/PulpThirdPartyNotices.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PulpInstall.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PulpAuv3Entitlements.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PulpBundleRelocatable.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/PulpPermissions.cmake")
 
 function(_pulp_add_auv3 target name bundle_id version manufacturer category plugin_code manufacturer_code accepts_midi)
     if(NOT APPLE)
@@ -246,16 +247,21 @@ function(_pulp_add_auv3_macos_appex target name bundle_id version manufacturer m
     set(PLUGIN_AU_VERSION_INT "${au_version_int}")
     set(PULP_AUV3_PRINCIPAL_CLASS "PulpAUMacViewController")
     set(PULP_AUV3_EXTENSION_POINT "com.apple.AudioUnit-UI")
+    _pulp_permissions_template(${target} auv3-info
+        "${_PULP_AUV3_TEMPLATE_DIR}/Info.plist.template" _auv3_info_template)
     configure_file(
-        "${_PULP_AUV3_TEMPLATE_DIR}/Info.plist.template"
+        "${_auv3_info_template}"
         "${CMAKE_BINARY_DIR}/AUv3/${appex_target}-Info.plist"
         @ONLY
     )
     # JIT and library-validation entitlements follow the configured JS engine
     # and signing posture (PulpAuv3Entitlements.cmake), never unconditionally.
     pulp_auv3_entitlement_fragments("${PULP_JS_ENGINE}" "${PULP_AUV3_DISABLE_LIBRARY_VALIDATION}")
-    configure_file(
+    _pulp_permissions_template(${target} auv3-entitlements
         "${_PULP_AUV3_TEMPLATE_DIR}/Appex-Entitlements.plist.template"
+        _auv3_entitlements_template)
+    configure_file(
+        "${_auv3_entitlements_template}"
         "${CMAKE_BINARY_DIR}/AUv3/${appex_target}.entitlements"
         @ONLY
     )
@@ -412,8 +418,24 @@ function(_pulp_add_auv3_macos_host target name bundle_id version)
         AFTER "${embed_sentinel}" ${host_target}_Embed)
 endfunction()
 
+# Vellum's iOS libraries are built for iOS 16.3. An extension with a lower
+# minimum would build and then fail to load on an older system.
+function(_pulp_ios_require_vellum_minimum context package)
+    get_target_property(_uses_vellum "${package}" PULP_EDITOR_USES_VELLUM)
+    if(_uses_vellum AND CMAKE_OSX_DEPLOYMENT_TARGET AND CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS 16.3)
+        message(FATAL_ERROR
+            "${context}: a Vellum editor requires iOS 16.3 or newer, but CMAKE_OSX_DEPLOYMENT_TARGET "
+            "is ${CMAKE_OSX_DEPLOYMENT_TARGET}. Configure with -DCMAKE_OSX_DEPLOYMENT_TARGET=16.3.")
+    endif()
+endfunction()
+
 # ── iOS monolithic .appex ─────────────────────────────────────────────────
 function(_pulp_add_auv3_ios target name bundle_id version manufacturer manufacturer_code plugin_code au_type au_tag au_version_int auv3_entry)
+    set(_pulp_ios_uses_vellum FALSE)
+    if(PULP_${target}_UI_PACKAGE)
+        _pulp_ios_require_vellum_minimum("${target}" "${PULP_${target}_UI_PACKAGE}")
+        get_target_property(_pulp_ios_uses_vellum "${PULP_${target}_UI_PACKAGE}" PULP_EDITOR_USES_VELLUM)
+    endif()
     # iOS App Extension target: MUST be add_executable (MH_EXECUTE) not
     # add_library MODULE (MH_BUNDLE). PluginKit posix_spawn's the .appex's
     # binary directly; a bundle Mach-O triggers ENOEXEC ("Exec format
@@ -429,15 +451,25 @@ function(_pulp_add_auv3_ios target name bundle_id version manufacturer manufactu
         ${auv3_entry}
     )
 
+    if(PULP_${target}_UI_PACKAGE)
+        # Contract editors supplied by a UI package (including Vellum) do not
+        # use Pulp's legacy view stack. Keep the AUv3 extension view-free so
+        # the package owns the graphics runtime and the bundle has one copy.
+        set(_pulp_ios_format_link ${_PULP_FORMAT_CORE_TARGET})
+    else()
+        set(_pulp_ios_format_link ${_PULP_FORMAT_TARGET} ${PULP_${target}_VIEW_TARGET})
+    endif()
     target_link_libraries(${target}_AUv3 PRIVATE
         ${target}_Core
-        ${_PULP_FORMAT_TARGET}
-        ${PULP_${target}_VIEW_TARGET}
+        ${_pulp_ios_format_link}
         "-framework AudioToolbox"
         "-framework AVFoundation"
         "-framework CoreAudioKit"
         "-framework UIKit"
     )
+    if(PULP_${target}_UI_PACKAGE)
+        target_compile_definitions(${target}_AUv3 PRIVATE PULP_AUV3_VIEW_EDITOR=0)
+    endif()
     # Entry point: NSExtensionMain (provided by Foundation on iOS app
     # extensions). -e _NSExtensionMain replaces the default _main entry.
     target_link_options(${target}_AUv3 PRIVATE
@@ -468,8 +500,10 @@ function(_pulp_add_auv3_ios target name bundle_id version manufacturer manufactu
     set(PULP_AUV3_EXTENSION_POINT "com.apple.AudioUnit-UI")
 
     if(EXISTS "${_PULP_IOS_AUV3_TEMPLATE_DIR}/Info.plist.in")
+        _pulp_permissions_template(${target} ios-info
+            "${_PULP_IOS_AUV3_TEMPLATE_DIR}/Info.plist.in" _ios_info_template)
         configure_file(
-            "${_PULP_IOS_AUV3_TEMPLATE_DIR}/Info.plist.in"
+            "${_ios_info_template}"
             "${CMAKE_BINARY_DIR}/AUv3/${target}.appex/Info.plist"
             @ONLY
         )
@@ -557,6 +591,8 @@ function(_pulp_add_auv3_ios target name bundle_id version manufacturer manufactu
         PULP_AUV3_AU_TAG            "${au_tag}"
         PULP_AUV3_VERSION_INT       "${au_version_int}"
         PULP_AUV3_BUNDLE_ID         "${bundle_id}"
+        PULP_AUV3_USES_VELLUM       "${_pulp_ios_uses_vellum}"
+        PULP_AUV3_DECLARING_TARGET  "${target}"
     )
 
     # Runtime sidecars: the wgpu runtime, the Apple @loader_path rpath, and
@@ -649,10 +685,11 @@ endfunction()
 # Public helper for iOS AUv3 app-extension targets. See top-of-file
 # header comment for the iOS vs macOS packaging split.
 function(pulp_add_ios_auv3)
+    _pulp_permissions_check_arguments("pulp_add_ios_auv3" 0 ${ARGC})
     cmake_parse_arguments(AUV3
         "ACCEPTS_MIDI"
-        "NAME;BUNDLE_ID;MANUFACTURER;MANUFACTURER_CODE;SUBTYPE_CODE;AU_TYPE;VERSION;UI"
-        "SOURCES"
+        "NAME;BUNDLE_ID;MANUFACTURER;MANUFACTURER_CODE;SUBTYPE_CODE;AU_TYPE;VERSION;UI;UI_ENGINE;MICROPHONE_USAGE;LOCAL_NETWORK_USAGE"
+        "SOURCES;PERMISSIONS"
         ${ARGN}
     )
 
@@ -674,6 +711,30 @@ function(pulp_add_ios_auv3)
     _pulp_metadata_require_fourcc(
         "pulp_add_ios_auv3(${AUV3_NAME})" "SUBTYPE_CODE" "${AUV3_SUBTYPE_CODE}")
 
+    if(DEFINED AUV3_UI_ENGINE OR "UI_ENGINE" IN_LIST AUV3_KEYWORDS_MISSING_VALUES)
+        if(NOT AUV3_UI_ENGINE STREQUAL "vellum")
+            message(FATAL_ERROR
+                "pulp_add_ios_auv3(${AUV3_NAME}): UI_ENGINE must be vellum")
+        endif()
+        if(AUV3_UI AND NOT AUV3_UI STREQUAL "none")
+            message(FATAL_ERROR
+                "pulp_add_ios_auv3(${AUV3_NAME}): UI_ENGINE vellum cannot be combined with UI")
+        endif()
+        set(_pulp_vellum_editor_package
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake")
+        if(NOT EXISTS "${_pulp_vellum_editor_package}")
+            set(_pulp_vellum_editor_package
+                "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpVellumEditorPackage.cmake")
+        endif()
+        include("${_pulp_vellum_editor_package}" OPTIONAL)
+        if(NOT COMMAND _pulp_vellum_auto_ui_package)
+            message(FATAL_ERROR
+                "pulp_add_ios_auv3(${AUV3_NAME}): UI_ENGINE vellum requires "
+                "PULP_ENABLE_PULP_VELLUM=ON and a Vellum SDK with the iOS view layer")
+        endif()
+        _pulp_vellum_auto_ui_package("pulp_add_ios_auv3(${AUV3_NAME})" AUV3_UI)
+    endif()
+
     if(NOT AUV3_AU_TYPE)
         set(AUV3_AU_TYPE "aufx")
     endif()
@@ -691,6 +752,17 @@ function(pulp_add_ios_auv3)
 
     set(target "${AUV3_NAME}")
 
+    # Refuse unused arguments alongside a permission declaration.
+    if(AUV3_PERMISSIONS AND AUV3_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR
+            "pulp_add_ios_auv3(${AUV3_NAME}): unknown arguments "
+            "'${AUV3_UNPARSED_ARGUMENTS}'")
+    endif()
+    _pulp_permissions_declare(${target} "pulp_add_ios_auv3(${AUV3_NAME})" AUv3
+        "${AUV3_PERMISSIONS}" "${AUV3_MICROPHONE_USAGE}"
+        "${AUV3_LOCAL_NETWORK_USAGE}" "")
+    _pulp_permissions_manifest(${target} "${AUV3_BUNDLE_ID}" AUv3)
+
     # UI <package>: the extension's editor comes from a UI package through the
     # editor-host contract (PulpEditorPackage.cmake), the way pulp_add_plugin's
     # UI keyword supplies it to the macOS formats. Checked before any target is
@@ -704,9 +776,14 @@ function(pulp_add_ios_auv3)
         if(_auv3_ui_runtime)
             message(FATAL_ERROR
                 "pulp_add_ios_auv3(${AUV3_NAME}): UI package '${AUV3_UI}' needs shared "
-                "runtime libraries (${_auv3_ui_runtime}). An iOS app extension cannot load "
-                "loose shared libraries; the package must be built from static libraries "
-                "for iOS.")
+                "runtime libraries (${_auv3_ui_runtime}). An iOS app extension cannot "
+                "load loose shared libraries; the package must be built from static "
+                "libraries for iOS.")
+        endif()
+        _pulp_ios_require_vellum_minimum("pulp_add_ios_auv3(${AUV3_NAME})" "${AUV3_UI}")
+        if(NOT _PULP_FORMAT_CORE_TARGET)
+            message(FATAL_ERROR
+                "pulp_add_ios_auv3(${AUV3_NAME} UI ${AUV3_UI}): this Pulp SDK does not export Pulp::format-core")
         endif()
         set(PULP_${target}_UI_PACKAGE "${AUV3_UI}" CACHE INTERNAL "")
     endif()
@@ -719,9 +796,15 @@ function(pulp_add_ios_auv3)
     _pulp_configure_control_shipping(
         ${target} "${AUV3_BUNDLE_ID}" "${AUV3_NAME}")
 
+    # With a UI package the plug-in's own code must not bring Pulp's view layer
+    # either: its headers and definitions would mix with the package's.
+    set(_auv3_core_link ${_PULP_FORMAT_TARGET})
+    if(PULP_${target}_UI_PACKAGE)
+        set(_auv3_core_link ${_PULP_FORMAT_CORE_TARGET})
+    endif()
     if(AUV3_SOURCES)
         add_library(${target}_Core OBJECT ${AUV3_SOURCES})
-        target_link_libraries(${target}_Core PUBLIC ${_PULP_FORMAT_TARGET})
+        target_link_libraries(${target}_Core PUBLIC ${_auv3_core_link})
         target_include_directories(${target}_Core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
         target_compile_definitions(${target}_Core PRIVATE
             PULP_PLUGIN_NAME="${AUV3_NAME}"
@@ -730,7 +813,7 @@ function(pulp_add_ios_auv3)
         )
     else()
         add_library(${target}_Core INTERFACE)
-        target_link_libraries(${target}_Core INTERFACE ${_PULP_FORMAT_TARGET})
+        target_link_libraries(${target}_Core INTERFACE ${_auv3_core_link})
         target_include_directories(${target}_Core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
     endif()
     set(PULP_${target}_CORE_OBJECTS "" CACHE INTERNAL "")

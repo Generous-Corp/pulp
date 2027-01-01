@@ -213,6 +213,14 @@ pub fn is_fallthrough_disabled() -> bool {
         || std::env::var_os(RECURSION_GUARD_ENV).is_some_and(|v| !v.is_empty())
 }
 
+/// Keep version output machine-readable even when the installed audio
+/// engine needs repair.
+pub fn warn_if_mixed() {
+    if let Some(reason) = crate::audio_pair::warning() {
+        eprintln!("{reason}");
+    }
+}
+
 /// Outcome of a fallthrough attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -274,7 +282,11 @@ fn delegate_with_debug<R: BinaryResolver, S: Spawner>(
         return Ok(Outcome::Disabled);
     }
     let program_name = configured_cpp_binary();
-    let Some(cpp_path) = resolver.resolve(&program_name) else {
+    let delegate = resolver.resolve(&program_name);
+    if let Some(rc) = crate::audio_pair::check(argv, delegate.as_deref()) {
+        return Ok(Outcome::Delegated(rc));
+    }
+    let Some(cpp_path) = delegate else {
         return Ok(Outcome::NotFound);
     };
     if emit_debug_trace && std::env::var_os(DEBUG_ENV).is_some_and(|v| !v.is_empty()) {

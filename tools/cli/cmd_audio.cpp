@@ -36,6 +36,8 @@
 
 static void print_audio_usage() {
     std::cout << "pulp audio — render plug-ins and analyze audio\n\n";
+    std::cout << "Installed render and validate commands require a matching pulp-cpp. "
+                 "Restart MCP and check with pulp doctor --versions --json.\n\n";
     std::cout << "Usage:\n";
     std::cout << "  pulp audio model list [--json]\n";
     std::cout << "  pulp audio model status [--json]\n";

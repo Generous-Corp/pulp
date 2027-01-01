@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace pulp::format::detail {
 
@@ -141,6 +142,120 @@ inline void set_host_bar_start(ProcessContext& ctx, double quarter_notes) noexce
     ctx.bar_start_beats = quarter_notes;
     ctx.transport_validity.set(TransportField::BarStart);
 }
+
+/// Decides, block by block, whether a host's bar start can be believed.
+///
+/// Some hosts report a wrong one. REAPER's Audio Unit host adds the meter's
+/// numerator, taken as quarter notes, for every bar since the start of the
+/// song, so after a bar of 7/8 or 2/2 its value is off, in later 4/4 bars too.
+/// One block cannot tell: a wrong value may still lie inside the bar. Playing
+/// on can, because a right value moves exactly when the playhead crosses it.
+///
+/// A value is used at once and dropped when it contradicts itself. From then on
+/// the bar start is unknown until the transport next starts. A wrong value can
+/// therefore show for up to about a bar. No host is named here, and a correct
+/// host is never dropped.
+///
+/// Render thread only. Plain fields, no allocation, no lock.
+class HostBarStartCheck {
+  public:
+    /// What the host said about a render's first frame. Beats are quarter notes.
+    struct Block {
+        double beat = 0.0;
+        double reported = 0.0;
+        int numerator = 4;
+        int denominator = 4;
+        bool playing = false;
+    };
+
+    /// The bar start to publish, or nothing. A render split into slices asks
+    /// again with the same facts and gets the same answer.
+    std::optional<double> check(const Block& block) noexcept {
+        if (playing_ && block.playing && block.beat == beat_ && block.reported == reported_ &&
+            block.numerator == numerator_ && block.denominator == denominator_)
+            return answer_;
+        return answer_ = judge(block);
+    }
+
+    /// How far the last checked render moves the playhead, in quarter notes.
+    /// Without it the next block is not compared with that one.
+    void advances(double beats) noexcept {
+        linked_ = playing_ && std::isfinite(beats);
+        expected_ = beat_ + beats;
+    }
+
+  private:
+    std::optional<double> judge(const Block& block) noexcept {
+        if (!std::isfinite(block.reported) || !std::isfinite(block.beat) || block.numerator <= 0 ||
+            block.denominator <= 0) {
+            // Silence is not a contradiction, but the chain of blocks ends.
+            playing_ = playing_ && block.playing;
+            linked_ = false;
+            return std::nullopt;
+        }
+        const double bar = 4.0 * block.numerator / block.denominator;
+        const double line = bar_line(block, bar);
+        const double into_bar = block.beat - line;
+
+        if (!block.playing) {
+            playing_ = linked_ = false;
+            return !dropped_ && into_bar > -kExact && into_bar < bar ? std::optional(line)
+                                                                     : std::nullopt;
+        }
+        if (!playing_)
+            dropped_ = false; // a start
+        const bool followed = linked_ && std::abs(block.beat - expected_) < kFollows;
+        const bool same_meter = block.numerator == numerator_ && block.denominator == denominator_;
+        // Ahead of the playhead, or a whole bar and more behind it. At the
+        // next line a host may move on a block late, even as the meter changes.
+        if (into_bar < -kNear || (into_bar > bar + kNear && (!followed || same_meter)))
+            dropped_ = true;
+        if (followed) {
+            const bool moved = block.reported != reported_;
+            // A new bar cannot have started before the previous block.
+            if (moved && line < beat_ - kNear)
+                dropped_ = true;
+            // The line cannot move while the host's value stands still.
+            if (!moved && same_meter && std::abs(line - line_) > kNear && into_bar > kNear)
+                dropped_ = true;
+        }
+        playing_ = true;
+        linked_ = false; // until the block's length is known
+        beat_ = block.beat;
+        reported_ = block.reported;
+        line_ = line;
+        numerator_ = block.numerator;
+        denominator_ = block.denominator;
+        if (dropped_ || !(into_bar > -kExact && into_bar < bar))
+            return std::nullopt;
+        return line;
+    }
+
+    static constexpr double kExact = 1.0e-5;   ///< hosts that compute the line in float
+    static constexpr double kNear = 1.0e-4;    ///< the same place
+    static constexpr double kFollows = 1.0e-3; ///< the next block, not a jump
+
+    /// In meters that count eighths or shorter, a value that counts quarters
+    /// runs ahead of the playhead by whole bars at first. Moved back by whole
+    /// bars it is the right line, as long as every bar had this meter.
+    static double bar_line(const Block& block, double bar) noexcept {
+        const double ahead = block.reported - block.beat;
+        if (block.denominator <= 4 || !(ahead > kExact))
+            return block.reported;
+        return block.reported - std::ceil((ahead - kExact) / bar) * bar;
+    }
+
+    std::optional<double> answer_;
+    bool playing_ = false;
+    bool dropped_ = false;
+    bool linked_ = false;
+    double beat_ = 0.0;
+    double expected_ = 0.0;
+    double reported_ = 0.0;
+    double line_ = 0.0;
+    int numerator_ = 0;
+    int denominator_ = 0;
+};
 
 /// Derive `ctx.bar` from `ctx.position_beats` + the active time
 /// signature, when the host does not supply a precomputed bar.

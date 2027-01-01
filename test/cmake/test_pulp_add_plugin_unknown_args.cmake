@@ -74,9 +74,9 @@ _expect_rejected(bundle-unknown-keyword
 _expect_rejected(lowercase-format
     "pulp_add_plugin(Lower BUNDLE_ID dev.pulp.lower FORMATS clap)" "unknown format(s): clap")
 
-# UI_ENGINE vellum names the formats its editor reaches. A macOS AUv3 is one of
-# them, so the call gets past the format check to the next requirement (this
-# stand-in project has no Vellum bridge). An iOS AUv3, LV2 and AAX are refused.
+# UI_ENGINE vellum names the formats its editor reaches. AUv3 is supported on
+# both macOS and iOS when the selected Vellum SDK exports its view layer. This
+# stand-in project has no Vellum bridge, so both platforms fail at that gate.
 function(_expect_failure_with name call needle forbidden)
     _configure(${name} "${call}" _result _text)
     if(_result EQUAL 0)
@@ -98,7 +98,7 @@ _expect_failure_with(vellum-auv3-macos
     "UI_ENGINE vellum requires PULP_ENABLE_PULP_VELLUM=ON" "unknown format")
 _expect_failure_with(vellum-auv3-ios
     "set(PULP_IOS ON)\npulp_add_plugin(VAuI BUNDLE_ID dev.pulp.vaui FORMATS AUv3 UI_ENGINE vellum)"
-    "an iOS AUv3 cannot carry a Vellum editor yet" "")
+    "UI_ENGINE vellum requires PULP_ENABLE_PULP_VELLUM=ON" "unknown format")
 _expect_failure_with(vellum-lv2
     "pulp_add_plugin(VLv2 BUNDLE_ID dev.pulp.vlv2 FORMATS LV2 UI_ENGINE vellum)"
     "unknown format(s): LV2" "")

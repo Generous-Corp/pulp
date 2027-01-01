@@ -5,6 +5,7 @@
 #include "mcp_shell.hpp"
 #include "mcp_tools.hpp"
 #include "mcp_tools_internal.hpp"
+#include "pulp_mcp_version.h"
 
 #include <choc/text/choc_JSON.h>
 #include <pulp/platform/child_process.hpp>
@@ -17,12 +18,15 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -38,13 +42,13 @@ fs::path audio_cli_executable;
 // tree keep the existing project-local binary selection and missing-CLI error.
 // Tests may provide the launch identity, but the project-root decision must
 // still run through the same production path.
+fs::path audio_server_path() {
+    std::lock_guard lock(audio_cli_executable_mutex);
+    return audio_cli_executable.empty() ? current_process_executable_path() : audio_cli_executable;
+}
+
 fs::path audio_cli_path() {
-    fs::path process_executable;
-    {
-        std::lock_guard lock(audio_cli_executable_mutex);
-        process_executable = audio_cli_executable.empty() ? current_process_executable_path()
-                                                          : fs::path(audio_cli_executable);
-    }
+    const auto process_executable = audio_server_path();
     const auto root = find_project_root();
     return root.empty() ? sibling_pulp_cpp_path(process_executable) : source_build_cli_path(root);
 }
@@ -465,11 +469,151 @@ std::string validation_refusal(const std::string& reason) {
                              true);
 }
 
+// Probe only the executable selected for this call. A launcher named "pulp"
+// could delegate through PATH to a completely different installation.
+// The launcher and the server accept exactly three canonical decimal
+// components. Refuse ambiguous output such as a partial or suffixed version.
+bool release_number(std::string_view version) {
+    for (int i = 0; i < 3; ++i) {
+        const auto dot = version.find('.');
+        const auto part = version.substr(0, dot);
+        if (part.empty() || (part.size() > 1 && part.front() == '0'))
+            return false;
+        std::uint32_t value{};
+        const auto end = part.data() + part.size();
+        const auto parsed = std::from_chars(part.data(), end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != end)
+            return false;
+        if (dot == std::string_view::npos)
+            return i == 2;
+        version.remove_prefix(dot + 1);
+    }
+    return false;
+}
+
+fs::path audio_build_folder(const fs::path& executable, const char* kind) {
+    auto dir = executable.parent_path();
+    if (dir.filename() != kind)
+        dir = dir.parent_path();
+    return dir.filename() == kind && dir.parent_path().filename() == "tools"
+               ? dir.parent_path().parent_path()
+               : fs::path{};
+}
+
+std::optional<std::string> check_audio_release(const fs::path& cli, std::string& identity) {
+    const auto server = audio_server_path();
+    const std::string version = PULP_MCP_SERVER_VERSION;
+    const auto server_build = audio_build_folder(server, "mcp");
+    // A user is free to name the install directory tools/cli.
+    const auto selected_build =
+        cli.parent_path() == server.parent_path() ? fs::path{} : audio_build_folder(cli, "cli");
+    const auto project = find_project_root();
+    // In a source checkout, a missing engine may resolve to build/pulp.
+    // That file is the Rust launcher, never a second measurement engine.
+    const auto build = !selected_build.empty() ? selected_build
+                       : !project.empty()      ? cli.parent_path()
+                                               : server_build;
+    std::error_code ec;
+    auto refuse = [&](const std::string& code, const std::string& found) {
+        auto why = code + ". " + server.string() + " (" + version + ") selected " + cli.string() +
+                   " (" + found + "). ";
+        if (code == "probe-timeout")
+            return why + "Version check exceeded 10 seconds. Retry when the host is less busy.";
+        if (!build.empty())
+            return why +
+                   "Rebuild from the source root with tools/ci/governed-build.sh cmake --build " +
+                   shell_quote(build.string()) + " --target pulp-cli";
+        // A long-lived MCP process can predate the installation on disk.
+        // Never recommend a downgrade to the version compiled into the server.
+        const auto launcher =
+            server.parent_path() / (server.extension() == ".exe" ? "pulp.exe" : "pulp");
+        if (!fs::is_regular_file(launcher, ec))
+            return why + "Restore the complete CLI package including " + launcher.string() +
+                   " and restart MCP.";
+        auto command = shell_quote(launcher.string()) + " doctor --versions --json";
+        if (const auto* rollback = std::getenv("PULP_USE_CPP"); rollback && *rollback) {
+#if defined(_WIN32)
+            command = "cmd /d /c \"set PULP_USE_CPP=& " + command + "\"";
+#else
+            command = "/usr/bin/env -u PULP_USE_CPP " + command;
+#endif
+        }
+        return why + "Restart MCP. Check the installed launcher for repair instructions with " +
+               command;
+    };
+    if ((cli.filename() != "pulp-cpp" && cli.filename() != "pulp-cpp.exe") ||
+        !fs::is_regular_file(cli, ec))
+        return refuse("binary-missing. pulp-cpp was not found", "unknown");
+
+    pulp::platform::ProcessOptions options;
+    options.timeout_ms = 10000;
+    options.max_output_bytes = 4096;
+    const auto probe = pulp::platform::ChildProcess::run(cli.string(), {"version"}, options);
+    if (probe.timed_out)
+        return refuse("probe-timeout", "unknown");
+    const auto line =
+        std::string_view(probe.stdout_output).substr(0, probe.stdout_output.find('\n'));
+    constexpr std::string_view prefix = "Pulp SDK version: ";
+    if (probe.exit_code != 0 || probe.output_limit_exceeded || probe.was_cancelled ||
+        !line.starts_with(prefix))
+        return refuse("version-unknown", "unknown");
+    auto number = line.substr(prefix.size());
+    if (number.ends_with('\r') && line.size() < probe.stdout_output.size())
+        number.remove_suffix(1);
+    if (!release_number(number))
+        return refuse("version-unknown", "unknown");
+    const std::string found(number);
+    if (found == version && (selected_build.empty() || selected_build == server_build))
+        return std::nullopt;
+    if (selected_build.empty())
+        return refuse("version-mismatch", found);
+
+    identity = R"({"launcher":)" + json_string(server.string()) + R"(,"launcher_version":)" +
+               json_string(version) + R"(,"companion":)" + json_string(cli.string()) +
+               R"(,"companion_version":)" + json_string(found) + R"(,"selection":"checkout"})";
+    return std::nullopt;
+}
+
+// Only the caller can supply the release selection. Do not merge a second
+// identity into an engine-controlled JSON object.
+bool add_audio_release(std::string& report, const std::string& identity) {
+    try {
+        const auto parsed = choc::json::parse(report);
+        if (!parsed.isObject() || parsed.hasObjectMember("release_pair"))
+            return false;
+    } catch (const std::exception&) {
+        return false;
+    }
+    if (identity.empty())
+        return true;
+    const auto start = report.find_first_not_of(" \r\n\t");
+    if (start == std::string::npos || report[start] != '{')
+        return false;
+    const auto first = report.find_first_not_of(" \r\n\t", start + 1);
+    report.insert(start + 1, R"("release_pair":)" + identity +
+                                 (first != std::string::npos && report[first] == '}' ? "" : ","));
+    return true;
+}
+
+// A measured failure still has evidence. Only a refusal lacks a reading.
+// Doctor may report separate checks without a top-level verdict.
+bool matches_validation_exit(const choc::value::ValueView& report, int code, bool comparison) {
+    if (!report.isObject() || report.hasObjectMember("release_pair") ||
+        !report["exit_code"].isInt() || report["exit_code"].get<std::int64_t>() != code ||
+        !report["available"].isBool() || report["available"].getBool() != (code != 2) ||
+        !report["reason"].isString() || (code == 2 && report["reason"].getString().empty()))
+        return false;
+    if (!report.hasObjectMember("passed"))
+        return !comparison || code == 2;
+    return report["passed"].isBool() && report["passed"].getBool() == (code == 0);
+}
+
 // Pass argv directly so filenames and diagnostics never change the JSON stream.
 std::string run_audio_validation(const std::vector<std::string>& arguments) {
     const auto cli = audio_cli_path();
-    if (auto missing = missing_binary_result(cli, "pulp CLI"))
-        return *missing;
+    std::string identity;
+    if (auto error = check_audio_release(cli, identity))
+        return validation_refusal(*error);
     pulp::platform::ProcessOptions options;
     options.timeout_ms = 120000;
     options.max_output_bytes = 4 << 20;
@@ -478,13 +622,19 @@ std::string run_audio_validation(const std::vector<std::string>& arguments) {
         run.exit_code <= 2) {
         try {
             const auto report = choc::json::parse(run.stdout_output);
-            if (report.isObject() && report["exit_code"].isInt() &&
-                report["exit_code"].get<int>() == run.exit_code && report["available"].isBool() &&
-                report["reason"].isString())
-                return json_tool_payload(choc::json::toString(report, false), run.exit_code != 0);
+            const bool comparison = arguments.size() > 2 && arguments[2] == "compare";
+            if (matches_validation_exit(report, run.exit_code, comparison)) {
+                auto body = choc::json::toString(report, false);
+                if (!add_audio_release(body, identity))
+                    return validation_refusal(
+                        "companion-report-unavailable. Invalid release_pair.");
+                return json_tool_payload(body, run.exit_code != 0);
+            }
         } catch (const std::exception&) {
             // A missing or stale CLI may emit plain help instead of a measurement.
         }
+        return validation_refusal(
+            "companion-report-unavailable. Check the selected engine and its validation output.");
     }
     CommandFailure error;
     error.code = run.timed_out               ? "cli-timeout"
@@ -789,7 +939,8 @@ std::string handle_audio_render(const std::string& params_json) {
         return !raw.empty() && raw != "null";
     };
     auto arg_error = [](const std::string& msg) {
-        return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(msg) + "}]}";
+        return "{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":" + json_string(msg) +
+               "}]}";
     };
 
     // ── Validate every argument BEFORE creating any temp dir, so an early
@@ -909,8 +1060,9 @@ std::string handle_audio_render(const std::string& params_json) {
     // exiting nonzero while still writing a perfectly well-formed report. Reading
     // only the artifact would report a DISPROVEN latency to the agent as a
     // success — the exact conflation this proof exists to prevent.
-    if (auto missing = missing_binary_result(cli, "pulp CLI"))
-        return *missing;
+    std::string identity;
+    if (auto error = check_audio_release(cli, identity))
+        return validation_refusal(*error);
     const auto run = exec_with_status(cmd);
     const auto& output = run.output;
 
@@ -934,22 +1086,24 @@ std::string handle_audio_render(const std::string& params_json) {
         return arg_error(message);
     }
 
+    if (!add_audio_release(normalized_json, identity))
+        return validation_refusal("companion-report-unavailable. Invalid release_pair.");
     if (want_latency) {
-        if (latency_json.empty()) {
-            std::string message = "Error: pulp audio render did not write a latency report";
-            if (!output.empty())
-                message += "\n" + output;
-            return arg_error(message);
-        }
+        if (latency_json.empty())
+            return missing_artifact_result(run, "pulp audio render",
+                                           "did not write a latency report", cli);
         // A failed proof is an ERROR result, not a payload the caller has to
         // remember to inspect. The evidence goes with it so the reason is right
         // there: which delay was measured, which was reported, or why neither.
-        if (run.failed())
-            return arg_error("Error: the plugin's reported latency was not proven.\n" +
-                             latency_json);
-        return json_tool_payload(latency_json);
+        if (!add_audio_release(latency_json, identity))
+            return validation_refusal("companion-report-unavailable. Invalid release_pair.");
+        return json_tool_payload(latency_json, run.failed());
     }
 
+    if (auto failure = classify_command_run(run, "pulp audio render", cli)) {
+        failure->output += "\n" + normalized_json;
+        return command_error_result(*failure);
+    }
     return json_tool_payload(normalized_json);
 }
 
