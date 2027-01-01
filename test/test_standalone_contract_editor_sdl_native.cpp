@@ -19,6 +19,8 @@
 #include <SDL3/SDL.h>
 
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <string>
@@ -331,6 +333,12 @@ struct Step {
 
 TEST_CASE("the SDL window hosts a real child window, its size, its focus and its keys",
           "[standalone][standalone-sdl-native]") {
+#if !defined(_WIN32)
+    INFO("Run under xvfb-run with PULP_X11_TEST_ALLOW_INPUT=1 to isolate synthetic key events");
+    const char* allow_input = std::getenv("PULP_X11_TEST_ALLOW_INPUT");
+    REQUIRE(allow_input != nullptr);
+    REQUIRE(std::strcmp(allow_input, "1") == 0);
+#endif
     g_child = {};
     g_settings = {};
     test_support::PlainContractProcessor processor;

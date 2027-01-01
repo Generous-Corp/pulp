@@ -1522,6 +1522,11 @@ if(TARGET SDL3::SDL3-static AND (WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID)))
     if(NOT WIN32)
         find_package(X11 QUIET)
         if(TARGET X11::X11 AND TARGET X11::Xtst)
+            if(NOT PULP_XVFB_RUN)
+                set(_pulp_sdl_native_ready FALSE)
+                add_test(NAME pulp-test-standalone-contract-editor-sdl-native-needs-xvfb
+                    COMMAND ${CMAKE_COMMAND} -E false)
+            endif()
             list(APPEND _pulp_sdl_native_libs X11::X11 X11::Xtst)
         else()
             set(_pulp_sdl_native_ready FALSE)
@@ -1542,9 +1547,9 @@ if(TARGET SDL3::SDL3-static AND (WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID)))
         target_include_directories(pulp-test-standalone-contract-editor-sdl-native PRIVATE
             ${CMAKE_SOURCE_DIR}/core/format/src)
         target_link_libraries(pulp-test-standalone-contract-editor-sdl-native PRIVATE ${_pulp_sdl_native_libs})
-        if(NOT WIN32 AND PULP_XVFB_RUN)
+        if(NOT WIN32)
             set_property(TARGET pulp-test-standalone-contract-editor-sdl-native PROPERTY
-                CROSSCOMPILING_EMULATOR "${PULP_XVFB_RUN};-a")
+                CROSSCOMPILING_EMULATOR "${PULP_XVFB_RUN};-a;${CMAKE_COMMAND};-E;env;PULP_X11_TEST_ALLOW_INPUT=1")
         endif()
         pulp_scaled_test_timeout(_pulp_sdl_native_timeout 120)
         catch_discover_tests(pulp-test-standalone-contract-editor-sdl-native
