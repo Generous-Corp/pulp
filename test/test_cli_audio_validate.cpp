@@ -377,6 +377,35 @@ TEST_CASE("audio validate gate keeps text and JSON exit classes distinct",
     CHECK(escaped_report["input"]["path"].getString() == escaped.filename().string());
 }
 
+TEST_CASE("audio validate gate hashes the complete WAV snapshot and refuses a partial payload",
+          "[cli][shellout][audio-validate][gate][snapshot]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+
+    // This fixture is an exact 44-byte IEEE float WAV header followed by
+    // 9,600 zero float32 samples. The digest covers the whole original file.
+    const auto complete =
+        write_float_wav(temp_wav("gate-snapshot.wav"), 48000.0, std::vector<float>(9600, 0.0f));
+    REQUIRE(fs::file_size(complete) == 38444u);
+    const auto whole = run_pulp({"audio", "validate", "gate", complete.string(), "--json"});
+    REQUIRE(whole.exit_code == 2);
+    const auto whole_report = choc::json::parse(whole.stdout_output);
+    CHECK(whole_report["input"]["sha256"].getString() ==
+          "55d9e8d914a2a23c8ece747e41797f3f5698a55738461b7dd89af870c44ae9ec");
+
+    const auto partial = temp_wav("gate-snapshot-partial.wav");
+    fs::copy_file(complete, partial, fs::copy_options::overwrite_existing);
+    fs::resize_file(partial, fs::file_size(partial) - sizeof(float));
+    for (const auto& args :
+         {std::vector<std::string>{"audio", "validate", "gate", partial.string()},
+          std::vector<std::string>{"audio", "validate", "gate", partial.string(), "--json"}}) {
+        const auto result = run_pulp(args);
+        REQUIRE(result.exit_code == 2);
+        CHECK(result.stdout_output.empty());
+        CHECK(result.stderr_output.find("complete WAV") != std::string::npos);
+    }
+}
+
 TEST_CASE("audio validate gate preserves typed reasons and non-finite timing in JSON",
           "[cli][shellout][audio-validate][gate][reasons]") {
     if (!binary_exists())
@@ -462,6 +491,9 @@ TEST_CASE("audio validate gate preserves typed reasons and non-finite timing in 
     const auto one_window_report = choc::json::parse(one_window.stdout_output);
     CHECK(has_code(one_window_report, "unavailable"));
     CHECK_FALSE(has_code(one_window_report, "mono_collapse"));
+    CHECK(one_window_report["facts"]["availability"]["tail_growth_db"]["reason"].getString() ==
+          "missing non-zero prior analysis window");
+    CHECK(one_window_report["input"]["sha256"].getString().size() == 64u);
 
     const auto short_identical_path = write_channels_wav(temp_wav("gate-short-identical.wav"),
                                                          48000.0, {left_window, left_window});

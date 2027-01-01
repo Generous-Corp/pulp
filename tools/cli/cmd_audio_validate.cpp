@@ -39,6 +39,8 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <limits>
+#include <new>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -387,9 +389,51 @@ int run_gate(const std::vector<std::string>& args) {
         std::cerr << "Error: gate requires a WAV file.\n";
         return kExitCannotMeasure;
     }
-    const auto data = pulp::audio::read_audio_file(input.string());
+    // Keep the exact encoded bytes used for decoding: a later path replacement
+    // must not change the digest attached to this measurement. Float64 WAV can
+    // use twice the decoded float storage; allow bounded container metadata.
+    const auto limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
+    constexpr std::uint64_t kMaxContainerOverhead = 16ull * 1024u * 1024u;
+    const auto max_encoded_bytes = 2u * limits.max_output_bytes + kMaxContainerOverhead;
+    std::vector<std::uint8_t> encoded;
+    std::optional<pulp::audio::AudioFileData> data;
+    std::string input_sha256;
+    try {
+        std::ifstream stream(input, std::ios::binary | std::ios::ate);
+        if (!stream) {
+            std::cerr << "Error: gate could not read " << input.string() << "\n";
+            return kExitCannotMeasure;
+        }
+        const auto size = static_cast<std::streamoff>(stream.tellg());
+        if (size <= 0 || static_cast<std::uint64_t>(size) > max_encoded_bytes ||
+            static_cast<std::uint64_t>(size) > std::numeric_limits<std::size_t>::max() ||
+            size > std::numeric_limits<std::streamsize>::max()) {
+            std::cerr << "Error: gate input is empty or exceeds the encoded WAV limit\n";
+            return kExitCannotMeasure;
+        }
+        encoded.resize(static_cast<std::size_t>(size));
+        if (!stream.seekg(0) || !stream.read(reinterpret_cast<char*>(encoded.data()), size) ||
+            stream.peek() != std::char_traits<char>::eof() || stream.bad()) {
+            std::cerr << "Error: gate could not read the complete WAV file\n";
+            return kExitCannotMeasure;
+        }
+        auto strict_limits = limits;
+        strict_limits.refuse_truncated = true;
+        data = pulp::audio::decode_wav(encoded, strict_limits);
+        if (data && !data->empty() && json_output)
+            input_sha256 = pulp::runtime::sha256_hex(encoded.data(), encoded.size());
+    } catch (const std::bad_alloc&) {
+        std::cerr << "Error: gate cannot allocate the WAV snapshot\n";
+        return kExitCannotMeasure;
+    } catch (const std::length_error&) {
+        std::cerr << "Error: gate cannot allocate the WAV snapshot\n";
+        return kExitCannotMeasure;
+    } catch (const std::ios_base::failure&) {
+        std::cerr << "Error: gate could not read the complete WAV file\n";
+        return kExitCannotMeasure;
+    }
     if (!data || data->empty()) {
-        std::cerr << "Error: gate could not decode " << input.string() << "\n";
+        std::cerr << "Error: gate could not decode complete WAV " << input.string() << "\n";
         return kExitCannotMeasure;
     }
     std::vector<const float*> pointers;
@@ -411,11 +455,6 @@ int run_gate(const std::vector<std::string>& args) {
         return exit_code;
     }
 
-    const auto input_sha256 = pulp::runtime::sha256_file_hex(input, 1ull << 40);
-    if (!input_sha256) {
-        std::cerr << "Error: gate could not hash " << input.string() << "\n";
-        return kExitCannotMeasure;
-    }
     const auto reason = unavailable ? "one or more required facts are unavailable"
                                     : verdict.pass ? "" : "one or more render rules failed";
     const auto true_peak_reason = facts.silent_fraction >= 1.0
@@ -436,9 +475,8 @@ int run_gate(const std::vector<std::string>& args) {
     std::ostringstream out;
     out << "{\"schema\":\"pulp.audio.render-gate.v1\",\"schema_version\":1"
         << ",\"input\":{\"path\":" << gate_json_string(input.filename().string())
-        << ",\"sha256\":" << gate_json_string(*input_sha256)
-        << ",\"sample_rate_hz\":" << data->sample_rate
-        << ",\"channels\":" << data->channels.size()
+        << ",\"sha256\":" << gate_json_string(input_sha256)
+        << ",\"sample_rate_hz\":" << data->sample_rate << ",\"channels\":" << data->channels.size()
         << ",\"frames\":" << data->num_frames() << "}"
         << ",\"facts\":{";
     bool first_fact = true;
