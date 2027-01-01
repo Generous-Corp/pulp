@@ -284,6 +284,7 @@ bool prepare_gpu_multi_convolver_with(GpuMultiConvolver&,
 
 bool GpuMultiConvolver::prepare() {
     prepared_ = false;
+    unavailable_reason_ = GpuAudioUnavailableReason::NoDeviceLayer;
     gpu_.reset();
     return false;
 }

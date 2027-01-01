@@ -300,6 +300,13 @@ for a validated completed measurement: recipe runtime exceptions, invalid
 internal results, and artifact-publication failures are typed `unverified`
 results with exit 2 when `--json` is requested.
 
+For STFT, distinguish software adapter refusal from a forced policy before
+interpreting exit 2. A refused software renderer such as Windows WARP reports
+`stft_software_adapter_refused` and `unverified` on all four stages. Forced
+policy returns `stft_forced_software` or `stft_forced_unavailable` with
+`unavailable` before adapter selection. Check that no stage completed work.
+Neither case measures GPU performance.
+
 The Rust front delegates to its matched `pulp-cpp` sibling. The
 `pulp_gpu_probe` MCP tool must spawn that sibling with an argv API rather than a
 shell string, preserve typed exit 0/1/2 evidence, bind a requested negative
@@ -3281,6 +3288,13 @@ explicit `PULP_USE_CPP` rollback. Test upgrade routing with a private
 `PULP_UPDATE_CHECK_DISABLED=1` to prevent installation. For the Cargo
 build guard, use a copied launcher inside a literal `target` directory,
 an explicit `--to X.Y.Z` and an empty local `PULP_UPGRADE_INSTALL_TARBALL_DIR`.
+
+For release checks, put the candidate tools in that private archive
+directory and unset `PULP_UPDATE_CHECK_DISABLED` on the isolated child.
+Resolve the launcher before discovery. Verify the incoming release,
+reserve the directory, then publish all payloads. Retain that reservation
+through the optional broker transaction. Keep the parent input readable
+to test that probes receive no input.
 
 The older C++ path lives in `tools/cli/cmd_upgrade.cpp` and
 calls `pulp::cli::pulp_upgrade_url_for()` from

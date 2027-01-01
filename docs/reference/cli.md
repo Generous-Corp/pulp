@@ -3576,9 +3576,25 @@ pulp upgrade --install --to X.Y.Z                 # replace X.Y.Z with the relea
 pulp doctor --versions --json                     # verify the selected tools and project pin
 ```
 
-Resolve any symlink to the intended launcher before starting an install.
-Run one updater at a time. If a file is missing after installation, rerun
-the installer for the same release.
+The launcher resolves its installation once before checking for releases.
+If a symlink changes during the check, the original destination stays
+selected. The upgrade verifies the incoming tools, reserves the installation,
+then publishes the files. The same reservation covers the optional macOS
+broker update. A second Rust upgrade can check its archive but cannot publish
+while that reservation is held. Run one updater at a time, including the
+standalone installers.
+
+For current releases, a missing, unusable or mismatched tool stops the
+upgrade before replacement. A loader error can name a missing library.
+Retry with a complete archive for the host. The native engine is required
+from 0.78.0 and the server from 0.102.0. Launchers before 1.310.0 lack
+the version flag. The upgrader checks those launchers as files and probes
+any companions against the requested release.
+
+If a destination has the wrong file type, inspect the conflicting entry
+before moving it aside. If an earlier attempt left `.pulp-upgrade.lock`,
+confirm no updater is active, keep the transaction backups and inspect the
+installed tools. Remove only the empty lock directory before retrying.
 
 Restart a running MCP server after an upgrade. Compare `pulp --version`,
 `pulp-cpp version` and `pulp-mcp --version` in the same installation.

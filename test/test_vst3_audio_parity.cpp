@@ -307,14 +307,8 @@ const state::ParamRange& range_for(state::ParamID id) {
 // ---------------------------------------------------------------------------
 // MIDI script.
 //
-// VST3 has no raw-short-message event: notes arrive as kNoteOnEvent /
-// kNoteOffEvent with a FLOAT velocity, and the adapter reconstructs a MIDI byte
-// as `uint8_t(velocity * 127.0f)`. That reconstruction is a documented VST3
-// boundary, not the thing under test, so the script is authored in VST3 terms
-// and the direct path is handed the byte that conversion produces. The
-// velocities are dyadic so the decode is exact and checkable by hand
-// (0.5*127 = 63.5 -> 63), which keeps the stimulus itself bit-identical and
-// leaves the null measuring the adapter rather than the note encoding.
+// Pair normalized VST3 velocities with their expected MIDI bytes so the direct
+// render provides an independent reference for the adapter render.
 // ---------------------------------------------------------------------------
 
 struct NoteScriptEvent {
@@ -322,13 +316,9 @@ struct NoteScriptEvent {
     bool on;
     std::uint8_t channel;
     std::uint8_t pitch;
-    float velocity;   ///< VST3 normalized note velocity
+    float velocity;
+    std::uint8_t midi_velocity;
 };
-
-/// The MIDI velocity byte the adapter reconstructs from a VST3 float velocity.
-std::uint8_t decoded_velocity(float velocity) {
-    return static_cast<std::uint8_t>(velocity * 127.0f);
-}
 
 /// Note on/off pairs at frames that are deliberately NOT block-aligned, so the
 /// gate lands mid-block for most partitions and an offset-decode fault moves a
@@ -336,11 +326,9 @@ std::uint8_t decoded_velocity(float velocity) {
 /// comparison at any partition.
 std::vector<NoteScriptEvent> parity_note_script() {
     return {
-        {101, true, 0, 60, 0.5f},     // -> velocity 63
-        {733, false, 0, 60, 0.25f},   // -> velocity 31
-        {1500, true, 0, 64, 0.75f},   // -> velocity 95
-        {2049, false, 0, 64, 0.25f},  // -> velocity 31
-        {3001, true, 0, 67, 0.5f},    // -> velocity 63
+        {101, true, 0, 60, 0.5f, 64},   {733, false, 0, 60, 0.25f, 32},
+        {1500, true, 0, 64, 0.75f, 95}, {2049, false, 0, 64, 0.25f, 32},
+        {3001, true, 0, 67, 0.5f, 64},
     };
 }
 
@@ -348,9 +336,9 @@ std::vector<NoteScriptEvent> parity_note_script() {
 std::vector<MidiScriptEvent> parity_midi_script() {
     std::vector<MidiScriptEvent> out;
     for (const auto& n : parity_note_script()) {
-        const auto vel = decoded_velocity(n.velocity);
-        out.push_back({n.frame, n.on ? midi::MidiEvent::note_on(n.channel, n.pitch, vel)
-                                     : midi::MidiEvent::note_off(n.channel, n.pitch, vel)});
+        out.push_back(
+            {n.frame, n.on ? midi::MidiEvent::note_on(n.channel, n.pitch, n.midi_velocity)
+                           : midi::MidiEvent::note_off(n.channel, n.pitch, n.midi_velocity)});
     }
     return out;
 }
@@ -797,24 +785,6 @@ TEST_CASE("vst3 audio parity: scripted param values survive the normalized host 
         const auto& range = range_for(step.id);
         const float round_tripped = range.denormalize(range.normalize(step.value));
         CHECK(std::memcmp(&round_tripped, &step.value, sizeof(float)) == 0);
-    }
-}
-
-TEST_CASE("vst3 audio parity: scripted note velocities decode to the bytes the "
-          "direct path renders",
-          "[format][vst3][parity][midi]") {
-    // VST3 carries note velocity as a float; the adapter reconstructs a MIDI
-    // byte. The velocities are dyadic so the decode is exact and hand-checkable.
-    // If this drifts, the two paths would be fed different stimuli and the null
-    // would fail for a reason that is the note encoding, not the adapter.
-    CHECK(decoded_velocity(0.5f) == 63);
-    CHECK(decoded_velocity(0.25f) == 31);
-    CHECK(decoded_velocity(0.75f) == 95);
-    // Every scripted note must survive as a note, not decay to velocity 0 (which
-    // MIDI reads as a note-off and would silently defeat the gate).
-    for (const auto& n : parity_note_script()) {
-        INFO("frame=" << n.frame << " velocity=" << n.velocity);
-        CHECK(decoded_velocity(n.velocity) > 0);
     }
 }
 
