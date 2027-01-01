@@ -100,13 +100,13 @@ The coordinator and deterministic replay contract live in
 
 ## Music drum hit
 
-For agent-facing offline abilities, `check_cli_mcp_parity.py` must verify the
-top-level CLI handler, the nested dispatch route, the help and exact example,
-and the complete command inventory. An MCP description also needs a real
-`tools/call` route and operation handler; a name guard or `tools/list` entry
-alone does not prove it is callable. Keep intentional CLI-only and absent live
-control rulings explicit. Mutation tests should leave help intact while
-removing dispatch, and fail for a missing, empty or incomplete full inventory.
+For agent-facing offline abilities, `check_cli_mcp_parity.py` checks the help,
+exact example, full command inventory, MCP listing and explicit CLI-only/live
+control rulings. The separate `controls-offline-reachability` runtime test calls
+the configured CLI and MCP binaries, including a pathless graph catalog call
+through `tools/call`; source text alone cannot establish an enabled route.
+Keep a missing, empty or incomplete inventory and an empty explicit CLI source
+as failing static controls.
 
 `pulp music drum hit` is a nested CLI verb in `tools/cli/cmd_music.cpp`, reached
 through the existing `music` entry in `tools/cli/pulp_cli.cpp`. Keep its exact

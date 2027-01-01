@@ -614,50 +614,6 @@ class OfflineAbilityCoverage(unittest.TestCase):
         }), encoding="utf-8")
         return root
 
-    def make_loudness_repo(self, root: pathlib.Path) -> pathlib.Path:
-        root = self.make_ability_repo(root)
-        (root / "docs" / "status" / "cli-commands.yaml").write_text(
-            "commands:\n  - name: audio\n    subcommands:\n      - name: validate doctor\n",
-        encoding="utf-8")
-        example = "pulp audio validate doctor capture.wav --loudness --json"
-        (root / "docs" / "reference" / "cli.md").write_text(example + "\n", encoding="utf-8")
-        (root / "tools" / "cli" / "cmd_audio.cpp").write_text(
-            'if (args[0] == "validate") {\n'
-            '    return cmd_audio_validate({args.begin() + 1, args.end()});\n'
-            '}\n',
-        encoding="utf-8")
-        (root / "tools" / "cli" / "cmd_audio_validate.cpp").write_text(
-            'Usage: pulp audio validate doctor capture.wav --loudness\n'
-            'if (verb == "doctor") return run_doctor(tail);\n'
-            'if (std::any_of(args.begin(), args.end(), loudness_option))\n'
-            '    return run_loudness(args);\n',
-        encoding="utf-8")
-        ability_path = root / "docs" / "abilities" / "audio" / "render.yaml"
-        ability = json.loads(ability_path.read_text(encoding="utf-8"))
-        ability.update({
-            "command": "audio validate doctor",
-            "example": example,
-            "help": {"path": "tools/cli/cmd_audio_validate.cpp", "marker": "Usage: pulp audio validate doctor"},
-            "reference": {"path": "docs/reference/cli.md", "marker": "pulp audio validate doctor"},
-            "mcp": {"tool": "pulp_audio_validate", "operation": "loudness", "scope": "Offline WAV"},
-        })
-        ability_path.write_text(json.dumps(ability), encoding="utf-8")
-        (root / "tools" / "mcp" / "pulp_mcp.cpp").write_text(
-            'R"JSON({"name":"pulp_audio_validate","inputSchema":{"properties":'
-            '{"operation":{"enum":["list","loudness"]}}}},)JSON";\n'
-            'if (name == "pulp_audio_validate" && json_contains_underflow_number(json)) {}\n'
-            'else if (name == "pulp_audio_validate")\n'
-            '    result = handle_audio_validate(args_json);\n',
-        encoding="utf-8")
-        (root / "tools" / "mcp" / "mcp_audio_tools.cpp").write_text(
-            'std::string handle_audio_validate(const std::string& params_json) {\n'
-            '    if (operation == "loudness")\n'
-            '        return validate_loudness(params, file);\n'
-            '}\n',
-        encoding="utf-8")
-        write_baseline(root, {"audio": "parent command"}, {"pulp_audio_validate": "sub-tool"})
-        return root
-
     def test_missing_description_fails_with_present_command(self) -> None:
         with tempfile.TemporaryDirectory() as td, mock.patch.object(
             parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
@@ -675,7 +631,7 @@ class OfflineAbilityCoverage(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("FAIL: offline ability coverage incomplete.", out.getvalue())
 
-    def test_missing_dispatch_and_control_ruling_fail(self) -> None:
+    def test_missing_listing_and_control_ruling_fail(self) -> None:
         with tempfile.TemporaryDirectory() as td, mock.patch.object(
             parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
         ):
@@ -688,7 +644,7 @@ class OfflineAbilityCoverage(unittest.TestCase):
             ability["control"]["reason"] = ""
             ability_path.write_text(json.dumps(ability), encoding="utf-8")
             errors = parity.check_offline_abilities(repo)
-            self.assertTrue(any("MCP dispatch missing" in error for error in errors))
+            self.assertTrue(any("MCP descriptor cannot be parsed" in error for error in errors))
             self.assertTrue(any("missing control ruling" in error for error in errors))
             ability["control"] = {"operation_id": "dev.pulp.render/offline@1"}
             ability_path.write_text(json.dumps(ability), encoding="utf-8")
@@ -697,94 +653,22 @@ class OfflineAbilityCoverage(unittest.TestCase):
                 for error in parity.check_offline_abilities(repo)
             ))
 
-    def test_cli_route_removal_fails_with_help_intact(self) -> None:
-        with tempfile.TemporaryDirectory() as td, mock.patch.object(
-            parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
-        ):
-            repo = self.make_ability_repo(pathlib.Path(td) / "repo")
-            self.assertEqual(parity.check_offline_abilities(repo), [])
-            route = repo / "tools" / "cli" / "cmd_audio.cpp"
-            route.write_text(route.read_text(encoding="utf-8").replace("return cmd_audio_render(", "return missing_render("), encoding="utf-8")
-            self.assertTrue(any(
-                "CLI subcommand dispatch missing" in error
-                for error in parity.check_offline_abilities(repo)
-            ))
-
-    def test_cli_registration_and_empty_extractors_fail(self) -> None:
+    def test_empty_extractors_and_selected_cli_source_fail(self) -> None:
         with tempfile.TemporaryDirectory() as td, mock.patch.object(
             parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
         ):
             repo = self.make_ability_repo(pathlib.Path(td) / "repo")
             entry = repo / "tools" / "cli" / "pulp_cli.cpp"
-            entry.write_text(entry.read_text(encoding="utf-8").replace("cmd_audio},", "cmd_other},"), encoding="utf-8")
-            self.assertTrue(any(
-                "CLI command table handler missing" in error
-                for error in parity.check_offline_abilities(repo)
-            ))
             entry.write_text("static const Command commands[] = {\n};\n", encoding="utf-8")
             errors = parity.check_offline_abilities(repo)
             self.assertIn("CLI registration inventory is empty", errors)
             self.assertIn("inventory command has no CLI registration: audio", errors)
-
-    def test_landed_drum_route_removal_fails_with_help_intact(self) -> None:
-        with tempfile.TemporaryDirectory() as td, mock.patch.object(
-            parity, "OFFLINE_ABILITY_FILES", ("music/drum-hit.yaml",)
-        ):
-            repo = self.make_ability_repo(pathlib.Path(td) / "repo")
-            (repo / "docs" / "abilities" / "music").mkdir()
-            (repo / "docs" / "abilities" / "audio" / "render.yaml").unlink()
-            (repo / "docs" / "status" / "cli-commands.yaml").write_text(
-                "commands:\n  - name: music\n    subcommands:\n      - name: drum hit\n",
-            encoding="utf-8")
-            (repo / "tools" / "cli" / "pulp_cli.cpp").write_text(
-                'static const Command commands[] = {\n'
-                '    {"music", "summary", cmd_music},\n};\n'
-                'return commands[i].handler(args);\n',
-            encoding="utf-8")
-            route = repo / "tools" / "cli" / "cmd_music.cpp"
-            route.write_text(
-                'Usage: pulp music drum hit (--voice <id>)\n'
-                'if (args[0] == "drum" && args.size() >= 2 && args[1] == "hit")\n'
-                '    return cmd_music_drum_hit(args);\n',
-            encoding="utf-8")
-            example = "pulp music drum hit --voice kick --tone 0.4 -o kick.wav"
-            (repo / "docs" / "reference" / "cli.md").write_text(example + "\n", encoding="utf-8")
-            (repo / "docs" / "abilities" / "music" / "drum-hit.yaml").write_text(json.dumps({
-                "id": "music.drum-hit", "summary": "Drum hit", "intents": ["kick"],
-                "command": "music drum hit", "example": example,
-                "help": {"path": "tools/cli/cmd_music.cpp", "marker": "Usage: pulp music drum hit"},
-                "reference": {"path": "docs/reference/cli.md", "marker": example},
-                "mcp": None, "mcp_reason": "CLI only",
-                "control": {"operation_id": None, "reason": "File output"},
-            }), encoding="utf-8")
-            self.assertEqual(parity.check_offline_abilities(repo), [])
-            route.write_text(route.read_text(encoding="utf-8").replace("return cmd_music_drum_hit(args);", "return 2;"), encoding="utf-8")
-            self.assertIn(
-                "music/drum-hit.yaml: CLI subcommand dispatch missing: music drum hit",
-                parity.check_offline_abilities(repo),
-            )
-
-    def test_real_mcp_call_and_operation_branch_are_required(self) -> None:
-        with tempfile.TemporaryDirectory() as td, mock.patch.object(
-            parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
-        ):
-            repo = self.make_loudness_repo(pathlib.Path(td) / "repo")
-            self.assertEqual(parity.check_offline_abilities(repo), [])
-            mcp = repo / "tools" / "mcp" / "pulp_mcp.cpp"
-            original = mcp.read_text(encoding="utf-8")
-            mcp.write_text(original.replace("result = handle_audio_validate(args_json);", 'result = "{}";'), encoding="utf-8")
-            self.assertIn(
-                "audio/render.yaml: MCP dispatch missing: pulp_audio_validate",
-                parity.check_offline_abilities(repo),
-            )
-            self.assertIn("json_contains_underflow_number", mcp.read_text(encoding="utf-8"))
-            mcp.write_text(original, encoding="utf-8")
-            handler = repo / "tools" / "mcp" / "mcp_audio_tools.cpp"
-            handler.write_text(handler.read_text(encoding="utf-8").replace("return validate_loudness(params, file);", "return refusal();"), encoding="utf-8")
-            self.assertIn(
-                "audio/render.yaml: MCP operation handler missing: loudness",
-                parity.check_offline_abilities(repo),
-            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = parity.main(["--mode=report", "--repo-root", str(repo),
+                                  "--cli-source", os.devnull, "--no-color"])
+            self.assertEqual(rc, 1)
+            self.assertIn("selected CLI source missing or empty", out.getvalue())
 
     def test_full_inventory_missing_empty_and_incomplete_fail(self) -> None:
         with tempfile.TemporaryDirectory() as td, mock.patch.object(
