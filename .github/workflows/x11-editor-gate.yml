@@ -1,0 +1,109 @@
+name: X11 editor gate
+
+# Opens a CLAP and a VST3 editor in a real X11 window, on the Vellum SDK that
+# pulp.lock pins for Linux, on x64 and ARM64. No other pull request job does:
+# the Linux leg of build.yml builds the whole tree, runs only the tests a diff
+# reaches, and does not run on main.
+#
+# Not a required check: Pulp requires no Linux check. On a pull request the job
+# decides inside whether the diff can reach the cases and passes in seconds when
+# it cannot. Main runs all cases; pushes during a run are coalesced into the
+# newest pending run. A red run opens or updates
+# the `off-gate red: x11-plugin-editor` issue (PARKED/linux), which the next
+# green one closes. Merge groups are not tested. To make this check required,
+# add the merge_group trigger.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# On main a running run finishes. Pushes that land meanwhile share the next run,
+# which tests the newest of them.
+concurrency:
+  group: x11-editor-gate-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  x11-editor:
+    name: X11 plug-in editor (Linux, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Decide whether this change can reach the cases
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          relevant=true
+          if [ -n "$BASE_SHA" ]; then
+            relevant="$(python3 tools/ci/x11_editor_cases.py relevant --base "$BASE_SHA")"
+          fi
+          case "$relevant" in true|false) ;; *) echo "::error::no answer: '$relevant'"; exit 1 ;; esac
+          echo "relevant=$relevant" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Install Linux build dependencies
+        if: steps.scope.outputs.relevant == 'true'
+        uses: ./.github/actions/install-linux-build-deps
+        with:
+          # The cases need an X server, and draw on Mesa's software Vulkan driver.
+          extra-packages: xvfb mesa-vulkan-drivers libvulkan1
+
+      - name: Fetch dependencies
+        if: steps.scope.outputs.relevant == 'true'
+        run: ./setup.sh --ci --deps-only
+
+      # Without an SDK for this platform in pulp.lock this step fails, and so does
+      # the check: every relevant pull request and every push to main is then red.
+      - name: Configure with Vellum's UI
+        if: steps.scope.outputs.relevant == 'true'
+        env:
+          PULP_VELLUM: pinned
+        run: |
+          set -euo pipefail
+          cmake -S . -B build-x11 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPULP_BUILD_TESTS=ON -DPULP_BUILD_EXAMPLES=OFF \
+            -DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF \
+            -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON \
+            -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON \
+            -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON -DPULP_UI_FROM_VELLUM_IN_TREE=ON
+
+      - name: Build the cases
+        if: steps.scope.outputs.relevant == 'true'
+        run: tools/ci/governed-build.sh cmake --build build-x11 --target pulp-test-editor-formats-x11
+
+      - name: Run the cases
+        if: steps.scope.outputs.relevant == 'true'
+        run: python3 tools/ci/x11_editor_cases.py run --build-dir build-x11
+
+  offgate-report:
+    name: Off-gate report
+    needs: [x11-editor]
+    if: always()
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    uses: ./.github/workflows/offgate-report.yml
+    with:
+      lane: x11-plugin-editor
+      severity: advisory
+      platform: linux
+      conclusion: ${{ needs.x11-editor.result }}
+      report_issue: ${{ github.event_name == 'push' && github.repository == 'Generous-Corp/pulp' }}

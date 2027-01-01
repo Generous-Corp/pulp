@@ -4833,6 +4833,25 @@ or its own message), and the fix is to add it to `PULP_PR_FAST_NEEDS_BUILD`.
   Re-running a contract-lane run does not help either, because a re-run
   replays the original event.
 
+### What the hosted Linux job needs for X11 editors
+
+The Linux job of `build.yml` has no display and no GPU. It installs `xvfb` for a
+virtual X server and Mesa's software Vulkan driver (`mesa-vulkan-drivers`,
+`libvulkan1`), which the scripted editors of `pulp-test-editor-formats-x11` draw
+on. Linux builds with Vellum's UI add this test when both CLAP and VST3
+are available and the Xtst library and headers are installed (`libxtst-dev` on
+Ubuntu). The dedicated `x11-editor-gate.yml` workflow requires the target on
+x64 and ARM64 with the Vellum SDK that `pulp.lock` pins for each. If the
+lock pins none for one of them, that leg fails at configure, on main too. The check
+is not required. On a pull request it passes without building when the change cannot
+reach the suite; otherwise it fails unless every case ran and passed. Main runs
+the whole suite; pushes arriving during a run are coalesced into the newest
+pending run. A red run opens the
+`off-gate red: x11-plugin-editor` issue, which the next green run closes. To run the
+suite on an Ubuntu machine, install the same packages, use the gate's configure
+line, build `pulp-test-editor-formats-x11`, and run
+`python3 tools/ci/x11_editor_cases.py run --build-dir <dir>`.
+
 ### The full-lane dispatch tests the merge ref (`pr_number`)
 
 A plain `workflow_dispatch` of `build.yml` tests the bare branch head. A head
