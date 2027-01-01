@@ -243,7 +243,6 @@ function(pulp_bind_cli_shellout_target target)
 endfunction()
 
 add_executable(pulp-test-cli-shellout test_cli_shellout.cpp test_cli_fmt_shellout.cpp
-    test_cli_audio_heritage.cpp test_cli_timeline_render_shellout.cpp
     test_cli_licenses.cpp test_cli_music_drum_hit.cpp)
 target_link_libraries(pulp-test-cli-shellout PRIVATE pulp::platform pulp::audio Catch2::Catch2WithMain)
 target_compile_definitions(pulp-test-cli-shellout PRIVATE
@@ -322,6 +321,24 @@ if(APPLE)
         PROPERTIES RESOURCE_LOCK pulp_hdiutil)
 else()
     catch_discover_tests(pulp-test-cli-shellout)
+endif()
+
+# These cases run in Vellum-mode merge checks without the import-design helper.
+# Their only spawned repository executable is the configured pulp CLI.
+if(NOT ANDROID AND NOT IOS AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
+add_executable(pulp-test-cli-audio-heritage test_cli_audio_heritage.cpp)
+target_link_libraries(pulp-test-cli-audio-heritage PRIVATE
+    pulp::platform pulp::audio Catch2::Catch2WithMain)
+pulp_bind_cli_shellout_target(pulp-test-cli-audio-heritage)
+pulp_test_spawns(pulp-test-cli-audio-heritage pulp-cli)
+catch_discover_tests(pulp-test-cli-audio-heritage)
+
+add_executable(pulp-test-cli-timeline-render test_cli_timeline_render_shellout.cpp)
+target_link_libraries(pulp-test-cli-timeline-render PRIVATE
+    pulp::platform Catch2::Catch2WithMain)
+pulp_bind_cli_shellout_target(pulp-test-cli-timeline-render)
+pulp_test_spawns(pulp-test-cli-timeline-render pulp-cli)
+catch_discover_tests(pulp-test-cli-timeline-render)
 endif()
 if(TARGET pulp::inspect-client)
     add_executable(pulp-test-cli-inspect-shellout test_cli_inspect_shellout.cpp)

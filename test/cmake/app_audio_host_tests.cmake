@@ -717,6 +717,12 @@ target_link_libraries(pulp-test-cli-audio-inspect PRIVATE pulp::audio pulp::plat
 pulp_bind_cli_shellout_target(pulp-test-cli-audio-inspect)
 catch_discover_tests(pulp-test-cli-audio-inspect)
 
+add_executable(pulp-test-cli-audio-analyze test_cli_audio_analyze.cpp)
+target_link_libraries(pulp-test-cli-audio-analyze PRIVATE pulp::audio pulp::platform Catch2::Catch2WithMain)
+target_compile_definitions(pulp-test-cli-audio-analyze PRIVATE PULP_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+pulp_bind_cli_shellout_target(pulp-test-cli-audio-analyze)
+catch_discover_tests(pulp-test-cli-audio-analyze)
+
 add_executable(pulp-test-cli-audio-compare test_cli_audio_compare.cpp)
 target_link_libraries(pulp-test-cli-audio-compare PRIVATE pulp::platform Catch2::Catch2WithMain)
 pulp_bind_cli_shellout_target(pulp-test-cli-audio-compare)

@@ -24,6 +24,7 @@
    "tools/cli/cli_sdk.cpp",
    "tools/cli/cli_watch_shell.cpp",
    "tools/cli/cmd_audio.cpp",
+   "tools/cli/cmd_audio_analyze.cpp",
    "tools/cli/cmd_audio_compare.cpp",
    "tools/cli/cmd_audio_formats.cpp",
    "tools/cli/cmd_audio_heritage.cpp",

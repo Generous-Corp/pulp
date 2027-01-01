@@ -2736,6 +2736,22 @@ commands:
           - name: --json
             kind: flag
             description: Emit pulp.audio.validate-discovery.v1 with operation status, prerequisites, and remedies
+      - name: validate gate
+        summary: "CLI-only offline WAV file gate. Reports pulp.audio.render-gate.v1 with bound input SHA-256, facts, rules and findings; exit 0 passed, 1 measured failure, 2 unavailable. Syntax errors can exit 1 without a report. Checks WAV format, audio data and outer chunks within the declared RIFF boundary, not descriptive metadata contents."
+        args:
+          - name: file
+            kind: positional
+            required: true
+          - name: --json
+            kind: flag
+      - name: analyze
+        summary: "CLI-only key and tempo estimate for one local WAV; pulp.audio.analysis.v1 returns exit 0 for a complete estimate and 2 for unavailable input or estimate."
+        args:
+          - name: file
+            kind: positional
+            required: true
+          - name: --json
+            kind: flag
       - name: validate summarize
         summary: "Decode a WAV and print an agent-readable signal summary (peak/RMS/DC/pitch); --json emits pulp.audio.summarize.v1 with the input named by basename unless --absolute-paths"
         args:
