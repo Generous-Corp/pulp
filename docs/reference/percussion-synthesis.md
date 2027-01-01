@@ -90,6 +90,34 @@ output stage and changes latency.
 
 ## Cookbook
 
+### Render a named drum hit from the CLI
+
+The source-owned drum registry is also reachable without building a plug-in:
+
+```text
+pulp music drum hit --voice kick --tone 0.4 --decay 0.7 \
+    --snap 0.5 --noise 0.1 --pitch-drop 0.35 \
+    --velocity 0.85 --seconds 1 --sample-rate 48000 -o kick.wav
+```
+
+Choose exactly one selector. Both `--voice` and `--engine` accept a registry ID
+or one of the short aliases `kick`, `tom`, `cymbal`, `membrane`, `string` and
+`zap`; aliases select their persistence-safe registry defaults. The controls are normalised
+to `0..1` and map to each voice's existing public setter: `tone` tunes the body,
+`decay` sets its ring, `snap` sets the attack or burst shape, and `noise` sets
+the noise or metal balance. `pitch-drop` is available on kick, snare and tom;
+hat and clap refuse it because their public models have no pitch-bend control.
+Engines without a named-control mapping refuse supplied controls rather than
+silently ignoring them. The mapping is deliberately performed before
+`prepare()`, so the render has the same setup and realtime boundary as a
+processor voice. A license-held engine is reported as unavailable rather than
+silently substituted.
+
+Use `--json` for a machine-readable result containing the selected engine,
+sample rate, frame count and output path. Unknown options, duplicate options,
+a second selector, an empty output path, out-of-range controls and missing
+values exit with code `2`; a failed WAV write exits with code `1`.
+
 ### Render one hit
 
 ```cpp
