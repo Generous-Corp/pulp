@@ -127,7 +127,8 @@ try:
     pid = os.getpid()
     for _ in range(64):
         parent, start = call("ps", "-p", str(pid), "-o", "ppid=", "-o", "lstart=").split(None, 1)
-        if pid == row.get("pid") and start == row.get("process_start_time"):
+        # ps pads a one-digit day ("Jan  1"); tartci stores the time with single spaces.
+        if pid == row.get("pid") and start.split() == str(row.get("process_start_time")).split():
             print(jobs)
             sys.exit(0)
         pid = int(parent)
