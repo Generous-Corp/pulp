@@ -685,10 +685,17 @@ endfunction()
 # Public helper for iOS AUv3 app-extension targets. See top-of-file
 # header comment for the iOS vs macOS packaging split.
 function(pulp_add_ios_auv3)
-    cmake_parse_arguments(PARSE_ARGV 0 AUV3
+    # Only the usage sentences are read unsplit: a quoted list such as
+    # SOURCES "${files}" has to keep splitting into its items.
+    cmake_parse_arguments(PARSE_ARGV 0 _UNSPLIT
+        "" "MICROPHONE_USAGE;LOCAL_NETWORK_USAGE" "")
+    _pulp_permissions_check_usage("pulp_add_ios_auv3"
+        "${_UNSPLIT_MICROPHONE_USAGE}" "${_UNSPLIT_LOCAL_NETWORK_USAGE}")
+    cmake_parse_arguments(AUV3
         "ACCEPTS_MIDI"
         "NAME;BUNDLE_ID;MANUFACTURER;MANUFACTURER_CODE;SUBTYPE_CODE;AU_TYPE;VERSION;UI;UI_ENGINE;MICROPHONE_USAGE;LOCAL_NETWORK_USAGE"
         "SOURCES;PERMISSIONS"
+        ${ARGN}
     )
 
     if(NOT PULP_IOS)

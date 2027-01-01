@@ -87,6 +87,18 @@ function(_pulp_permissions_usage_entries target platform indent out)
     set(${out} "${_xml}" PARENT_SCOPE)
 endfunction()
 
+# A usage sentence with a semicolon would split when the caller's arguments are
+# parsed, and its tail could be read as further keywords. Callers read the two
+# sentences unsplit with PARSE_ARGV and pass them here before anything else.
+function(_pulp_permissions_check_usage context microphone_usage local_network_usage)
+    foreach(_usage IN ITEMS microphone_usage local_network_usage)
+        if("${${_usage}}" MATCHES ";")
+            string(TOUPPER "${_usage}" _argument)
+            message(FATAL_ERROR "${context}: ${_argument} cannot contain ';'")
+        endif()
+    endforeach()
+endfunction()
+
 # Validate a declaration and record it for the format helpers. Always called, so
 # a reconfigure that drops PERMISSIONS also drops the recorded values.
 #   _pulp_permissions_declare(<target> <context> <formats> <permissions>
@@ -94,14 +106,6 @@ endfunction()
 #                             <AU sandbox declaration>)
 function(_pulp_permissions_declare target context formats permissions
          microphone_usage local_network_usage au_declaration)
-    # PARSE_ARGV preserves quoted sentences, including any semicolons. Reject
-    # them before recording a declaration or forwarding values to list APIs.
-    foreach(_usage IN ITEMS microphone_usage local_network_usage)
-        if("${${_usage}}" MATCHES ";")
-            string(TOUPPER "${_usage}" _argument)
-            message(FATAL_ERROR "${context}: ${_argument} cannot contain ';'")
-        endif()
-    endforeach()
     set(PULP_${target}_PERMISSIONS "" CACHE INTERNAL "")
     set(PULP_${target}_MICROPHONE_USAGE "${microphone_usage}" CACHE INTERNAL "")
     set(PULP_${target}_LOCAL_NETWORK_USAGE "${local_network_usage}" CACHE INTERNAL "")

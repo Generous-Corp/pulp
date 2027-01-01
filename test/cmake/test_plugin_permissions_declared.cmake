@@ -119,6 +119,12 @@ if(NOT _run_LOG MATCHES "file[ \n]+has[ \n]+no[ \n]+audio[ \n]+input")
     _fail("client: no warning that the standalone loses audio input")
 endif()
 
+# Callers pass lists in quotes too, as in FORMATS "${formats}"; those still split.
+_configured(quoted-lists macos
+    "PERMISSIONS \"network-client;microphone\" MICROPHONE_USAGE Record FORMATS \"AU;Standalone\"")
+_expect(quoted-lists "${_run_BUILD}/${_app}" "${_client}" 1)
+_expect_manifest(quoted-lists "au;resource_usage;0" "network.client")
+
 # local-network never grants a listening right, and shares the client key.
 _configured(lan macos "PERMISSIONS local-network network-client LOCAL_NETWORK_USAGE \"Find A & B <here> at $HOME @home\"")
 _expect(lan "${_run_BUILD}/${_appex}" "${_client}" 1)
