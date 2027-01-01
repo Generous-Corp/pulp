@@ -328,17 +328,6 @@ static bool sdk_config_ready(const fs::path& sdk_dir) {
     return fs::exists(sdk_dir / "lib" / "cmake" / "Pulp" / "PulpConfig.cmake");
 }
 
-#ifdef _WIN32
-std::string visual_studio_query(const std::string& property) {
-    return "\"%ProgramFiles(x86)%\\Microsoft Visual Studio\\Installer\\vswhere.exe\""
-           " -latest -products * -requiresAny"
-           " -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
-           " -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64"
-           " -property " +
-           property + " 2>nul";
-}
-#endif
-
 std::vector<DoctorCheck> run_doctor_checks(const fs::path& active_root, bool standalone_mode,
                                            const std::string& only_filter) {
     std::vector<DoctorCheck> checks;
@@ -363,21 +352,10 @@ std::vector<DoctorCheck> run_doctor_checks(const fs::path& active_root, bool sta
         // Without cl.exe the shell answers with its own error text on stderr.
         const bool has_cl = !find_executable_in_path("cl").empty();
         auto ver = has_cl ? first_line(exec_output("cl 2>&1")) : std::string{};
-        if (!ver.empty()) {
-            c.passed = true;
-            c.detail = ver;
-        } else {
-            auto vswhere = first_line(exec_output(visual_studio_query("displayName")));
-            if (!vswhere.empty()) {
-                c.passed = true;
-                c.detail = vswhere + " (cl.exe is not on PATH; CMake finds this installation)";
-            } else {
-                c.fix = "Install Visual Studio Build Tools 2022+:\n"
-                        "    https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022\n"
-                        "    Select workload: 'Desktop development with C++'\n"
-                        "    Or: winget install Microsoft.VisualStudio.2022.BuildTools";
-            }
-        }
+        auto vswhere = (!has_cl || ver.empty())
+                           ? first_line(exec_output(visual_studio_query("displayName")))
+                           : std::string{};
+        c = windows_compiler_check(has_cl, ver, vswhere);
 #else
         auto ver = first_line(exec_output("g++ --version 2>&1"));
         if (ver.empty()) ver = first_line(exec_output("clang++ --version 2>&1"));

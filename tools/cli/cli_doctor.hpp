@@ -52,11 +52,36 @@ inline bool doctor_check_gates_project_creation(const DoctorCheck& check) {
     return !check.optional && !check.release_only && !check.checkout_health;
 }
 
-#ifdef _WIN32
+// Interpret only output from a compiler that was actually found on PATH.
+inline DoctorCheck windows_compiler_check(bool has_cl, const std::string& cl_version,
+                                          const std::string& vswhere) {
+    DoctorCheck c{"C++20 compiler", false, {}, {}};
+    if (has_cl && !cl_version.empty()) {
+        c.passed = true;
+        c.detail = cl_version;
+    } else if (!vswhere.empty()) {
+        c.passed = true;
+        c.detail = vswhere + " (cl.exe is not on PATH; CMake finds this installation)";
+    } else {
+        c.fix =
+            "Install Visual Studio Build Tools 2022+:\n"
+            "    https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022\n"
+            "    Select workload: 'Desktop development with C++'\n"
+            "    Or: winget install Microsoft.VisualStudio.2022.BuildTools";
+    }
+    return c;
+}
+
 // Command that prints one vswhere property of the newest Visual Studio with a
 // C++ compiler, for exec_output.
-std::string visual_studio_query(const std::string& property);
-#endif
+inline std::string visual_studio_query(const std::string& property) {
+    return "\"%ProgramFiles(x86)%\\Microsoft Visual Studio\\Installer\\vswhere.exe\""
+           " -latest -products * -requiresAny"
+           " -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+           " -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+           " -property " +
+           property + " 2>nul";
+}
 
 // `only_filter`: case-insensitive substring. When non-empty,
 // individual probes whose name doesn't match are SKIPPED — no process
