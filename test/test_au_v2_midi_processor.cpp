@@ -255,6 +255,23 @@ template <class Unit> void send_skipped_events(Unit& unit) {
     REQUIRE(unit.MIDIEvent(0xB2, 120, 0, 11) == noErr);
 }
 
+// Notes and SysEx sent while the unit is not initialized are refused.
+template <class Unit> void require_midi_refused(Unit& unit) {
+    const std::array<UInt8, 6> sysex{0xF0, 0x7D, 0x01, 0x02, 0x03, 0xF7};
+    REQUIRE(unit.MIDIEvent(0x90, 60, 100, 0) == kAudioUnitErr_Uninitialized);
+    REQUIRE(unit.MIDIEvent(0x80, 60, 0, 0) == kAudioUnitErr_Uninitialized);
+    REQUIRE(unit.MIDIEvent(0xB0, 1, 99, 0) == kAudioUnitErr_Uninitialized);
+    REQUIRE(unit.SysEx(sysex.data(), static_cast<UInt32>(sysex.size())) ==
+            kAudioUnitErr_Uninitialized);
+}
+
+// Queued and never rendered: the next Initialize must drop them.
+template <class Unit> void send_unrendered_midi(Unit& unit) {
+    const std::array<UInt8, 6> sysex{0xF0, 0x7D, 0x01, 0x02, 0x03, 0xF7};
+    REQUIRE(unit.MIDIEvent(0x90, 72, 100, 0) == noErr);
+    REQUIRE(unit.SysEx(sysex.data(), static_cast<UInt32>(sysex.size())) == noErr);
+}
+
 }  // namespace
 
 // The MIDI processor must be registered through a factory whose lookup carries
@@ -745,6 +762,24 @@ TEST_CASE("AU v2 MIDI processor keeps the note-offs of a block skipped by a rest
     g_capture.packets.clear();
     REQUIRE(live.render() == noErr);
     REQUIRE(g_capture.packets.empty()); // once only
+}
+
+// A note or SysEx sent between render sessions must not sound in the next one.
+TEST_CASE("AU v2 MIDI processor: MIDI from outside a render session never sounds later",
+          "[au][au-v2][midi-processor][uninitialized]")
+{
+    ScopedFactoryRegistration registration;
+    LiveMidiProcessor live;
+    send_unrendered_midi(live.unit);
+    live.unit.DoCleanup();
+    require_midi_refused(live.unit);
+    REQUIRE(live.unit.DoInitialize() == noErr);
+    REQUIRE(live.unit.MIDIEvent(0x90, 64, 100, 0) == noErr);
+    REQUIRE(live.render() == noErr);
+    std::vector<std::uint8_t> got;
+    for (const auto& packet : g_capture.packets)
+        got.insert(got.end(), packet.bytes.begin(), packet.bytes.end());
+    REQUIRE(got == std::vector<std::uint8_t>{0x90, 64, 100});
 }
 
 // A MIDI processor that delays events (a quantizer, a humanizer with lookahead)
