@@ -324,19 +324,30 @@ TEST_CASE("WaveformEditor waits for movement and chooses the nearest edge",
         CHECK(editor.regions().back().start_sample == 800);
         CHECK(editor.selection_start() == 100);
         CHECK(editor.selection_end() == 200);
-        return;
+    }
+    SECTION("an inferred release after scrolling cannot start a selection") {
+        MouseEvent event;
+        for (bool down : {true, false, true}) {
+            event.is_down = down;
+            event.position = {40, 20};
+            editor.on_mouse_event(event);
+            if (down)
+                editor.scroll(240);
+        }
+        CHECK(changes == 0);
     }
     SECTION("right drag extends the left slice") {
         send(MousePhase::press, 43);
         send(MousePhase::release, 50);
         CHECK(editor.regions()[0].end_sample == 500);
+        CHECK(changes == 1);
     }
     SECTION("left drag extends the right slice") {
         send(MousePhase::press, 44);
         send(MousePhase::release, 39);
         CHECK(editor.regions()[1].start_sample == 390);
+        CHECK(changes == 1);
     }
-    CHECK(changes == 1);
 }
 
 TEST_CASE("WaveformEditor zoom to fit", "[view][waveform_editor]") {

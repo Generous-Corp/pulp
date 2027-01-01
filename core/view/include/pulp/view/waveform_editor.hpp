@@ -601,11 +601,13 @@ public:
                 set_selection_impl(drag_anchor_, sample, true);
             } else {
                 // Following playback can put another handle under a stationary pointer.
-                if (edge_viewport_.visible_start != visible_start() ||
+                if (drag_target_ == DragTarget::cancelled ||
+                    edge_viewport_.visible_start != visible_start() ||
                     edge_viewport_.visible_length != visible_length() ||
                     edge_viewport_.bounds.width != b.width) {
-                    dragging_ = false;
-                    drag_target_ = DragTarget::none;
+                    // Consume the matching release even with inferred legacy phases.
+                    dragging_ = !is_release;
+                    drag_target_ = dragging_ ? DragTarget::cancelled : DragTarget::none;
                     return;
                 }
                 const float dx = event.position.x - edge_press_x_;
@@ -660,6 +662,7 @@ public:
     };
     enum class DragTarget {
         none,
+        cancelled,
         selection_start,
         selection_end,
         region_start,
@@ -774,6 +777,7 @@ public:
             }
             break;
         }
+        case DragTarget::cancelled:
         case DragTarget::none:
             break;
         }
