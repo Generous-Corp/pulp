@@ -224,6 +224,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         "rationale": "Audio device enumeration and callback contract used by standalone hosts. The callback carries an optional host time with a validity flag that stays false on devices without one; no separate installed agent capability.",
     },
     {
+        'include': 'pulp/signal/phase_vocoder.hpp',
+        'fingerprint': 'sha256:e286f2a279451d28f020d98a9d04c344305436bb62d1704ae8378e39fb9e7b81',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Offline mono FFT stretch and pitch primitive; allocating buffer transforms with finite phase history and exact bypass, not an installed agent capability.',
+    },
+    {
         'include': 'pulp/signal/pitched_feedback_delay.hpp',
         'fingerprint': 'sha256:466619552673703a8ecb665c58b8efaaedc57f0920b4c093604ebe1ae9b15219',
         'disposition': 'infrastructure',
@@ -395,7 +402,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     {'include': 'pulp/midi/clock_chaser.hpp', 'fingerprint': 'sha256:dc0260f2c986ed8fe920a41d34cbf49d5568531a71d172eb0b2468ae79c5a523', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Allocation-free MIDI 1 realtime clock and UMP-System phase/tempo follower. It is a provider adapter over caller-owned transport state and telemetry, not an independent scheduler or generator-facing capability until graph integration is qualified.'},
 
     {'include': 'pulp/audio/live_dsp_telemetry.hpp', 'fingerprint': 'sha256:17577e193b6c51d5596fe6b556630a8c93732eb185eb7bb71e22c7bf988acfe5', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Coherent bounded diagnostic transport, not a generator DSP capability.'},
-    {'include': 'pulp/audio/sample_resource.hpp', 'fingerprint': 'sha256:4c733ef0cfae35564705ba3eea27f79c8c01d87600ba31a6c8d513fe0476a6a2', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Background sample decode service and snapshot handle; reviewed when a zero-frame decode became a load failure with a reason instead of an empty Loaded snapshot. Host infrastructure behind the sampler capabilities, not a generator-facing capability.'},
+    {'include': 'pulp/audio/sample_resource.hpp', 'fingerprint': 'sha256:81d06cdc3dc7db4ce3cde303a2697efccace098ffe9fafcfa81c6761f6b3c1ca', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Background decode and page publication infrastructure. Render reads pin one immutable window without shared ownership or reclamation; owning snapshots remain control-side. This changes no generator capability.'},
     {'include': 'pulp/audio/wav_decoder.hpp', 'fingerprint': 'sha256:be93cd6de97b8892c026130d0000e958895142b741b5f1c0ac03d1cd33aa119e', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Byte-span RIFF/WAVE inspector and decoder for import surfaces; reviewed when interpret_wav_format exposed the fmt interpretation for the layout report. Not a generator-facing capability.'},
     {'include': 'pulp/audio/audio_file_layout.hpp', 'fingerprint': 'sha256:49e06f8a361b5a0bfd310df5d23bc707ae4ad4243386430021ee3d7023c13912', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Developer-tool byte layout report over audio containers (regions, warnings, decoder verdict) behind `pulp audio inspect`; reads headers only. Not a generator-facing capability.'},
     {'include': 'pulp/audio/wave_layout.hpp', 'fingerprint': 'sha256:9edf0909ab697aadaba6dc8dbbbc70a164fa4ecc2e4af5cecfde6aef9ada02ed', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Dependency-free RIFF/WAVE chunk walk and acceptance policy (walk_wave_layout, decide_wave, canonical_wave_header) shared by every WAV reader and the layout report; no generator-facing capability.'},

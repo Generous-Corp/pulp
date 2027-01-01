@@ -4169,6 +4169,43 @@ TEST_CASE("AU v3 setFullState ignores invalid plugin payload",
     }
 }
 
+TEST_CASE("AU v3 setFullState requires the expected value types", "[au][auv3][state]") {
+    @autoreleasepool {
+        AudioComponentDescription desc{};
+        desc.componentType = kAudioUnitType_Effect;
+        desc.componentSubType = 'TstE';
+        desc.componentManufacturer = 'Plup';
+
+        ScopedFactoryRegistration registration(create_effect_processor);
+
+        NSError* error = nil;
+        PulpAudioUnit* unit = [[PulpAudioUnit alloc] initWithComponentDescription:desc
+                                                                          options:0
+                                                                            error:&error];
+        REQUIRE(unit != nil);
+        auto* processor = g_last_effect_processor;
+        REQUIRE(processor != nullptr);
+        processor->state().set_value(1, 5.0f);
+        processor->plugin_state = "keep";
+
+        NSArray* wrong_values = @[ @"text", @7, @[ @1 ], @{@"a" : @1}, [NSNull null] ];
+        for (id wrong in wrong_values) {
+            CAPTURE([[wrong description] UTF8String]);
+            REQUIRE_NOTHROW([unit setFullState:@{@"pulpState" : wrong}]);
+            CHECK_THAT(processor->state().get_value(1), WithinAbs(5.0, 0.01));
+            CHECK(processor->plugin_state == "keep");
+        }
+
+        // The state itself must be a dictionary.
+        id not_a_dictionary = @[ @"pulpState" ];
+        REQUIRE_NOTHROW([unit setFullState:not_a_dictionary]);
+        CHECK_THAT(processor->state().get_value(1), WithinAbs(5.0, 0.01));
+        CHECK(processor->plugin_state == "keep");
+
+        [unit release];
+    }
+}
+
 // ── Item 3.1 — AU v3 dual-tracked bypass ───────────────────────────────────
 //
 // Pins three contract points:

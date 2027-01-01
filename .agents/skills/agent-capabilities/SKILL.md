@@ -185,6 +185,15 @@ What the layout does not change: a capability row still lives in a shared
 still commits the installed `counts`, so two branches adding capabilities can
 still meet there.
 
+## Sample page ownership review
+
+`pulp/audio/sample_resource.hpp` is reviewed infrastructure. Render reads pin
+one immutable page window without taking shared ownership. Owning snapshots,
+publication and reclamation remain control-side operations. Check the lock
+probe and destruction-thread regression before updating its registry
+fingerprint and surface record. Retired windows can remain owned until a
+publication observes no active readers; do not reclaim them from a callback.
+
 ## Pitched feedback delay review
 
 `pulp/signal/pitched_feedback_delay.hpp` is reviewed infrastructure. The
@@ -308,6 +317,15 @@ cannot change bytes without a reviewed classification. Before keeping a
 comment edit in a public header, grep `docs/status/sequencer-exposure` and
 `tools/agent-capabilities/legacy-unreviewed-baseline.json` for its current
 fingerprint, and move a comment-only note into the `.cpp` when either holds it.
+
+## Offline phase-vocoder header review
+
+`pulp/signal/phase_vocoder.hpp` is reviewed infrastructure. It allocates whole
+buffers off the audio thread and has no installed agent capability. Preserve
+exact unity and short-buffer bypass, finite phase history, and bounded phase
+angles before narrowing to the sample type. Review numeric regressions before
+refreshing its registry fingerprint and generated surface fragment. Endpoint
+reconstruction needs separate evidence from steady-tone pitch measurements.
 
 ## Public-header fingerprint refresh
 

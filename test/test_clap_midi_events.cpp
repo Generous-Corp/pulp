@@ -50,6 +50,7 @@
 #include "harness/rt_allocation_probe.hpp"
 #include "support/step_gain_fixture.hpp"
 #include "support/generated_range_processor.hpp"
+#include "support/note_velocity_cases.hpp"
 
 #include <clap/ext/preset-load.h>
 
@@ -3664,43 +3665,38 @@ TEST_CASE("CLAP_EVENT_MIDI decodes pitch bend, program change, poly AT, channel 
     REQUIRE(gchat.data()[1] == 33);
 }
 
-TEST_CASE("CLAP note on and note off events decode into MidiBuffer",
-          "[clap][midi][notes]") {
+TEST_CASE("CLAP converts host note velocities to MIDI 1.0", "[clap][midi][notes][note-velocity]") {
     g_pending_opts_mpe = false;
     g_pending_opts_ump = false;
     Harness h(make_capturing);
 
-    InputEventList events;
-    clap_event_note_t on{};
-    on.header = make_header(sizeof(on), CLAP_EVENT_NOTE_ON, 2);
-    on.note_id = -1;
-    on.port_index = 0;
-    on.channel = 6;
-    on.key = 67;
-    on.velocity = 0.75;
-    events.push(on);
+    pulp::test::check_note_velocity_cases<double>([&](double velocity, int on, int off) {
+        CAPTURE(velocity);
+        InputEventList events;
+        clap_event_note_t note{};
+        note.header = make_header(sizeof(note), CLAP_EVENT_NOTE_ON, 2);
+        note.note_id = -1;
+        note.port_index = 0;
+        note.channel = 6;
+        note.key = 67;
+        note.velocity = velocity;
+        events.push(note);
+        note.header = make_header(sizeof(note), CLAP_EVENT_NOTE_OFF, 18);
+        events.push(note);
 
-    clap_event_note_t off{};
-    off.header = make_header(sizeof(off), CLAP_EVENT_NOTE_OFF, 18);
-    off.note_id = -1;
-    off.port_index = 0;
-    off.channel = 6;
-    off.key = 67;
-    off.velocity = 0.25;
-    events.push(off);
-
-    REQUIRE(h.run(events) == CLAP_PROCESS_CONTINUE);
-    REQUIRE(g_capturing->captured_midi.size() == 2);
-    REQUIRE(g_capturing->captured_midi[0].is_note_on());
-    REQUIRE(g_capturing->captured_midi[0].channel() == 6);
-    REQUIRE(g_capturing->captured_midi[0].note() == 67);
-    REQUIRE(g_capturing->captured_midi[0].velocity() == 95);
-    REQUIRE(g_capturing->captured_midi[0].sample_offset == 2);
-    REQUIRE(g_capturing->captured_midi[1].is_note_off());
-    REQUIRE(g_capturing->captured_midi[1].channel() == 6);
-    REQUIRE(g_capturing->captured_midi[1].note() == 67);
-    REQUIRE(g_capturing->captured_midi[1].velocity() == 31);
-    REQUIRE(g_capturing->captured_midi[1].sample_offset == 18);
+        REQUIRE(h.run(events) == CLAP_PROCESS_CONTINUE);
+        const auto& midi = g_capturing->captured_midi;
+        REQUIRE(midi.size() == 2);
+        CHECK(midi[0].is_note_on());
+        CHECK(midi[0].channel() == 6);
+        CHECK(midi[0].note() == 67);
+        CHECK(midi[0].velocity() == on);
+        CHECK(midi[0].sample_offset == 2);
+        CHECK(midi[1].data()[0] == 0x86);
+        CHECK(midi[1].note() == 67);
+        CHECK(midi[1].velocity() == off);
+        CHECK(midi[1].sample_offset == 18);
+    });
 }
 
 // ── Inbound: CLAP_EVENT_NOTE_CHOKE ──────────────────────────────────────
@@ -4255,9 +4251,9 @@ TEST_CASE("CLAP_EVENT_MIDI2 routed straight to UMP sidecar when opted in",
     Harness h(make_capturing);
 
     InputEventList events;
-    // Build a MIDI 2.0 note-on UMP packet; velocity = 0xFFFF.
-    auto packet = midi::UmpPacket::note_on_2(/*group*/0, /*channel*/1,
-                                              /*note*/60, /*vel16*/0xFFFF);
+    // Build a MIDI 2.0 note-on UMP packet; velocity = 0xABCD.
+    auto packet = midi::UmpPacket::note_on_2(/*group*/ 0, /*channel*/ 1,
+                                             /*note*/ 60, /*vel16*/ 0xABCD);
     clap_event_midi2_t ev{};
     ev.header = make_header(sizeof(ev), CLAP_EVENT_MIDI2, 13);
     ev.port_index = 0;
@@ -4275,7 +4271,7 @@ TEST_CASE("CLAP_EVENT_MIDI2 routed straight to UMP sidecar when opted in",
     REQUIRE(got.packet.message_type() == midi::UmpMessageType::Midi2ChannelVoice);
     REQUIRE(got.packet.channel() == 1);
     REQUIRE(got.packet.note_number() == 60);
-    REQUIRE(got.packet.velocity_16() == 0xFFFF);
+    REQUIRE(got.packet.velocity_16() == 0xABCD);
 }
 
 TEST_CASE("Mixed CLAP_EVENT_MIDI2 + NOTE_ON: both reach UMP sidecar",
