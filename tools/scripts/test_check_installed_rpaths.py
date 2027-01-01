@@ -97,7 +97,16 @@ def build_fixtures(out: Path) -> None:
     src.mkdir()
     (src / "runtime.c").write_text("int wgpu_fixture(void) { return 7; }\n")
     (src / "main.c").write_text(
-        "int wgpu_fixture(void);\nint main(void) { return wgpu_fixture() == 7 ? 0 : 1; }\n"
+        "#include <stdio.h>\n"
+        "#include <string.h>\n"
+        "int wgpu_fixture(void);\n"
+        "int main(int argc, char **argv) {\n"
+        "    if (argc > 1 && strcmp(argv[1], \"version\") == 0) {\n"
+        "        puts(\"Pulp SDK version: 0.0.0-test\");\n"
+        "        return 0;\n"
+        "    }\n"
+        "    return wgpu_fixture() == 7 ? 0 : 1;\n"
+        "}\n"
     )
     subprocess.run(
         [

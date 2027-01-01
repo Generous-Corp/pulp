@@ -1385,6 +1385,10 @@ if(UNIX)
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_installer_checksums.sh)
     set_tests_properties(pulp-installer-checksums PROPERTIES
         LABELS "tooling;installer" TIMEOUT 120)
+    add_test(NAME pulp-installer-release-set
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_install_release_set.py)
+    set_tests_properties(pulp-installer-release-set PROPERTIES
+        LABELS "tooling;installer" TIMEOUT 120)
     add_test(NAME install-control-broker-activation
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_install_control_broker_activation.sh)
     set_tests_properties(install-control-broker-activation PROPERTIES
@@ -1455,6 +1459,12 @@ if(Python3_Interpreter_FOUND)
                     ${CMAKE_CURRENT_SOURCE_DIR}/test_pulp_mcp_binary_smoke.py
                     $<TARGET_FILE:pulp-mcp>)
         set_tests_properties(pulp-mcp-binary-smoke PROPERTIES TIMEOUT 90)
+        if(UNIX AND PULP_ENABLE_GPU)
+            add_test(NAME pulp-audio-discovery
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/test_audio_discovery.py
+                        $<TARGET_FILE:pulp-cli> $<TARGET_FILE:pulp-mcp>)
+        endif()
     endif()
     # Visual-fidelity diff harness unit + integration tests (PIL-based). The
     # tool (tools/import-design/fidelity_diff.py) measures how close an

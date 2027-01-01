@@ -2400,10 +2400,26 @@ limit applies to the version check. The launcher lets the render finish.
 starting the engine, even with `PULP_USE_CPP=1`. Use `pulp version` without
 that override for a diagnostic warning.
 
+If a Pulp source checkout declares a different version and has its own built launcher, Pulp hands the command to that launcher first.
+
+This listing starts no measurement engine. Both `pulp audio validate list` and MCP `operation=list`
+report `available` when the engine file is in place and always set
+`release_checked` to false. The measurement checks the release. The engine is
+the `pulp-cpp` beside the launcher or MCP server. The launcher named `pulp` is
+not an engine, and a `pulp-cpp` that is only on `PATH` is not used.
+
+In a Pulp checkout MCP uses the checkout's own build. Any other project uses a
+`pulp-cpp` in its `build` folder, or else the installed one. `PULP_BUILD_DIR`
+names one build folder for MCP. If the engine is not there, the listing says so
+and a measurement exits 2.
+
 To test a different release deliberately, select a checkout build or set
 `PULP_RS_CPP_BINARY` to the engine path for the Rust launcher. Keep the returned
 `release_pair` with the result. It names the launcher and engine that produced
-it. The override still needs a readable `pulp-cpp version`.
+it. The override still needs a readable `pulp-cpp version`. Explicit overrides
+and external MCP checkout engines carry this identity even when versions
+match. A launcher or server that automatically selects its own matching
+build forwards the native report unchanged.
 
 If an alternate engine returns an incomplete or contradictory validation
 report, `companion-report-unavailable` means the result cannot be trusted.
@@ -2432,6 +2448,8 @@ pulp audio scope [target] --window 2048 --trigger rising-zero --channel 0 [--jso
 pulp audio scope --input-wav tone.wav --window 2048 [--json scope.json] [--png scope.png]
 pulp audio spectrogram <file> --png <out.png> [--fft 2048 --hop 512 --window hann --scale linear|log|mel --db-range 90 --start s --end s --channel n --width px --height px --json <sidecar> --absolute-paths]
 pulp audio waveform <file> --png <out.png> [--start s --end s --channel n --width px --height px --select a,b --json <sidecar> --absolute-paths]
+pulp audio validate list [--json]
+pulp audio validate doctor capture.wav --loudness --lra-max 15 --json
 pulp audio validate summarize <file.wav> [--json] [--absolute-paths]
 pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
 pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase <hz,...> [--channel <n>] [--group-delay-expect <samples> [--group-delay-tolerance <samples>]] [--json]
@@ -2542,6 +2560,7 @@ same mistake as reading it as a pass.
 | `inspect` | Report a file's byte layout without decoding it: regions with offsets and sizes, parsed header fields, stream facts, specification-violation warnings, and the in-memory decoder's verdict; `--json` emits `pulp.audio.file_inspect.v1`. Reads only headers, so a multi-gigabyte file costs the same as a 44-byte one |
 | `spectrogram` | Display-only spectrogram PNG of an audio file (STFT over memory-mapped windows, linear/log/mel axis, fixed palette, burned-in footer) with a `pulp.audio.image.v1` sidecar. Exit `2` when there is nothing to render |
 | `waveform` | Display-only peak waveform PNG from `WaveformOverview` levels with red clip markers at or above full scale, plus the same sidecar. Exit `2` when there is nothing to render |
+| `validate list` | Use `--json` for `pulp.audio.validate-discovery.v1` or call `pulp_audio_validate` with only `{"operation":"list"}`. Each check reports prerequisites, MCP support, CLI availability and a next step. The separate advisory delegate reports installation status only. This listing starts no measurement engine. Unknown list flags exit 1. MCP measurements require `file` and return `exit_code` 2 if the CLI is missing. |
 | `validate summarize` | Decode a WAV and print an agent-readable signal summary (peak/RMS/DC/dominant pitch); `--json` emits `pulp.audio.summarize.v1` with the input named by basename unless `--absolute-paths` |
 | `validate doctor` | Read THD/THD+N (`--thd`) or spectrum magnitude (`--response`) from one WAV. Use `--phase` with a dry reference for transfer phase and group delay. Use `--latency` with paired dry/wet files to compare measured delay with a reported sample count. Aliasing (`--aliasing`) reports resolved fold components, detection floor, residual and model limits. Sidebands (`--sidebands`) classify carrier ± modulation harmonics and residual in dBc. Loudness (`--loudness`) reports LUFS/LRA/sample and true peak with per-reading availability. |
 | `validate compare` | Check the worst channel of two WAVs against a dBFS limit. Use `null` for the peak sample difference or `spectral` for the RMS difference between whole-record magnitudes. |
@@ -3077,6 +3096,44 @@ pulp sdk clean                                # Remove all cached SDK versions
 ```
 
 Set `PULP_HOME` to relocate the SDK cache, asset cache, and config root.
+
+### Installing the CLI on macOS and Linux
+
+The shell installer unpacks each release in a temporary directory. For
+current releases, the launcher (`pulp`), native engine (`pulp-cpp`) and MCP
+server (`pulp-mcp`) must all report the requested version. A failed check
+leaves the existing tools in place. Resolve any missing library named in
+the error, then retry with the complete archive for your platform.
+
+Close running Pulp tools before replacing them. The installer stages
+files on the destination volume and checks the paths first. If a
+replacement fails or you interrupt the installer, it tries to restore
+the previous files. Stop all installers before manual recovery. Keep
+`.pulp-install`, including `old`, `undo` and the recovery plan in `files`
+and `undo-dirs`. Preserve other writers’ files. If the state
+or plan is unclear, keep the saved copies and install in a new directory.
+For a stale cleanup marker, use the printed command to remove only the
+empty marker after confirming no updater is running. Then retry.
+A later SDK or optional broker failure leaves the CLI installed.
+
+For older pins, the installer requires the engine from 0.78.0 and the server
+from 0.102.0. It checks the version of each companion in the archive even
+when optional. Each check allows 30 seconds for startup. Launchers before
+1.310.0 lack a passive `--version` flag, so the installer only checks that
+the launcher file is usable. If an old release omits the server, check the
+existing `pulp-mcp` and `PULP_MCP_BINARY` before using MCP with that pin.
+
+Set `PULP_SKIP_SDK_INSTALL=1` to skip the matching SDK. The installer
+preserves project pins.
+Run `pulp doctor --versions --json` inside the project to see its pin.
+
+The installer confirms SDK metadata after a successful download or cache
+lookup. It checks the downloaded entry in `pulp sdk status`, `version.txt`,
+the CMake package version and the exported Pulp targets. Build the project
+to test its dependencies. If the cache is incomplete, move only the named
+version directory aside and run the printed retry command.
+
+### SDK archive verification
 
 `pulp sdk install` verifies the downloaded SDK archive against the release's `SHA256SUMS` before extracting it, under the same rules as [`pulp upgrade`](#upgrade): a mismatch or a missing manifest on a release at or above `checksum_manifest_floor` refuses the install; older manifest-less releases install with a warning.
 

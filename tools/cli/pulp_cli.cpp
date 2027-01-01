@@ -56,7 +56,8 @@ static const Command commands[] = {
     {"cache", "Manage SDK and asset cache", cmd_cache},
     {"bench", "Compare plugin bundles with paired controls and statistics", cmd_bench},
     {"audio",
-     "Render offline audio and validate phase, group delay, latency, loudness, aliasing, "
+     "List checks with audio validate list, render offline and validate phase, group delay, "
+     "latency, loudness, aliasing, "
      "sidebands and spectral differences",
      cmd_audio},
 #if PULP_ENABLE_PROJECT_PACKAGE
@@ -586,6 +587,9 @@ int main(int argc, char* argv[]) {
         return cmd_bench(args);
     if (command == "authority")
         return cmd_authority(args);
+
+    if (command == "audio" && args.size() >= 2 && args[0] == "validate" && args[1] == "list")
+        return cmd_audio(args);
 
     pulp_debug("main: update-banner enter");
     maybe_emit_update_banner_and_refresh(command);

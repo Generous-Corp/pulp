@@ -46,7 +46,8 @@ edit, analysis, and playback metadata under namespaced `extensions` keys.
 To check a verified sample offline, run `pulp audio validate doctor sample.wav --loudness --json`.
 On exit 2, read `reason` and check `availability` for each value. A short sample can have
 integrated loudness even when its loudness range is unavailable. If the reason
-names a version mismatch, check `pulp doctor --versions --json` before retrying.
+names a version mismatch, run `pulp doctor --versions --json`. Reinstall the
+matching CLI tools and restart MCP before changing the sample or its metadata.
 
 Sampler Heritage profile JSON is not a content pack: validate, canonicalize,
 inspect, and render it with `pulp audio heritage ...`. Use `pulp content` only
@@ -74,6 +75,9 @@ The `pulp content` command reference lives in the `content` section of
 When you change a content subcommand or flag, update both and run `tools/check-docs.sh`.
 
 ## Agent Workflow
+
+For a WAV from a content pack, run `pulp audio validate list` to choose
+an offline check. A measurement cannot establish pack provenance.
 
 1. Validate the pack.
 2. Preview against the trusted plugin runtime manifest when available, and explain content id, version, capabilities, target plugin, supported kinds, and reload/restart policy.
