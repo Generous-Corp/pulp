@@ -565,6 +565,10 @@
         "kind": "git-tag",
         "ref": "1.5.9"
       },
+      "advisories_reviewed": [
+        {"id": "OSV-2020-778", "reason": "Judged fixed in 1.5.9 from reading the decoder (a repeated sub-metadata name now stops decoding instead of freeing the node still being written, and entry sizes are bounded); not reproduced."},
+        {"id": "OSV-2020-828", "reason": "Judged fixed in 1.5.9 from reading the decoder (a repeated sub-metadata name now stops decoding instead of freeing the node still being written, and entry sizes are bounded); not reproduced."}
+      ],
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "notes": "Optional, only fetched when PULP_ENABLE_DRACO=ON. Codex 2026-04-21 wave 2 P2 on #565: reclassified from the developer-supplied vendor-SDK carve-out into the normal dependency graph so strict audits and upstream-drift checks cover it.",
@@ -1633,6 +1637,10 @@
         "kind": "git-tag",
         "ref": "v3.12.3"
       },
+      "advisories_reviewed": [
+        {"id": "CVE-2026-8295", "reason": "Not present: the document-builder string_builder::escape_and_append does not exist in v3.12.3."},
+        {"id": "CVE-2026-88358", "reason": "Not present: dom::parser::parse_unpadded does not exist in v3.12.3."}
+      ],
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "link_targets": ["simdjson", "simdjson::simdjson"],
