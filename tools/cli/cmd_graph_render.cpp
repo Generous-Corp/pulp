@@ -9,6 +9,7 @@
 #include <choc/text/choc_JSON.h>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -370,11 +371,50 @@ int render_graph(pulp::host::SignalGraph& graph,
                                          pulp::audio::WavReplace::FailIfExists))
             return fail("output_failed", "could not write mix WAV output", 1);
         publications.emplace_back(staged_mix, mix_path);
-        if (const auto error = publish_staged_graph_wavs(publications, [](std::size_t) {}))
-            return fail(error == std::errc::file_exists ? "output_exists" : "output_failed",
-                        "could not publish all WAV outputs without replacement; earlier published "
-                        "files may remain",
-                        error == std::errc::file_exists ? 2 : 1);
+        const auto published = publish_staged_graph_wavs(publications, [&](std::size_t index) {
+#if PULP_CLI_GRAPH_STEM_TEST_HOOKS
+            // Test-only interleaving: create a valid competing mix after both stems link.
+            if (index + 1 == stem_paths.size())
+                if (const char* source = std::getenv("PULP_GRAPH_STEM_TEST_MIX_SOURCE")) {
+                    std::error_code ignored;
+                    std::filesystem::copy_file(source, mix_path,
+                                               std::filesystem::copy_options::none, ignored);
+                }
+#else
+            (void)index;
+#endif
+        });
+        if (published.error) {
+            const bool exists = published.error == std::errc::file_exists;
+            const char* code = exists ? "output_exists" : "output_failed";
+            const char* message = "could not publish all WAV outputs without replacement";
+            if (json) {
+                auto result = choc::value::createObject("GraphRenderError");
+                result.addMember("valid", false);
+                result.addMember("complete", false);
+                result.addMember("code", code);
+                result.addMember("message", message);
+                auto paths = choc::value::createEmptyArray();
+                for (std::size_t index = 0; index < published.published_count; ++index)
+                    paths.addArrayElement(publications[index].second.string());
+                result.addMember("published_paths", std::move(paths));
+                result.addMember("failed_destination", published.failed_destination.string());
+                std::cout << choc::json::toString(result) << '\n';
+            } else {
+                std::cerr << "pulp graph: " << message << "; published paths:";
+                if (published.published_count == 0)
+                    std::cerr << " none";
+                for (std::size_t index = 0; index < published.published_count; ++index)
+                    std::cerr << ' '
+                              << choc::json::getEscapedQuotedString(
+                                     publications[index].second.string());
+                std::cerr << "; failed destination: "
+                          << choc::json::getEscapedQuotedString(
+                                 published.failed_destination.string())
+                          << '\n';
+            }
+            return exists ? 2 : 1;
+        }
     } else if (!options.output.empty()) {
         pulp::audio::AudioFileData file;
         file.sample_rate = static_cast<std::uint32_t>(sample_rate);
@@ -388,6 +428,7 @@ int render_graph(pulp::host::SignalGraph& graph,
     if (json) {
         auto result = choc::value::createObject("GraphRender");
         result.addMember("valid", true);
+        result.addMember("complete", true);
         result.addMember("code", patch_code(Code::Ok));
         result.addMember("frames", static_cast<std::int64_t>(frames));
         result.addMember("sample_rate", sample_rate);

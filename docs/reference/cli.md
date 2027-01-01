@@ -1693,8 +1693,23 @@ at 48 kHz when no input is given. Unknown or repeated options are refused with
 `invalid_option` (exit 2). The JSON result reports `frames`, `sample_rate`,
 `channels` (the input channel count, at least 2), `blocks`, and `peak`, the
 largest absolute output sample over all channels, so a silent render is visible
-without reading the WAV. Unresolved node types, prepare failures and non-finite
-output (`non_finite_output`) return exit 1. The MCP `pulp_graph` tool exposes the read-only `inspect`,
+without reading the WAV. With `--stems`, one audio output boundary must have 4,
+6, ... 16 channels arranged as stereo track pairs, and `--output MIX.wav` is
+required. The command stages one float WAV per pair and their stereo sum, then
+publishes `MIX.stem-1.wav`, `MIX.stem-2.wav`, and `MIX.wav` without replacing
+existing names. This requires a destination filesystem that supports hard
+links; a filesystem that refuses them returns `output_failed` (exit 1). JSON
+success reports mix `channels: 2`, graph `raw_channels`, ordered `stems`, and
+`complete: true`.
+
+A late name collision returns `output_exists` (exit 2). Its text response names
+each path successfully linked before the failure and the failed destination;
+JSON returns `valid: false`, `complete: false`, `published_paths`, and
+`failed_destination`. Another writer may replace a previously linked path, so
+the list records publication attempts, not current ownership. File names alone
+do not prove a complete set; use the exit-0 response. The command does not
+delete final names after a failure. Unresolved node types, prepare failures and
+non-finite output (`non_finite_output`) return exit 1. The MCP `pulp_graph` tool exposes the read-only `inspect`,
 `validate`, `explain`, `diff`, `render`, `probe`, `report` and `catalog` operations, and `fmt` forced to
 `--notation`, so it prints and never writes; file writing stays in the CLI.
 

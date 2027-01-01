@@ -203,6 +203,7 @@ TEST_CASE("graph render writes two stereo stems whose sum is the mix",
     REQUIRE(rendered.exit_code == 0);
     REQUIRE(rendered.stderr_output.empty());
     const auto report = choc::json::parse(rendered.stdout_output);
+    REQUIRE(report["complete"].getBool());
     REQUIRE(report["output"].getString() == mix_path.string());
     REQUIRE(report["channels"].getInt64() == 2);
     REQUIRE(report["raw_channels"].getInt64() == 4);
@@ -290,7 +291,9 @@ TEST_CASE("late stem publication collision preserves another writer's replacemen
             fs::rename(replacement, first);
             std::ofstream(second, std::ios::binary) << "second destination held";
         });
-    REQUIRE(result == std::errc::file_exists);
+    REQUIRE(result.error == std::errc::file_exists);
+    REQUIRE(result.published_count == 1);
+    REQUIRE(result.failed_destination == second);
     std::ifstream kept_first(first, std::ios::binary);
     std::ifstream kept_second(second, std::ios::binary);
     std::string first_text;
@@ -299,6 +302,68 @@ TEST_CASE("late stem publication collision preserves another writer's replacemen
     std::getline(kept_second, second_text);
     REQUIRE(first_text == "another writer");
     REQUIRE(second_text == "second destination held");
+}
+
+TEST_CASE("graph CLI late mix collision reports partial publication without a false complete set",
+          "[cli][shellout][graph][stems]") {
+    if (!fs::exists(pulp_binary()))
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-graph-late-mix");
+    fs::create_directories(dir);
+    pulp::host::SignalGraph graph;
+    const auto input = graph.add_input_node(4, "tracks");
+    const auto output = graph.add_output_node(4, "stereo pairs");
+    for (int channel = 0; channel < 4; ++channel)
+        REQUIRE(graph.connect(input, channel, output, channel));
+    const auto patch = dir / "two-tracks.pulpgraph";
+    std::ofstream(patch, std::ios::binary) << pulp::host::GraphSerializer::to_json(graph);
+    pulp::audio::AudioFileData source;
+    source.sample_rate = 48000;
+    source.channels.resize(4, std::vector<float>(128, 0.1f));
+    const auto input_wav = dir / "tracks.wav";
+    REQUIRE(
+        pulp::audio::write_wav_file(input_wav.string(), source, pulp::audio::WavBitDepth::Float32));
+    pulp::audio::AudioFileData competing_mix;
+    competing_mix.sample_rate = 48000;
+    competing_mix.channels.resize(2, std::vector<float>(128, -0.4f));
+    const auto competing_path = dir / "competing.wav";
+    REQUIRE(pulp::audio::write_wav_file(competing_path.string(), competing_mix,
+                                        pulp::audio::WavBitDepth::Float32));
+    ScopedEnvVar collision("PULP_GRAPH_STEM_TEST_MIX_SOURCE");
+    collision.set(competing_path.string());
+    for (const bool json : {true, false}) {
+        const auto mix_path = dir / (json ? "json-mix.wav" : "text-mix.wav");
+        std::vector<std::string> args{"graph",           "render",           patch.string(),
+                                      "--input",         input_wav.string(), "--output",
+                                      mix_path.string(), "--stems"};
+        if (json)
+            args.push_back("--json");
+        const auto result = run_pulp(args);
+        INFO(result.stdout_output << result.stderr_output);
+        REQUIRE(result.exit_code == 2);
+        const auto first = dir / (json ? "json-mix.stem-1.wav" : "text-mix.stem-1.wav");
+        const auto second = dir / (json ? "json-mix.stem-2.wav" : "text-mix.stem-2.wav");
+        if (json) {
+            REQUIRE(result.stderr_output.empty());
+            const auto report = choc::json::parse(result.stdout_output);
+            REQUIRE_FALSE(report["valid"].getBool());
+            REQUIRE_FALSE(report["complete"].getBool());
+            REQUIRE(report["code"].getString() == "output_exists");
+            REQUIRE(report["published_paths"].size() == 2);
+            REQUIRE(report["published_paths"][std::uint32_t{0}].getString() == first.string());
+            REQUIRE(report["published_paths"][std::uint32_t{1}].getString() == second.string());
+            REQUIRE(report["failed_destination"].getString() == mix_path.string());
+        } else {
+            REQUIRE(result.stdout_output.empty());
+            REQUIRE(result.stderr_output.find(first.string()) != std::string::npos);
+            REQUIRE(result.stderr_output.find(second.string()) != std::string::npos);
+            REQUIRE(result.stderr_output.find(mix_path.string()) != std::string::npos);
+            REQUIRE(result.stderr_output.find("failed destination") != std::string::npos);
+        }
+        REQUIRE(fs::exists(first));
+        REQUIRE(fs::exists(second));
+        REQUIRE(read_file(mix_path) == read_file(competing_path));
+    }
 }
 
 TEST_CASE("graph CLI fmt prints the C++ canonical notation for flow 1 and flow 2",

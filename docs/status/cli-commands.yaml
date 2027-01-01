@@ -416,7 +416,10 @@ commands:
         description: "Emit machine-readable result and error codes. For graph and notation files the code is the C++ GraphPatchDiagnostic name (Ok, SyntaxError, UnknownNode, UnknownPort, KindMismatch, IllegalCycle, Duplicate, InvalidDocument, UnsupportedContract, ParameterOutOfRange, RestoreFailed, ResourceLimit, FileUnreadable, SampleRateMismatch, UnsupportedChannelLayout); CLI-only codes (missing_option, invalid_option, missing_input, probe/render/save codes) are listed in reference/cli.md#graph"
       - name: --output
         kind: option
-        description: "render: write the offline render to a float WAV file at the render's sample rate. save (required): the path the graph document is written to"
+        description: "render: write the offline render to a float WAV file at the render's sample rate (required with --stems). save (required): the path the graph document is written to"
+      - name: --stems
+        kind: flag
+        description: "render only: publish one stereo float WAV per graph output pair and their stereo mix without replacing names; requires a 4..16 channel output boundary in even pairs and --output. Success is confirmed by exit 0; a late collision reports published_paths and failed_destination"
       - name: --saved-identity
         kind: flag
         description: "save only: write the saved-identity v7 envelope (persisted authored node IDs) that graph diff reads; a plain input whose connections did not all restore is refused (InvalidDocument, connection_not_restored); save, fmt and canonicalize refuse an input with a node record the loader could not add (InvalidDocument, node_not_restored). Saved-identity inputs keep the envelope on save, fmt and canonicalize without the flag"
