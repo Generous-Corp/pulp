@@ -311,6 +311,13 @@ fingerprint, and move a comment-only note into the `.cpp` when either holds it.
 
 ## Public-header fingerprint refresh
 
+The cymbal, Karplus-Strong string and snare are reviewed infrastructure. The
+cymbal and both string render paths read the delay before writing, so their tap
+offset accounts for the pending write. A zero snare layer level ends that layer's
+strike. Positive level changes preserve its envelope. When changing these
+implementations, refresh the affected registry fingerprints and run the numeric
+onset and layer lifecycle tests alongside the manifest check.
+
 A usage note in `pulp/signal/biquad.hpp` still changes its reviewed fingerprint.
 Refresh the `REVIEWED_HEADERS` entry and regenerate its surface record. Keep
 the `signal.sos-cascade` capability contract unchanged when only the comment

@@ -365,6 +365,12 @@ fn main() -> ExitCode {
     if let Some(rc) = pulp_rs::stale_cli::preflight_system(&argv) {
         return ExitCode::from(u8::try_from(rc & 0xff).unwrap_or(1));
     }
+    // Installers need the identity of this launcher even if rollback is
+    // active or the native engine is missing.
+    if matches!(argv.as_slice(), [flag] if flag == "--version" || flag == "-V") {
+        println!("{}", pulp_rs::build_info::cli_version_string());
+        return ExitCode::SUCCESS;
+    }
     // Rollback lever. When `$PULP_USE_CPP=1` is set, skip the Rust
     // dispatch entirely and exec the C++ binary with the user's full
     // argv unchanged.
@@ -607,12 +613,6 @@ fn command_may_reconcile_control_broker(command: Option<&std::ffi::OsStr>) -> bo
 // per-command helpers would double the file with no readability win.
 #[allow(clippy::too_many_lines)]
 fn real_main() -> Result<(), ExitCode> {
-    // Only the number: both installers print it after the word "pulp".
-    if std::env::args().skip(1).eq(["--version"]) || std::env::args().skip(1).eq(["-V"]) {
-        println!("{}", pulp_rs::build_info::cli_version_string());
-        return Ok(());
-    }
-
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(err) => return Err(clap_exit_code(&err)),

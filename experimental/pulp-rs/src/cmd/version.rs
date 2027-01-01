@@ -177,6 +177,7 @@ pub fn run(json: bool, out: &mut impl Write) -> Result<()> {
 
 fn show(json: bool, out: &mut impl Write) -> Result<()> {
     let cwd = std::env::current_dir().map_err(|e| CliError::io(".", e))?;
+    crate::fallthrough::warn_if_mixed();
     let snap = version_info::collect(&cwd);
 
     if json {
