@@ -301,13 +301,17 @@ view for this model. It is an opt-in host-backed widget: including and using it
 requires host headers and symbols, so consumers link both libraries directly.
 
 ```cmake
-target_link_libraries(my_graph_editor PRIVATE pulp::view pulp::host)
+target_link_libraries(my_graph_editor PRIVATE pulp::view pulp::view-graph-editor)
 ```
+
+For a `GraphEditorView editor(graph)`, call `editor.set_editor_ink_enabled(true)` to show wires and selection outlines. Call `editor.set_overview_visible(true)` for a map you can click to recenter.
+Pan with the wheel or middle drag. Pinch or hold Command (Ctrl outside macOS) and scroll to zoom. Shift-click to toggle nodes in the selection.
+Drag the selection or nudge it with arrows. Use Command/Ctrl+Z to undo and add Shift to redo. These controls act on the focused view. There is no remote editing command.
 
 The declaration is unavailable when the host headers are unavailable, including
 iOS builds; guard conditional use with `PULP_VIEW_HAS_GRAPH_EDITOR_VIEW`.
 
-`pulp::view::PluginManagerPanel` follows the same link boundary because its
+`pulp::view::PluginManagerPanel` links `pulp::view` and `pulp::host` because its
 model uses the host scanner. Link both targets when you instantiate it, and
 guard conditional use with `PULP_VIEW_HAS_PLUGIN_MANAGER_PANEL`.
 
