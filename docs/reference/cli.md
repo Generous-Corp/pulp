@@ -3063,6 +3063,30 @@ offline captures without duplicating trigger or measurement logic. `--png` is
 offline-only and writes a deterministic trace image of the acquired real
 samples.
 
+### Installing the CLI on Windows
+
+Close the running tools before using `install.ps1`. Use a local NTFS
+directory where `fsutil file queryFileID` can read file IDs. Use
+`PULP_INSTALL_DIR` to choose the destination. `PULP_NO_MODIFY_PATH=1`
+keeps the installer from changing PATH or the MCP setting.
+
+The installer checks the archive and the versions of `pulp.exe`,
+`pulp-cpp.exe` and `pulp-mcp.exe` before replacing any current tool.
+For older releases, it requires the engine from 0.78.0 and the server
+from 0.102.0. It checks any included companion. Before 1.310.0 the launcher
+has no version flag, so the installer checks the launcher file only.
+
+If a replacement fails, the installer tries to restore the previous files.
+If it stops during recovery, stop all installers and keep `.pulp-install`,
+including `plan.json`, `old` and `undo`. Check both the file ID and SHA256
+before restoring a backup or removing a newly installed file. Preserve any
+file another writer may own. If ownership is unclear, install in a new
+directory. Follow the printed instructions for a stale cleanup marker.
+
+After installation, restart MCP and run `pulp doctor --versions --json`.
+The PowerShell installer installs CLI tools. Install the SDK separately
+with `pulp sdk install --version X.Y.Z` if needed.
+
 ### sdk
 
 **Status**: usable

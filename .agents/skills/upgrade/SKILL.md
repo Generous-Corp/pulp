@@ -14,6 +14,17 @@ requires:
 
 # upgrade
 
+## Windows installer recovery
+
+Close running tools. For `install.ps1`, choose a local NTFS directory that
+allows `fsutil file queryFileID`. A refused release needs the complete
+archive and working dependencies. If recovery stops, keep `.pulp-install`.
+Stop all installers. Read `plan.json` and check both file IDs and SHA256
+before restoring backups from `old` or removing additions. Keep files in
+`undo` when ownership is unclear. Install in another directory if needed.
+Restart MCP and check `pulp doctor --versions --json`. The SDK and the
+project pin are separate.
+
 ## When this skill applies
 
 - User asks to upgrade, update, or bump the Pulp CLI.

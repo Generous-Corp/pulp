@@ -81,13 +81,13 @@ if(NOT PULP_WCLAP_CHOC_INCLUDE)
     set(PULP_WCLAP_CHOC_INCLUDE "${choc_wclap_SOURCE_DIR}")
 endif()
 
-# CLAP headers (header-only, MIT). Fetched to match the native pin (1.2.10).
+# CLAP headers (header-only, MIT). Fetched to match the native pin (1.2.11).
 if(NOT PULP_WCLAP_CLAP_INCLUDE)
     include(FetchContent)
     FetchContent_Declare(
         clap_wclap
         GIT_REPOSITORY https://github.com/free-audio/clap.git
-        GIT_TAG 1.2.9
+        GIT_TAG 1.2.11
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(clap_wclap)
     set(PULP_WCLAP_CLAP_INCLUDE "${clap_wclap_SOURCE_DIR}/include")
