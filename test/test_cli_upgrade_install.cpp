@@ -9,6 +9,7 @@
 
 #include "support/unique_temp_dir.hpp"
 #include "tools/cli/upgrade_install.hpp"
+#include "tools/cli/upgrade_repair.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -1054,6 +1055,21 @@ TEST_CASE("installed_mcp_server identifies the release sibling payload",
     REQUIRE(ui::installed_mcp_server(installed).filename() ==
             ui::mcp_binary_name());
     REQUIRE(ui::installed_mcp_server({}).empty());
+}
+
+TEST_CASE("Windows repair guidance quotes only an unambiguous directory",
+          "[cli][upgrade][native-upgrade]") {
+    using pulp::cli::windows_repair_directory;
+    CHECK(windows_repair_directory(L"C:\\bin\\pulp.exe") == "'C:\\bin'");
+    CHECK(windows_repair_directory(L"D:\\user's bin\\pulp.exe") == "'D:\\user''s bin'");
+    CHECK(windows_repair_directory(L"C:\\pulp.exe") == "'C:\\'");
+    CHECK(windows_repair_directory(L"\\\\host\\share\\pulp.exe") == "'\\\\host\\share'");
+    const auto long_path = L"C:\\" + std::wstring(300, L'x') + L"\\pulp.exe";
+    CHECK(windows_repair_directory(long_path) == "'C:\\" + std::string(300, 'x') + "'");
+    for (const auto* bad :
+         {L"", L"bin\\pulp.exe", L"C:bin\\pulp.exe", L"C:\\\u00e9\\pulp.exe",
+          L"C:\\a\u2019s\\pulp.exe", L"C:\\a\nb\\pulp.exe", L"C:\\a\rb\\pulp.exe"})
+        CHECK(windows_repair_directory(bad).empty());
 }
 
 TEST_CASE("native upgrade routes explicit installs to read-only repair guidance",

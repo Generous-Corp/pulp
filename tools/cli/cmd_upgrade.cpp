@@ -4,7 +4,10 @@
 #include "json_writer.hpp"
 #include "migration_index.hpp"
 #include "update_check.hpp"
+#include "upgrade_repair.hpp"
 #include "upgrade_url.hpp"
+
+#include <pulp/platform/win32_sane.hpp>
 
 #include <iostream>
 #include <optional>
@@ -14,15 +17,6 @@
 namespace uc = pulp::cli::update_check;
 namespace mig = pulp::cli::migration;
 
-// ── Cache location helpers (shared with pulp_cli.cpp dispatch path) ─────────
-
-fs::path update_cache_path() {
-    auto home = pulp_home();
-    if (home.empty())
-        return {};
-    return home / "update-cache.json";
-}
-
 namespace {
 
 bool updates_disabled() {
@@ -31,7 +25,7 @@ bool updates_disabled() {
 
 // Even a version query can trigger an older tool's startup hook. Build the
 // instructions from this executable's path without inspecting or running siblings.
-int refuse_native_install(const fs::path& self, const std::string& target) {
+int refuse_native_install(const std::string& target) {
     std::cerr << "pulp upgrade: the native engine cannot install CLI tools.\n"
                  "If the Rust launcher works, run: pulp upgrade --install";
     if (!target.empty())
@@ -39,29 +33,31 @@ int refuse_native_install(const fs::path& self, const std::string& target) {
     std::cerr << "\n";
 
 #ifdef _WIN32
-    // PowerShell also treats typographic quotation marks as string delimiters.
-    constexpr auto unsafe = L"\r\n\u2018\u2019\u201a\u201b";
-    constexpr auto apostrophe = "''";
+    std::wstring path(32768, L'\0');
+    const auto n = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    path.resize(n < path.size() ? n : 0);
+    auto quoted = pulp::cli::windows_repair_directory(path);
 #else
-    constexpr auto unsafe = "\r\n";
-    constexpr auto apostrophe = "'\\''";
-#endif
-    const bool known = self.is_absolute() && self.has_filename() &&
-                       self.native().find_first_of(unsafe) == fs::path::string_type::npos;
-    if (!known)
-        std::cerr << "The installation directory must be given. Replace the placeholder:\n# ";
-    else
-        std::cerr << "Otherwise, restore this directory with the installer:\n";
-
-    const auto dir = known ? self.parent_path().string() : "<absolute-install-directory>";
-    std::string quoted = "'";
-    for (const char c : dir) {
-        if (c == '\'')
-            quoted += apostrophe;
-        else
-            quoted += c;
+    const auto self = current_executable_path();
+    std::string quoted;
+    if (self.is_absolute() && self.has_filename() &&
+        self.native().find_first_of("\r\n") == std::string::npos) {
+        quoted = "'";
+        for (const char c : self.parent_path().string()) {
+            if (c == '\'')
+                quoted += "'\\''";
+            else
+                quoted += c;
+        }
+        quoted += '\'';
     }
-    quoted += '\'';
+#endif
+    if (quoted.empty()) {
+        std::cerr << "The installation directory must be given. Replace the placeholder:\n# ";
+        quoted = "'<absolute-install-directory>'";
+    } else {
+        std::cerr << "Otherwise, restore this directory with the installer:\n";
+    }
 #ifdef _WIN32
     std::cerr << "$env:PULP_INSTALL_DIR = " << quoted << "; ";
     if (!target.empty())
@@ -76,6 +72,18 @@ int refuse_native_install(const fs::path& self, const std::string& target) {
 #endif
     return 2;
 }
+
+} // namespace
+
+// ── Cache location helpers (shared with pulp_cli.cpp dispatch path) ─────────
+
+fs::path update_cache_path() {
+    auto home = pulp_home();
+    if (home.empty()) return {};
+    return home / "update-cache.json";
+}
+
+namespace {
 
 int report_native_version(bool json, const std::string& from, const std::string& to) {
     const bool disabled = updates_disabled();
@@ -239,5 +247,5 @@ int cmd_upgrade(const std::vector<std::string>& args) {
         std::cerr << "pulp upgrade: installation disabled by PULP_UPDATE_CHECK_DISABLED=1\n";
         return 2;
     }
-    return refuse_native_install(current_executable_path(), to_override);
+    return refuse_native_install(to_override);
 }
