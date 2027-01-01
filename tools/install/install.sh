@@ -703,6 +703,8 @@ else
                             continue
                         }
                     }
+                    # A colon inside an expansion separates nothing. Its value is unknown.
+                    if (q != sq && substr(line, i) ~ /^(\$[({]|`)/) return 0
                     if (q != "" && c == q) { q = ""; continue }
                     if (q == "" && (c == sq || c == "\"")) { q = c; continue }
                     if (q == "" && (c == ";" || (fish && c == "#" && part == ""))) break

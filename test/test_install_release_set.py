@@ -171,6 +171,9 @@ class ReleaseInstall(unittest.TestCase):
             ("sh", f'export PATH="{self.dest} #1":$PATH', False),
             ("sh", f'export PATH="{self.dest}"-old:$PATH', False),
             ("fish", f"set -gx PATH {fish}/preview $PATH", False),
+            ("sh", f'export PATH="${{TOOLS:-/usr/bin:{self.dest}:/bin}}:$PATH"', False),
+            ("sh", f'export PATH="{self.dest}:${{TOOLS:-/usr/bin}}:$PATH"', True),
+            ("sh", "export PATH=" + shlex.quote(f"${{TOOLS:-/usr/bin}}:{self.dest}") + ":$PATH", True),
         ]:
             with self.subTest(statement=statement):
                 profile = self.home / (".profile" if shell == "sh" else ".config/fish/config.fish")
