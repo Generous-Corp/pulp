@@ -798,6 +798,13 @@ directly—the shared helpers contain exceptions.
 
 ## Gotchas
 
+- **Every AU claims `sandboxSafe` unless it declares otherwise.** A plug-in
+  that needs network or unrestricted files states `PERMISSIONS` on
+  `pulp_add_plugin()`, which writes `resourceUsage` in place of `sandboxSafe`
+  (Apple's header says not to state both). This mapping is provisional until
+  measured in a host. AU v2 has no key for a microphone or a listening socket.
+  See [Permissions](../../../docs/reference/cmake.md#permissions).
+
 ### The host's timeline sample position is a double — round it, never truncate
 
 `CallHostTransportState` reports `outCurrentSampleInTimeLine` as a `Float64`, and some hosts send a value a hair below the true sample: REAPER reports `13823.9999` for sample `13824`. A `static_cast<int64_t>` truncates it, so `position_samples` steps back one sample and then jumps two on the next block. Convert through `pulp::format::detail::host_sample_position()` (`detail/host_sample_position.hpp`). It returns the nearest sample (`std::round`, independent of the rounding mode), or `nullopt` for a non-finite or out-of-range value; leave `TransportField::SamplePosition` unset in that case.

@@ -2518,3 +2518,9 @@ header fingerprint and regenerate its surface fragment with
 that non-finite stream samples cannot enter recursive delay or all-pass state,
 and keep the capability keys empty because these processors are not standalone
 agent bindings.
+
+## Plug-in sandbox permissions are separate
+
+Network, microphone and file access of built plug-ins is not an agent
+capability. It lives in `tools/permissions/permissions.json`, installed beside
+the CMake modules.
