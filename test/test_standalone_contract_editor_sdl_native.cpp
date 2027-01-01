@@ -8,6 +8,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "standalone_contract_editor_sdl_platform.hpp"
 #include "standalone_contract_editor_sdl_window.hpp"
 #include "support/plain_contract_processor.hpp"
 
