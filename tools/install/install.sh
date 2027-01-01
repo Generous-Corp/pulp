@@ -692,9 +692,45 @@ has_server=0
 if [ "$HAS_MCP" = 1 ] && [ -x "$INSTALL_DIR/pulp-mcp" ]; then
     has_server=1
 fi
+# Compare only complete installer-managed blocks, without executing profile text.
+# The inherited value can belong to an earlier install whose files are gone.
+managed_server_matches() {
+    managed_quoted=$(quote_for_shell "$PULP_MCP_BINARY")
+    PULP_MANAGED_VALUE="$PULP_MCP_BINARY" PULP_MANAGED_QUOTED="$managed_quoted" awk '
+        BEGIN { sq = sprintf("%c", 39); dq = sprintf("%c", 34) }
+        $0 == "# >>> Pulp MCP (managed by installer) >>>" { starts++; inside=1; next }
+        $0 == "# <<< Pulp MCP (managed by installer) <<<" { ends++; inside=0; closed=1; next }
+        inside {
+            lines++
+            value = ENVIRON["PULP_MANAGED_VALUE"]
+            quoted = ENVIRON["PULP_MANAGED_QUOTED"]
+            posix = "export PULP_MCP_BINARY=" quoted
+            fishline = "set -gx PULP_MCP_BINARY " quoted
+            bashline = "if [ -z \"${PULP_MCP_BINARY+x}\" ]; then " posix "; fi"
+            if ($0 == posix || $0 == fishline || $0 == bashline) matched=1
+            # Older installer blocks used double quotes for simple literal paths.
+            if (value !~ /[\\"$`]/ && $0 == "export PULP_MCP_BINARY=" dq value dq) matched=1
+        }
+        END { exit !(starts == 1 && ends == 1 && closed && !inside && lines == 1 && matched) }
+    ' "$1" 2>/dev/null
+}
+
+managed_server_selected() {
+    case "$SHELL_NAME" in
+        bash)
+            managed_server_matches "$HOME/.bashrc" ||
+            managed_server_matches "$HOME/.bash_profile" ||
+            managed_server_matches "$HOME/.profile" ;;
+        zsh) managed_server_matches "$HOME/.zshrc" ;;
+        fish) managed_server_matches "$HOME/.config/fish/config.fish" ;;
+        *) managed_server_matches "$HOME/.profile" ;;
+    esac
+}
+
 keep_server=0
 if [ "$has_server" = 1 ] && [ -n "${PULP_MCP_BINARY:-}" ] &&
-   ! [ "$PULP_MCP_BINARY" -ef "$INSTALL_DIR/pulp-mcp" ]; then
+   ! [ "$PULP_MCP_BINARY" -ef "$INSTALL_DIR/pulp-mcp" ] &&
+   ! managed_server_selected; then
     keep_server=1
     printf 'PULP_MCP_BINARY selects %s. Installed server: %s. Check the client before restarting MCP.\n' \
         "$PULP_MCP_BINARY" "$INSTALL_DIR/pulp-mcp" >&2
@@ -735,7 +771,15 @@ else
                 fish = ENVIRON["PULP_PROFILE_SHELL"] == "fish"
                 sq = sprintf("%c", 39)
             }
-            function matches(line,    i,c,q,n,part) {
+            function normalized_path(path) {
+                if (path ~ /^\/+$/) return "/"
+                sub(/\/+$/, "", path)
+                return path
+            }
+            function equal_path(part) {
+                return normalized_path(part) == normalized_path(want)
+            }
+            function matches(line,    i,c,q,n,part,depth,stack,inner) {
                 for (i = 1; i <= length(line); ++i) {
                     c = substr(line, i, 1)
                     if (c == "\\" && (q != sq || fish)) {
@@ -747,20 +791,53 @@ else
                             continue
                         }
                     }
-                    # A colon inside an expansion separates nothing. Its value is unknown.
-                    if (q != sq && substr(line, i) ~ /^(\$[({]|`)/) return 0
+                    # Treat balanced expansions as opaque, never as literal paths.
+                    if (q != sq && c == "$" && substr(line, i + 1, 1) ~ /[({]/) {
+                        n = substr(line, ++i, 1)
+                        stack = (n == "(" ? ")" : "}")
+                        depth = 1
+                        inner = ""
+                        while (depth && ++i <= length(line)) {
+                            c = substr(line, i, 1)
+                            if (c == "\\") { ++i; continue }
+                            if (inner != "") { if (c == inner) inner = ""; continue }
+                            if (c == sq || c == "\"") { inner = c; continue }
+                            if (c == "$" && substr(line, i + 1, 1) ~ /[({]/) {
+                                n = substr(line, ++i, 1)
+                                stack = stack (n == "(" ? ")" : "}")
+                                depth++
+                            } else if (c == substr(stack, depth, 1)) {
+                                stack = substr(stack, 1, --depth)
+                            } else if (c == "(" && substr(stack, depth, 1) == ")") {
+                                stack = stack ")"; depth++
+                            }
+                        }
+                        if (depth) return 0
+                        part = part "\001"
+                        continue
+                    }
+                    if (q != sq && c == sprintf("%c", 96)) {
+                        while (++i <= length(line)) {
+                            c = substr(line, i, 1)
+                            if (c == "\\") { ++i; continue }
+                            if (c == sprintf("%c", 96)) break
+                        }
+                        if (i > length(line)) return 0
+                        part = part "\001"
+                        continue
+                    }
                     if (q != "" && c == q) { q = ""; continue }
                     if (q == "" && (c == sq || c == "\"")) { q = c; continue }
                     if (q == "" && (c == ";" || (fish && c == "#" && part == ""))) break
                     if (q == "" && c ~ /[[:space:]]/ && !fish) break
                     if (c == ":" || (fish && q == "" && c ~ /[[:space:]]/)) {
-                        if (part == want) return 1
+                        if (equal_path(part)) return 1
                         part = ""
                         continue
                     }
                     part = part c
                 }
-                return q == "" && part == want
+                return q == "" && equal_path(part)
             }
             {
                 if (fish) {

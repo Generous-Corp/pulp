@@ -190,7 +190,7 @@ managed_output="$managed_root/output.txt"
         HOME="$managed_root/home" \
         SHELL=/bin/zsh \
         PATH="$MOCK_BIN:$managed_install:$PATH" \
-        PULP_MCP_BINARY= \
+        PULP_MCP_BINARY=/stale/pulp-mcp \
         PULP_VERSION=0.0.0-test \
         PULP_SKIP_SDK_INSTALL=1 \
         PULP_INSTALL_DIR="custom install/bin" \
@@ -251,6 +251,18 @@ else
     fail "login profile resolved MCP binary to '$resolved_override'"
 fi
 
+echo "Scenario: inherited user override differs from managed selection"
+other_root="$TEST_ROOT/inherited-override"
+mkdir -p "$other_root/home"
+cat > "$other_root/home/.zshrc" <<'EOF'
+# >>> Pulp MCP (managed by installer) >>>
+export PULP_MCP_BINARY="/old/pulp-mcp"
+# <<< Pulp MCP (managed by installer) <<<
+EOF
+run_installer "$other_root" /bin/zsh "$other_root/bin" PULP_MCP_BINARY=/user/pulp-mcp > "$other_root/output.txt" 2>&1
+assert_file_contains "different inherited override preserves managed selection" "$other_root/home/.zshrc" 'export PULP_MCP_BINARY="/old/pulp-mcp"'
+assert_file_contains "different inherited override is reported" "$other_root/output.txt" 'PULP_MCP_BINARY selects /user/pulp-mcp'
+
 echo "Scenario: existing PATH syntax and ordering are preserved"
 path_root="$TEST_ROOT/path-profile"
 mkdir -p "$path_root/home"
@@ -272,6 +284,37 @@ assert_file_excludes \
     "installer does not report adding an equivalent PATH assignment" \
     "$path_root/output.txt" \
     "Added $path_root/bin to PATH"
+
+echo "Scenario: existing PATH expansions and trailing slashes preserve ordering"
+for path_case in braced home default command backtick slash; do
+    case_root="$TEST_ROOT/path-$path_case"
+    mkdir -p "$case_root/home"
+    case "$path_case" in
+        braced) path_line='${PATH}:'"$case_root/bin" ;;
+        home) path_line='${HOME}/x:'"$case_root/bin" ;;
+        default) path_line='${VAR:-a:b}:'"$case_root/bin" ;;
+        command) path_line='$(printf "%s" a:b):'"$case_root/bin" ;;
+        backtick) path_line='`printf a:b`:'"$case_root/bin" ;;
+        slash) path_line="$case_root/bin/":'${PATH}' ;;
+    esac
+    printf 'export PATH="%s"\n' "$path_line" > "$case_root/home/.zshrc"
+    run_installer "$case_root" /bin/zsh "$case_root/bin" > "$case_root/output.txt" 2>&1
+    assert_file_count "$path_case PATH is not duplicated" "$case_root/home/.zshrc" 'export PATH=' 1
+done
+
+echo "Scenario: trailing slashes on the install directory preserve PATH"
+trailing_root="$TEST_ROOT/path-install-trailing"
+mkdir -p "$trailing_root/home"
+printf 'export PATH="$PATH:%s"\n' "$trailing_root/bin" > "$trailing_root/home/.zshrc"
+run_installer "$trailing_root" /bin/zsh "$trailing_root/bin///" > "$trailing_root/output.txt" 2>&1
+assert_file_count "trailing install slashes do not duplicate PATH" "$trailing_root/home/.zshrc" 'export PATH=' 1
+
+echo "Scenario: expansion contents do not count as a literal PATH entry"
+opaque_root="$TEST_ROOT/path-opaque"
+mkdir -p "$opaque_root/home"
+printf 'export PATH="${VAR:-%s}:$PATH"\n' "$opaque_root/bin" > "$opaque_root/home/.zshrc"
+run_installer "$opaque_root" /bin/zsh "$opaque_root/bin" > "$opaque_root/output.txt" 2>&1
+assert_file_count "entry inside expansion is not mistaken for a literal" "$opaque_root/home/.zshrc" 'export PATH=' 2
 
 echo "Scenario: comments, docs, and unset mentions do not masquerade as assignments"
 mention_root="$TEST_ROOT/text-mentions"
