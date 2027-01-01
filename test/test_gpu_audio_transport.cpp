@@ -3434,7 +3434,8 @@ TEST_CASE(
 }
 #endif
 
-#if PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS
+#if PULP_GPU_AUDIO_SESSIONS && PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS &&                           \
+    (defined(__APPLE__) || defined(__linux__))
 #include <pulp/gpu_audio/gpu_audio_session.hpp>
 #include "../tools/cli/gpu_sessions.hpp"
 #include <pulp/platform/special_dir.hpp>
@@ -3499,8 +3500,7 @@ TEST_CASE("GPU session records late rejection and recovery while processing", "[
         allocations = probe.allocation_count();
     }
     CHECK(allocations == 0);
-    h.node.health.terminal_counts[static_cast<size_t>(GpuAudioTerminalDisposition::LateRejected)] =
-        1;
+    h.node.health.terminal_counts[slot(GpuAudioTerminalDisposition::LateRejected)] = 1;
     h.transport.pump();
     REQUIRE(wait_for_condition([&] {
         return read_log(home.live).find("\"observation\":\"late_rejected\"") != std::string::npos;
@@ -3517,9 +3517,12 @@ TEST_CASE("GPU session records late rejection and recovery while processing", "[
     const auto records = choc::json::parse(json.str());
     REQUIRE(records.isArray());
     REQUIRE(records.size() == std::count(rows.begin(), rows.end(), '\n'));
+    CHECK(records[0]["lead_blocks"].getInt64() == 2);
+    CHECK(records[0]["lead_samples"].getInt64() == 64);
+    for (auto key : {"adapter", "backend", "driver", "device_loss", "gpu_errors"})
+        CHECK(records[0][key].getString() == "unavailable");
     CHECK(records[0]["recovery"].getString() == "provider_failure");
     CHECK(read_log(home.live) == rows + "{}\n{");
-    CHECK(rows.find("\"recovery\":\"provider_failure\"") != std::string::npos);
     CHECK(rows.find("\"running\":\"cpu\"") != std::string::npos);
     CHECK(rows.find("\"cpu_fallback_blocks\":32") != std::string::npos);
     CHECK(rows.find("\"late_rejected\":1") != std::string::npos);
@@ -3554,6 +3557,26 @@ TEST_CASE("GPU session is inert unless explicitly started with public metadata",
     CHECK(writes == before + 1);
     CHECK_FALSE(fs::exists(home.folder / "1.jsonl"));
     CHECK(chmod(home.folder.c_str(), 0700) == 0);
+}
+
+TEST_CASE("GPU session counts each staged result against its due callback", "[gpu_session]") {
+    SessionHome home;
+    GainNode node(1, 32, 1, MissPolicy::Silence, 3);
+    GpuAudioTransport transport;
+    REQUIRE(transport.prepare(&node, {8}));
+    GpuAudioSession log;
+    REQUIRE(log.start(transport, info));
+    Block in(1, 32), out(1, 32);
+    for (int i = 0; i < 4; ++i) {
+        auto dst = out.view();
+        pulp::test::ScopedRtProcessProbe probe;
+        transport.process(in.cview(), dst, 32);
+    }
+    transport.pump();
+    log.stop();
+    const auto rows = read_log(home.live);
+    for (auto key : {"arrival_late", "arrival_due_next", "arrival_one_spare", "arrival_two_plus"})
+        CHECK(rows.find(std::string(key) + "\":1") != std::string::npos);
 }
 
 TEST_CASE("GPU session joins an in-flight write before returning", "[gpu_session]") {
@@ -3594,9 +3617,8 @@ TEST_CASE("GPU session locks survive rotation and separate processes", "[gpu_ses
     }
     REQUIRE(second.start(h.transport, info));
     REQUIRE(wait_for_condition([&] { return read_log(home.folder / "1.jsonl").ends_with("\n"); }));
-    const auto executable = pulp::platform::special_dir(SpecialDir::current_executable);
+    auto exe = pulp::platform::special_dir(SpecialDir::current_executable).string();
     auto env = "PULP_TEST_SESSION_ROOT=" + home.base.string();
-    auto exe = executable.string();
     std::string filter = "[.gpu_session_child]";
     char* args[] = {exe.data(), filter.data(), nullptr};
     char* environment[] = {env.data(), nullptr};

@@ -1,4 +1,5 @@
 #pragma once
+#if PULP_GPU_AUDIO_SESSIONS
 
 #include <pulp/gpu_audio/gpu_a2.hpp>
 #include <pulp/gpu_audio/gpu_audio_program.hpp>
@@ -39,3 +40,4 @@ class GpuAudioSession {
 };
 
 } // namespace pulp::gpu_audio
+#endif

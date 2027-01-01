@@ -1,6 +1,13 @@
 add_library(pulp-gpu-audio)
 add_library(pulp::gpu-audio ALIAS pulp-gpu-audio)
 
+option(PULP_GPU_AUDIO_SESSIONS "Record local GPU audio diagnostics in preview plug-ins" OFF)
+if(PULP_GPU_AUDIO_SESSIONS)
+    target_compile_definitions(pulp-runtime PUBLIC PULP_LOG_PREFORMATTED_LINES=1)
+    target_sources(pulp-gpu-audio PRIVATE src/gpu_audio_session.cpp)
+    target_compile_definitions(pulp-gpu-audio PUBLIC PULP_GPU_AUDIO_SESSIONS=1)
+endif()
+
 get_filename_component(_pulp_gpu_audio_render_dir "${CMAKE_CURRENT_SOURCE_DIR}/../render" ABSOLUTE)
 
 target_include_directories(pulp-gpu-audio
@@ -28,7 +35,6 @@ file(GLOB _pulp_gpu_audio_public_headers CONFIGURE_DEPENDS
 target_sources(pulp-gpu-audio
     PRIVATE
         src/gpu_audio_transport.cpp
-        src/gpu_audio_session.cpp
         # The force seam and adapter-facts cache; Dawn-free, built everywhere.
         src/gpu_audio_availability.cpp
         src/gpu_convolution_reverb.cpp

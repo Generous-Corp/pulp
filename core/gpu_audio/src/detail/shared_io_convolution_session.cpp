@@ -1,5 +1,8 @@
 #include "shared_io_convolution_session.hpp"
 
+#if PULP_GPU_AUDIO_SESSIONS
+#include "realtime_gpu_audio_path.hpp"
+#endif
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -558,6 +561,12 @@ bool SharedIoConvolutionSession::drain_completions(std::uint64_t now_ns, Service
         auto accepted_terminal = SharedIoConvolutionPipeline::Terminal::Failed;
         const bool recorded = pipeline_.record_terminal(
             stamp, SharedIoConvolutionPipeline::Terminal::Success, terminal_, &accepted_terminal);
+#if PULP_GPU_AUDIO_SESSIONS
+        if (recorded && accepted_terminal == SharedIoConvolutionPipeline::Terminal::Success &&
+            SessionArrivals::active)
+            SessionArrivals::active->count(stamp.sequence + config_.pipeline.lead_blocks,
+                                           SessionArrivals::active->next_callback.load());
+#endif
         if (!recorded)
             trace_terminal(token, SharedIoGpuTerminalDisposition::StaleRejected,
                            SharedIoFallbackReason::SequenceGap);

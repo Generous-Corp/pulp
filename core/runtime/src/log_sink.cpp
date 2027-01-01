@@ -221,9 +221,14 @@ bool FileLogSink::Impl::open_file_locked(std::string* error) {
         ::close(fd);
         fd = -1;
     }
+#if PULP_LOG_PREFORMATTED_LINES
     const int opened =
         ::openat(dir_fd, options.file_name.c_str(),
                  O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
+#else
+    const int opened = ::openat(dir_fd, options.file_name.c_str(),
+                                O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+#endif
     if (opened < 0) {
         set_error(error, errno == ELOOP
                              ? "log file is a symlink: " + (dir / options.file_name).string()
@@ -440,6 +445,7 @@ void FileLogSink::write(LogLevel level, std::string_view category, std::string_v
     impl_->write(level, category, message);
 }
 
+#if PULP_LOG_PREFORMATTED_LINES
 bool FileLogSink::write_line(std::string_view record) const {
     if (record.empty() || record.size() > kMaxRecordBytes ||
         record.size() >= impl_->options.max_file_bytes ||
@@ -457,6 +463,7 @@ bool FileLogSink::write_line(std::string_view record) const {
     }
     return true;
 }
+#endif
 
 LogSink FileLogSink::sink() const {
     return [impl = impl_](LogLevel level, std::string_view category, std::string_view message) {

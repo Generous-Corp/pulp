@@ -262,6 +262,9 @@ TEST_CASE("every neural family nulls against its direct adapter with the lead de
         // The GPU produced the audio; the shadow nulls with it anyway.
         CHECK(delivery.gpu_blocks == blocks - kLead);
         CHECK(delivery.priming_blocks == kLead);
+#if PULP_GPU_AUDIO_SESSIONS
+        CHECK(rig.transport.session_arrivals()[2] == blocks);
+#endif
         CHECK(delivery.cpu_fallback_blocks == 0);
         CHECK_FALSE(rig.plan.sequence_gap_seen);
     } else {
@@ -589,6 +592,9 @@ TEST_CASE("neural node whose GPU results all arrive late reads as not GPU-delive
     rig.render(40);
     // Only the blocks already completed in time when the delay began.
     CHECK(rig.transport.delivery_snapshot().gpu_blocks <= gpu_before + kLead);
+#if PULP_GPU_AUDIO_SESSIONS
+    CHECK(rig.transport.session_arrivals()[0] > 0);
+#endif
     CHECK(rig.node->recovery_reason() == GpuAudioRecoveryReason::None);
     CHECK(detail::NeuralRealtimeTestAccess::gpu_lagging(*rig.node));
     auto status = validated(rig.node->status_snapshot());

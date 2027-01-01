@@ -34,7 +34,8 @@ if(NOT _install_rc EQUAL 0)
     message(FATAL_ERROR "GPU-audio SDK install failed: ${_install_rc}")
 endif()
 if(NM AND NOT CMAKE_HOST_WIN32)
-    execute_process(COMMAND "${CMAKE_COMMAND}" "-DNM=${NM}"
+    file(STRINGS "${PULP_BUILD_DIR}/CMakeCache.txt" _sessions REGEX "^PULP_GPU_AUDIO_SESSIONS:BOOL=ON$")
+    execute_process(COMMAND "${CMAKE_COMMAND}" "-DNM=${NM}" "-DSESSIONS=${_sessions}"
         "-DARCHIVE=${_prefix}/lib/libpulp-gpu-audio.a"
         -P "${CMAKE_CURRENT_LIST_DIR}/check_gpu_audio_a2_archive.cmake"
         COMMAND_ERROR_IS_FATAL ANY)
@@ -131,8 +132,10 @@ public:
 int main() {
     ProbeNode node;
     GpuAudioTransport transport;
+#if PULP_GPU_AUDIO_SESSIONS
     GpuAudioSession session;
     session.stop();
+#endif
     if (!node.prepare() || !transport.prepare(&node, {.ring_blocks = 8})) return 10;
     const auto report = transport.capability_report();
     if (report.path != GpuAudioExecutionPath::Staged ||

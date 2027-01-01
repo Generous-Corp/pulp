@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -234,6 +235,10 @@ class GpuAudioTransport {
     /// node, so it stays safe from any host or UI thread even while the node is
     /// re-prepared or destroyed. It may trail the node by at most one pump.
     GpuAudioStatus status_snapshot() const noexcept;
+
+#if PULP_GPU_AUDIO_SESSIONS
+    std::array<std::uint64_t, 4> session_arrivals() const noexcept;
+#endif
 
     /// Allocation-free independent atomic loads: approximate while process()
     /// runs, exact once its caller has stopped. No coherent multi-field instant

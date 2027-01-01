@@ -2,6 +2,7 @@
 #include <pulp/gpu_audio/gpu_audio_transport.hpp>
 
 #include "detail/a2_running_facts.hpp"
+#include "detail/worker_wake.hpp"
 #include <cerrno>
 #include <functional>
 #include <pulp/platform/special_dir.hpp>
@@ -12,7 +13,6 @@
 #include <pulp/runtime/system.hpp>
 
 #include <algorithm>
-#include <condition_variable>
 #include <string>
 #include <tuple>
 
@@ -106,25 +106,17 @@ const char* engine(GpuAudioEngine e) {
 }
 
 const char* kind(GpuAudioProgramKind m) {
-    switch (m) {
-    case GpuAudioProgramKind::Neural:
-        return "neural";
-    case GpuAudioProgramKind::NeuralA2:
-        return "neural_a2";
-    case GpuAudioProgramKind::Convolution:
-        return "convolution";
-    case GpuAudioProgramKind::Spectral:
-        return "spectral";
-    case GpuAudioProgramKind::Custom:
-        return "custom";
-    default:
-        return "unknown";
-    }
+    static constexpr const char* names[] = {"unknown", "convolution", "spectral", "neural",
+                                            "neural_a2"};
+    const auto i = static_cast<size_t>(m);
+    return m == GpuAudioProgramKind::Custom ? "custom" : names[i < std::size(names) ? i : 0];
 }
 
 std::string identity(const GpuAudioSessionInfo& i) {
     runtime::CheckedTextStream out;
-    out << "{\"schema\":1,\"plugin\":" << json_quoted(i.plugin)
+    out << R"({"adapter":"unavailable","backend":"unavailable","driver":"unavailable",)"
+        << R"("device_loss":"unavailable","gpu_errors":"unavailable",)"
+        << "\"schema\":1,\"plugin\":" << json_quoted(i.plugin)
         << ",\"version\":" << json_quoted(i.version) << ",\"format\":" << json_quoted(i.format)
         << ",\"host\":" << json_quoted(i.host)
         << ",\"host_version\":" << json_quoted(i.host_version) << ",\"channels\":" << i.channels
@@ -136,22 +128,45 @@ std::string identity(const GpuAudioSessionInfo& i) {
     return out.str();
 }
 
-template <class E, size_t N> std::string reason(E code, const char* const (&names)[N]) {
+template <class E, size_t N> std::string reason(E code, const std::array<const char*, N>& names) {
     const auto i = static_cast<size_t>(code);
     return json_quoted(i < N ? names[i] : "unknown");
 }
+
+constexpr auto recovery = std::array{"none",
+                                     "sequence_gap",
+                                     "input_saturated",
+                                     "provider_failure",
+                                     "provider_lost",
+                                     "offline_fence",
+                                     "invalid_callback",
+                                     "provider_unresponsive",
+                                     "provider_reacquired",
+                                     "sustained_deadline_misses"};
+constexpr auto refused = std::array{"none",
+                                    "no_adapter",
+                                    "software_adapter_only",
+                                    "disabled_by_env",
+                                    "forced_unavailable",
+                                    "forced_software",
+                                    "device_init_failed",
+                                    "device_lost",
+                                    "not_prepared",
+                                    "no_device_layer",
+                                    "not_calibrated"};
 
 struct Sample {
     GpuAudioStatus s;
     GpuAudioUnavailableReason unavailable;
     uint64_t gpu;
     uint64_t late;
+    std::array<uint64_t, 4> arrivals;
     auto state() const {
         return std::tie(s.selected_engine, s.provider_state, s.provider, s.recovery_reason, s.epoch,
                         unavailable, s.sample_rate, s.block_size, s.latency_samples);
     }
     auto counters() const {
-        return std::tie(gpu, s.produced_blocks, s.fallback_blocks, s.missed_blocks, late,
+        return std::tie(arrivals, gpu, s.produced_blocks, s.fallback_blocks, s.missed_blocks, late,
                         s.shadow_late_blocks, s.resynced_blocks, s.reacquire_attempts);
     }
 };
@@ -168,44 +183,26 @@ struct History {
         worst_us = std::max(worst_us, s.last_block_us);
         worst_delivery = std::max(worst_delivery, s.last_delivery_ns);
         worst_reacquire = std::max(worst_reacquire, s.last_reacquire_to_gpu_ns);
-        const bool fault = s.fallback_blocks != last.s.fallback_blocks ||
+        const bool fault = now.arrivals[0] != last.arrivals[0] ||
+                           s.fallback_blocks != last.s.fallback_blocks ||
                            s.missed_blocks != last.s.missed_blocks || now.late != last.late ||
                            s.resynced_blocks != last.s.resynced_blocks ||
                            s.shadow_late_blocks != last.s.shadow_late_blocks;
         const auto tick = Clock::now();
         const bool change = first || saved.state() != now.state() || (fault && !in_fault) ||
-                            (now.late && !saved.late);
+                            (now.late && !saved.late) || (now.arrivals[0] && !saved.arrivals[0]);
         last = now;
         in_fault = fault;
         if (!change && (saved.counters() == now.counters() || (!stopping && tick - written < 10s)))
             return {};
-        static constexpr const char* recovery[] = {"none",
-                                                   "sequence_gap",
-                                                   "input_saturated",
-                                                   "provider_failure",
-                                                   "provider_lost",
-                                                   "offline_fence",
-                                                   "invalid_callback",
-                                                   "provider_unresponsive",
-                                                   "provider_reacquired",
-                                                   "sustained_deadline_misses"};
-        static constexpr const char* refused[] = {"none",
-                                                  "no_adapter",
-                                                  "software_adapter_only",
-                                                  "disabled_by_env",
-                                                  "forced_unavailable",
-                                                  "forced_software",
-                                                  "device_init_failed",
-                                                  "device_lost",
-                                                  "not_prepared",
-                                                  "no_device_layer",
-                                                  "not_calibrated"};
-        const auto cause = now.late > saved.late                               ? "late_rejected"
+        const auto cause = now.arrivals[0] > saved.arrivals[0]                 ? "late_arrival"
+                           : now.late > saved.late                             ? "late_rejected"
                            : s.resynced_blocks > saved.s.resynced_blocks       ? "late_resync"
                            : s.shadow_late_blocks > saved.s.shadow_late_blocks ? "shadow_late"
                            : s.missed_blocks > saved.s.missed_blocks           ? "gpu_miss"
                            : s.fallback_blocks > saved.s.fallback_blocks       ? "fallback"
                                                                                : "none";
+        const auto& a = now.arrivals;
         const auto utc = std::chrono::system_clock::now().time_since_epoch();
         runtime::CheckedTextStream out;
         out << ",\"utc_ms\":" << std::chrono::duration_cast<std::chrono::milliseconds>(utc).count()
@@ -218,6 +215,10 @@ struct History {
             << ",\"provider\":" << int(s.provider) << ",\"state\":" << int(s.provider_state)
             << ",\"epoch\":" << s.epoch << ",\"sample_rate\":" << s.sample_rate
             << ",\"block_size\":" << s.block_size << ",\"latency_samples\":" << s.latency_samples
+            << ",\"lead_blocks\":" << s.prepared_lead_blocks
+            << ",\"lead_samples\":" << uint64_t(s.prepared_lead_blocks) * s.block_size
+            << ",\"arrival_late\":" << a[0] << ",\"arrival_due_next\":" << a[1]
+            << ",\"arrival_one_spare\":" << a[2] << ",\"arrival_two_plus\":" << a[3]
             << ",\"gpu_blocks\":" << now.gpu << ",\"cpu_fallback_blocks\":" << s.fallback_blocks
             << ",\"missed_blocks\":" << s.missed_blocks << ",\"late_rejected\":" << now.late
             << ",\"shadow_late\":" << s.shadow_late_blocks << ",\"resynced\":" << s.resynced_blocks
@@ -236,9 +237,7 @@ struct History {
 } // namespace
 
 struct GpuAudioSession::Writer {
-    std::mutex mutex;
-    std::condition_variable wake;
-    bool stopping = false;
+    detail::WorkerWake wake;
     std::thread thread;
 
     void run(const GpuAudioTransport& transport, const std::string& plugin,
@@ -262,7 +261,8 @@ struct GpuAudioSession::Writer {
                 const Sample sample{s, transport.capability_report().unavailable_reason,
                                     transport.delivery_snapshot().gpu_blocks,
                                     s.terminal_counts[static_cast<size_t>(
-                                        GpuAudioTerminalDisposition::LateRejected)]};
+                                        GpuAudioTerminalDisposition::LateRejected)],
+                                    transport.session_arrivals()};
                 const auto row = history.record(sample, final);
 #if PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS
                 if (!row.empty())
@@ -272,8 +272,7 @@ struct GpuAudioSession::Writer {
                     return;
                 if (final)
                     return;
-                std::unique_lock guard(mutex);
-                final = wake.wait_for(guard, 100ms, [this] { return stopping; });
+                final = wake.wait_for(100ms);
             }
         } catch (...) {
             // Diagnostics must never unwind into a host thread.
@@ -282,11 +281,7 @@ struct GpuAudioSession::Writer {
 
     ~Writer() {
         if (thread.joinable()) {
-            {
-                std::lock_guard guard(mutex);
-                stopping = true;
-            }
-            wake.notify_one();
+            wake.post();
 #if PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS
             session_write_probe(true);
 #endif
@@ -298,10 +293,10 @@ struct GpuAudioSession::Writer {
 bool GpuAudioSession::start(const GpuAudioTransport& transport,
                             const GpuAudioSessionInfo& info) noexcept {
     stop();
-    if (info.model == GpuAudioProgramKind::Unknown || info.requested == GpuAudioEngine::Unknown ||
-        std::all_of(info.model_sha256.begin(), info.model_sha256.end(),
-                    [](auto b) { return b == 0; }) ||
-        !label(info.plugin) || !label(info.version) || !label(info.format) || !label(info.host) ||
+    if (kind(info.model) == std::string_view("unknown") ||
+        engine(info.requested) == std::string_view("unknown") ||
+        info.model_sha256 == std::array<std::uint8_t, 32>{} || !label(info.plugin) ||
+        !label(info.version) || !label(info.format) || !label(info.host) ||
         !label(info.host_version) || !info.channels)
         return false;
     try {

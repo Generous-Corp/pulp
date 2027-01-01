@@ -570,6 +570,11 @@ struct GpuNeuralRealtimeNode::Impl {
                 fail(failure, terminal.stamp.sequence);
                 continue;
             }
+#if PULP_GPU_AUDIO_SESSIONS
+            if (terminal.disposition == Terminal::Completed && detail::SessionArrivals::active)
+                detail::SessionArrivals::active->count(pending->stamp.sequence + config.lead_blocks,
+                                                       callback_next.load());
+#endif
             pending->done = true;
             pending->disposition = terminal.disposition;
             if (terminal.disposition == Terminal::ProviderFailed)

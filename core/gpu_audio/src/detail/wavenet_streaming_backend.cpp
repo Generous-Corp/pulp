@@ -3,6 +3,9 @@
 #include "a2_running_facts.hpp"
 #include "a2_streaming_backend.hpp"
 #include "callback_deadline.hpp"
+#if PULP_GPU_AUDIO_SESSIONS
+#include "realtime_gpu_audio_path.hpp"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -224,6 +227,10 @@ bool WaveNetStreamingBackend::receive(StreamingTerminal& terminal) noexcept {
     auto& slot = slots_[head_];
     if (slot.completed_mask != all_channels_mask_)
         return false;
+#if PULP_GPU_AUDIO_SESSIONS
+    if (slot.late && !slot.failed && slot.stamp.epoch == epoch_ && SessionArrivals::active)
+        ++SessionArrivals::active->bins[0];
+#endif
     terminal.stamp = slot.stamp;
     // A failure caused by a lost device is reported as the loss.
     if (slot.failed)
@@ -516,6 +523,10 @@ std::size_t A2StreamingBackend::service_until(std::uint64_t deadline_ns) noexcep
             // The session compares with the time this service began, so look at
             // the clock again. A2 needs every block in order, so one late block
             // ends GPU delivery, also of the blocks already on their way.
+#if PULP_GPU_AUDIO_SESSIONS
+            if (SessionArrivals::active)
+                ++SessionArrivals::active->bins[0];
+#endif
             refuse_running(A2Refusal::DeadlineMissed);
             slot->disposition = StreamingBackendTerminalDisposition::ProviderFailed;
         } else {

@@ -93,8 +93,10 @@ inline int gpu_sessions(const std::vector<std::string>& args, std::ostream& out)
                                 throw std::invalid_argument("invalid label");
                             summary << ' ' << key << '=' << value;
                         }
-                        for (auto key : {"gpu_blocks", "cpu_fallback_blocks", "missed_blocks",
-                                         "late_rejected"}) {
+                        for (auto key :
+                             {"gpu_blocks", "cpu_fallback_blocks", "missed_blocks", "late_rejected",
+                              "lead_blocks", "lead_samples", "arrival_late", "arrival_due_next",
+                              "arrival_one_spare", "arrival_two_plus"}) {
                             if (!v[key].isInt() || v[key].getInt64() < 0)
                                 throw std::invalid_argument("invalid count");
                             summary << ' ' << key << '=' << v[key].getInt64();
@@ -102,9 +104,10 @@ inline int gpu_sessions(const std::vector<std::string>& args, std::ostream& out)
                         if (v["prepared_a2_refusal"].isString())
                             summary << " prepared_a2="
                                     << runtime::json_quoted(v["prepared_a2_refusal"].getString());
-                        rows.emplace(time, json ? runtime::json_text(v)
-                                                : std::to_string(time) + " " +
-                                                      runtime::json_quoted(plugin) + summary.str());
+                        rows.emplace_hint(rows.lower_bound(time), time,
+                                          json ? runtime::json_text(v)
+                                               : std::to_string(time) + " " +
+                                                     runtime::json_quoted(plugin) + summary.str());
                         if (rows.size() > 500)
                             rows.erase(std::prev(rows.end()));
                     } catch (const std::exception&) {
