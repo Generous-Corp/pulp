@@ -182,7 +182,8 @@ TEST_CASE("audio session callback replacement is safe during emission",
         // Go on until one event arrived: on a busy host the emitter can start
         // after 2000 replacements are done.
         for (int i = 0; i < 2000 || (calls.load(std::memory_order_relaxed) == 0 &&
-                                     std::chrono::steady_clock::now() < deadline); ++i) {
+                                     std::chrono::steady_clock::now() < deadline);
+             ++i) {
             set_ios_audio_session_listener([&](const PulpIosAudioSessionEvent&) {
                 calls.fetch_add(1, std::memory_order_relaxed);
             });
