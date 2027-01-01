@@ -2144,6 +2144,24 @@ TEST_CASE("MCP tools/list advertises every tool the dispatcher handles",
     }
 }
 
+TEST_CASE("MCP tool input schemas have no top-level combinators", "[mcp][tools][schemas]") {
+    const auto list =
+        choc::json::parse(handle_request(R"({"jsonrpc":"2.0","id":5,"method":"tools/list"})"));
+    const auto tools = list["result"]["tools"];
+    REQUIRE(tools.isArray());
+    REQUIRE(tools.size() > 0);
+    for (const auto tool : tools) {
+        const auto name = tool["name"].getString();
+        CAPTURE(name);
+        const auto schema = tool["inputSchema"];
+        REQUIRE(schema.isObject());
+        for (const auto* keyword : {"oneOf", "anyOf", "allOf", "not", "if", "then", "else"}) {
+            CAPTURE(keyword);
+            CHECK_FALSE(schema.hasObjectMember(keyword));
+        }
+    }
+}
+
 TEST_CASE("MCP tools report required argument errors before side effects", "[mcp][tools]") {
     ScopedCurrentPath cwd(repo_root());
 
@@ -4326,10 +4344,6 @@ TEST_CASE("MCP advertises comparison on the shared validator", "[mcp][tools][aud
         const auto required = schema["required"];
         REQUIRE(required.size() == 1);
         CHECK(contains(required, "operation"));
-        for (const auto* keyword : {"oneOf", "anyOf", "allOf", "not", "if", "then", "else"}) {
-            CAPTURE(keyword);
-            CHECK_FALSE(schema.hasObjectMember(keyword));
-        }
         const auto description = tool["description"].getString();
         CHECK(description.find("For list, pass only operation.") != std::string_view::npos);
         CHECK(description.find("For every other operation, file is required.") !=
