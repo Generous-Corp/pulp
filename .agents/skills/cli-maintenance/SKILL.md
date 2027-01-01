@@ -3291,6 +3291,13 @@ explicit `PULP_USE_CPP` rollback. Test upgrade routing with a private
 build guard, use a copied launcher inside a literal `target` directory,
 an explicit `--to X.Y.Z` and an empty local `PULP_UPGRADE_INSTALL_TARBALL_DIR`.
 
+For release checks, put the candidate tools in that private archive
+directory and unset `PULP_UPDATE_CHECK_DISABLED` on the isolated child.
+Resolve the launcher before discovery. Verify the incoming release,
+reserve the directory, then publish all payloads. Retain that reservation
+through the optional broker transaction. Keep the parent input readable
+to test that probes receive no input.
+
 The older C++ path lives in `tools/cli/cmd_upgrade.cpp` and
 calls `pulp::cli::pulp_upgrade_url_for()` from
 `tools/cli/upgrade_url.hpp`. The URL/asset-name convention is **pinned

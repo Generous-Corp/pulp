@@ -9,6 +9,17 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13370"></a>
+## [1.337.0] - 2027-01-01
+
+- release/version bump ([#14679](https://github.com/Generous-Corp/pulp/pull/14679))
+- lane/pulp ios auv3 proof pr ([#14661](https://github.com/Generous-Corp/pulp/pull/14661))
+- lane/lease start time ([#14677](https://github.com/Generous-Corp/pulp/pull/14677))
+- land/win lv2 ttlgen ([#14675](https://github.com/Generous-Corp/pulp/pull/14675))
+- lane/dsp audit voices 2 ([#14673](https://github.com/Generous-Corp/pulp/pull/14673))
+- lane/audio engine pair 2 ([#14672](https://github.com/Generous-Corp/pulp/pull/14672))
+- feature/plugin permissions declare ([#14650](https://github.com/Generous-Corp/pulp/pull/14650))
+
 <a id="v13360"></a>
 ## [1.336.0] - 2027-01-01
 
@@ -15582,6 +15593,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.337.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.337.0
 [1.336.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.336.0
 [1.335.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.335.0
 [1.334.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.334.0

@@ -147,7 +147,9 @@ approval of the latest release, use the same launcher as in step 2.
 "$BIN/pulp" doctor --versions --json
 ```
 
-Stop on a failed upgrade. Check that the reported version matches the
+Stop on a failed upgrade. If a required tool failed verification, obtain
+a complete release for this host before retrying. Run one updater at a
+time. Check that the reported version matches the
 requested one, then restart any running MCP server. SDK installation and
 project pinning are separate actions. Before changing the project, verify
 that the sibling `"$BIN/pulp-cpp" version` also reports the target release.
