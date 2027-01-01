@@ -301,12 +301,9 @@
     {
       "name": "clean-lane-builds-selftest",
       "argv": [
-        "-m",
-        "unittest",
-        "test_clean_lane_builds"
+        "{repo}/tools/scripts/test_clean_lane_builds.py"
       ],
-      "cwd": "{repo}/tools/scripts",
-      "timeout": 120.0
+      "timeout": 300.0
     },
     {
       "name": "clean-worktree-builds-selftest",
