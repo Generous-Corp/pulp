@@ -13,10 +13,42 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <utility>
 #include <vector>
 
 using namespace pulp::test::character_delay;
+
+TEST_CASE("Vintage channel preserves finite history around nonfinite audio",
+          "[character-delay][vintage][finite-history]") {
+    for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        for (double amount : {0.0, 0.5, 1.0}) {
+            for (double bad : {std::numeric_limits<double>::quiet_NaN(),
+                               std::numeric_limits<double>::infinity(),
+                               -std::numeric_limits<double>::infinity()}) {
+                CAPTURE(rate, amount, bad);
+                cd::VintageChannel actual, reference;
+                for (auto* channel : {&actual, &reference}) {
+                    channel->prepare(rate);
+                    channel->update(amount);
+                }
+                for (int i = 0; i < static_cast<int>(rate * 0.12); ++i) {
+                    const double x = 0.1 * std::sin(i * 0.13);
+                    actual.process(x, 0.1);
+                    reference.process(x, 0.1);
+                }
+                CHECK(actual.process(bad, 0.1) == reference.process(0.0, 0.1));
+                bool same = true;
+                for (int i = 0; i < static_cast<int>(rate * 0.2); ++i) {
+                    const double x = 0.1 * std::sin(i * 0.17);
+                    const double y = actual.process(x, 0.1);
+                    same &= std::isfinite(y) && y == reference.process(x, 0.1);
+                }
+                CHECK(same);
+            }
+        }
+    }
+}
 
 namespace {
 
