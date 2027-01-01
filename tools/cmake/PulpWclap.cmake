@@ -133,6 +133,7 @@ set(_PULP_WCLAP_CORE_SOURCES
     ${_PULP_WCLAP_ROOT}/core/format/src/host_quirks.cpp
     ${_PULP_WCLAP_ROOT}/core/format/src/host_version.cpp
     ${_PULP_WCLAP_ROOT}/core/format/src/host_type.cpp
+    ${_PULP_WCLAP_ROOT}/core/format/src/host_track_info.cpp
     ${_PULP_WCLAP_ROOT}/core/format/src/registry.cpp
     ${_PULP_WCLAP_ROOT}/core/format/src/plugin_state_io.cpp
     ${_PULP_WCLAP_ROOT}/core/format/src/wasm/headless_defaults.cpp
