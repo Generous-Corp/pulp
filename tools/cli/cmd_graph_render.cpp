@@ -7,12 +7,15 @@
 #include <charconv>
 #include <choc/text/choc_JSON.h>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <optional>
 #include <pulp/audio/audio_file.hpp>
 #include <pulp/host/graph_rt_report.hpp>
 #include <pulp/host/offline_signal_graph_host.hpp>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace pulp_cli::graph_detail {
@@ -100,10 +103,21 @@ std::optional<RenderOptions> parse_render_options(const std::vector<std::string>
     bool seen_input = false;
     bool seen_output = false;
     bool seen_frames = false;
+    bool seen_stems = false;
     for (std::size_t i = 2; i < args.size(); ++i) {
         const auto& key = args[i];
         if (key == "--json")
             continue;
+        if (key == "--stems") {
+            if (seen_stems) {
+                code = "invalid_option";
+                message = "--stems may be given only once";
+                return std::nullopt;
+            }
+            seen_stems = true;
+            options.stems = true;
+            continue;
+        }
         bool* seen = key == "--input"    ? &seen_input
                      : key == "--output" ? &seen_output
                      : key == "--frames" ? &seen_frames
@@ -111,7 +125,7 @@ std::optional<RenderOptions> parse_render_options(const std::vector<std::string>
         if (seen == nullptr) {
             code = "invalid_option";
             message = "unknown render option: " + key +
-                      " (render accepts --input WAV, --output WAV, --frames N and --json)";
+                      " (render accepts --input WAV, --output WAV, --frames N, --stems and --json)";
             return std::nullopt;
         }
         if (*seen) {
@@ -145,6 +159,11 @@ std::optional<RenderOptions> parse_render_options(const std::vector<std::string>
             options.frames = frames;
         }
     }
+    if (options.stems && options.output.empty()) {
+        code = "missing_output";
+        message = "--stems requires --output for the stereo mix WAV";
+        return std::nullopt;
+    }
     return options;
 }
 
@@ -162,6 +181,21 @@ int render_graph(pulp::host::SignalGraph& graph,
     };
     if (!loaded.missing_plugins.empty() || !loaded.missing_custom_node_types.empty())
         return fail("unresolved_node", "cannot render with unresolved node types", 1);
+    int stem_channels = 0;
+    if (options.stems) {
+        for (const auto& node : graph.nodes()) {
+            if (node.type != pulp::host::NodeType::AudioOutput)
+                continue;
+            if (stem_channels != 0)
+                return fail("invalid_stem_layout", "--stems needs exactly one audio_out node", 2);
+            stem_channels = node.num_input_ports;
+        }
+        if (stem_channels < 4 || stem_channels > 16 || (stem_channels % 2) != 0)
+            return fail("invalid_stem_layout",
+                        "--stems needs one audio_out with 4, 6, ... 16 channels; each stereo "
+                        "pair is one track",
+                        2);
+    }
     const bool has_audio_in =
         std::any_of(graph.nodes().begin(), graph.nodes().end(),
                     [](const auto& node) { return node.type == pulp::host::NodeType::AudioInput; });
@@ -197,12 +231,16 @@ int render_graph(pulp::host::SignalGraph& graph,
         config.input_channels = static_cast<int>(input->num_channels());
         config.output_channels = std::max(2, config.input_channels);
     }
-    pulp::host::OfflineSignalGraphHost host(graph);
-    if (!host.prepare(config))
-        return fail("prepare_failed", "graph preparation failed", 1);
+    if (options.stems)
+        config.output_channels = stem_channels;
     const std::uint64_t frames = options.frames != 0 ? options.frames
                                  : input             ? input->num_frames()
                                                      : kRenderDefaultFrames;
+    if (options.stems && frames > kRenderMaxInputSamples / stem_channels)
+        return fail("output_limit", "stem render exceeds the output sample limit", 2);
+    pulp::host::OfflineSignalGraphHost host(graph);
+    if (!host.prepare(config))
+        return fail("prepare_failed", "graph preparation failed", 1);
     std::vector<const float*> pointers;
     pulp::host::OfflineSignalGraphOptions render_options;
     render_options.frame_count = frames;
@@ -223,7 +261,79 @@ int render_graph(pulp::host::SignalGraph& graph,
             peak = std::max(peak, std::abs(sample));
         }
     const auto sample_rate = static_cast<std::int64_t>(config.sample_rate);
-    if (!options.output.empty()) {
+    std::vector<std::string> stem_paths;
+    if (options.stems) {
+        if (rendered.audio.num_channels() != static_cast<std::size_t>(stem_channels))
+            return fail("render_failed", "stem render returned the wrong channel count", 1);
+        const std::filesystem::path mix_path(options.output);
+        for (int track = 0; track < stem_channels / 2; ++track) {
+            const auto stem_path = mix_path.parent_path() / (mix_path.stem().string() + ".stem-" +
+                                                             std::to_string(track + 1) + ".wav");
+            stem_paths.push_back(stem_path.string());
+        }
+        // Refuse existing destinations before creating any output. Each write
+        // also uses FailIfExists so a late new file cannot be overwritten.
+        for (const auto& path : stem_paths) {
+            std::error_code error;
+            const auto status = std::filesystem::symlink_status(path, error);
+            if (error && error != std::errc::no_such_file_or_directory)
+                return fail("output_failed", "could not inspect stem destination", 1);
+            if (status.type() != std::filesystem::file_type::not_found)
+                return fail("output_exists", "stem destination already exists: " + path, 2);
+        }
+        {
+            std::error_code error;
+            const auto status = std::filesystem::symlink_status(mix_path, error);
+            if (error && error != std::errc::no_such_file_or_directory)
+                return fail("output_failed", "could not inspect mix destination", 1);
+            if (status.type() != std::filesystem::file_type::not_found)
+                return fail("output_exists", "mix destination already exists", 2);
+        }
+
+        pulp::audio::AudioFileData mix;
+        mix.sample_rate = static_cast<std::uint32_t>(sample_rate);
+        mix.channels.resize(2, std::vector<float>(static_cast<std::size_t>(frames), 0.0f));
+        peak = 0.0f;
+        for (std::size_t frame = 0; frame < static_cast<std::size_t>(frames); ++frame)
+            for (int channel = 0; channel < 2; ++channel) {
+                float sum = 0.0f;
+                for (int track = 0; track < stem_channels / 2; ++track)
+                    sum += rendered.audio.channel(
+                        static_cast<std::size_t>(track * 2 + channel))[frame];
+                if (!std::isfinite(sum))
+                    return fail("non_finite_output", "the stem sum produced non-finite samples", 1);
+                mix.channels[static_cast<std::size_t>(channel)][frame] = sum;
+                peak = std::max(peak, std::abs(sum));
+            }
+
+        std::vector<std::string> published;
+        const auto cleanup = [&] {
+            for (const auto& path : published) {
+                std::error_code ignored;
+                std::filesystem::remove(path, ignored);
+            }
+        };
+        for (std::size_t track = 0; track < stem_paths.size(); ++track) {
+            pulp::audio::AudioFileData stem;
+            stem.sample_rate = mix.sample_rate;
+            for (std::size_t channel = 0; channel < 2; ++channel) {
+                const auto samples = rendered.audio.channel(track * 2 + channel);
+                stem.channels.emplace_back(samples.begin(), samples.end());
+            }
+            if (!pulp::audio::write_wav_file(stem_paths[track], stem,
+                                             pulp::audio::WavBitDepth::Float32,
+                                             pulp::audio::WavReplace::FailIfExists)) {
+                cleanup();
+                return fail("output_failed", "could not write stem WAV output", 1);
+            }
+            published.push_back(stem_paths[track]);
+        }
+        if (!pulp::audio::write_wav_file(options.output, mix, pulp::audio::WavBitDepth::Float32,
+                                         pulp::audio::WavReplace::FailIfExists)) {
+            cleanup();
+            return fail("output_failed", "could not write mix WAV output", 1);
+        }
+    } else if (!options.output.empty()) {
         pulp::audio::AudioFileData file;
         file.sample_rate = static_cast<std::uint32_t>(sample_rate);
         for (std::size_t channel = 0; channel < rendered.audio.num_channels(); ++channel) {
@@ -242,10 +352,20 @@ int render_graph(pulp::host::SignalGraph& graph,
         result.addMember("channels", static_cast<std::int64_t>(rendered.audio.num_channels()));
         result.addMember("blocks", static_cast<std::int64_t>(rendered.blocks_rendered));
         result.addMember("peak", static_cast<double>(peak));
+        if (options.stems) {
+            result.addMember("output", options.output);
+            auto paths = choc::value::createEmptyArray();
+            for (const auto& path : stem_paths)
+                paths.addArrayElement(path);
+            result.addMember("stems", std::move(paths));
+        }
         std::cout << choc::json::toString(result) << '\n';
     } else {
         std::cout << "rendered " << frames << " frames at " << sample_rate << " Hz in "
-                  << rendered.blocks_rendered << " blocks (peak " << peak << ")\n";
+                  << rendered.blocks_rendered << " blocks (peak " << peak << ")";
+        if (options.stems)
+            std::cout << ", wrote " << stem_paths.size() << " stems and mix " << options.output;
+        std::cout << '\n';
     }
     return 0;
 }
