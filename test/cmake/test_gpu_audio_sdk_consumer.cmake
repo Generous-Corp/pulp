@@ -96,7 +96,6 @@ file(WRITE "${_root}/src/lifecycle_probe.cpp" [=[
 #include <pulp/gpu_audio/gpu_audio_capability.hpp>
 #include <pulp/gpu_audio/gpu_audio_node.hpp>
 #include <pulp/gpu_audio/gpu_audio_status.hpp>
-#include <pulp/gpu_audio/gpu_audio_session.hpp>
 #include <pulp/gpu_audio/gpu_audio_transport.hpp>
 #include <algorithm>
 #include <cstdint>

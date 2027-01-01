@@ -3436,7 +3436,6 @@ TEST_CASE(
 
 #if PULP_GPU_AUDIO_SESSIONS && PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS &&                           \
     (defined(__APPLE__) || defined(__linux__))
-#include <pulp/gpu_audio/gpu_audio_session.hpp>
 #include "../tools/cli/gpu_sessions.hpp"
 #include <pulp/platform/special_dir.hpp>
 #include "support/unique_temp_dir.hpp"

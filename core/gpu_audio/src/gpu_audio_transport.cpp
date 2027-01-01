@@ -1207,3 +1207,7 @@ GpuAudioCapabilityReport GpuAudioTransport::capability_report() const noexcept {
 }
 
 } // namespace pulp::gpu_audio
+
+#if PULP_GPU_AUDIO_SESSIONS
+#include "detail/gpu_audio_session_impl.hpp"
+#endif

@@ -1,8 +1,6 @@
-#include <pulp/gpu_audio/gpu_audio_session.hpp>
-#include <pulp/gpu_audio/gpu_audio_transport.hpp>
+#pragma once
 
-#include "detail/a2_running_facts.hpp"
-#include "detail/worker_wake.hpp"
+#include "a2_running_facts.hpp"
 #include <cerrno>
 #include <functional>
 #include <pulp/platform/special_dir.hpp>

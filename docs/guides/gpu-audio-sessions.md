@@ -1,9 +1,9 @@
 # Investigate GPU audio after playback
 
 Build the preview SDK with `-DPULP_GPU_AUDIO_SESSIONS=ON` and link `Pulp::gpu-audio`.
-Guard the include, member and calls with `#if PULP_GPU_AUDIO_SESSIONS`. Default builds omit the API and writer.
+Guard the member and calls with `#if PULP_GPU_AUDIO_SESSIONS`. Default builds omit the API and writer.
 
-Include `<pulp/gpu_audio/gpu_audio_session.hpp>`. Declare a `GpuAudioSession session` after the transport.
+Include `<pulp/gpu_audio/gpu_audio_transport.hpp>`. Declare a `GpuAudioSession session` after the transport.
 On the control thread after prepare, supply the model's 32-byte SHA-256 digest and requested engine.
 
 ```cpp

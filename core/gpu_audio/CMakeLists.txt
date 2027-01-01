@@ -7,7 +7,6 @@ if(PULP_GPU_AUDIO_SESSIONS)
         message(FATAL_ERROR "GPU audio sessions require macOS or Linux")
     endif()
     target_compile_definitions(pulp-runtime PUBLIC PULP_LOG_PREFORMATTED_LINES=1)
-    target_sources(pulp-gpu-audio PRIVATE src/gpu_audio_session.cpp)
     target_compile_definitions(pulp-gpu-audio PUBLIC PULP_GPU_AUDIO_SESSIONS=1)
 endif()
 
