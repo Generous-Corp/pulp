@@ -3785,47 +3785,49 @@ TEST_CASE("native upgrade reports cached versions and never replaces tools",
             CHECK_FALSE(fs::exists(marker));
             CHECK_FALSE(fs::exists(backup));
         }
-        SECTION("only an adjacent matching release-set launcher earns a repair command") {
+        SECTION("queries and install refusals never start a neighbour") {
             rollback.set("1");
             disabled.unset();
-            const auto hint = [&] { return run({"--install", "--to", sdk}); };
-            const auto refused = [&] {
-                const auto r = hint();
-                CHECK(r.exit_code == 2);
-                CHECK(r.stderr_output.find("installer") != std::string::npos);
-                CHECK(r.stderr_output.find("upgrade --install") == std::string::npos);
-            };
-            refused();
-            fs::create_symlink(tools / "pulp", launcher);
-            refused();
-            fs::remove(launcher);
-            fs::create_hard_link(native, launcher);
-            refused();
-            fs::remove(launcher);
-            const auto sibling = [&](const std::string& version, const std::string& help) {
-                script(launcher, "test -z \"${PULP_USE_CPP:-}\" || exit 82\n"
-                                 "case \"$*\" in\n--version) echo " +
-                                     version + ";;\n'upgrade --help') echo '" + help +
-                                     "';;\n*) echo wrong >> \"$HOME/wrong\"; exit 83;;\nesac");
-            };
-            const std::string help = "--check-only  Check\n  --install    Verify the release and "
-                                     "reserve the installation with\n.pulp-upgrade.lock\n"
-                                     " --to <TO>  Select release";
-            sibling("0.77.0", help);
-            refused();
-            sibling(sdk, "--check-only --to <TO> --install  Stage a pending upgrade");
-            refused();
-            sibling(sdk, help);
-            const auto r = hint();
+            script(launcher, "echo started >> \"$HOME/starts\"\nexit 91");
+            const auto original = read_file(launcher);
+            for (const auto& args : std::vector<std::vector<std::string>>{
+                     {}, {"--json"}, {"--check-only"}, {"--notes"}, {"--help"}}) {
+                CHECK(run(args).exit_code == 0);
+            }
+            const auto r = run({"--install", "--to", sdk});
             CHECK(r.exit_code == 2);
-            CHECK(r.stderr_output.find("/usr/bin/env -u PULP_USE_CPP") != std::string::npos);
-            CHECK(r.stderr_output.find("upgrade --install --to " + sdk) != std::string::npos);
+            CHECK(r.stderr_output.find(
+                      "If the Rust launcher works, run: pulp upgrade --install --to " + sdk) !=
+                  std::string::npos);
+            CHECK(r.stderr_output.find(" --dir='" + root.string() + "/user'\\''s bin' --version " +
+                                       sdk) != std::string::npos);
             CHECK(run({"--cli-only", sdk}).exit_code == 2);
             CHECK(run({sdk}).exit_code == 2);
             CHECK(run({"--install", "--to", "bad"}).exit_code == 2);
             CHECK(run({"--install", "--notes"}).exit_code == 2);
+            CHECK(read_file(launcher) == original);
+            CHECK(read_file(marker) == pending);
+            CHECK(read_file(root / "update-cache.json") == cache);
             CHECK_FALSE(fs::exists(root / "wrong"));
             CHECK_FALSE(fs::exists(root / "downloads"));
+            CHECK_FALSE(fs::exists(root / "starts"));
+            CHECK(exec(launcher.string(), {"--version"}).exit_code == 91);
+            CHECK(fs::exists(root / "starts"));
+        }
+        SECTION("an unsafe directory produces only an installer template") {
+            const auto unsafe = root / "bad\npath" / "pulp-cpp";
+            fs::create_directories(unsafe.parent_path());
+            fs::rename(native, unsafe);
+            disabled.unset();
+            const auto r = exec(unsafe.string(), {"upgrade", "--install"});
+            REQUIRE(r.exit_code == 2);
+            CHECK(r.stderr_output.find("installation directory must be given") !=
+                  std::string::npos);
+            CHECK(r.stderr_output.find("\n# curl ") != std::string::npos);
+            CHECK(r.stderr_output.find("--dir='<absolute-install-directory>'") !=
+                  std::string::npos);
+            CHECK(r.stderr_output.find("bad\npath") == std::string::npos);
+            CHECK(r.stderr_output.find("\ncurl ") == std::string::npos);
         }
         SECTION("a standalone engine named pulp refuses installation without writing") {
             fs::rename(native, launcher);
@@ -3851,8 +3853,8 @@ TEST_CASE("native upgrade reports cached versions and never replaces tools",
                 CHECK(r.stderr_output.find("https://www.generouscorp.com/pulp/install.sh") !=
                       std::string::npos);
                 CHECK(r.stderr_output.find("--version " + sdk) != std::string::npos);
-                CHECK(r.stderr_output.find("upgrade --install") == std::string::npos);
-                CHECK(fs::last_write_time(launcher) == modified);
+                CHECK(r.stderr_output.find(" --dir=") != std::string::npos);
+                CHECK((fs::last_write_time(launcher) == modified));
                 CHECK(fs::file_size(launcher) == bytes);
                 CHECK(read_file(marker) == pending);
                 CHECK(read_file(backup) == "untouched");

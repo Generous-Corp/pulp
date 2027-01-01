@@ -98,7 +98,7 @@ Developer notes:
   With the current Rust launcher, use
   `pulp upgrade --install --to X.Y.Z` for the intended CLI release.
   A current `pulp-cpp upgrade --check-only --json` reads local data only.
-  If the engine refuses an install, verify the adjacent launcher first.
+  If the launcher cannot start, use the installer for that directory.
 - Signed `node-pack` kits must not claim iOS/AUv3 support.
 
 ## Agent Workflow

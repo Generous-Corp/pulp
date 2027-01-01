@@ -6,13 +6,8 @@
 #include "update_check.hpp"
 #include "upgrade_url.hpp"
 
-#include <pulp/platform/child_process.hpp>
-
-#include <cstdint>
-#include <cstdlib>
 #include <iostream>
 #include <optional>
-#include <span>
 #include <string>
 #include <vector>
 
@@ -30,118 +25,53 @@ fs::path update_cache_path() {
 
 namespace {
 
-#ifdef _WIN32
-constexpr auto kLauncher = "pulp.exe";
-constexpr auto kEngine = "pulp-cpp.exe";
-#else
-constexpr auto kLauncher = "pulp";
-constexpr auto kEngine = "pulp-cpp";
-#endif
-
 bool updates_disabled() {
     return pulp::runtime::get_env("PULP_UPDATE_CHECK_DISABLED") == "1";
 }
 
-bool regular_tool(const fs::path& tool) {
-    std::error_code ec;
-    if (!fs::is_regular_file(fs::symlink_status(tool, ec)))
-        return false;
-    const auto size = fs::file_size(tool, ec);
-    if (ec || size == 0)
-        return false;
-#ifndef _WIN32
-    constexpr auto executable =
-        fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec;
-    if ((fs::status(tool, ec).permissions() & executable) == fs::perms::none || ec)
-        return false;
-#endif
-    return true;
-}
-
-std::string probe_tool(const fs::path& tool, std::vector<std::string> args) {
-    if (!tool.is_absolute() || !regular_tool(tool))
-        return {};
-    pulp::platform::ProcessOptions options;
-    options.timeout_ms = 30000;
-    options.max_output_bytes = 8192;
-    options.working_directory = tool.parent_path().string();
-#ifdef _WIN32
-    // Refuse an ambiguous identity when a launcher could delegate or override its version.
-    for (const auto* key : {"PULP_USE_CPP", "PULP_RS_CLI_VERSION", "PULP_RS_CPP_BINARY"}) {
-        if (const char* value = std::getenv(key); value && *value)
-            return {};
-    }
-    const auto command = tool.string();
-#else
-    std::vector<std::string> env{"-u",
-                                 "PULP_USE_CPP",
-                                 "-u",
-                                 "PULP_RS_CPP_BINARY",
-                                 "-u",
-                                 "PULP_RS_CLI_VERSION",
-                                 "-u",
-                                 "PULP_UPGRADE_INSTALL_TARBALL_DIR",
-                                 "PULP_NO_UPDATE_CHECK=1",
-                                 "PULP_UPDATE_CHECK_DISABLED=1"};
-    env.push_back(tool.string());
-    env.insert(env.end(), args.begin(), args.end());
-    const std::string command = "/usr/bin/env";
-    args.swap(env);
-#endif
-    pulp::platform::ChildProcess child;
-    if (!child.start_with_standard_input(command, args, std::span<const std::uint8_t>{}, options))
-        return {};
-    auto result = child.wait();
-    if (result.exit_code != 0 || result.timed_out || result.output_limit_exceeded)
-        return {};
-    return trim(result.stdout_output);
-}
-
-// The matching launcher describes its reservation in --install help. The
-// lock name survives wrapping and wording changes. If the launcher predates
-// this contract, direct the user to the installer instead.
-bool supports_release_set(const fs::path& launcher) {
-    const auto help = probe_tool(launcher, {"upgrade", "--help"});
-    return help.find("--install") != std::string::npos &&
-           help.find("--check-only") != std::string::npos &&
-           help.find("--to ") != std::string::npos &&
-           help.find(".pulp-upgrade.lock") != std::string::npos;
-}
-
+// Even a version query can trigger an older tool's startup hook. Build the
+// instructions from this executable's path without inspecting or running siblings.
 int refuse_native_install(const fs::path& self, const std::string& target) {
-    std::cerr << "pulp upgrade: the native engine cannot install CLI tools.\n";
-    const auto launcher = self.parent_path() / kLauncher;
-    std::error_code ec;
-    // An older launcher built with the same version can still lack the
-    // release-set guard. Only ask for its version and read-only help.
-    if (self.is_absolute() && self.filename() == kEngine &&
-        launcher.string().find_first_of("\r\n") == std::string::npos &&
-        !fs::equivalent(self, launcher, ec) && !ec &&
-        probe_tool(launcher, {"--version"}) == PULP_SDK_VERSION && supports_release_set(launcher)) {
-#ifdef _WIN32
-        auto path = launcher.string();
-        for (size_t i = 0; (i = path.find('\'', i)) != std::string::npos; i += 2)
-            path.insert(i, 1, '\'');
-        std::cerr << "Run in PowerShell: & '" << path << "'";
-#else
-        std::cerr << "Run: /usr/bin/env -u PULP_USE_CPP " << shell_quote(launcher);
-#endif
-        std::cerr << " upgrade --install";
-        if (!target.empty())
-            std::cerr << " --to " << target;
-        std::cerr << "\n";
-        return 2;
-    }
-    std::cerr << "No matching launcher verified beside this tool. "
-                 "Restore the CLI with the Pulp installer:\n";
-#ifdef _WIN32
+    std::cerr << "pulp upgrade: the native engine cannot install CLI tools.\n"
+                 "If the Rust launcher works, run: pulp upgrade --install";
     if (!target.empty())
-        std::cerr << "$env:PULP_VERSION = '" << target << "'\n";
+        std::cerr << " --to " << target;
+    std::cerr << "\n";
+
+#ifdef _WIN32
+    // PowerShell also treats typographic quotation marks as string delimiters.
+    constexpr auto unsafe = L"\r\n\u2018\u2019\u201a\u201b";
+    constexpr auto apostrophe = "''";
+#else
+    constexpr auto unsafe = "\r\n";
+    constexpr auto apostrophe = "'\\''";
+#endif
+    const bool known = self.is_absolute() && self.has_filename() &&
+                       self.native().find_first_of(unsafe) == fs::path::string_type::npos;
+    if (!known)
+        std::cerr << "The installation directory must be given. Replace the placeholder:\n# ";
+    else
+        std::cerr << "Otherwise, restore this directory with the installer:\n";
+
+    const auto dir = known ? self.parent_path().string() : "<absolute-install-directory>";
+    std::string quoted = "'";
+    for (const char c : dir) {
+        if (c == '\'')
+            quoted += apostrophe;
+        else
+            quoted += c;
+    }
+    quoted += '\'';
+#ifdef _WIN32
+    std::cerr << "$env:PULP_INSTALL_DIR = " << quoted << "; ";
+    if (!target.empty())
+        std::cerr << "$env:PULP_VERSION = '" << target << "'; ";
     std::cerr << "irm https://www.generouscorp.com/pulp/install.ps1 | iex\n";
 #else
-    std::cerr << "curl -fsSL https://www.generouscorp.com/pulp/install.sh | sh";
+    std::cerr << "curl -fsSL https://www.generouscorp.com/pulp/install.sh | sh -s -- --dir="
+              << quoted;
     if (!target.empty())
-        std::cerr << " -s -- --version " << target;
+        std::cerr << " --version " << target;
     std::cerr << "\n";
 #endif
     return 2;

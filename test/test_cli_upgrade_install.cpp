@@ -1065,7 +1065,8 @@ TEST_CASE("native upgrade routes explicit installs to read-only repair guidance"
     for (const char* writer :
          {"RegCreateKeyExW(", "RegSetValueExW(", "setx PULP_MCP_BINARY", "ensure_dir_on_path(",
           "install_sibling_payloads(", "upgrade_install.hpp", "tar_extract_arguments(",
-          "fs::rename(", "write_cache_file(", "write_pending_upgrade("}) {
+          "fs::rename(", "write_cache_file(", "write_pending_upgrade(", "ChildProcess",
+          "platform::exec(", "probe_tool(", "fs::equivalent("}) {
         INFO(writer);
         CHECK(source.find(writer) == std::string::npos);
     }

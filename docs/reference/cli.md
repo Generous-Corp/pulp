@@ -3544,10 +3544,12 @@ The same applies to `upgrade --json` on this engine.
 or unidentified CLI, use `pulp upgrade --check-only` and stop. Older engines
 can interpret `--json` alone as a request to install.
 
-A direct `pulp-cpp upgrade --install` exits 2 without changing files. A
-matching launcher beside the engine gets a quoted repair command if its
-help describes the installation lock. Otherwise the engine points to the
-platform installer. With updates disabled it reports the setting instead.
+A direct `pulp-cpp upgrade --install` exits 2 without changing files or
+starting another tool. Use the intended Rust launcher if it works. Otherwise
+use the printed installer command for the engine’s directory. If the engine
+cannot identify that directory, replace the placeholder with the absolute
+path before running the command. With updates disabled it reports the setting
+instead.
 
 **Install a CLI release.** Check that `pulp upgrade --help` describes
 `--install` and `.pulp-upgrade.lock` before choosing a release.

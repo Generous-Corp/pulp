@@ -13,9 +13,13 @@
   "tests": [
     "pulp-test-cli-shellout \"[native-upgrade]\"",
     "pulp-test-cli-shellout-lifecycle \"[upgrade]\"",
+    "pulp-test-cli-shellout \"[build][issue-682]\"",
+    "pulp-test-cli-shellout-lifecycle \"[dev][issue-682]\"",
+    "pulp-test-cli-shellout \"[issue-244]\"",
+    "pulp-test-cli-project-command \"cmd_project bump rejects targets newer than the installed CLI\"",
     "pulp-test-cli-upgrade-install",
     "ctest -R ^pulp-audio-release-pair$ --output-on-failure",
-    "cargo test --manifest-path experimental/pulp-rs/Cargo.toml --test stale_cli_test --test help_parity_test",
+    "cargo test --manifest-path experimental/pulp-rs/Cargo.toml --test stale_cli_test --test rollback_test --test help_parity_test",
     "python3 tools/scripts/tools_registry_check.py --check",
     "python3 tools/scripts/vellum_watch_preflight.py --base origin/main --inventories --enforce"
   ],

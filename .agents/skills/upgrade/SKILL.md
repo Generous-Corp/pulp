@@ -54,8 +54,9 @@ set. Keep that override intact. If the version is unknown, use
 
 Use a current `pulp-cpp upgrade --check-only --json` for a local cache
 check. Inspect `source` for empty or disabled checks. A direct
-`pulp-cpp upgrade --install` exits 2 without changing files. Follow the
-matching launcher command or the installer instructions it prints.
+`pulp-cpp upgrade --install` exits 2 without changing files. If the
+launcher cannot start, use the installer for the engine’s directory.
+Supply the absolute directory yourself if the engine cannot identify it.
 
 The installed Rust launcher checks for a release when you run `pulp upgrade`.
 For a chosen release, use `pulp upgrade --install --to X.Y.Z`. The Rust

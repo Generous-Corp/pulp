@@ -94,7 +94,7 @@ class AudioRelease(unittest.TestCase):
                                       is_newer=False, release_notes_url=""))
             q = self.run_cli("upgrade", "--install", "bad", command=command)
             self.assertEqual(q.returncode, 2, q)
-            self.assertNotIn("Run:", q.stderr)
+            self.assertNotIn("If the Rust launcher works", q.stderr)
         # A forced rollback still reaches the Rust parser and its disabled-install guard.
         q = self.run_cli(*install, "--json")
         self.assertEqual(q.returncode, 0, q)
@@ -102,24 +102,31 @@ class AudioRelease(unittest.TestCase):
         q = self.run_cli(*install, command=self.cpp)
         self.assertEqual(q.returncode, 2, q)
         self.assertIn("PULP_UPDATE_CHECK_DISABLED", q.stderr)
-        self.assertNotIn("Run:", q.stderr)
+        self.assertNotIn("If the Rust launcher works", q.stderr)
         del self.env["PULP_UPDATE_CHECK_DISABLED"]
         q = self.run_cli("upgrade", "--check-only", "--json", command=self.cpp)
         self.assertEqual((q.returncode, q.stderr), (0, ""), q)
         self.assertEqual(json.loads(q.stdout)["source"], "cache")
         q = self.run_cli(*install, command=self.cpp)
         self.assertEqual(q.returncode, 2, q)
-        self.assertEqual(shlex.split(q.stderr.split("Run: ")[-1]),
-                         ["/usr/bin/env", "-u", "PULP_USE_CPP", str(self.cli), *install])
+        self.assertIn("If the Rust launcher works, run: pulp " + " ".join(install), q.stderr)
+        repair = ["curl", "-fsSL", "https://www.generouscorp.com/pulp/install.sh", "|", "sh",
+                  "-s", "--", "--dir=" + str(self.bin)]
+        self.assertEqual(shlex.split(q.stderr.splitlines()[-1]), repair + ["--version", self.version])
         self.assertEqual(self.install_snapshot(), before)
-        # A launcher on PATH cannot repair a broken pair by guessing the install directory.
+        # An older neighbouring tool may change state even for a version query.
         self.cli.rename(self.home / self.cli.name)
+        self.cli.write_text('#!/bin/sh\necho started >> "$HOME/starts"\nexit 92\n')
+        self.cli.chmod(0o700)
         before = self.install_snapshot()
-        q = self.run_cli(*install, command=self.cpp)
-        self.assertEqual(q.returncode, 2, q)
-        self.assertIn("https://www.generouscorp.com/pulp/install.sh", q.stderr)
-        self.assertNotIn("Run:", q.stderr)
-        self.assertEqual(self.install_snapshot(), before)
+        for options in [(), ("--json",), ("--check-only",), ("--notes",), ("--install",)]:
+            q = self.run_cli("upgrade", *options, command=self.cpp)
+            self.assertEqual(q.returncode, 2 if "--install" in options else 0, q)
+            if "--install" in options:
+                self.assertEqual(shlex.split(q.stderr.splitlines()[-1]), repair)
+            self.assertEqual(self.install_snapshot(), before)
+        self.assertEqual(self.run_cli("--version").returncode, 92)
+        self.assertEqual((self.home / "starts").read_text(), "started\n")
         self.assertFalse(self.marker.exists())
         self.assertEqual(self.run_cli(command=curl).returncode, 91)
         self.assertTrue(self.marker.is_file())
