@@ -1115,6 +1115,7 @@ static std::string handle_request_unguarded(const std::string& json) {
 int pulp_mcp::server::run(int argc, char* argv[]) {
     if (argc > 0 && argv != nullptr && argv[0] != nullptr) {
         const auto executable = pulp_mcp::current_process_executable_path(argv[0]);
+        pulp_mcp::configure_audio_cli_executable(executable.string());
         pulp_mcp::configure_control_mcp_executable(executable.string());
         pulp_mcp::configure_gpu_doctor_executable(executable.string());
         pulp_mcp::configure_graph_executable(executable.string());

@@ -403,11 +403,12 @@ class AudioRelease(unittest.TestCase):
                     tool.unlink()
                     tool.write_text("#!/bin/sh\necho 0.1.2\n", encoding="utf-8")
                     tool.chmod(0o700)
+                # A running server must keep its launch path across an installer swap.
+                self.mcp.rename(self.home / "replacement")
+                self.mcp.symlink_to(self.home / "replacement")
                 request["id"] += 1
                 changed = send()
-                self.assertEqual(changed["exit_code"], 2)
-                self.assertIn("Restart MCP", changed["reason"])
-                self.assertIn("doctor --versions --json", changed["reason"])
+                self.refusal(changed, self.mcp, self.cpp, "version-mismatch")
                 self.assertNotIn("upgrade", changed["reason"])
                 self.assertFalse(self.marker.exists())
             finally:
