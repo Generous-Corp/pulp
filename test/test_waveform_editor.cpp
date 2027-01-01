@@ -279,8 +279,9 @@ TEST_CASE("WaveformEditor waits for movement and chooses the nearest edge",
           "[view][waveform_editor]") {
     WaveformEditor editor;
     editor.set_bounds({0, 0, 100, 40});
-    auto data = make_sine(1000);
-    editor.set_audio_data(data.data(), 1000, 100.0f);
+    auto data = make_sine(2000);
+    editor.set_audio_data(data.data(), 2000, 100.0f);
+    editor.set_visible_range(0, 1000);
     editor.set_selection(100, 200);
     editor.add_region({400, 440, "Short"});
     editor.add_region({440, 550, "Next"});
@@ -305,6 +306,26 @@ TEST_CASE("WaveformEditor waits for movement and chooses the nearest edge",
     CHECK(editor.selection_start() == 100);
     CHECK(editor.regions()[0].start_sample == 400);
     CHECK(editor.regions()[2].start_sample == 750);
+    SECTION("a changing viewport cancels the grab even when another edge moves under it") {
+        editor.add_region({800, 900, "Later"});
+        send(MousePhase::press, 40);
+        SECTION("follow to another region") {
+            editor.set_follow_playhead(true);
+            editor.set_playhead(1150);
+            REQUIRE(editor.visible_start() == 400);
+        }
+        SECTION("scroll to empty space") {
+            editor.scroll(240);
+            REQUIRE(editor.visible_start() == 240);
+        }
+        send(MousePhase::drag, 44);
+        send(MousePhase::release, 49);
+        CHECK(changes == 0);
+        CHECK(editor.regions().back().start_sample == 800);
+        CHECK(editor.selection_start() == 100);
+        CHECK(editor.selection_end() == 200);
+        return;
+    }
     SECTION("right drag extends the left slice") {
         send(MousePhase::press, 43);
         send(MousePhase::release, 50);

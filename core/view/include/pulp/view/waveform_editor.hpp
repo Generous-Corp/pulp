@@ -589,6 +589,7 @@ public:
             edge_moved_ = false;
             drag_target_ = hit_edge(edge_press_x_, b);
             if (drag_target_ != DragTarget::none) {
+                edge_viewport_ = viewport_for_bounds(b);
                 dragging_ = true;
                 return;
             }
@@ -599,6 +600,14 @@ public:
             if (drag_target_ == DragTarget::none) {
                 set_selection_impl(drag_anchor_, sample, true);
             } else {
+                // Following playback can put another handle under a stationary pointer.
+                if (edge_viewport_.visible_start != visible_start() ||
+                    edge_viewport_.visible_length != visible_length() ||
+                    edge_viewport_.bounds.width != b.width) {
+                    dragging_ = false;
+                    drag_target_ = DragTarget::none;
+                    return;
+                }
                 const float dx = event.position.x - edge_press_x_;
                 if (!edge_moved_ && std::abs(dx) >= 3.0f) {
                     drag_target_ = hit_edge(edge_press_x_, b, dx);
@@ -675,6 +684,7 @@ public:
     bool dragging_ = false;
     DragTarget drag_target_ = DragTarget::none;
     size_t drag_region_ = 0;
+    WaveformViewport edge_viewport_;
     float edge_press_x_ = 0;
     bool edge_moved_ = false;
     bool follow_playhead_ = false;
