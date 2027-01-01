@@ -262,8 +262,18 @@ TEST_CASE("audio validate list agrees across formats and rejects unknown flags",
     const auto json = choc::json::parse(result.stdout_output);
     REQUIRE(json["schema"].getString() == "pulp.audio.validate-discovery.v1");
     REQUIRE(json["available"].getBool());
-    REQUIRE(json["operations"].size() == 10);
+    REQUIRE(json["operations"].size() == 11);
+    int paired = 0;
+    int cli_only = 0;
+    bool found_gate = false;
     for (const auto row : json["operations"]) {
+        if (row["mcp"].getBool()) ++paired;
+        else ++cli_only;
+        if (row["id"].getString() == "gate") {
+            found_gate = true;
+            CHECK_FALSE(row["mcp"].getBool());
+            CHECK(row["next_step"].getString() == "pulp audio validate gate FILE --json");
+        }
         const auto label =
             std::string(row["id"].getString()) +
             (row["mcp"].getBool() ? " (MCP " + std::string(row["mcp_operation"].getString()) + ")"
@@ -271,6 +281,9 @@ TEST_CASE("audio validate list agrees across formats and rejects unknown flags",
         CHECK(plain.stdout_output.find(label) != std::string::npos);
         CHECK(plain.stdout_output.find(row["next_step"].getString()) != std::string::npos);
     }
+    CHECK(paired == 6);
+    CHECK(cli_only == 5);
+    CHECK(found_gate);
     const auto bad = run_pulp({"audio", "validate", "list", "--bogus"});
     CHECK(bad.exit_code == 1);
     CHECK(bad.stderr_output.find("--bogus") != std::string::npos);
