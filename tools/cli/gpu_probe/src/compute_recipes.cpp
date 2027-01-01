@@ -4,6 +4,7 @@
 // Vellum.
 #include "recipe_support.hpp"
 
+#include <pulp/gpu_audio/gpu_audio_availability.hpp>
 #include <pulp/gpu_audio/gpu_stft.hpp>
 #include <pulp/render/gpu_compute.hpp>
 #include <pulp/signal/fft.hpp>
@@ -188,6 +189,15 @@ RecipeRun run_gpu_audio_stft_recipe(const RunOptions& options) {
         unverified_passes(run.result, recipe, "stft_mutation_source_drift");
         run.result.recommendations.emplace_back(
             "Update the STFT negative-control mutation for the current kernel source.");
+        return run;
+    }
+    // A policy override wins before device selection, even on a software host.
+    const auto forced = gpu_audio::forced_unavailable_reason();
+    if (forced != gpu_audio::GpuAudioUnavailableReason::None) {
+        unavailable_passes(run.result, recipe,
+                           forced == gpu_audio::GpuAudioUnavailableReason::ForcedSoftware
+                               ? "stft_forced_software"
+                               : "stft_forced_unavailable");
         return run;
     }
     if (!gpu->initialize_standalone()) {
