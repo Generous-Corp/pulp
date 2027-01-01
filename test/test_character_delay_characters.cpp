@@ -23,9 +23,9 @@ TEST_CASE("Vintage channel preserves finite history around nonfinite audio",
           "[character-delay][vintage][finite-history]") {
     for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
         for (double amount : {0.0, 0.5, 1.0}) {
-            for (double bad : {std::numeric_limits<double>::quiet_NaN(),
-                               std::numeric_limits<double>::infinity(),
-                               -std::numeric_limits<double>::infinity()}) {
+            for (double bad :
+                 {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+                  -std::numeric_limits<double>::infinity()}) {
                 CAPTURE(rate, amount, bad);
                 cd::VintageChannel actual, reference;
                 for (auto* channel : {&actual, &reference}) {

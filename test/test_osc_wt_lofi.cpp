@@ -129,16 +129,14 @@ double max_abs_step(const std::vector<double>& x, int begin, int end) {
 
 } // namespace
 
-TEST_CASE("OSC-WT lo-fi preparation enables default reconstruction",
-          "[signal][osc][wt][lofi]") {
+TEST_CASE("OSC-WT lo-fi preparation enables default reconstruction", "[signal][osc][wt][lofi]") {
     for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
         CAPTURE(rate);
         LofiWtOscillator defaults;
         defaults.prepare(rate);
-        REQUIRE(defaults.set_tables({sine_table(kTableLength)},
-                                    LofiWtOscillator::kFullPrecision));
-        auto explicit_filter = make_lofi({sine_table(kTableLength)},
-                                        LofiWtOscillator::kFullPrecision, true);
+        REQUIRE(defaults.set_tables({sine_table(kTableLength)}, LofiWtOscillator::kFullPrecision));
+        auto explicit_filter =
+            make_lofi({sine_table(kTableLength)}, LofiWtOscillator::kFullPrecision, true);
         explicit_filter.prepare(rate);
         const auto expected = render(explicit_filter, 55.0, 65536);
         const auto actual = render(defaults, 55.0, 65536);
@@ -157,12 +155,13 @@ TEST_CASE("OSC-WT lo-fi preparation enables default reconstruction",
     }
 }
 
-TEST_CASE("OSC-WT lo-fi preparation preserves explicit raw settings",
-          "[signal][osc][wt][lofi]") {
+TEST_CASE("OSC-WT lo-fi preparation preserves explicit raw settings", "[signal][osc][wt][lofi]") {
     for (bool disable_reconstruction : {false, true}) {
         LofiWtOscillator osc;
-        if (disable_reconstruction) osc.set_reconstruction(false);
-        else osc.set_oversample_factor(1);
+        if (disable_reconstruction)
+            osc.set_reconstruction(false);
+        else
+            osc.set_oversample_factor(1);
         osc.prepare(kSampleRate);
         const auto table = sine_table(kTableLength);
         REQUIRE(osc.set_tables({table}, LofiWtOscillator::kFullPrecision));
