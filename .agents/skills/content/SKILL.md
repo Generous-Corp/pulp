@@ -43,6 +43,11 @@ kind `sample-banks`, and `exports.sampleBanks`. Bank manifests use
 and their lowercase SHA-256 hashes are verified before decode. Preserve future
 edit, analysis, and playback metadata under namespaced `extensions` keys.
 
+To check a verified sample offline, run `pulp audio validate doctor sample.wav --loudness --json`.
+On exit 2, read `reason` and check `availability` for each value. A short sample can have
+integrated loudness even when its loudness range is unavailable. If the reason
+names a version mismatch, check `pulp doctor --versions --json` before retrying.
+
 Sampler Heritage profile JSON is not a content pack: validate, canonicalize,
 inspect, and render it with `pulp audio heritage ...`. Use `pulp content` only
 when a profile and its assets are deliberately packaged as data for an

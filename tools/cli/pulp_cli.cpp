@@ -65,7 +65,7 @@ static const Command commands[] = {
 #endif
     {"sdk", "Manage the Pulp SDK installation", cmd_sdk},
     {"upgrade", "Update the CLI to the latest version", cmd_upgrade},
-    {"version", "Show, bump, or check version info", cmd_version},
+    {"version", "Show versions without update checks, or bump or check versions", cmd_version},
     {"dev", "Unified dev loop: watch, build, test, run", cmd_dev},
     {"loop", "Leveraged-prototype focus marker + watch loop", cmd_loop},
     {"inspect", "Connect to an explicitly hosted inspector fixture", cmd_inspect},
@@ -561,22 +561,27 @@ int main(int argc, char* argv[]) {
     }
     init_color();
 
-    if (argc < 2) {
+    int first = 1;
+    while (first < argc && std::strcmp(argv[first], "--no-color") == 0)
+        ++first;
+    if (first >= argc) {
         print_usage();
         return 0;
     }
 
-    std::string command = argv[1];
+    std::string command = argv[first];
     std::vector<std::string> args;
-    for (int i = 2; i < argc; ++i) {
+    for (int i = first + 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--no-color") == 0)
             continue;
         args.push_back(argv[i]);
     }
 
-    // Authority queries are offline, observational, and machine-readable.
-    // Dispatch before every update hook so they cannot emit a notice, mutate
-    // update state, clean a tombstone, or start a background network refresh.
+    // Installers and audio tools query the native engine before using it.
+    // Leave pending upgrades and their cleanup to a user command.
+    if (command == "version" && args.empty())
+        return cmd_version(args);
+    // Bench and authority queries must also avoid update hooks.
     if (command == "bench")
         return cmd_bench(args);
     if (command == "authority")

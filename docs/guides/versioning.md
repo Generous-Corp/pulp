@@ -18,6 +18,9 @@ Pulp versions three surfaces independently:
   `tools/deps/patches/`, and the build modules that pin a linked dependency or
   change compiled SDK code count as the SDK surface too, so a fix to one ships
   in an SDK release.
+  `tools/cmake/PulpPermissions.cmake` and `tools/permissions/permissions.json`
+  count as well: both are installed with the SDK and decide which sandbox
+  entitlements a consumer's plug-in gets.
 - **Claude Code plugin** — `.claude-plugin/plugin.json` `version`
   and `.claude-plugin/marketplace.json` `version`.
 - **Shipyard pinned binary** — `[shipyard]` in `tools/toolchain/manifest.toml`

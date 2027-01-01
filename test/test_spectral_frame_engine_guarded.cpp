@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <vector>
 
 namespace {
@@ -20,6 +21,13 @@ SpectralFrameEngineConfig config() {
     c.defer_synthesis = false;
     c.guarded_split = true;
     return c;
+}
+
+double signal_energy(std::span<const float> samples) {
+    double energy = 0.0;
+    for (float sample : samples)
+        energy += static_cast<double>(sample) * sample;
+    return energy;
 }
 
 std::array<std::vector<float>, 2> render(int partition) {
@@ -53,21 +61,30 @@ std::array<std::vector<float>, 2> render(int partition) {
         pos += count;
     }
     for (int ch = 0; ch < 2; ++ch) {
-        double signal = 0, error = 0;
+        double error = 0;
         const int latency = c.fft_size + c.analysis_hop;
         for (int t = 0; t < latency; ++t)
             REQUIRE(output[ch][t] == 0.0f);
         for (int t = 0; t < length - latency; ++t) {
             const double delta = output[ch][t + latency] - input[ch][t];
-            signal += input[ch][t] * input[ch][t];
             error += delta * delta;
         }
+        const double signal = signal_energy(std::span{input[ch]}.first(length - latency));
         REQUIRE(error / signal < 1e-10);
         REQUIRE(std::abs(output[ch][latency] - 0.75f) < 1e-3f);
     }
     return output;
 }
 } // namespace
+
+TEST_CASE("Guarded split measures signal energy in double precision",
+          "[signal][spectral][guarded-split]") {
+    constexpr float sample = 0x1.000002p0f;
+    constexpr double square = 1.0 + 0x1p-22 + 0x1p-46;
+    const std::array samples{sample, -sample, 0.0f};
+    REQUIRE(signal_energy(samples) == 2.0 * square);
+    REQUIRE(signal_energy({}) == 0.0);
+}
 
 TEST_CASE("Guarded split reconstructs with fixed latency across callback partitions",
           "[signal][spectral][guarded-split]") {

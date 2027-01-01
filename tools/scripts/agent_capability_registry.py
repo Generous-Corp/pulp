@@ -196,6 +196,34 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
     {
+        "include": "pulp/signal/karplus_strong.hpp",
+        "fingerprint": "sha256:340dcafb3826fe82ac55b407367bc47591290f3bfeeb43803f143fda4746354c",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Existing physical string primitive; static and modulated delay taps account for read-before-write timing without replacing the lossless tuning allpass or damping filters.",
+    },
+    {
+        "include": "pulp/signal/drum/cymbal.hpp",
+        "fingerprint": "sha256:4f5077d5b460ca48112c127bc792b70a7250e0f7be8cb500b8ca02aee5511036",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Existing drum catalog comb voice; delay taps account for the read-before-write sample while retaining damping and excitation paths. No new authoring capability.",
+    },
+    {
+        "include": "pulp/signal/drum/snare.hpp",
+        "fingerprint": "sha256:adf7756a7d24551046732046a10a120d854574ca8facbdbebabbf97e43c44204",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Existing drum catalog voice implementation; zero layer levels clear their envelope while positive level updates preserve the current strike. No new authoring capability.",
+    },
+    {
+        "include": "pulp/audio/device.hpp",
+        "fingerprint": "sha256:8c5c6e35694dad1eb8687271ba52fb00d54e3fec2966fec9c369418e940824bd",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Audio device enumeration and callback contract used by standalone hosts. The callback carries an optional host time with a validity flag that stays false on devices without one; no separate installed agent capability.",
+    },
+    {
         'include': 'pulp/signal/pitched_feedback_delay.hpp',
         'fingerprint': 'sha256:466619552673703a8ecb665c58b8efaaedc57f0920b4c093604ebe1ae9b15219',
         'disposition': 'infrastructure',
@@ -767,12 +795,12 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/freeze_loop_sampler.hpp",
-        "fingerprint": "sha256:fa2406081bd7e78a0097eab797da14d2e1854cd0a6972cf6971728050b19348a",
+        "fingerprint": "sha256:7b307c26c0a03f7847bed57dd28dc72387a5af36787b1dc0ea96388cbcb33716",
         "disposition": "capability_support",
         "capability_keys": ["signal.beat-repeat-kernel"],
         "rationale": (
             "Single rolling dry-history and immutable exact-capture owner reused by the "
-            "beat-repeat kernel; legacy freeze and snapshot behavior remains source compatible."
+            "beat-repeat kernel; baked fades fit the selected loop length without changing the API."
         ),
     },
     {
