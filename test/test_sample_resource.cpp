@@ -574,8 +574,7 @@ TEST_CASE("Sample page blocks retain one complete window during publication",
     std::atomic<int> destructions{0};
     const auto publish = [&](int value) {
         auto window = std::shared_ptr<SampleResourcePageWindow>(
-            new SampleResourcePageWindow,
-            [&](SampleResourcePageWindow* pointer) {
+            new SampleResourcePageWindow, [&](SampleResourcePageWindow* pointer) {
                 if (std::this_thread::get_id() != owner)
                     wrong_thread_destructions.fetch_add(1);
                 destructions.fetch_add(1);
@@ -593,7 +592,8 @@ TEST_CASE("Sample page blocks retain one complete window during publication",
     const auto read = [&] {
         std::array<float, 4096> out{};
         ready.fetch_add(1);
-        if (!pulp::test::wait_for_condition([&] { return start.load(); })) return;
+        if (!pulp::test::wait_for_condition([&] { return start.load(); }))
+            return;
         for (int block = 0; block < 256; ++block) {
             handoff.read_channel(out.data(), 0, 0, out.size());
             if (out[0] < 1.0f || out[0] > 256.0f ||
@@ -604,7 +604,8 @@ TEST_CASE("Sample page blocks retain one complete window during publication",
     std::thread first(read), second(read);
     const bool readers_ready = pulp::test::wait_for_condition([&] { return ready.load() == 2; });
     start.store(true);
-    for (int value = 2; value <= 256; ++value) publish(value);
+    for (int value = 2; value <= 256; ++value)
+        publish(value);
     first.join();
     second.join();
     handoff.clear();

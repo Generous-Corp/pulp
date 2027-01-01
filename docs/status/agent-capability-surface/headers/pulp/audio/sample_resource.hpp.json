@@ -1,7 +1,7 @@
 {
   "domain": "audio",
   "source": "core/audio/include/pulp/audio/sample_resource.hpp",
-  "fingerprint": "sha256:f571208dcbd6f4520563a7fee0abacc83661d3eeaa3cb2b6ac6c8848e8c9dc44",
+  "fingerprint": "sha256:81d06cdc3dc7db4ce3cde303a2697efccace098ffe9fafcfa81c6761f6b3c1ca",
   "include": "pulp/audio/sample_resource.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],

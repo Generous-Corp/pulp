@@ -419,7 +419,8 @@ public:
                       uint32_t channel,
                       uint64_t start_frame,
                       uint64_t frame_count) const noexcept {
-        if (!dest || frame_count == 0) return;
+        if (!dest || frame_count == 0)
+            return;
         const ReadScope scope(*this);
         for (uint64_t i = 0; i < frame_count; ++i)
             dest[i] = sample_from(scope.window, channel, start_frame + i);
@@ -436,18 +437,21 @@ public:
         };
     }
 
-private:
+  private:
     class ReadScope {
-    public:
+      public:
         explicit ReadScope(const SampleResourcePageHandoff& owner) noexcept : owner_(owner) {
             owner_.readers_.fetch_add(1, std::memory_order_seq_cst);
             window = owner_.current_.load(std::memory_order_seq_cst);
         }
-        ~ReadScope() { owner_.readers_.fetch_sub(1, std::memory_order_seq_cst); }
+        ~ReadScope() {
+            owner_.readers_.fetch_sub(1, std::memory_order_seq_cst);
+        }
         ReadScope(const ReadScope&) = delete;
         ReadScope& operator=(const ReadScope&) = delete;
         const SampleResourcePageWindow* window = nullptr;
-    private:
+
+      private:
         const SampleResourcePageHandoff& owner_;
     };
 
