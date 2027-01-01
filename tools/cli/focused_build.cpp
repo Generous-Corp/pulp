@@ -107,7 +107,6 @@ int ensure_codemodel_reply(const fs::path& project_root, const fs::path& build_d
     std::string configure_cmd = "cmake -B " + shell_quote(build_dir.string()) + " -S "
                               + shell_quote(project_root.string())
                               + configure_default_flags(build_dir, source_checkout, examples);
-    append_windows_visual_studio_generator_args(configure_cmd);
     return run_with_spinner(configure_cmd, "Configuring");
 }
 

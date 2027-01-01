@@ -98,6 +98,22 @@ The coordinator and deterministic replay contract live in
 - Responding to a cli-plugin-sync hook reminder
 - Auditing CLI / plugin / docs consistency
 
+## Music drum hit
+
+`pulp music drum hit` is a nested CLI verb in `tools/cli/cmd_music.cpp`, reached
+through the existing `music` entry in `tools/cli/pulp_cli.cpp`. Keep its exact
+syntax and exit contract in `docs/reference/cli.md#music` and its nested command
+record in `docs/status/cli-commands.yaml` when registration is cleared. The
+selectors `--voice` and `--engine` accept the same engine ID or alias domain;
+exactly one is required. Aliases are `kick`, `tom`, `cymbal`, `membrane`,
+`string`, and `zap`. An engine may be listed but unavailable, and a named
+control may be unsupported by an available engine; both cases must refuse
+before writing the output. Named controls and velocity are finite normalized
+values in `[0,1]`; the duration and sample-rate limits are separate. Cover
+the command's success, invalid input, unavailable engine, unsupported control,
+help, and output-preservation cases in the shell-out test. Keep the existing
+`music rules check` route and reference entry intact.
+
 ## Doctor gating: separate capability-to-BUILD from capability-to-PUBLISH
 
 `DoctorCheck` carries two independent flags, and picking the wrong one has
@@ -2404,7 +2420,9 @@ compiled down to a typed `capability-unavailable` profile issue instead.
 If you must use `std::system` (e.g. you genuinely need shell features) and the
 command begins with a quoted path, wrap the ENTIRE command in one extra pair of
 double quotes (`command = "\"" + command + "\"";`) so `cmd` strips exactly that
-pair and runs the remainder verbatim.
+pair and runs the remainder verbatim. `popen` has the same rule: `exec_output`
+adds the pair itself (`shell_command_line` in `tools/cli/shell_quote.cpp`), so
+pass it the plain command.
 
 **Binary-command delegation must bypass `cmd.exe` on Windows (2026-08-02):**
 `delegate_to_build_binary` forwards user-controlled arguments, including URLs

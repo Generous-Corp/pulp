@@ -498,7 +498,7 @@ commands:
             description: A trusted signer public-key file (repeatable). No trusted key that matches the signer => REJECTED.
   - name: music
     status: experimental
-    summary: Validate deterministic, data-only music rule files.
+    summary: Validate deterministic music rules and render synthesized drum hits.
     subcommands:
       - name: rules check
         summary: Validate a music rule JSON document and report bounded diagnostics.
@@ -508,6 +508,61 @@ commands:
             required: true
           - name: --json
             kind: flag
+            required: false
+      - name: drum hit
+        summary: Render one synthesized drum hit to a mono float WAV; choose exactly one engine ID or alias with --voice or --engine.
+        args:
+          - name: --voice
+            kind: option
+            description: Engine ID or alias; choose exactly one of --voice and --engine.
+            required: false
+          - name: --engine
+            kind: option
+            description: Engine ID or alias; choose exactly one of --voice and --engine.
+            required: false
+          - name: --tone
+            kind: option
+            description: Normalized tone control from 0 to 1, when supported by the engine.
+            required: false
+          - name: --decay
+            kind: option
+            description: Normalized decay control from 0 to 1, when supported by the engine.
+            required: false
+          - name: --snap
+            kind: option
+            description: Normalized snap control from 0 to 1, when supported by the engine.
+            required: false
+          - name: --noise
+            kind: option
+            description: Normalized noise control from 0 to 1, when supported by the engine.
+            required: false
+          - name: --pitch-drop
+            kind: option
+            description: Normalized pitch-drop control from 0 to 1, when supported by the engine.
+            required: false
+          - name: --velocity
+            kind: option
+            description: Hit velocity from 0 to 1; default 0.85 for kick.oscillator and 1 for other engines. An explicit value takes precedence.
+            required: false
+          - name: --seconds
+            kind: option
+            description: Render duration greater than 0 and at most 30 seconds; default 1.
+            required: false
+          - name: --sample-rate
+            kind: option
+            description: Sample rate from 8000 to 192000 Hz; default 48000.
+            required: false
+          - name: -o
+            kind: option
+            description: Required nonempty WAV output path.
+            required: true
+          - name: --json
+            kind: flag
+            description: Print typed render metadata on success.
+            required: false
+          - name: --help
+            kind: flag
+            description: Print usage when supplied alone. The short form is -h.
             required: false
     docs: reference/cli.md#music
 
