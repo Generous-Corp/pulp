@@ -19,6 +19,7 @@
 #include <pulp/audio/format_registry.hpp>
 #include <pulp/audio/wav_decoder.hpp>
 
+#include "../audio_validation_catalog.hpp"
 #include <choc/text/choc_JSON.h>
 
 #include <algorithm>
@@ -61,6 +62,8 @@ void print_validate_usage() {
            "The launcher and pulp-cpp must match. Project SDK pins are separate.\n"
            "For companion-report-unavailable, check the selected engine's JSON and exit code.\n\n";
     std::cout << "Usage:\n";
+    std::cout << "  pulp audio validate list [--json]\n"
+                 "      List the available analyzers. This listing starts no measurement engine.\n";
     std::cout << "  pulp audio validate summarize <file.wav> [--json] [--absolute-paths]\n";
     std::cout << "  pulp audio validate doctor <file.wav> [--thd] "
                  "[--response f1,f2,...] [--fundamental <hz>] [--channel <n>]\n";
@@ -174,6 +177,20 @@ void print_validate_usage() {
                  "input problem)\n";
     std::cout << "  Analysis refusals preserve partial evidence in JSON and never label an "
                  "unresolved or model-limited result clean.\n";
+}
+
+int run_discovery_list(const std::vector<std::string>& args) {
+    bool json = false;
+    for (const auto& arg : args) {
+        if (arg == "--json")
+            json = true;
+        else {
+            std::cerr << "Unknown option: " << arg << " (use --json)\n";
+            return 1;
+        }
+    }
+    std::cout << pulp::tools::validation::catalog(true, json) << "\n";
+    return 0;
 }
 
 // Owning decoded audio plus a stable channel-pointer array, so we can hand a
@@ -1743,10 +1760,13 @@ int cmd_audio_validate(const std::vector<std::string>& args) {
     const std::vector<std::string> tail(args.begin() + 1, args.end());
 
     if (tail.size() == 1 && (tail[0] == "--help" || tail[0] == "-h") &&
-        (verb == "summarize" || verb == "doctor" || verb == "compare" || verb == "assert")) {
+        (verb == "list" || verb == "summarize" || verb == "doctor" || verb == "compare" ||
+         verb == "assert")) {
         print_validate_usage();
         return 0;
     }
+    if (verb == "list")
+        return run_discovery_list(tail);
     if (verb == "summarize") return run_summarize(tail);
     if (verb == "doctor") return run_doctor(tail);
     if (verb == "compare") return run_compare(tail);
