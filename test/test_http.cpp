@@ -447,8 +447,9 @@ TEST_CASE("HTTPS request to an IP-literal host with a self-signed IP-SAN certifi
     require_self_signed_refused(loopback, certificate);
 }
 
-TEST_CASE("HTTPS client trusting an IP-literal host's certificate still connects without a verifier",
-          "[runtime][http][tls]") {
+TEST_CASE(
+    "HTTPS client trusting an IP-literal host's certificate still connects without a verifier",
+    "[runtime][http][tls]") {
     // Mbed TLS refuses a verified client handshake when no host name was set,
     // and an IP-literal host has none to set. The certificate must be checked
     // after the handshake instead: trusted passes, untrusted does not.
@@ -506,11 +507,12 @@ TEST_CASE("a redirect to another origin does not carry cookies", "[runtime][http
     LoopbackServer target;
     std::mutex seen_mutex;
     httplib::Headers seen;
-    target.server.Get("/landing", [&](const httplib::Request& request, httplib::Response& response) {
-        std::lock_guard lock(seen_mutex);
-        seen = request.headers;
-        response.set_content("ok", "text/plain");
-    });
+    target.server.Get("/landing",
+                      [&](const httplib::Request& request, httplib::Response& response) {
+                          std::lock_guard lock(seen_mutex);
+                          seen = request.headers;
+                          response.set_content("ok", "text/plain");
+                      });
     target.start();
     LoopbackServer origin;
     origin.server.Get("/start", [&](const httplib::Request&, httplib::Response& response) {
