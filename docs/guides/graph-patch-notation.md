@@ -119,7 +119,12 @@ connect each track to a consecutive stereo pair. `pulp graph render patch.pat
 `mix.stem-2.wav`, and so on, plus `mix.wav`. The mix is the sample sum of the
 stem pairs. `--stems` requires `--output`, refuses an odd or stereo-only output
 boundary, and refuses destinations that already exist. The JSON result lists
-the mix path in `output` and the ordered track paths in `stems`.
+the mix path in `output` and the ordered track paths in `stems`. `channels`
+describes the stereo mix WAV, while `raw_channels` records the graph output
+width. WAVs are staged privately before publication and existing destinations
+are never replaced. If a late collision interrupts publication, earlier files
+may remain; the error reports the collision without deleting a replacement
+written by another process.
 - `pulp/spectral_analysis` and `pulp/spectral_synthesis` take
   `fft N, hop H, channels C, rate R`; `pulp/spectral_stage` also takes
   `kind identity`. N is a power of two from 256 to 16384, H is 1 to N / 2, C is

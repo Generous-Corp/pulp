@@ -2,10 +2,12 @@
 // commands that prepare a graph and drive it without a device.
 
 #include "cmd_graph_internal.hpp"
+#include "graph_stem_publish.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <choc/text/choc_JSON.h>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -36,6 +38,22 @@ bool parse_report_int(const std::string& text, int min, int max, int& out) {
 constexpr std::uint64_t kRenderMaxFrames = 28800000;       // 10 minutes at 48 kHz
 constexpr std::uint64_t kRenderMaxInputSamples = 57600000; // frames x channels
 constexpr std::uint64_t kRenderDefaultFrames = 48000;
+
+struct StagedGraphWavs {
+    std::filesystem::path directory;
+    std::vector<std::filesystem::path> files;
+
+    ~StagedGraphWavs() {
+        for (const auto& file : files) {
+            std::error_code ignored;
+            std::filesystem::remove(file, ignored);
+        }
+        if (!directory.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove(directory, ignored);
+        }
+    }
+};
 
 } // namespace
 
@@ -306,13 +324,29 @@ int render_graph(pulp::host::SignalGraph& graph,
                 peak = std::max(peak, std::abs(sum));
             }
 
-        std::vector<std::string> published;
-        const auto cleanup = [&] {
-            for (const auto& path : published) {
-                std::error_code ignored;
-                std::filesystem::remove(path, ignored);
+        StagedGraphWavs staging;
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        for (int attempt = 0; attempt < 16; ++attempt) {
+            const auto candidate =
+                mix_path.parent_path() /
+                (".pulp-graph-stems-" + std::to_string(stamp) + "-" + std::to_string(attempt));
+            std::error_code error;
+            if (std::filesystem::create_directory(candidate, error)) {
+                staging.directory = candidate;
+                break;
             }
-        };
+            if (error && error != std::errc::file_exists)
+                return fail("output_failed", "could not create private stem staging directory", 1);
+        }
+        if (staging.directory.empty())
+            return fail("output_failed", "could not reserve private stem staging directory", 1);
+        std::error_code permission_error;
+        std::filesystem::permissions(staging.directory, std::filesystem::perms::owner_all,
+                                     std::filesystem::perm_options::replace, permission_error);
+        if (permission_error)
+            return fail("output_failed", "could not protect private stem staging directory", 1);
+
+        std::vector<std::pair<std::filesystem::path, std::filesystem::path>> publications;
         for (std::size_t track = 0; track < stem_paths.size(); ++track) {
             pulp::audio::AudioFileData stem;
             stem.sample_rate = mix.sample_rate;
@@ -320,19 +354,27 @@ int render_graph(pulp::host::SignalGraph& graph,
                 const auto samples = rendered.audio.channel(track * 2 + channel);
                 stem.channels.emplace_back(samples.begin(), samples.end());
             }
-            if (!pulp::audio::write_wav_file(stem_paths[track], stem,
+            const auto staged =
+                staging.directory / std::filesystem::path(stem_paths[track]).filename();
+            staging.files.push_back(staged);
+            if (!pulp::audio::write_wav_file(staged.string(), stem,
                                              pulp::audio::WavBitDepth::Float32,
-                                             pulp::audio::WavReplace::FailIfExists)) {
-                cleanup();
+                                             pulp::audio::WavReplace::FailIfExists))
                 return fail("output_failed", "could not write stem WAV output", 1);
-            }
-            published.push_back(stem_paths[track]);
+            publications.emplace_back(staged, stem_paths[track]);
         }
-        if (!pulp::audio::write_wav_file(options.output, mix, pulp::audio::WavBitDepth::Float32,
-                                         pulp::audio::WavReplace::FailIfExists)) {
-            cleanup();
+        const auto staged_mix = staging.directory / mix_path.filename();
+        staging.files.push_back(staged_mix);
+        if (!pulp::audio::write_wav_file(staged_mix.string(), mix,
+                                         pulp::audio::WavBitDepth::Float32,
+                                         pulp::audio::WavReplace::FailIfExists))
             return fail("output_failed", "could not write mix WAV output", 1);
-        }
+        publications.emplace_back(staged_mix, mix_path);
+        if (const auto error = publish_staged_graph_wavs(publications, [](std::size_t) {}))
+            return fail(error == std::errc::file_exists ? "output_exists" : "output_failed",
+                        "could not publish all WAV outputs without replacement; earlier published "
+                        "files may remain",
+                        error == std::errc::file_exists ? 2 : 1);
     } else if (!options.output.empty()) {
         pulp::audio::AudioFileData file;
         file.sample_rate = static_cast<std::uint32_t>(sample_rate);
@@ -349,10 +391,13 @@ int render_graph(pulp::host::SignalGraph& graph,
         result.addMember("code", patch_code(Code::Ok));
         result.addMember("frames", static_cast<std::int64_t>(frames));
         result.addMember("sample_rate", sample_rate);
-        result.addMember("channels", static_cast<std::int64_t>(rendered.audio.num_channels()));
+        result.addMember("channels", static_cast<std::int64_t>(
+                                         options.stems ? 2 : rendered.audio.num_channels()));
         result.addMember("blocks", static_cast<std::int64_t>(rendered.blocks_rendered));
         result.addMember("peak", static_cast<double>(peak));
         if (options.stems) {
+            result.addMember("raw_channels",
+                             static_cast<std::int64_t>(rendered.audio.num_channels()));
             result.addMember("output", options.output);
             auto paths = choc::value::createEmptyArray();
             for (const auto& path : stem_paths)

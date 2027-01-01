@@ -3,6 +3,7 @@
 // the C++ loader and to the shipped CLI and requires the same spelling, so a
 // renamed or rewritten code in either place fails here.
 
+#include "../tools/cli/graph_stem_publish.hpp"
 #include "test_cli_shellout_helpers.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -13,9 +14,10 @@
 #include <pulp/host/graph_serializer.hpp>
 #include <pulp/host/signal_graph_runtime.hpp>
 
+#include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <cmath>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -202,6 +204,8 @@ TEST_CASE("graph render writes two stereo stems whose sum is the mix",
     REQUIRE(rendered.stderr_output.empty());
     const auto report = choc::json::parse(rendered.stdout_output);
     REQUIRE(report["output"].getString() == mix_path.string());
+    REQUIRE(report["channels"].getInt64() == 2);
+    REQUIRE(report["raw_channels"].getInt64() == 4);
     REQUIRE(report["stems"].size() == 2);
     const auto first_path = std::string(report["stems"][std::uint32_t{0}].getString());
     const auto second_path = std::string(report["stems"][std::uint32_t{1}].getString());
@@ -214,6 +218,7 @@ TEST_CASE("graph render writes two stereo stems whose sum is the mix",
     REQUIRE(first);
     REQUIRE(second);
     REQUIRE(mix->num_channels() == 2);
+    REQUIRE(report["channels"].getInt64() == static_cast<std::int64_t>(mix->num_channels()));
     REQUIRE(first->num_channels() == 2);
     REQUIRE(second->num_channels() == 2);
     REQUIRE(mix->num_frames() == 128);
@@ -261,6 +266,39 @@ TEST_CASE("graph render writes two stereo stems whose sum is the mix",
     std::getline(held, held_text);
     REQUIRE(held_text == "preserve this file");
     REQUIRE_FALSE(fs::exists(dir / "held.stem-1.wav"));
+}
+
+TEST_CASE("late stem publication collision preserves another writer's replacement",
+          "[cli][shellout][graph][stems]") {
+    const auto dir = unique_temp_dir("pulp-graph-stem-collision");
+    fs::create_directories(dir);
+    const auto staged_first = dir / "private-first.wav";
+    const auto staged_second = dir / "private-second.wav";
+    const auto first = dir / "mix.stem-1.wav";
+    const auto second = dir / "mix.stem-2.wav";
+    const auto replacement = dir / "replacement.wav";
+    std::ofstream(staged_first, std::ios::binary) << "staged first";
+    std::ofstream(staged_second, std::ios::binary) << "staged second";
+    std::ofstream(replacement, std::ios::binary) << "another writer";
+    const auto result = pulp_cli::graph_detail::publish_staged_graph_wavs(
+        {{staged_first, first}, {staged_second, second}}, [&](std::size_t index) {
+            if (index != 0)
+                return;
+#ifdef _WIN32
+            fs::remove(first);
+#endif
+            fs::rename(replacement, first);
+            std::ofstream(second, std::ios::binary) << "second destination held";
+        });
+    REQUIRE(result == std::errc::file_exists);
+    std::ifstream kept_first(first, std::ios::binary);
+    std::ifstream kept_second(second, std::ios::binary);
+    std::string first_text;
+    std::string second_text;
+    std::getline(kept_first, first_text);
+    std::getline(kept_second, second_text);
+    REQUIRE(first_text == "another writer");
+    REQUIRE(second_text == "second destination held");
 }
 
 TEST_CASE("graph CLI fmt prints the C++ canonical notation for flow 1 and flow 2",
