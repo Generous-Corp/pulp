@@ -2494,7 +2494,8 @@ failure in one run.
 Knobs, each of which prints NOT CHECKED when it skips something:
 `PULP_GATES_SKIP_PREFLIGHT=1`, `PULP_GATES_GATE_HOST_PYTHON=0` (refuse the Python
 lanes on a gate host), `PULP_GATES_GATE_HOST_CAP_S` (per-lane wall-time cap,
-default 600).
+default 600). On a gate host each suite also gets three times its registered time
+limit, because it runs at nice 19 beside VMs; CI keeps the registered limit.
 
 ## Host resource governance
 

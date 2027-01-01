@@ -54,7 +54,8 @@ on a real PR. Do them in order.
    The build-free Python lanes (source-only selftests, workflow-lint, pr-fast,
    ctest-registered Python, and the sync job's fixture tests) still run there, at
    `nice -n 19` (no `taskpolicy` clamp: that throttles disk reads too), at most two suites at a time
-   (one when `PULP_BUILD_JOBS=1`), each lane under a wall-time cap
+   (one when `PULP_BUILD_JOBS=1`), each suite with three times its registered time
+   limit (`--time-limit-scale 3`; CI keeps the registered one), each lane under a wall-time cap
    (`PULP_GATES_GATE_HOST_CAP_S`, default 600 s, via `run_capped.py`; the cap holds
    if the wrapper is killed, and a descendant that ignores TERM is SIGKILLed).
    Suites that configure or compile something (`--no-compile`: `test_object_deps`,
