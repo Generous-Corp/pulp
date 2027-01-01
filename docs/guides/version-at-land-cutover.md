@@ -418,13 +418,8 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     the bump commit's time. A surface that now needs a higher version than the
     head carries (a new surface, or patch to minor) updates at once, as does a
     `release_now: true` dispatch. If main leaves a capability counter pending,
-    the drain refreshes the open SDK bump immediately if it lacks the
-    assignment the drain just verified. An unrelated build edit still waits.
-    If assignment fails and no other update is due, the drain reports
-    `pending-counters` and keeps the head. A higher version, an explicit
-    release or a scheduled repair can still proceed. The SDK tag guard
-    still requires assigned counters.
-    The drain checks the queue again before pushing
+    the drain refreshes the open SDK bump immediately, even if the original
+    cut needed no counter edits. It checks the queue again before pushing
     and leaves a queued PR alone. Admission can still happen between that
     read and the push because the Git lease checks only the branch tip.
     The `*/15` scheduled drain acts on the window
