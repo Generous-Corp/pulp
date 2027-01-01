@@ -561,6 +561,7 @@ private:
     // `ProcessContext`. Default-constructed so the first process() call
     // after init reports no changes.
     detail::PlayheadSnapshot playhead_prev_{};
+    detail::HostBarStartCheck bar_start_check_{}; // render thread
     // Neutral timing facts for each Processor call. `render_time_` is the
     // time stamp of the render on the stack (valid only while
     // `has_render_time_`), so each scheduled-parameter slice publishes the

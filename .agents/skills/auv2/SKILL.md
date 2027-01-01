@@ -1922,6 +1922,11 @@ a slice may have left that bar; it never computes the next bar line.
 REAPER (7.86) sends the sum of the numerators of all earlier bars, as if each
 beat were a quarter note. After any 7/8 or 2/2 bar the value is off for the rest
 of the song, 4/4 included, and it can still land inside the current bar, where
-the containment check accepts it. Do not fold it back by whole bars: that is
-wrong once a second such meter follows. The adapter drops the field when the
-runtime context names REAPER. AU v3 is not adjusted; REAPER's AU v3 was not measured.
+the containment check accepts it. `detail::HostBarStartCheck` therefore follows
+the value while the song plays: it is published at once, and dropped until the
+next start once it contradicts itself (ahead of the playhead, a whole bar or more
+behind it, or moving at any other moment than when the playhead crosses it). So
+a wrong value can show for up to about a bar. The check names no host; a correct
+host must never lose its value, and the tests hold it to that. Each adapter owns
+one check and passes it to `apply_host_callbacks_to_process_context`. AU v3 does
+not use it; REAPER's AU v3 was not measured.

@@ -176,9 +176,10 @@ Gotchas that are specific to AAX and cost time if you rediscover them:
   something. A transient "I am syncing" bool around the inbound write looks
   equivalent and is not: it encodes *when* the listener runs, and that is not
   guaranteed. `StateStore` runs a `ListenerThread::Main` listener inline only
-  while no `EventLoop` is installed (`set_main_loop()` is never called on this
-  store today) — install one and the flag is long cleared before the deferred
-  listener fires. The rule is a statement about the two values, so it holds
+  for a write on the main thread while no `EventLoop` is installed
+  (`set_main_loop()` is never called on this store today). Install one, or write
+  from another thread, and the flag is long cleared before the deferred listener
+  fires. The rule is a statement about the two values, so it holds
   wherever the callback lands. It is load-bearing, not an optimization:
   `StateStore::set_value()` notifies unconditionally, even when nothing changed,
   so the echo has no fixed point of its own and would re-enter the host at its
