@@ -6832,6 +6832,8 @@ bisectable.
   the pre-push/CI guard.
   For CLI helper extractions, use `wc -l` on the remaining source file to
   determine the new ceiling.
+  When two branches shrink the same file, the ceilings conflict in the merge:
+  count the merged file again, neither branch's number is right.
   **Exception — a hotspot already ABOVE its ceiling.** `check_hotspots` only
   fails the PR that itself grew a file, so `main` can drift past a `max_loc`
   while every individual PR stays net-neutral (e.g. `window_host_mac.mm` at 2780
