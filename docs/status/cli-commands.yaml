@@ -2946,7 +2946,7 @@ commands:
       - name: available
         summary: List SDK versions available on GitHub releases
       - name: status
-        summary: Show downloaded, locally-built, and immutable development SDKs
+        summary: List downloaded, local and development SDKs. A cache entry alone cannot confirm package completeness or the SDK a project selected.
       - name: clean
         summary: Remove all cached SDK versions and development SDK profiles
     docs: reference/cli.md#sdk
