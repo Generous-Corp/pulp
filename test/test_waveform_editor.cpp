@@ -1365,3 +1365,35 @@ TEST_CASE("WaveformEditor ruler keeps time and sample labels inside the view",
     check_labels(0, 44100 * 10);
     check_labels(44100 * 60 + 16, 128);
 }
+
+TEST_CASE("WaveformEditor legacy impulse keeps its original pixel",
+          "[view][waveform_editor][compatibility]") {
+    constexpr int kSamples = 2646000;
+    constexpr int kImpulse = 416260;
+    std::vector<float> samples(kSamples, 0.0f);
+    samples[kImpulse] = 0.9f;
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 820, 200});
+    editor.set_audio_data(samples.data(), kSamples, 44100.0f);
+
+    RecordingCanvas commands;
+    editor.paint(commands);
+    int impulse_x = -1;
+    for (const auto& command : commands.commands()) {
+        if (command.type == DrawCommand::Type::stroke_line &&
+            command.f[0] > 8.0f && command.f[0] == command.f[2] &&
+            std::abs(command.f[1] - command.f[3]) > 20.0f)
+            impulse_x = static_cast<int>(command.f[0]);
+    }
+    if (const char* proof_dir = std::getenv("PULP_WAVEFORM_COMPAT_DIR")) {
+        auto png = render_to_png(editor, 820, 200, 1.0f);
+        REQUIRE_FALSE(png.empty());
+        std::ofstream out(std::filesystem::path(proof_dir) / "legacy-impulse.png",
+                          std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(png.data()),
+                  static_cast<std::streamsize>(png.size()));
+        REQUIRE(out.good());
+    }
+    REQUIRE(impulse_x == 128);
+}
