@@ -253,7 +253,8 @@ Findings validate_rule(const Value& root) {
     return findings;
 }
 
-std::optional<std::string> option_value(const std::vector<std::string>& args, std::string_view name) {
+std::optional<std::string> option_value(const std::vector<std::string>& args,
+                                        std::string_view name) {
     for (std::size_t i = 0; i + 1 < args.size(); ++i)
         if (args[i] == name)
             return args[i + 1];
@@ -297,40 +298,64 @@ bool apply_drum_hit_controls(pulp::signal::drum::Voice& voice, const DrumHitCont
     using pulp::signal::drum::TomVoice;
 
     if (auto* kick = dynamic_cast<KickVoice*>(&voice)) {
-        if (controls.tone) kick->set_tune_hz(20.0 + *controls.tone * 380.0);
-        if (controls.decay) kick->set_body_decay_ms(10.0 + *controls.decay * 3990.0);
-        if (controls.snap) kick->set_click_level(*controls.snap);
-        if (controls.noise) kick->set_noise_level(*controls.noise);
-        if (controls.pitch_drop) kick->set_pitch_sweep_octaves(*controls.pitch_drop * 6.0);
+        if (controls.tone)
+            kick->set_tune_hz(20.0 + *controls.tone * 380.0);
+        if (controls.decay)
+            kick->set_body_decay_ms(10.0 + *controls.decay * 3990.0);
+        if (controls.snap)
+            kick->set_click_level(*controls.snap);
+        if (controls.noise)
+            kick->set_noise_level(*controls.noise);
+        if (controls.pitch_drop)
+            kick->set_pitch_sweep_octaves(*controls.pitch_drop * 6.0);
         return true;
     } else if (auto* snare = dynamic_cast<SnareVoice*>(&voice)) {
-        if (controls.tone) snare->set_tune_hz(60.0 + *controls.tone * 740.0);
-        if (controls.decay) snare->set_tone_decay_ms(5.0 + *controls.decay * 1995.0);
-        if (controls.snap) snare->set_snap_level(*controls.snap);
-        if (controls.noise) snare->set_noise_level(*controls.noise);
-        if (controls.pitch_drop) snare->set_pitch_sweep_octaves(*controls.pitch_drop * 6.0);
+        if (controls.tone)
+            snare->set_tune_hz(60.0 + *controls.tone * 740.0);
+        if (controls.decay)
+            snare->set_tone_decay_ms(5.0 + *controls.decay * 1995.0);
+        if (controls.snap)
+            snare->set_snap_level(*controls.snap);
+        if (controls.noise)
+            snare->set_noise_level(*controls.noise);
+        if (controls.pitch_drop)
+            snare->set_pitch_sweep_octaves(*controls.pitch_drop * 6.0);
         return true;
     } else if (auto* hat = dynamic_cast<HatVoice*>(&voice)) {
-        if (controls.tone) hat->set_tune_hz(40.0 + *controls.tone * 3960.0);
-        if (controls.decay) hat->set_decay_ms(5.0 + *controls.decay * 7995.0);
-        if (controls.snap) hat->set_grit(*controls.snap);
-        if (controls.noise) hat->set_metal(1.0 - *controls.noise);
-        if (controls.pitch_drop) return false;
+        if (controls.tone)
+            hat->set_tune_hz(40.0 + *controls.tone * 3960.0);
+        if (controls.decay)
+            hat->set_decay_ms(5.0 + *controls.decay * 7995.0);
+        if (controls.snap)
+            hat->set_grit(*controls.snap);
+        if (controls.noise)
+            hat->set_metal(1.0 - *controls.noise);
+        if (controls.pitch_drop)
+            return false;
         return true;
     } else if (auto* tom = dynamic_cast<TomVoice*>(&voice)) {
-        if (controls.tone) tom->set_tune_hz(30.0 + *controls.tone * 1170.0);
-        if (controls.decay) tom->set_decay_ms(10.0 + *controls.decay * 3990.0);
-        if (controls.snap) tom->set_click_level(*controls.snap);
-        if (controls.noise) tom->set_noise_balance(*controls.noise);
-        if (controls.pitch_drop) tom->set_bend_octaves(*controls.pitch_drop * 6.0);
+        if (controls.tone)
+            tom->set_tune_hz(30.0 + *controls.tone * 1170.0);
+        if (controls.decay)
+            tom->set_decay_ms(10.0 + *controls.decay * 3990.0);
+        if (controls.snap)
+            tom->set_click_level(*controls.snap);
+        if (controls.noise)
+            tom->set_noise_balance(*controls.noise);
+        if (controls.pitch_drop)
+            tom->set_bend_octaves(*controls.pitch_drop * 6.0);
         return true;
     } else if (auto* clap = dynamic_cast<ClapVoice*>(&voice)) {
-        if (controls.tone) clap->set_body_hz(40.0 + *controls.tone * 1960.0);
-        if (controls.decay) clap->set_tail_decay_ms(10.0 + *controls.decay * 2990.0);
+        if (controls.tone)
+            clap->set_body_hz(40.0 + *controls.tone * 1960.0);
+        if (controls.decay)
+            clap->set_tail_decay_ms(10.0 + *controls.decay * 2990.0);
         if (controls.snap)
             clap->set_burst_count(1 + static_cast<int>(std::lround(*controls.snap * 7.0)));
-        if (controls.noise) clap->set_tail_level(*controls.noise);
-        if (controls.pitch_drop) return false;
+        if (controls.noise)
+            clap->set_tail_level(*controls.noise);
+        if (controls.pitch_drop)
+            return false;
         return true;
     }
     return !controls.tone && !controls.decay && !controls.snap && !controls.noise &&
@@ -371,7 +396,7 @@ int cmd_music_drum_hit(const std::vector<std::string>& args) {
     }
     const std::array<std::string_view, 11> options{
         "--engine", "--voice", "--velocity", "--seconds", "--sample-rate", "-o",
-        "--tone",  "--decay",  "--snap",     "--noise",   "--pitch-drop"};
+        "--tone",   "--decay", "--snap",     "--noise",   "--pitch-drop"};
     std::set<std::string_view> seen;
     bool json = false;
     for (std::size_t i = 2; i < args.size(); ++i) {
@@ -460,8 +485,8 @@ int cmd_music_drum_hit(const std::vector<std::string>& args) {
     audio.sample_rate = static_cast<std::uint32_t>(sample_rate);
     audio.channels.emplace_back(static_cast<std::size_t>(frame_count), 0.0f);
     for (std::size_t offset = 0; offset < audio.channels.front().size();) {
-        const auto count = static_cast<int>(std::min<std::size_t>(256,
-                                                                  audio.channels.front().size() - offset));
+        const auto count =
+            static_cast<int>(std::min<std::size_t>(256, audio.channels.front().size() - offset));
         voice->process(audio.channels.front().data() + offset, count);
         offset += static_cast<std::size_t>(count);
     }
