@@ -52,6 +52,9 @@ Get-Content -Raw $env:TEST_INSTALLER | Invoke-Expression
 
 $script:failures = 0
 $script:number = 0
+# The console may break a message inside a word or start a line with a bar.
+function Get-Words($Text) { return ($Text -replace '\x1b\[[0-9;]*m' -replace '[\s|]+') }
+
 function Test-Install($What, $Status, $Sums, $Allow, $Installs, $Message, $Existing = $false,
                       $Locked = '', $MissingLauncher = $false, $Running = $false) {
     $script:number++
@@ -241,7 +244,9 @@ class Fixture {
         if ($case -in 'committed', 'orphan', 'retry-payload', 'retry-state', 'outside') { $point = '[IO.File]::Replace("$Stage\done", "$Stage\state", "$Stage\prior-state")' }
         if ($case -eq 'commit-flush') {
             $point = 'try { $stream.Flush($true) } finally { $stream.Dispose() }'
-            $fault = 'if ($Path -eq "$Stage\state" -and [IO.File]::ReadAllText($Path) -ceq "committed") { throw "injected commit flush failure" }'
+            # Windows refuses a second reader while the file is open for writing.
+            # Only the commit leaves prior-state behind.
+            $fault = 'if ($Path -eq "$Stage\state" -and [IO.File]::Exists("$Stage\prior-state")) { throw "injected commit flush failure" }'
         }
         if ($case -eq 'foreign') {
             $fault = '[IO.File]::WriteAllText("$Destination\pulp.exe","other"); [IO.File]::WriteAllText($Step.Path,"other"); throw "stop"'
@@ -277,7 +282,7 @@ class Fixture {
         $plan = Get-Content -Raw -LiteralPath "$stage\plan.json" | ConvertFrom-Json
         if (!$code -or $plan.Count -ne 3 -or $plan[0].Exists -or !$plan[1].Exists -or
             [IO.File]::ReadAllText("$stage\old\pulp-cpp.exe") -ne 'old') { throw "Lost $case plan. $output" }
-        if ($case -eq 'commit-flush' -and ($output -replace '\s+', ' ') -notmatch 'injected commit flush failure') {
+        if ($case -eq 'commit-flush' -and (Get-Words $output) -notmatch (Get-Words 'injected commit flush failure')) {
             throw "The commit flush failure was not reached. $output"
         }
         if ($case -eq 'nostate') { [IO.File]::Delete("$stage\state") }
@@ -309,7 +314,8 @@ class Fixture {
             $external = "$work\outside-file.exe"
             [IO.File]::Move($plan[0].Path, $external)
             $plan[0].Path = $external
-            ConvertTo-Json -InputObject $plan | Set-Content -LiteralPath "$stage\plan.json" -Encoding UTF8
+            # PowerShell 5.1 writes an array read from JSON as an object with a value and a count.
+            ConvertTo-Json -InputObject @($plan | ForEach-Object { $_ }) | Set-Content -LiteralPath "$stage\plan.json" -Encoding UTF8
             [IO.File]::WriteAllText("$stage\plan.sha256", (Get-FileHash -LiteralPath "$stage\plan.json").Hash)
         }
         if ($case -in 'retry-payload', 'retry-state') {
@@ -325,7 +331,7 @@ class Fixture {
         $env:TEST_INSTALLER = $original
         if ($case -in 'retry-payload', 'retry-state', 'outside') {
             $expected = if ($case -eq 'outside') { 'Invalid installation path' } else { 'injected retry flush failure' }
-            if (!$code -or ($retry -replace '\s+', ' ') -notmatch $expected -or
+            if (!$code -or (Get-Words $retry) -notmatch (Get-Words $expected) -or
                 [IO.File]::ReadAllText("$stage\old\pulp-cpp.exe") -ne 'old' -or
                 [IO.File]::ReadAllText("$stage\state") -ne 'committed' -or
                 (Test-Path -LiteralPath "$stage\retiring")) { throw "Retired unsafe $case. $retry" }
@@ -366,7 +372,7 @@ class Fixture {
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     $env:TEST_INSTALLER = $original
-    if (!$code -or ($output -replace '\s+') -notmatch 'Filechanged' -or
+    if (!$code -or (Get-Words $output) -notmatch (Get-Words 'File changed') -or
         [IO.File]::ReadAllText("$dir\pulp-cpp.exe") -ne 'other' -or !(Test-Path "$dir\lib") -or
         (Get-ChildItem "$dir\lib") -or (Test-Path "$dir\pulp.exe") -or (Test-Path "$dir\.pulp-install")) {
         throw "Lost a late change. $output"
