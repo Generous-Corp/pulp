@@ -177,8 +177,7 @@ AudioFacts analyze(BufferView<const float> audio, double sample_rate,
     if (frames > 1 && sample_rate > 0.0 && options.tail_window_seconds > 0.0) {
         const auto window = std::max<std::size_t>(
             1, static_cast<std::size_t>(std::llround(sample_rate * options.tail_window_seconds)));
-        if (window <=
-            frames / 2) { // A partial prior window would measure its phase, not its level.
+        if (window <= frames / 2) { // A partial window measures phase, not level.
             const auto tail_start = frames - window;
             const auto prior_start = tail_start - window;
             long double prior_sq = 0.0, tail_sq = 0.0;
