@@ -107,6 +107,10 @@ jobs:
       # and a release branch's own runs restore from its cache, so this runs
       # only on an unprotected topic branch. It fails, rather than skipping the
       # job, so a refused dispatch is never read as a diagnosis that passed.
+      # GitHub takes both this file and the cache scope from the ref a run is
+      # dispatched on, so a branch that edits this step changes only runs in its
+      # own scope, and a dispatch on main runs main's reviewed copy. The two ref
+      # inputs choose the checked-out code, never the scope.
       - name: Refuse a dispatch whose caches other runs restore
         shell: bash
         env:
