@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 
 namespace pulp::view {
 
@@ -274,7 +275,9 @@ public:
     void add_marker(int sample, std::string label = {}) {
         const int clamped = std::clamp(sample, 0, total_samples_);
         markers_visible_ = true;
-        add_region({clamped, clamped, std::move(label)});
+        WaveformRegion marker{clamped, clamped, std::move(label)};
+        marker.color = canvas::Color::rgba8(255, 205, 88);
+        add_region(std::move(marker));
     }
     void set_markers_visible(bool visible) {
         markers_visible_ = visible;
@@ -325,35 +328,72 @@ public:
         float half_h = std::max(0.0f, wave_height / 2 - 2);
 
         if (time_ruler_visible_ && std::isfinite(sample_rate_) && sample_rate_ > 0.0f) {
-            const double visible_seconds =
-                static_cast<double>(viewport.visible_length) / sample_rate_;
-            const double target_step = visible_seconds * 80.0 / std::max(1.0f, b.width);
-            const double order =
-                std::pow(10.0, std::floor(std::log10(std::max(target_step, 1e-9))));
-            const double step = (target_step <= order         ? 1.0
-                                 : target_step <= 2.0 * order ? 2.0
-                                 : target_step <= 5.0 * order ? 5.0
-                                                              : 10.0) *
-                                order;
-            const double first =
-                std::ceil((static_cast<double>(viewport.visible_start) / sample_rate_) / step) *
-                step;
+            const auto nice_step = [](double target) -> int64_t {
+                const double magnitude = std::pow(10.0, std::floor(
+                    std::log10(std::max(1.0, target))));
+                const double ratio = target / magnitude;
+                const double unit = ratio <= 1.0 ? 1.0 : ratio <= 2.0 ? 2.0
+                                    : ratio <= 5.0 ? 5.0 : 10.0;
+                return std::max<int64_t>(1, static_cast<int64_t>(std::llround(unit * magnitude)));
+            };
             canvas.set_stroke_color(
                 resolve_color("waveform_center", canvas::Color::rgba8(255, 255, 255, 30)));
             canvas.stroke_line(b.x, wave_top, b.x + b.width, wave_top);
-            for (double seconds = first;
-                 seconds <= static_cast<double>(viewport.visible_end()) / sample_rate_;
-                 seconds += step) {
-                const float x =
-                    sample_to_x(static_cast<int>(std::round(seconds * sample_rate_)), b);
-                canvas.stroke_line(x, wave_top - 5.0f, x, wave_top);
-                char label[32];
-                const int minutes = static_cast<int>(seconds / 60.0);
-                std::snprintf(label, sizeof(label), "%d:%05.2f", minutes,
-                              seconds - static_cast<double>(minutes) * 60.0);
-                canvas.set_fill_color(
-                    resolve_color("waveform_center", canvas::Color::rgba8(255, 255, 255, 120)));
-                canvas.fill_text(label, x + 2.0f, wave_top - 8.0f);
+            const double visible_seconds =
+                static_cast<double>(viewport.visible_length) / sample_rate_;
+            if (visible_seconds < 0.1) {
+                const int64_t step = nice_step(static_cast<double>(viewport.visible_length) *
+                                               80.0 / std::max(1.0f, b.width));
+                const int64_t first = ((viewport.visible_start + step - 1) / step) * step;
+                for (int64_t sample = first; sample <= viewport.visible_end(); sample += step) {
+                    const float x = sample_to_x(static_cast<int>(sample), b);
+                    canvas.stroke_line(x, wave_top - 5.0f, x, wave_top);
+                    char label[40];
+                    std::snprintf(label, sizeof(label), "+%lld smp",
+                                  static_cast<long long>(sample - viewport.visible_start));
+                    canvas.set_fill_color(resolve_color(
+                        "waveform_center", canvas::Color::rgba8(255, 255, 255, 120)));
+                    canvas.fill_text(label, x + 2.0f, wave_top - 8.0f);
+                }
+            } else {
+                const int64_t step_us = nice_step(visible_seconds * 80000000.0 /
+                                                  std::max(1.0f, b.width));
+                const int64_t start_us = static_cast<int64_t>(std::ceil(
+                    static_cast<double>(viewport.visible_start) * 1000000.0 / sample_rate_));
+                const int64_t end_us = static_cast<int64_t>(std::floor(
+                    static_cast<double>(viewport.visible_end()) * 1000000.0 / sample_rate_));
+                const int64_t first = ((start_us + step_us - 1) / step_us) * step_us;
+                for (int64_t tick_us = first; tick_us <= end_us; tick_us += step_us) {
+                    const int sample = static_cast<int>(std::llround(
+                        static_cast<double>(tick_us) * sample_rate_ / 1000000.0));
+                    const float x = sample_to_x(sample, b);
+                    canvas.stroke_line(x, wave_top - 5.0f, x, wave_top);
+                    const auto minutes = tick_us / 60000000;
+                    const auto seconds = (tick_us / 1000000) % 60;
+                    char label[40];
+                    if (step_us >= 1000000)
+                        std::snprintf(label, sizeof(label), "%lld:%02lld",
+                                      static_cast<long long>(minutes),
+                                      static_cast<long long>(seconds));
+                    else if (step_us >= 100000)
+                        std::snprintf(label, sizeof(label), "%lld:%02lld.%01lld",
+                                      static_cast<long long>(minutes),
+                                      static_cast<long long>(seconds),
+                                      static_cast<long long>((tick_us / 100000) % 10));
+                    else if (step_us >= 10000)
+                        std::snprintf(label, sizeof(label), "%lld:%02lld.%02lld",
+                                      static_cast<long long>(minutes),
+                                      static_cast<long long>(seconds),
+                                      static_cast<long long>((tick_us / 10000) % 100));
+                    else
+                        std::snprintf(label, sizeof(label), "%lld:%02lld.%03lld",
+                                      static_cast<long long>(minutes),
+                                      static_cast<long long>(seconds),
+                                      static_cast<long long>((tick_us / 1000) % 1000));
+                    canvas.set_fill_color(resolve_color(
+                        "waveform_center", canvas::Color::rgba8(255, 255, 255, 120)));
+                    canvas.fill_text(label, x + 2.0f, wave_top - 8.0f);
+                }
             }
         }
 
@@ -364,7 +404,10 @@ public:
             canvas.set_fill_color(region.color);
             if (region.start_sample == region.end_sample) {
                 if (markers_visible_) {
-                    canvas.set_stroke_color(region.color);
+                    auto marker_color = region.color;
+                    marker_color.a = std::max(marker_color.a, 0.85f);
+                    canvas.set_stroke_color(marker_color);
+                    canvas.set_line_width(2.0f);
                     canvas.stroke_line(rx, wave_top, rx, wave_top + wave_height);
                 }
             } else {

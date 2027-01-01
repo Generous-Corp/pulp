@@ -1173,6 +1173,19 @@ TEST_CASE("WaveformEditor captures default and optional detail pictures",
 }
 
 #include <chrono>
+#include <set>
+
+static bool has_visible_hour_peak(WaveformEditor& editor) {
+    RecordingCanvas canvas;
+    editor.paint(canvas);
+    for (const auto& command : canvas.commands()) {
+        if (command.type == DrawCommand::Type::stroke_line &&
+            command.f[0] > 8.0f && std::abs(command.f[0] - command.f[2]) < 0.1f &&
+            std::abs(command.f[1] - command.f[3]) > 10.0f)
+            return true;
+    }
+    return false;
+}
 
 TEST_CASE("WaveformEditor measures first and full picture for an hour file",
           "[view][waveform_editor][render]") {
@@ -1189,6 +1202,15 @@ TEST_CASE("WaveformEditor measures first and full picture for an hour file",
     REQUIRE(editor.total_samples() == 44100 * 3600);
     REQUIRE(loader.pump() == WaveformLoadState::loading);
     REQUIRE(editor.loaded_samples() > 0);
+    // At this scale one decoded chunk spans less than a pixel. Wait for real
+    // peaks to occupy a visible width before timing the first waveform picture.
+    REQUIRE_FALSE(has_visible_hour_peak(editor));
+    const int minimum_visible_samples = editor.total_samples() / 960 * 32;
+    while (editor.loaded_samples() < minimum_visible_samples &&
+           editor.load_state() == WaveformLoadState::loading)
+        loader.pump();
+    REQUIRE(editor.load_state() == WaveformLoadState::loading);
+    REQUIRE(has_visible_hour_peak(editor));
 
     const auto save_picture = [&](const std::string& name) {
         auto png = render_to_png(editor, 960, 240, 1.0f);
@@ -1230,4 +1252,83 @@ TEST_CASE("WaveformEditor measures first and full picture for an hour file",
         save_picture("hour-frame-" + std::string(i < 10 ? "0" : "") +
                      std::to_string(i) + ".png");
     }
+}
+
+TEST_CASE("WaveformEditor ruler labels increase across minute and sample scales",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 960, 240});
+    editor.begin_loading(44100 * 61, 44100.0f);
+    float sample = 0.5f;
+    editor.append_loading_samples(&sample, 1);
+    editor.set_time_ruler_visible(true);
+
+    editor.set_visible_range(44100 * 60 - 5000, 10000);
+    RecordingCanvas minute_canvas;
+    editor.paint(minute_canvas);
+    double previous = -1.0;
+    int count = 0;
+    bool saw_next_minute = false;
+    for (const auto& command : minute_canvas.commands()) {
+        if (command.type != DrawCommand::Type::fill_text) continue;
+        const auto colon = command.text.find(':');
+        REQUIRE(colon != std::string::npos);
+        const int minute = std::stoi(command.text.substr(0, colon));
+        const double second = std::stod(command.text.substr(colon + 1));
+        REQUIRE(second < 60.0);
+        const double time = minute * 60.0 + second;
+        REQUIRE(time > previous);
+        previous = time;
+        saw_next_minute |= minute == 1;
+        ++count;
+    }
+    REQUIRE(count >= 3);
+    REQUIRE(saw_next_minute);
+
+    editor.set_visible_range(44100 * 60, 120);
+    RecordingCanvas sample_canvas;
+    editor.paint(sample_canvas);
+    std::set<std::string> labels;
+    for (const auto& command : sample_canvas.commands()) {
+        if (command.type != DrawCommand::Type::fill_text) continue;
+        REQUIRE(command.text.find("smp") != std::string::npos);
+        REQUIRE(labels.insert(command.text).second);
+    }
+    REQUIRE(labels.size() >= 3);
+}
+
+TEST_CASE("WaveformEditor hour overview needs real peak coverage away from playhead",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 960, 240});
+    editor.begin_loading(44100 * 3600, 44100.0f);
+    std::vector<float> chunk(16384);
+    for (size_t i = 0; i < chunk.size(); ++i)
+        chunk[i] = (i % 2 == 0) ? 0.8f : -0.8f;
+    editor.append_loading_samples(chunk.data(), static_cast<int>(chunk.size()));
+    REQUIRE_FALSE(has_visible_hour_peak(editor));
+    const int minimum_visible_samples = editor.total_samples() / 960 * 32;
+    while (editor.loaded_samples() < minimum_visible_samples)
+        editor.append_loading_samples(chunk.data(), static_cast<int>(chunk.size()));
+    REQUIRE(has_visible_hour_peak(editor));
+}
+
+TEST_CASE("WaveformEditor optional marker keeps visible contrast",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 960, 240});
+    float samples[960]{};
+    editor.set_audio_data(samples, 960, 48000.0f);
+    editor.add_marker(240, "Cue");
+    editor.set_markers_visible(true);
+    RecordingCanvas canvas;
+    editor.paint(canvas);
+    bool opaque_marker = false;
+    for (const auto& command : canvas.commands()) {
+        if (command.type == DrawCommand::Type::set_stroke_color &&
+            command.color.r > 0.9f && command.color.g > 0.7f &&
+            command.color.a >= 0.85f)
+            opaque_marker = true;
+    }
+    REQUIRE(opaque_marker);
 }
