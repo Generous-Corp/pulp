@@ -25,6 +25,11 @@ Content packs are valuable because:
 
 `pulp content ...` is for end-user data installed into a plugin-specific content directory.
 
+`pulp graph render --stems --output MIX.wav` writes local WAV files at the
+selected paths. It does not install a content pack, even when those paths are
+inside a project. Use the content validation and install steps only for an
+actual pack.
+
 Trust rules:
 
 - content commands use no `pulp control` session, so none of the control operations a Vellum UI lacks (`docs/reference/capability-control.md`) affects them;
