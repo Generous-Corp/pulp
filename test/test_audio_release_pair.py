@@ -1,0 +1,615 @@
+"""Exercise the CLI and stdio MCP from a private, release-style bin directory."""
+
+import json
+import os
+from pathlib import Path
+import select
+import shlex
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import wave
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "scripts"))
+import process_liveness  # noqa: E402
+
+TOOLS = ()
+COMPARE = ["audio", "validate", "compare", "a.wav", "b.wav", "--mode"]
+ARGS = dict(operation="compare", reference="a.wav", file="b.wav", tolerance=-60)
+FAKE_VERSION = "0.1.2"
+
+
+class AudioRelease(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.bin = self.home / "Pulp's tools" / "bin"
+        self.bin.mkdir(parents=True)
+        self.cli, self.cpp, self.mcp = (self.bin / tool.name for tool in TOOLS)
+        for tool in TOOLS:
+            shutil.copy2(tool, self.bin)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("PULP_")}
+        self.env.update(HOME=str(self.home), PULP_HOME=str(self.home), TMPDIR=str(self.home),
+                        PATH=str(self.home), PULP_AUDIO_DEVICE="null", PULP_NO_UPDATE_CHECK="1",
+                        PULP_UPDATE_CHECK_DISABLED="1")
+        self.marker = self.home / "invoked"
+        self.version = self.run_cli("--version").stdout.strip()
+        self.assertRegex(self.version, r"^\d+\.\d+\.\d+$")
+        for name, frame in (("a.wav", 5), ("b.wav", 12), ("quiet.wav", None)):
+            samples = [0] * 4096
+            if frame is not None:
+                samples[frame] = 16384
+            with wave.open(str(self.home / name), "wb") as w:
+                w.setparams((1, 2, 48000, 0, "NONE", ""))
+                w.writeframes(struct.pack("<4096h", *samples))
+
+    def run_cli(self, *args, command=None, request=None):
+        return subprocess.run([command or self.cli, *args], env=self.env, cwd=self.home,
+                              input=request, capture_output=True, timeout=22, text=True,
+                              encoding="utf-8")
+
+    def call(self, args, tool="pulp_audio_validate"):
+        msg = dict(jsonrpc="2.0", id=1, method="tools/call", params=dict(name=tool, arguments=args))
+        q = self.run_cli(command=self.mcp, request=json.dumps(msg) + "\n")
+        self.assertEqual(q.returncode, 0, q.stderr)
+        reply = json.loads(q.stdout)["result"]
+        doc = reply["structuredContent"]
+        self.assertEqual(reply.get("isError", False), doc.get("exit_code") != 0)
+        self.assertEqual(json.loads(reply["content"][0]["text"]), doc)
+        return doc
+
+    def test_matched(self):
+        # A compatible downstream project pin is irrelevant to two standalone files.
+        (self.home / "pulp.toml").write_text('sdk_version = "1.309.0"\n', encoding="utf-8")
+        for mode, code in [("spectral", 0), ("null", 1)]:
+            q = self.run_cli(*COMPARE, mode, "--tolerance", "-60", "--json")
+            self.assertEqual(q.returncode, code, q.stderr)
+            doc = json.loads(q.stdout)
+            self.assertEqual(doc["exit_code"], code)
+            self.assertEqual(doc.get("passed"), code == 0)
+            self.assertEqual(doc, self.call(dict(ARGS, mode=mode)))
+        q = self.run_cli("audio", "validate", "doctor", "quiet.wav", "--reference",
+                         "quiet.wav", "--phase", "750,6000", "--json")
+        self.assertEqual(q.returncode, 2, q.stdout)
+        self.assertFalse(json.loads(q.stdout)["available"])
+
+    def refusal(self, doc, launcher, companion, code):
+        self.assertEqual(doc.get("exit_code"), 2, doc)
+        self.assertIs(doc["available"], False)
+        self.assertNotIn("passed", doc)
+        for part in (code, str(launcher), str(companion), self.version):
+            self.assertIn(part, doc["reason"])
+        self.assertNotIn("upgrade --install", doc["reason"])
+        if launcher == self.cli and "PULP_RS_CPP_BINARY" in self.env:
+            self.assertIn("PULP_RS_CPP_BINARY", doc["reason"])
+            return
+        self.assertIn("doctor --versions --json", doc["reason"])
+        if launcher == self.cli:
+            self.assertIn("PULP_UPDATE_CHECK_DISABLED", doc["reason"])
+        else:
+            self.assertIn("Restart MCP", doc["reason"])
+        if code == "version-mismatch":
+            self.assertIn(FAKE_VERSION, doc["reason"])
+
+    def test_missing(self):
+        self.cpp.unlink()
+        q = self.run_cli(*COMPARE, "spectral", "--json")
+        self.assertEqual(q.returncode, 2, q.stderr)
+        self.assertTrue(q.stdout, "Missing engine must produce an unavailable report")
+        self.refusal(json.loads(q.stdout), self.cli, self.cpp, "binary-missing")
+        self.refusal(self.call(dict(ARGS, mode="spectral")), self.mcp, self.cpp, "binary-missing")
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_diagnostics(self):
+        self.fake('echo "$*" >> "$HOME/invoked"; exit 1')
+        request = dict(jsonrpc="2.0", method="tools/list", id=4, params={})
+        q = self.run_cli(command=self.mcp, request=json.dumps(request) + "\n")
+        names = {t["name"] for t in json.loads(q.stdout)["result"]["tools"]}
+        self.assertIn("pulp_audio_validate", names)
+        self.assertFalse(self.marker.exists(), "Passive listing ran the measurement engine")
+        self.cpp.chmod(0o600)
+        for exists in [True, False]:
+            if not exists:
+                self.cpp.unlink()
+            diag = self.run_cli("doctor", "--versions", "--json")
+            self.assertEqual(diag.returncode, 0)
+            self.assertIn(str(self.cpp), str(json.loads(diag.stdout)["findings"]))
+            help_out = self.run_cli("audio", "validate", "--help")
+            self.assertEqual(help_out.returncode, 0, help_out.stderr)
+            self.assertIn("pulp doctor --versions --json", help_out.stdout)
+            self.assertIn(str(self.cpp), help_out.stderr)
+            q = self.run_cli(*COMPARE, "spectral", "--json")
+            self.assertEqual(q.returncode, 2)
+            self.assertFalse(json.loads(q.stdout)["available"])
+            self.assertEqual(self.call(dict(ARGS, mode="spectral"))["exit_code"], 2)
+            self.assertFalse(self.marker.exists())
+
+    def fake(self, probe=None):
+        self.cpp.unlink(missing_ok=True)
+        if probe is None:
+            probe = f'echo "Pulp SDK version: {FAKE_VERSION}"; exit 0'
+        self.cpp.write_text(
+            '#!/bin/sh\nif [ "$1" = version ]; then\n' + probe + '\nfi\n'
+            'case "$*" in *--help) echo "Usage: audio"; exit 0;; esac\n'
+            'echo "$*" >> "$HOME/invoked"\n'
+            "echo '{\"schema_version\":1,\"exit_code\":0,\"available\":true,"
+            "\"reason\":\"\",\"passed\":true}'\n", encoding="utf-8")
+        self.cpp.chmod(0o700)
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_mismatch(self):
+        self.fake()
+        # Prove the old delegate would have returned a convincing success.
+        q = self.run_cli(*COMPARE, "spectral", "--json", command=self.cpp)
+        self.assertTrue(json.loads(q.stdout)["passed"])
+        self.marker.unlink()
+        for cmd in [COMPARE + ["spectral"], ["audio", "validate", "doctor", "a.wav", "--loudness"],
+                    ["audio", "render", "--plugin", "unused.clap", "--duration-frames", "8",
+                     "--out", "unused.wav"]]:
+            q = self.run_cli(*cmd, "--json")
+            self.assertEqual(q.returncode, 2, q.stdout)
+            self.refusal(json.loads(q.stdout), self.cli, self.cpp, "version-mismatch")
+        q = self.run_cli(*COMPARE, "null")
+        self.assertEqual(q.returncode, 2)
+        self.assertFalse(q.stdout)
+        self.assertIn("version-mismatch", q.stderr)
+        self.assertEqual(self.run_cli("audio", "--no-color", "validate", "compare",
+                                      "a.wav", "b.wav").returncode, 2)
+        self.env["PULP_USE_CPP"] = "1"
+        self.assertEqual(self.run_cli(*COMPARE, "null").returncode, 2)
+        self.env.pop("PULP_USE_CPP")
+        self.refusal(self.call(dict(ARGS, mode="null")), self.mcp, self.cpp, "version-mismatch")
+        doc = self.call(dict(plugin="unused.clap", duration_frames=8), "pulp_audio_render")
+        self.refusal(doc, self.mcp, self.cpp, "version-mismatch")
+        # A sibling is still an installed pair in an unusually named bin directory.
+        relocated = self.home / "tools" / "cli"
+        relocated.parent.mkdir()
+        self.bin.rename(relocated)
+        try:
+            self.mcp = relocated / self.mcp.name
+            self.refusal(self.call(dict(ARGS, mode="null")), self.mcp,
+                         relocated / self.cpp.name, "version-mismatch")
+        finally:
+            relocated.rename(self.bin)
+            self.mcp = self.bin / self.mcp.name
+        self.assertFalse(self.marker.exists())
+        self.assertFalse((self.home / "unused.wav").exists())
+        q = self.run_cli("audio", "validate", "--help")
+        self.assertEqual(q.returncode, 0)
+        self.assertIn("Usage:", q.stdout)
+        self.assertIn("version-mismatch", q.stderr)
+        version = self.run_cli("--version")
+        self.assertEqual(version.stdout.strip(), self.version)
+        self.assertEqual(version.stderr, "")
+        diag = self.run_cli("doctor", "--versions", "--json")
+        self.assertEqual(diag.returncode, 0)
+        self.assertIn("version-mismatch", str(json.loads(diag.stdout)["findings"]))
+
+    @unittest.skipUnless(os.name == "posix", "uses shell argument quoting")
+    def test_repair(self):
+        self.fake()
+        self.env["PULP_USE_CPP"] = "1"
+        cli = self.run_cli(*COMPARE, "spectral", "--json")
+        self.assertEqual(cli.returncode, 2, cli.stdout)
+        blocked = json.loads(cli.stdout)["reason"]
+        self.assertIn("PULP_UPDATE_CHECK_DISABLED", blocked)
+        self.assertNotIn("upgrade --install", blocked)
+        command = shlex.split(blocked.split("Check with ")[-1])
+        self.assertEqual(command, ["/usr/bin/env", "-u", "PULP_USE_CPP", str(self.cli),
+                                   "doctor", "--versions", "--json"])
+        check = self.run_cli(*command[1:], command=command[0])
+        self.assertIn("version-mismatch", str(json.loads(check.stdout)["findings"]))
+        # Use only a local payload with the three tools. This cannot download
+        # a release or install a service.
+        payload = self.home / "payload"
+        payload.mkdir()
+        for tool in TOOLS:
+            shutil.copy2(tool, payload)
+        self.env["PULP_UPGRADE_INSTALL_TARBALL_DIR"] = str(payload)
+        del self.env["PULP_UPDATE_CHECK_DISABLED"]
+        q = self.run_cli(*COMPARE, "spectral", "--json")
+        command = shlex.split(json.loads(q.stdout)["reason"].split("Repair with ")[-1])
+        self.assertEqual(command, ["/usr/bin/env", "-u", "PULP_USE_CPP", str(self.cli),
+                                   "upgrade", "--install", "--to", self.version])
+        q = self.run_cli(*command[1:], command=command[0])
+        self.env["PULP_UPDATE_CHECK_DISABLED"] = "1"
+        self.assertEqual(q.returncode, 0, q.stderr)
+        self.assertTrue(self.call(dict(ARGS, mode="spectral")).get("passed"))
+        self.assertEqual(self.run_cli(*COMPARE, "null", "--tolerance", "-60").returncode, 1)
+        self.assertEqual(self.env["PULP_USE_CPP"], "1")
+        self.assertFalse(self.marker.exists())
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_path_and_override(self):
+        self.fake()
+        other = self.home / self.cpp.name
+        self.cpp.rename(other)
+        q = self.run_cli(*COMPARE, "null", "--json")
+        self.assertEqual(q.returncode, 2)
+        self.refusal(json.loads(q.stdout), self.cli, other, "version-mismatch")
+        self.assertFalse(self.marker.exists())
+        self.env["PULP_RS_CPP_BINARY"] = str(other)
+        # The override must be visible, including in a retained JSON result.
+        q = self.run_cli(*COMPARE, "null", "--json")
+        self.assertEqual(q.returncode, 0, q.stderr)
+        self.assertTrue(self.marker.is_file())
+        self.assertTrue(json.loads(q.stdout)["passed"])
+        for part in (self.version, FAKE_VERSION, str(other)):
+            self.assertIn(part, q.stdout)
+            self.assertIn(part, q.stderr)
+        self.env["PULP_RS_CPP_BINARY"] = str(self.cpp)
+        self.fake("exit 0")
+        self.marker.unlink()
+        invalid = self.run_cli(*COMPARE, "null", "--json")
+        self.assertEqual(invalid.returncode, 2)
+        self.refusal(json.loads(invalid.stdout), self.cli, self.cpp, "version-unknown")
+        self.assertFalse(self.marker.exists())
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_validation_report(self):
+        # A checkout may legitimately select a different release. Neither
+        # caller should turn an incomplete reply into a measured pass.
+        (self.home / "CMakeLists.txt").touch()
+        (self.home / "core").mkdir()
+        engine = self.home / "build" / "tools" / "cli" / self.cpp.name
+        engine.parent.mkdir(parents=True)
+        self.env["PULP_RS_CPP_BINARY"] = str(engine)
+
+        def emit(doc, code):
+            engine.write_text(
+                '#!/bin/sh\nif [ "$1" = version ]; then\n'
+                f'  echo "Pulp SDK version: {FAKE_VERSION}"; exit 0\nfi\n'
+                f'echo {shlex.quote(json.dumps(doc))}\nexit {code}\n', encoding="utf-8")
+            engine.chmod(0o700)
+
+        good = dict(schema_version=1, exit_code=0, available=True, reason="", passed=True)
+        fail = dict(good, exit_code=1, passed=False, reason="outside tolerance")
+        gap = dict(schema_version=1, exit_code=2, available=False, reason="no data")
+        for doc in (good, fail, gap):
+            emit(doc, doc["exit_code"])
+            q = self.run_cli(*COMPARE, "null", "--json")
+            self.assertEqual(q.returncode, doc["exit_code"], q.stderr)
+            for result in (json.loads(q.stdout), self.call(dict(ARGS, mode="null"))):
+                self.assertEqual(result.pop("release_pair")["companion"], str(engine))
+                self.assertEqual(result, doc)
+
+        # Doctor may have per-value checks and no overall "passed" member.
+        reading = dict(schema_version=1, exit_code=0, available=True, reason="")
+        emit(reading, 0)
+        doctor = ["audio", "validate", "doctor", "a.wav", "--loudness", "--json"]
+        q = self.run_cli(*doctor)
+        self.assertEqual(q.returncode, 0, q.stdout)
+        self.assertIn("release_pair", json.loads(q.stdout))
+        self.assertIn("release_pair", self.call(dict(operation="loudness", file="a.wav")))
+
+        for doc, code in [
+            ({"passed": True}, 0), (reading, 0), (dict(good, available=False), 0),
+            (dict(fail, available=False), 1), (dict(gap, available=True), 2),
+            (dict(good, reason=None), 0), (dict(good, passed=False), 0),
+            (dict(good, exit_code=1), 0), (dict(gap, passed=True), 2),
+            (dict(gap, reason=""), 2), (dict(good, available=1), 0),
+        ]:
+            emit(doc, code)
+            with self.subTest(via="cli", doc=doc):
+                q = self.run_cli(*COMPARE, "null", "--json")
+                self.assertEqual(q.returncode, 2, q.stdout)
+                self.check_invalid_report(json.loads(q.stdout))
+            with self.subTest(via="mcp", doc=doc):
+                self.check_invalid_report(self.call(dict(ARGS, mode="null")))
+
+        # Raw WAV summaries have no measurement verdict.
+        emit({"frames": 4096}, 0)
+        q = self.run_cli("audio", "validate", "summarize", "a.wav", "--json")
+        self.assertEqual(q.returncode, 0, q.stderr)
+        self.assertEqual(json.loads(q.stdout)["frames"], 4096)
+        q = self.run_cli(*doctor)
+        self.assertEqual(q.returncode, 2, q.stdout)
+        self.check_invalid_report(json.loads(q.stdout))
+
+    def check_invalid_report(self, doc):
+        self.assertEqual(doc["exit_code"], 2)
+        self.assertIs(doc["available"], False)
+        self.assertIn("companion-report-unavailable", doc["reason"])
+        self.assertNotIn("passed", doc)
+
+    @unittest.skipUnless(os.name == "posix", "exercises a live stdio server across a file swap")
+    def test_restart_server(self):
+        request = dict(jsonrpc="2.0", method="tools/call", id=1,
+                       params=dict(name="pulp_audio_validate", arguments=dict(ARGS, mode="spectral")))
+        with subprocess.Popen([self.mcp], env=self.env, cwd=self.home, text=True,
+                              encoding="utf-8",
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
+            try:
+                def send():
+                    server.stdin.write(json.dumps(request) + "\n")
+                    server.stdin.flush()
+                    self.assertTrue(select.select([server.stdout], [], [], 15)[0])
+                    return json.loads(server.stdout.readline())["result"]["structuredContent"]
+                first = send()
+                self.assertTrue(first.get("passed"), first)
+                self.fake()
+                for tool in (self.cli, self.mcp):
+                    tool.unlink()
+                    tool.write_text("#!/bin/sh\necho 0.1.2\n", encoding="utf-8")
+                    tool.chmod(0o700)
+                request["id"] += 1
+                changed = send()
+                self.assertEqual(changed["exit_code"], 2)
+                self.assertIn("Restart MCP", changed["reason"])
+                self.assertIn("doctor --versions --json", changed["reason"])
+                self.assertNotIn("upgrade", changed["reason"])
+                self.assertFalse(self.marker.exists())
+            finally:
+                server.stdin.close()
+                server.wait(timeout=12)
+        for tool in TOOLS:
+            (self.bin / tool.name).unlink()
+            shutil.copy2(tool, self.bin)
+        self.assertTrue(self.call(dict(ARGS, mode="spectral")).get("passed"))
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_latency_exit(self):
+        self.env["PULP_RS_CPP_BINARY"] = str(self.cpp)
+        self.fake(f'echo "Pulp SDK version: {self.version}"; exit 0')
+        self.cpp.write_text(self.cpp.read_text(encoding="utf-8").split('echo "$*"')[0] +
+                            'echo disproven >&2\necho proof > "$HOME/latency"\nexit 1\n',
+                            encoding="utf-8")
+        q = self.run_cli("audio", "render", "--latency-report", "latency", "--json")
+        self.assertEqual(q.returncode, 1, q.stderr)
+        self.assertEqual(q.stdout, "")
+        self.assertIn("disproven", q.stderr)
+        self.assertIn("override", q.stderr)
+        self.assertEqual((self.home / "latency").read_text(encoding="utf-8"), "proof\n")
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_fast_version(self):
+        self.fake('echo probe >> "$HOME/invoked"; echo "Pulp SDK version: 0.1.2"; exit 0')
+        for rollback in ("", "1"):
+            self.env["PULP_USE_CPP"] = rollback
+            for flag in ("--version", "-V"):
+                q = self.run_cli(flag)
+                self.assertEqual(q.returncode, 0)
+                self.assertEqual(q.stdout.strip(), self.version)
+                self.assertEqual(q.stderr, "")
+        del self.env["PULP_USE_CPP"]
+        self.assertFalse(self.marker.exists())
+        self.assertIn("version-mismatch", self.run_cli("version").stderr)
+        self.assertEqual(self.marker.read_text(encoding="utf-8"), "probe\n")
+        self.assertEqual(self.run_cli(*COMPARE, "null", "--json").returncode, 2)
+        self.assertEqual(self.marker.read_text(encoding="utf-8"), "probe\nprobe\n")
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_source_advice(self):
+        (self.home / "CMakeLists.txt").touch()
+        (self.home / "core").mkdir()
+        build = self.home / "build"
+        build.mkdir()
+        (build / "CMakeCache.txt").touch()
+        launcher = build / self.cli.name
+        shutil.copy2(self.cli, launcher)
+        for args in [("version",), ("doctor", "--versions", "--json"), (*COMPARE, "null", "--json")]:
+            q = self.run_cli(*args, command=launcher)
+            self.assertEqual(q.returncode, 2 if args[0] == "audio" else 0, q.stderr)
+            self.source_advice(q.stdout + q.stderr)
+            if args[0] == "audio":
+                self.assertIn("binary-missing", q.stdout)
+
+    def source_advice(self, text):
+        self.assertNotIn("upgrade --install", text)
+        self.assertIn("--target pulp-cli", text)
+        self.assertIn(str(self.home / "build"), text)
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_large_override(self):
+        self.env["PULP_RS_CPP_BINARY"] = str(self.cpp)
+        size = (4 << 20) + 80
+        for release in (self.version, FAKE_VERSION):
+            self.fake(f'echo "Pulp SDK version: {release}"; exit 0')
+            self.cpp.write_text(self.cpp.read_text(encoding="utf-8").split('echo "$*"')[0] +
+                                f"printf '{{\"exit_code\":0,\"data\":\"%0{size}d\"}}' 1\n",
+                                encoding="utf-8")
+            q = self.run_cli("audio", "render", "--json")
+            self.assertEqual(q.returncode, 0, q.stderr)
+            report = json.loads(q.stdout)
+            self.assertEqual(len(report["data"]), size)
+            self.assertIn("release_pair", report)
+            self.assertEqual(report["release_pair"]["companion_version"], release)
+
+    @unittest.skipUnless(os.name == "posix", "exercises POSIX interrupt delivery")
+    def test_interrupt_override(self):
+        self.check_cleanup('echo "$$" > "$HOME/invoked"\nexec /bin/sleep 25', signal.SIGINT)
+
+    @unittest.skipUnless(os.name == "posix", "exercises POSIX interrupt delivery")
+    def test_interrupt_probe(self):
+        self.check_cleanup('echo "$$" > "$HOME/invoked"\nexec /bin/sleep 25', signal.SIGTERM,
+                           probe=True)
+
+    @unittest.skipUnless(os.name == "posix", "exercises POSIX interrupt delivery")
+    def test_ignored_interrupt(self):
+        # nohup and background shells start programs with the interrupt ignored.
+        self.env["PULP_RS_CPP_BINARY"] = str(self.cpp)
+        self.fake()
+        self.cpp.write_text(self.cpp.read_text(encoding="utf-8").split('echo "$*"')[0] +
+                            'echo "$$" > "$HOME/invoked"\n/bin/sleep 1\n'
+                            """echo '{"exit_code":0,"passed":true}'\n""",
+                            encoding="utf-8")
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            q = subprocess.Popen([self.cli, "audio", "render", "--json"], env=self.env,
+                                 cwd=self.home, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        finally:
+            signal.signal(signal.SIGINT, previous)
+        with q:
+            for _ in range(500):
+                if self.marker.exists() or q.poll() is not None:
+                    break
+                time.sleep(.01)
+            self.assertTrue(self.marker.exists(), "delegate never started")
+            q.send_signal(signal.SIGINT)
+            data, _ = q.communicate(timeout=10)
+        self.assertEqual(q.returncode, 0)
+        self.assertTrue(json.loads(data)["passed"])
+
+    @unittest.skipUnless(os.name == "posix", "uses inherited file descriptors")
+    def test_inherited_output(self):
+        # A complete-looking response is unsafe while a writer is still alive.
+        for sig in (None, signal.SIGINT):
+            self.check_cleanup('/bin/sleep 25 &\necho "$!" > "$HOME/invoked"\n'
+                               """echo '{"exit_code":0,"passed":true}'""", sig)
+
+    def check_cleanup(self, script, sig, probe=False):
+        self.env["PULP_RS_CPP_BINARY"] = str(self.cpp)
+        self.fake(script if probe else None)
+        if not probe:
+            self.cpp.write_text(self.cpp.read_text(encoding="utf-8").split('echo "$*"')[0] + script + "\n", encoding="utf-8")
+
+        def alive(pid):
+            return process_liveness.pid_alive(pid)
+
+        for terminal in ((False, True) if sig else (False,)):
+            with self.subTest(sig=sig, terminal=terminal):
+                self.marker.unlink(missing_ok=True)
+                child = None
+                with subprocess.Popen([self.cli, "audio", "render", "--json"], env=self.env,
+                                      cwd=self.home, start_new_session=True, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL) as q:
+                    try:
+                        for _ in range(500):
+                            if self.marker.exists() and self.marker.read_text(encoding="utf-8").strip():
+                                break
+                            if q.poll() is not None:
+                                break
+                            time.sleep(.01)
+                        self.assertTrue(self.marker.exists(), "delegate never started")
+                        child = int(self.marker.read_text(encoding="utf-8"))
+                        self.assertIs(alive(child), True)
+                        if sig:
+                            if terminal:
+                                os.killpg(q.pid, sig)
+                            else:
+                                q.send_signal(sig)
+                        try:
+                            data, _ = q.communicate(timeout=4)
+                        except subprocess.TimeoutExpired:
+                            self.fail("launcher blocked on an inherited pipe")
+                        if sig:
+                            self.assertIn(q.returncode, (-sig, 128 + sig))
+                            self.assertFalse(data)
+                        else:
+                            self.assertEqual(q.returncode, 2)
+                            self.assertIs(json.loads(data)["available"], False)
+                        for _ in range(100):
+                            if alive(child) is False:
+                                break
+                            time.sleep(.01)
+                        self.assertIs(alive(child), False,
+                                      "audio process left after launcher exit")
+                    finally:
+                        if q.poll() is None:
+                            q.kill()
+                        if child and alive(child) is True:
+                            os.kill(child, signal.SIGKILL)
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_checkout(self):
+        self.fake()
+        (self.home / "CMakeLists.txt").touch()
+        (self.home / "core").mkdir()
+        built = self.home / "build" / "tools" / "cli" / self.cpp.name
+        built.parent.mkdir(parents=True)
+        self.cpp.rename(built)
+        launcher = built.parents[2] / self.cli.name
+        shutil.copy2(self.cli, launcher)
+        q = self.run_cli(*COMPARE, "null", "--json", command=launcher)
+        self.assertEqual(q.returncode, 0)
+        self.source_advice(self.run_cli("version", command=launcher).stderr)
+        doc = self.call(dict(ARGS, mode="null"))
+        self.assertTrue(doc.get("passed"))
+        for part in (self.version, FAKE_VERSION, str(built)):
+            self.assertIn(part, json.dumps(doc))
+            self.assertIn(part, q.stdout)
+        self.assertTrue(self.marker.is_file())
+        built.write_text(built.read_text(encoding="utf-8").replace(FAKE_VERSION, self.version), encoding="utf-8")
+        equal = self.call(dict(ARGS, mode="null"))
+        self.assertIn("release_pair", equal)
+        self.assertEqual(equal["release_pair"]["companion"], str(built))
+        built.write_text(
+            built.read_text(encoding="utf-8").replace(
+                '{"schema_version"', '{"release_pair":{},"schema_version"'),
+            encoding="utf-8")
+        duplicate = self.call(dict(ARGS, mode="null"))
+        self.assertEqual(duplicate["exit_code"], 2)
+        self.assertNotIn("passed", duplicate)
+        built.unlink()
+        doc = self.call(dict(ARGS, mode="null"))
+        self.assertEqual(doc["exit_code"], 2)
+        self.source_advice(doc["reason"])
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_unknown(self):
+        for probe in ["echo 'pulp v0.1.2'; exit 0", "printf '%05000d' 1; exit 0",
+                      f"echo 'Update available'; echo 'Pulp SDK version: {self.version}'; exit 0",
+                      f"echo 'Pulp SDK version: {self.version}'; exit 3",
+                      "echo 'Pulp SDK version: 1.331.0-rc.1'; exit 0",
+                      "echo 'Pulp SDK version: 1.001.0'; exit 0"]:
+            self.fake(probe)
+            q = self.run_cli(*COMPARE, "null", "--json")
+            self.assertEqual(q.returncode, 2, q.stdout)
+            self.refusal(json.loads(q.stdout), self.cli, self.cpp, "version-unknown")
+            self.refusal(self.call(dict(ARGS, mode="null")), self.mcp, self.cpp, "version-unknown")
+            self.assertFalse(self.marker.exists())
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_timeout(self):
+        self.fake("exec /bin/sleep 45")
+        q = self.run_cli(*COMPARE, "null", "--json")
+        self.assertEqual(q.returncode, 2)
+        self.assertIn("probe-timeout", q.stdout)
+        for report in (json.loads(q.stdout), self.call(dict(ARGS, mode="null"))):
+            self.assertEqual(report["exit_code"], 2)
+            self.assertIs(report["available"], False)
+            self.assertIn("probe-timeout", report["reason"])
+            self.assertIn("retry", report["reason"].lower())
+            self.assertNotIn("upgrade", report["reason"])
+        self.assertFalse(self.marker.exists())
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_first_start(self):
+        self.fake(f'/bin/sleep 3.3; echo "Pulp SDK version: {self.version}"; exit 0')
+        q = self.run_cli(*COMPARE, "null", "--json")
+        self.assertEqual(q.returncode, 0, q.stdout)
+        self.assertTrue(self.call(dict(ARGS, mode="null")).get("passed"))
+        self.assertTrue(self.marker.exists())
+        self.cpp.unlink()
+        self.marker.unlink()
+        self.fake()
+        self.assertEqual(self.run_cli(*COMPARE, "null", "--json").returncode, 2)
+        self.assertFalse(self.marker.exists())
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_server_source_advice(self):
+        (self.home / "CMakeLists.txt").touch()
+        (self.home / "core").mkdir()
+        missing = self.call(dict(ARGS, mode="spectral"))
+        self.assertEqual(missing["exit_code"], 2)
+        self.source_advice(missing["reason"])
+        (self.home / "CMakeLists.txt").unlink()
+        self.assertTrue(self.call(dict(ARGS, mode="spectral")).get("passed"))
+        self.cpp.unlink()
+        self.cli.unlink()
+        orphaned = self.call(dict(ARGS, mode="spectral"))
+        self.assertEqual(orphaned["exit_code"], 2)
+        self.assertIn("Restore the complete CLI package", orphaned["reason"])
+        self.assertNotIn("upgrade", orphaned["reason"])
+
+
+if __name__ == "__main__":
+    TOOLS = tuple(Path(arg).resolve(strict=True) for arg in sys.argv[1:4])
+    del sys.argv[1:4]
+    unittest.main()

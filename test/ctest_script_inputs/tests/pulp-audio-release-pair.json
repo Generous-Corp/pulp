@@ -1,0 +1,11 @@
+{
+ "name": "pulp-audio-release-pair",
+ "record": {
+  "entry": "test/test_audio_release_pair.py",
+  "inputs": [
+   "test/test_audio_release_pair.py",
+   "tools/scripts/process_liveness.py"
+  ],
+  "kind": "python"
+ }
+}
