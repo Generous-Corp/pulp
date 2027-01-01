@@ -410,14 +410,43 @@ function Add-PulpPathEntry([string]$SearchPath, [string]$Directory) {
         $PathName = $Entry.Trim().Trim('"').Replace('/', '\').TrimEnd('\')
         # C: refers to that drive's current directory, unlike C:\.
         if ($Entry.Trim().Trim('"') -match '^[A-Za-z]:$') { continue }
-        if ([StringComparer]::OrdinalIgnoreCase.Equals($PathName, $Wanted)) { return $SearchPath }
+        if ([StringComparer]::Ordinal.Equals($PathName, $Wanted)) { return $SearchPath }
     }
     if (!$SearchPath) { return $Directory }
     return "$Directory;$SearchPath"
 }
 
+# The user PATH can contain variables such as %USERPROFILE%. Preserve the
+# stored text and value kind. Expand only to look for an existing entry.
+function Add-PulpUserPath($Key, [string]$Directory) {
+    $Raw = $Key.GetValue("Path", $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $Kind = if ($null -eq $Raw) { [Microsoft.Win32.RegistryValueKind]::String } else { $Key.GetValueKind("Path") }
+    if ($Kind -notin @('String', 'ExpandString')) {
+        Write-Warning "Unexpected user PATH type. Leaving it unchanged."
+        return $false
+    }
+    $Search = if ($Kind -eq 'ExpandString') { [Environment]::ExpandEnvironmentVariables($Raw) } else { [string]$Raw }
+    if ([StringComparer]::Ordinal.Equals((Add-PulpPathEntry $Search $Directory), $Search)) { return $false }
+    $Value = if ($Raw) { "$Directory;$Raw" } else { $Directory }
+    $Key.SetValue("Path", $Value, $Kind)
+    return $true
+}
+
+# NTFS may distinguish Bin from bin. Treat an unavailable ID or a different
+# drive as a different selection. Never run the program to compare it.
+function Test-PulpSameFile([string]$Left, [string]$Right) {
+    if ([StringComparer]::Ordinal.Equals($Left, $Right)) { return $true }
+    if ($Left -notmatch '^[a-z]:[\\/]' -or $Right -notmatch '^[a-z]:[\\/]' -or
+        $Left.Substring(0, 2) -ne $Right.Substring(0, 2)) { return $false }
+    try {
+        return (Get-PulpFileId $Left) -eq (Get-PulpFileId $Right)
+    } catch {
+        return $false
+    }
+}
+
 function Test-PulpManagedSelection($Selection, $Managed) {
-    return (!$Selection -or ($Managed -and [StringComparer]::OrdinalIgnoreCase.Equals($Selection, $Managed)))
+    return (!$Selection -or ($Managed -and (Test-PulpSameFile $Selection $Managed)))
 }
 
 function Set-PulpProcessMcp($PulpMcpExe, $ManagedMcp) {
@@ -513,11 +542,14 @@ try {
 # ── PATH ─────────────────────────────────────────────────────────────────────
 
 if (-not $NoModifyPath) {
-    $CurrentPath = [Environment]::GetEnvironmentVariable("PATH", "User")
-    $UserPath = Add-PulpPathEntry $CurrentPath $InstallDir
-    if ($UserPath -cne $CurrentPath) {
-        [Environment]::SetEnvironmentVariable("PATH", $UserPath, "User")
-        Write-Host "Added $InstallDir to user PATH" -ForegroundColor Green
+    $EnvironmentKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
+    try {
+        if (Add-PulpUserPath $EnvironmentKey $InstallDir) {
+            Write-Host "Added $InstallDir to user PATH" -ForegroundColor Green
+            Write-Host "If other terminals still see the previous PATH, sign out and back in."
+        }
+    } finally {
+        $EnvironmentKey.Dispose()
     }
     $env:PATH = Add-PulpPathEntry $env:PATH $InstallDir
 } else {
@@ -534,7 +566,7 @@ $Bare = & {
 if (!$Bare) {
     Write-Host "This shell cannot resolve pulp."
 } elseif ($Bare.CommandType -in @('Application', 'ExternalScript')) {
-    if (![StringComparer]::OrdinalIgnoreCase.Equals($Bare.Path, $PulpExe)) {
+    if ($Bare.CommandType -eq 'ExternalScript' -or !(Test-PulpSameFile $Bare.Path $PulpExe)) {
         $Selected = $Bare.Path -replace '[\p{Cc}\p{Zl}\p{Zp}]', ' '
         Write-Host "Warning: PATH selects $Selected ($($Bare.CommandType), version unknown)." -ForegroundColor Yellow
     }
@@ -542,7 +574,7 @@ if (!$Bare) {
     Write-Host "Warning: bare pulp resolves to a PowerShell $($Bare.CommandType)." -ForegroundColor Yellow
 }
 Write-Host "Run: $PulpCommand --help"
-if ($HasServer -and $env:PULP_MCP_BINARY -and $env:PULP_MCP_BINARY -ne $PulpMcpExe) {
+if ($HasServer -and $env:PULP_MCP_BINARY -and !(Test-PulpSameFile $env:PULP_MCP_BINARY $PulpMcpExe)) {
     $Selected = $env:PULP_MCP_BINARY -replace '[\p{Cc}\p{Zl}\p{Zp}]', ' '
     Write-Host "PULP_MCP_BINARY selects $Selected. Installed server: $PulpMcpExe. Check the client before restarting MCP."
 }

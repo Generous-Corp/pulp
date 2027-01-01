@@ -3070,7 +3070,9 @@ directory where `fsutil file queryFileID` can read file IDs. Use
 `PULP_INSTALL_DIR` to choose the destination. `PULP_NO_MODIFY_PATH=1`
 keeps the installer from changing PATH or the MCP setting. Choose a directory
 without line breaks or control characters. A semicolon separates PATH entries,
-so a directory with a semicolon requires this opt-out.
+so a directory with a semicolon requires this opt-out. The installer keeps
+existing PATH variables expandable. If new terminals still see the old PATH,
+sign out and back in.
 
 Check `Get-Command pulp -All` in the terminal you use for measurements.
 An alias, function, script or another installation can take precedence.

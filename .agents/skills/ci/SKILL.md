@@ -6233,8 +6233,8 @@ background one.
 `test/test_installer_checksums.ps1` in Windows PowerShell 5.1 and PowerShell 7
 when `install.ps1` or that test changes, then once more in 5.1 as an ordinary
 user. The runner's own account is an administrator, which hides missing rights.
-The command selection cases leave the user registry alone. They check the
-printed launcher, the current shell and the choice of MCP server.
+The command selection cases use a temporary registry key for PATH.
+They leave the real user settings alone and model both NTFS case policies.
 Use Windows for this test. On macOS and Linux, PowerShell hands `pulp.exe`
 to the desktop to open, so the script refuses to run there.
 

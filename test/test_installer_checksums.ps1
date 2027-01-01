@@ -62,11 +62,13 @@ if ($env:TEST_PULP_KIND) {
     }
 }
 if ($env:TEST_PULP_KIND -eq 'Application') {
-    # Exercise the decisions used for writable profiles without changing the real user registry.
+    # Leave the user environment key alone. Exercise persistence under a unique test key.
     $Dir = "C:\User's #1 [bin]"
     $Prefix = "$Dir-old;C:\somewhere"
-    $Exact = 'C:\first;"' + $Dir.ToUpperInvariant() + '\";C:\last'
+    $Exact = 'C:\first;"' + $Dir + '\";C:\last'
+    $OtherCase = $Dir.ToUpperInvariant()
     if ((Add-PulpPathEntry $Prefix $Dir) -cne "$Dir;$Prefix" -or
+        (Add-PulpPathEntry $OtherCase $Dir) -cne "$Dir;$OtherCase" -or
         (Add-PulpPathEntry $Exact $Dir) -cne $Exact -or
         (Add-PulpPathEntry (Add-PulpPathEntry $Prefix $Dir) $Dir) -cne "$Dir;$Prefix" -or
         (Add-PulpPathEntry 'C:' 'C:\') -cne 'C:\;C:' -or
@@ -79,6 +81,41 @@ if ($env:TEST_PULP_KIND -eq 'Application') {
     if ($env:PULP_MCP_BINARY -cne $OriginalServer) { throw 'Overwrote an explicit server selection' }
     Set-PulpProcessMcp 'new' $OriginalServer
     if ($env:PULP_MCP_BINARY -cne 'new') { throw 'Missed a managed server selection' }
+    $env:PULP_MCP_BINARY = $OriginalServer
+    $Name = 'Software\Pulp-InstallerTest-' + [Guid]::NewGuid().ToString('N')
+    $Key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($Name)
+    try {
+        $LiteralPath = $Prefix + ';%TEST_PULP_ROOT%\Scripts'
+        foreach ($Kind in [Microsoft.Win32.RegistryValueKind]::ExpandString, [Microsoft.Win32.RegistryValueKind]::String) {
+            $Key.SetValue('Path', $LiteralPath, $Kind)
+            if (!(Add-PulpUserPath $Key $Dir) -or (Add-PulpUserPath $Key $Dir)) { throw 'Expected one PATH insertion' }
+            $Saved = $Key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($Saved -cne "$Dir;$LiteralPath" -or $Key.GetValueKind('Path') -ne $Kind) {
+                throw "Changed user PATH text or type ($Kind)"
+            }
+            $Added = Add-PulpUserPath $Key "$env:TEST_PULP_ROOT\Scripts"
+            if ($Added -ne ($Kind -eq 'String')) { throw "Unexpected expansion for $Kind" }
+        }
+    } finally {
+        $Key.Dispose()
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($Name)
+    }
+
+    # Model both NTFS case policies without requiring an elevated shell.
+    $Upper = 'C:\Bin\pulp-mcp.exe'
+    $Lower = 'C:\bin\pulp-mcp.exe'
+    $env:PULP_MCP_BINARY = $Upper
+    function Get-PulpFileId($Path) {
+        if ($Path -ceq $Upper) { return '0x01' }
+        if ($Path -ceq $Lower) { return '0x02' }
+        throw 'Unavailable ID'
+    }
+    Set-PulpProcessMcp 'new' $Lower
+    if ($env:PULP_MCP_BINARY -cne $Upper -or (Test-PulpSameFile $Upper $Lower) -or
+        (Test-PulpSameFile $Upper 'C:\unknown.exe')) { throw 'Assumed identical files' }
+    function Get-PulpFileId($Path) { return '0x01' }
+    Set-PulpProcessMcp 'new' $Lower
+    if ($env:PULP_MCP_BINARY -cne 'new' -or !(Test-PulpSameFile $Upper $Lower)) { throw 'Ignored matching file IDs' }
     $env:PULP_MCP_BINARY = $OriginalServer
     $Curly = "C:\Agent$([char]0x2019)s tools\pulp.exe"
     $Literal = ConvertTo-PulpLiteral $Curly
