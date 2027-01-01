@@ -507,7 +507,8 @@ int cmd_music_drum_hit(const std::vector<std::string>& args) {
                   << " has no available implementation\n";
         return 2;
     }
-    if (!apply_drum_hit_controls(metadata->id, *voice, controls, static_cast<double>(sample_rate))) {
+    if (!apply_drum_hit_controls(metadata->id, *voice, controls,
+                                 static_cast<double>(sample_rate))) {
         std::cerr << "pulp music drum hit: one or more named controls are unsupported for "
                   << *engine_name << '\n';
         return 2;
