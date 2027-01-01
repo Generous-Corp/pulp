@@ -196,6 +196,12 @@ CASE("unknown element with a larger count than it holds") {
     refused_case<TestType>(block(0, 99, 1000, 0));
 }
 
+// `data` as the AU v3 base class writes it for one parameter. Its layout is not
+// this one, so refusing it is intended.
+CASE("the AU v3 parameter data layout is refused") {
+    refused_case<TestType>({0, 0, 0, 0, 1, 0, 0, 0, 0x61, 0, 0, 0, 0x40, 0x40, 0xff});
+}
+
 CASE("state saved by the unit restores exactly") {
     const bool initialize = GENERATE(true, false);
     Rig<TestType> source(initialize);

@@ -996,6 +996,8 @@ struct Decoded {
 /// `scope, element, count` headers, each followed by `count` eight-byte
 /// `id, value` pairs (all big-endian), with nothing left over. Empty data holds
 /// none.
+/// The AU v3 base class lays `data` out differently; refusing it here is
+/// intended.
 [[nodiscard]] bool saved_parameter_data_fits(const std::uint8_t* bytes, std::size_t size) noexcept;
 
 /// Every Pulp `RestoreState` calls this first.
