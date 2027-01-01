@@ -853,6 +853,13 @@ function(_pulp_add_au target name bundle_id version manufacturer category plugin
 
     # Info.plist: use custom if available, otherwise generate from template
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.au")
+        if(NOT PULP_${target}_AU_SANDBOX_DECLARATION MATCHES "^(safe)?$")
+            message(FATAL_ERROR
+                "pulp_add_plugin(${target}): the AU v2 sandbox declaration cannot "
+                "be written into your own Info.plist.au. State it there and pass "
+                "AU_SANDBOX_DECLARATION safe, or remove the file so Pulp "
+                "generates the plist.")
+        endif()
         set_target_properties(${target}_AU PROPERTIES
             MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.au")
     elseif(EXISTS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpInfoPlist.au.in")
@@ -880,8 +887,10 @@ function(_pulp_add_au target name bundle_id version manufacturer category plugin
         # Factory function name follows the AUSDK_COMPONENT_ENTRY convention
         set(PULP_AU_FACTORY_NAME "${target}AUFactory")
         set(PULP_AU_VERSION_INT "${_pulp_au_meta_VERSION_INT}")
+        _pulp_permissions_template(${target} au
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpInfoPlist.au.in" _pulp_au_template)
         configure_file(
-            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpInfoPlist.au.in"
+            "${_pulp_au_template}"
             "${CMAKE_CURRENT_BINARY_DIR}/${target}_Info.plist.au"
             @ONLY)
         set_target_properties(${target}_AU PROPERTIES

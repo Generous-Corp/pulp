@@ -54,7 +54,8 @@ on a real PR. Do them in order.
    The build-free Python lanes (source-only selftests, workflow-lint, pr-fast,
    ctest-registered Python, and the sync job's fixture tests) still run there, at
    `nice -n 19` (no `taskpolicy` clamp: that throttles disk reads too), at most two suites at a time
-   (one when `PULP_BUILD_JOBS=1`), each lane under a wall-time cap
+   (one when `PULP_BUILD_JOBS=1`), each suite with three times its registered time
+   limit (`--time-limit-scale 3`; CI keeps the registered one), each lane under a wall-time cap
    (`PULP_GATES_GATE_HOST_CAP_S`, default 600 s, via `run_capped.py`; the cap holds
    if the wrapper is killed, and a descendant that ignores TERM is SIGKILLed).
    Suites that configure or compile something (`--no-compile`: `test_object_deps`,
@@ -15106,7 +15107,23 @@ The workflows that check a merge, base, head or review-verdict commit (`build.ym
 ### Manual diagnosis jobs in `cross-platform-check.yml`
 
 The `x11-diagnosis` job runs only on a `workflow_dispatch` that names a ref, on hosted
-`ubuntu-24.04`. A job in a scheduled workflow still needs the schedule fork guard even
+`ubuntu-24.04`. Dispatch it from a throwaway branch at `main`, never from `main`:
+
+```bash
+git push origin origin/main:refs/heads/throwaway/x11-diagnosis
+ghapp workflow run cross-platform-check.yml --ref throwaway/x11-diagnosis \
+  -f x11_ref_a=<before> -f x11_ref_b=<after>
+```
+
+It builds and runs whatever code the refs name, and that code can write the Actions
+cache of the branch the run was started on even with no cache step in the job. Its
+first step therefore refuses the default branch, `release/*`, tags and any protected
+branch. CodeQL's `actions/cache-poisoning/poisonable-step` recognises no guard on a
+`workflow_dispatch`, so it can keep reporting this job, and `build.yml`'s `pr_number`
+path, while the guard holds. Do not rename the ref field to quiet it: that changes
+what the query matches, not what the job can write.
+
+A job in a scheduled workflow still needs the schedule fork guard even
 when its own condition cannot match a schedule, because the guard check reads the job
 entry, not its logic. Its governed build line is counted by
 `tools/ci/test_build_governance_paths.py`, so adding another `governed-build.sh cmake

@@ -107,6 +107,10 @@ updated to the directories.
   `agent_capability_registry.py` still carry their own `fingerprint` literal.
   A comment-only or formatting edit changes it too, so format the header first,
   update the literal, and then run `agent_capability_rederive.py`.
+- **A changed header can still be in the frozen legacy baseline.** Then
+  `--accept-fingerprint` answers that no capability binding names it. Review the
+  header, add a `REVIEWED_HEADERS` row with the new digest and run `--write`.
+  Leave its entry in `legacy-unreviewed-baseline.json` as it is.
 - **Reviewed infrastructure headers carry a literal fingerprint.**
   When reviewing a change to an infrastructure header, update that literal and
   regenerate its header record. Cite the stable include path in exposure rows
@@ -2514,3 +2518,9 @@ header fingerprint and regenerate its surface fragment with
 that non-finite stream samples cannot enter recursive delay or all-pass state,
 and keep the capability keys empty because these processors are not standalone
 agent bindings.
+
+## Plug-in sandbox permissions are separate
+
+Network, microphone and file access of built plug-ins is not an agent
+capability. It lives in `tools/permissions/permissions.json`, installed beside
+the CMake modules.

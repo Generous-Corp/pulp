@@ -196,6 +196,13 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
     {
+        "include": "pulp/audio/device.hpp",
+        "fingerprint": "sha256:8c5c6e35694dad1eb8687271ba52fb00d54e3fec2966fec9c369418e940824bd",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Audio device enumeration and callback contract used by standalone hosts. The callback carries an optional host time with a validity flag that stays false on devices without one; no separate installed agent capability.",
+    },
+    {
         'include': 'pulp/signal/pitched_feedback_delay.hpp',
         'fingerprint': 'sha256:466619552673703a8ecb665c58b8efaaedc57f0920b4c093604ebe1ae9b15219',
         'disposition': 'infrastructure',

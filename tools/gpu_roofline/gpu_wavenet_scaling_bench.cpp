@@ -27,6 +27,7 @@
 // realtime reliability under a live audio callback.
 
 #include "pulp/render/gpu_compute.hpp"
+#include "wavenet_cpu_reference.hpp"
 
 #include <choc/text/choc_JSON.h>
 
@@ -61,19 +62,9 @@ using Clock = std::chrono::steady_clock;
 
 namespace {
 
-struct ArrayShape {
-    uint32_t input_size, channels, head_size, kernel;
-    bool head_bias;
-    std::vector<uint32_t> dilations;
-};
-
-struct ModelShape {
-    std::string name;
-    std::vector<ArrayShape> arrays;
-    float head_scale = 0.02f;
-    std::vector<float> weights; // empty -> synthesized per instance
-    std::string provenance;
-};
+using pulp::tools::wavenet::ArrayShape;
+using pulp::tools::wavenet::cpu_reference;
+using pulp::tools::wavenet::ModelShape;
 
 std::vector<uint32_t> pow2_dilations(uint32_t first, uint32_t last) {
     std::vector<uint32_t> d;
@@ -203,85 +194,6 @@ std::vector<float> make_input(std::size_t n, uint32_t seed) {
                0.2f * std::sin(0.11f * static_cast<float>(i)) + 0.05f * noise;
     }
     return s;
-}
-
-// Independent double-precision streaming reference of the documented WaveNet
-// (rechannel -> dilated layers with input mixin, Tanh, residual and head
-// accumulate -> head rechannel, chained array to array, then head_scale).
-std::vector<double> cpu_reference(const ModelShape& m, const std::vector<float>& w,
-                                  const std::vector<float>& x) {
-    const std::size_t T = x.size();
-    std::vector<double> cur(T); // array input, input_size channels, sample-major
-    for (std::size_t t = 0; t < T; ++t)
-        cur[t] = x[t];
-    uint32_t cur_ch = 1;
-    std::vector<double> head_in; // previous array's head output (head_size == channels)
-    std::size_t off = 0;
-    std::vector<double> out(T, 0.0);
-    for (std::size_t ai = 0; ai < m.arrays.size(); ++ai) {
-        const auto& a = m.arrays[ai];
-        const uint32_t C = a.channels, K = a.kernel;
-        std::vector<double> act(T * C, 0.0);
-        for (std::size_t t = 0; t < T; ++t)
-            for (uint32_t oc = 0; oc < C; ++oc) {
-                double acc = 0.0;
-                for (uint32_t ic = 0; ic < cur_ch; ++ic)
-                    acc += w[off + oc * cur_ch + ic] * cur[t * cur_ch + ic];
-                act[t * C + oc] = acc;
-            }
-        off += static_cast<std::size_t>(C) * cur_ch;
-        std::vector<double> head(T * C, 0.0);
-        if (ai > 0)
-            head = head_in;
-        std::vector<double> next(T * C), z(C), av(C);
-        for (uint32_t dil : a.dilations) {
-            const std::size_t cw = off, cb = cw + C * C * K, mw = cb + C, lw = mw + C,
-                              lb = lw + C * C;
-            for (std::size_t t = 0; t < T; ++t) {
-                for (uint32_t oc = 0; oc < C; ++oc) {
-                    double acc = w[cb + oc];
-                    for (uint32_t k = 0; k < K; ++k) {
-                        const std::size_t back = static_cast<std::size_t>(dil) * (K - 1u - k);
-                        if (t < back)
-                            continue; // zero history before the stream
-                        for (uint32_t ic = 0; ic < C; ++ic)
-                            acc += w[cw + oc * C * K + ic * K + k] * act[(t - back) * C + ic];
-                    }
-                    acc += w[mw + oc] * x[t];
-                    z[oc] = acc;
-                }
-                for (uint32_t c = 0; c < C; ++c) {
-                    av[c] = std::tanh(z[c]);
-                    head[t * C + c] += av[c];
-                }
-                for (uint32_t oc = 0; oc < C; ++oc) {
-                    double r = w[lb + oc];
-                    for (uint32_t ic = 0; ic < C; ++ic)
-                        r += w[lw + oc * C + ic] * av[ic];
-                    next[t * C + oc] = act[t * C + oc] + r;
-                }
-            }
-            act.swap(next);
-            off = lb + C;
-        }
-        const uint32_t H = a.head_size;
-        std::vector<double> hout(T * H);
-        for (std::size_t t = 0; t < T; ++t)
-            for (uint32_t oc = 0; oc < H; ++oc) {
-                double acc = a.head_bias ? w[off + H * C + oc] : 0.0;
-                for (uint32_t ic = 0; ic < C; ++ic)
-                    acc += w[off + oc * C + ic] * head[t * C + ic];
-                hout[t * H + oc] = acc;
-            }
-        off += static_cast<std::size_t>(H) * C + (a.head_bias ? H : 0u);
-        head_in = hout;
-        cur = act;
-        cur_ch = C;
-        if (ai + 1 == m.arrays.size())
-            for (std::size_t t = 0; t < T; ++t)
-                out[t] = hout[t * H] * w.back();
-    }
-    return out;
 }
 
 double null_db(const std::vector<float>& got, const std::vector<double>& ref) {
