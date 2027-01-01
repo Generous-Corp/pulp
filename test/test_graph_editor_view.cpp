@@ -540,12 +540,12 @@ TEST_CASE("GraphEditorView saves a ten node patch after full undo and redo",
     const auto discarded = graph.add_gain_node("Discarded");
     REQUIRE(graph.remove_node(discarded));
     GraphEditorView editor(graph);
-    editor.set_bounds({0, 0, 960, 400});
+    editor.set_bounds({0, 0, 2400, 400});
     editor.set_editor_ink_enabled(true);
     std::vector<Point> locations;
     for (int i = 0; i < 10; ++i) {
-        const Point position{30.0f + (i % 5) * 185.0f,
-                             60.0f + (i / 5) * 140.0f};
+        const Point position{30.0f + i * 240.0f,
+                             60.0f + (i % 2) * 140.0f};
         const auto id = editor.add_gain_node_at(position, "Gain " + std::to_string(i));
         REQUIRE(id != 0);
         locations.push_back(position);
@@ -562,15 +562,37 @@ TEST_CASE("GraphEditorView saves a ten node patch after full undo and redo",
                           [](const DrawCommand& command) {
                               return command.type == DrawCommand::Type::stroke_current_path;
                           }) == 9);
-    editor.on_mouse_down({950.0f, 390.0f});
-    editor.on_mouse_up({950.0f, 390.0f});
+    Point curve_start{};
+    int checked_curves = 0;
+    for (const auto& command : wires.commands()) {
+        if (command.type == DrawCommand::Type::move_to)
+            curve_start = {command.f[0], command.f[1]};
+        if (command.type != DrawCommand::Type::cubic_to) continue;
+        const float left = 190.0f + checked_curves * 240.0f;
+        const float right = left + 80.0f;
+        for (int step = 0; step <= 100; ++step) {
+            const float t = step / 100.0f, u = 1.0f - t;
+            const float x = u*u*u*curve_start.x + 3*u*u*t*command.f[0] +
+                            3*u*t*t*command.f[2] + t*t*t*command.f[4];
+            const float y = u*u*u*curve_start.y + 3*u*u*t*command.f[1] +
+                            3*u*t*t*command.f[3] + t*t*t*command.f[5];
+            REQUIRE(x >= left);
+            REQUIRE(x <= right);
+            REQUIRE(y >= 0.0f);
+            REQUIRE(y <= 400.0f);
+        }
+        ++checked_curves;
+    }
+    REQUIRE(checked_curves == 9);
+    editor.on_mouse_down({2390.0f, 390.0f});
+    editor.on_mouse_up({2390.0f, 390.0f});
     REQUIRE(editor.selected_nodes().empty());
     const char* proof_dir = std::getenv("PULP_NODE_EDITOR_PROOF_DIR");
     const auto output_dir = proof_dir ? std::filesystem::path(proof_dir)
                                   : pulp::test::make_unique_temp_dir("pulp-node-editor");
     const auto before_path = output_dir / "ten-before.pulpgraph";
     const auto after_path = output_dir / "ten-after.pulpgraph";
-    capture_editor(editor, "ten-before.png", 960, 400);
+    capture_editor(editor, "ten-before.png", 2400, 400);
     REQUIRE(pulp::host::GraphSerializer::to_saved_file(graph, before_path,
                                                        editor.editor_layout()).ok);
     REQUIRE(graph.connections().size() == 9);
@@ -589,7 +611,7 @@ TEST_CASE("GraphEditorView saves a ten node patch after full undo and redo",
         REQUIRE(node != graph.nodes().end());
         REQUIRE(editor.node_position(node->id) == locations[i]);
     }
-    capture_editor(editor, "ten-after.png", 960, 400);
+    capture_editor(editor, "ten-after.png", 2400, 400);
     REQUIRE(pulp::host::GraphSerializer::to_saved_file(graph, after_path,
                                                        editor.editor_layout()).ok);
     const auto read_file = [](const std::filesystem::path& path) {
