@@ -233,3 +233,182 @@ fn stale_cli_never_gates_version_or_upgrade() {
     assert_eq!(out.status.code(), Some(0));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("checkout"));
 }
+
+// Both dispatch modes must classify the command before the rollback decision.
+// A delegate trap gives the exemptions a positive control and makes a missed
+// guard harmless, even if an installed SDK or compiler is available.
+#[cfg(unix)]
+fn run_with_color(root: &Path, rollback: bool, args: &[&str]) -> std::process::Output {
+    let stub = root.join("delegate");
+    write_script(
+        &stub,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > delegate.log\nexit 24\n",
+    );
+    let mut launcher = Command::cargo_bin(BIN_NAME).expect("binary");
+    launcher
+        .env_clear()
+        .env("HOME", root)
+        .env("PULP_HOME", root.join(".pulp"))
+        .env("PATH", "/usr/bin:/bin")
+        .env("PULP_RS_CLI_VERSION", "0.876.0")
+        .env("PULP_RS_CPP_BINARY", &stub)
+        .env("PULP_UPDATE_CHECK_DISABLED", "1")
+        .env("PULP_NO_UPDATE_CHECK", "1")
+        .current_dir(root)
+        .args(args);
+    if rollback {
+        launcher.env("PULP_USE_CPP", "1");
+    }
+    launcher.output().expect("run")
+}
+
+#[cfg(unix)]
+#[test]
+fn leading_color_flags_cannot_bypass_the_sdk_pin() {
+    for rollback in [false, true] {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        fs::write(
+            root.join("pulp.toml"),
+            "[pulp]\nsdk_version = \"0.876.1\"\n",
+        )
+        .unwrap();
+        let args = ["--no-color", "--no-color", "build"];
+        let out = run_with_color(root, rollback, &args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains("pulp build blocked"), "{stderr}");
+        assert!(
+            stderr.contains("pulp upgrade --install --to 0.876.1"),
+            "{stderr}"
+        );
+        assert!(!root.join("delegate.log").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn checkout_reruns_keep_every_argument_with_and_without_a_prebuilt_cli() {
+    for rollback in [false, true] {
+        let td = pulp_checkout("0.876.1");
+        let root = td.path();
+        fs::create_dir(root.join("build")).unwrap();
+        fs::write(root.join("build/CMakeCache.txt"), "").unwrap();
+        write_script(
+            &root.join("standin"),
+            "#!/bin/sh\nprintf '%s\\n' \"$PULP_STALE_CLI_REDIRECTED\" \"$@\" >> reruns\nexit 17\n",
+        );
+        write_script(
+            &root.join("tools/ci/governed-build.sh"),
+            "#!/bin/sh\necho \"$*\" >> builds\ncp standin build/pulp\n",
+        );
+        for prebuilt in [false, true] {
+            let args = [
+                "--no-color",
+                "--no-color",
+                "build",
+                "--target",
+                "demo app",
+                "--no-color",
+            ];
+            let out = run_with_color(root, rollback, &args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(17), "{stderr}");
+            assert_eq!(
+                stderr.contains("before running `pulp build`"),
+                !prebuilt,
+                "{stderr}"
+            );
+            assert_eq!(
+                fs::read_to_string(root.join("builds")).unwrap(),
+                "cmake --build build --target pulp-rust-cli pulp-cli\n",
+            );
+            assert_eq!(
+                fs::read_to_string(root.join("reruns")).unwrap(),
+                format!("1\n{}\n", args.join("\n")).repeat(if prebuilt { 2 } else { 1 })
+            );
+            assert!(!root.join("delegate.log").exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn leading_color_flags_leave_version_on_the_selected_installation() {
+    for rollback in [false, true] {
+        let td = pulp_checkout("0.876.1");
+        let root = td.path();
+        fake_checkout_cli(&root.join("build/pulp"), &root.join("redirect.log"), 7);
+        let args = ["--no-color", "version"];
+        let out = run_with_color(root, rollback, &args);
+        assert_eq!(out.status.code(), Some(24));
+        assert_eq!(
+            fs::read_to_string(root.join("delegate.log")).unwrap(),
+            "--no-color\nversion\n"
+        );
+        assert!(!root.join("redirect.log").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn upgrade_checks_and_parse_errors_cannot_reach_a_native_installer() {
+    let td = pulp_checkout("0.876.1");
+    let root = td.path();
+    fake_checkout_cli(&root.join("build/pulp"), &root.join("redirect.log"), 7);
+    let home = root.join(".pulp");
+    fs::create_dir(&home).unwrap();
+    fs::write(home.join("pending-upgrade"), b"unchanged").unwrap();
+    for args in [
+        &["upgrade", "--json"][..],
+        &["--no-color", "--no-color", "upgrade", "--json"],
+        &["upgrade", "--check-only", "--json", "--no-color"],
+        &["--no-color", "upgrade", "--no-color", "--install", "--json"],
+    ] {
+        let out = run_with_color(root, false, args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["source"], "disabled");
+    }
+    let help = run_with_color(root, false, &["--no-color", "upgrade", "--help"]);
+    assert!(help.status.success());
+    let usage = String::from_utf8_lossy(&help.stdout);
+    for term in ["--install", "--to X.Y.Z", "--no-color"] {
+        assert!(usage.contains(term), "missing {term} in {usage}");
+    }
+    for args in [
+        &["upgrade", "1.2.3"][..],
+        &["--no-color", "upgrade", "--json", "1.2.3"],
+        &["upgrade", "--unknown"],
+        &["upgrade", "--install", "--to", "--no-color"],
+        &["--no-color", "upgrade", "--install", "--to="],
+        &["upgrade", "--install", "1.2.3"],
+    ] {
+        let out = run_with_color(root, false, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(!out.stderr.is_empty());
+    }
+    assert!(!root.join("redirect.log").exists());
+    assert!(!root.join("delegate.log").exists());
+    assert_eq!(
+        fs::read(home.join("pending-upgrade")).unwrap(),
+        b"unchanged"
+    );
+    assert!(!home.join("update-cache.json").exists());
+
+    // The explicit rollback still gets the complete original invocation.
+    let args = [
+        "--no-color",
+        "--no-color",
+        "upgrade",
+        "--check-only",
+        "--json",
+    ];
+    let out = run_with_color(root, true, &args);
+    assert_eq!(out.status.code(), Some(24));
+    assert_eq!(
+        fs::read_to_string(root.join("delegate.log")).unwrap(),
+        args.join("\n") + "\n"
+    );
+    assert!(!root.join("redirect.log").exists());
+}
