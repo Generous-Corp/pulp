@@ -50,16 +50,17 @@ inline float dist2(float ax, float ay, float bx, float by) {
 
 } // namespace
 
-void GraphEditorView::remap_groups_(
-    const std::unordered_map<host::NodeId, std::string>& before,
-    const std::unordered_map<std::string, host::NodeId>& after) {
+void GraphEditorView::remap_groups_(const std::unordered_map<host::NodeId, std::string>& before,
+                                    const std::unordered_map<std::string, host::NodeId>& after) {
     for (auto& group : groups_) {
         std::set<host::NodeId> remapped;
         for (auto id : group.nodes) {
             const auto identity = before.find(id);
-            if (identity == before.end()) continue;
+            if (identity == before.end())
+                continue;
             const auto restored = after.find(identity->second);
-            if (restored != after.end()) remapped.insert(restored->second);
+            if (restored != after.end())
+                remapped.insert(restored->second);
         }
         group.nodes = std::move(remapped);
     }
@@ -67,9 +68,11 @@ void GraphEditorView::remap_groups_(
 }
 
 void GraphEditorView::cancel_interaction_() {
-    if (panning_) canvas_pan_ = pan_before_;
+    if (panning_)
+        canvas_pan_ = pan_before_;
     for (const auto& [id, position] : drag_positions_before_) {
-        if (graph_.node(id)) positions_[id] = position;
+        if (graph_.node(id))
+            positions_[id] = position;
     }
     drag_positions_before_.clear();
     drag_checkpoint_.reset();
@@ -79,11 +82,11 @@ void GraphEditorView::cancel_interaction_() {
 }
 
 void GraphEditorView::set_canvas_zoom(float zoom, Point anchor) {
-    if (!std::isfinite(zoom)) return;
+    if (!std::isfinite(zoom))
+        return;
     const Point world = screen_to_canvas(anchor);
     canvas_zoom_ = std::clamp(zoom, 0.25f, 4.0f);
-    canvas_pan_ = {anchor.x - world.x * canvas_zoom_,
-                   anchor.y - world.y * canvas_zoom_};
+    canvas_pan_ = {anchor.x - world.x * canvas_zoom_, anchor.y - world.y * canvas_zoom_};
     request_repaint();
 }
 
@@ -98,22 +101,26 @@ void GraphEditorView::pan_canvas(float dx, float dy) {
 host::GraphEditorLayout GraphEditorView::editor_layout() const {
     host::GraphEditorLayout layout;
     for (const auto& [id, p] : positions_) {
-        if (graph_.node(id)) layout.emplace(id, std::make_pair(p.x, p.y));
+        if (graph_.node(id))
+            layout.emplace(id, std::make_pair(p.x, p.y));
     }
     return layout;
 }
 
 host::NodeId GraphEditorView::add_gain_node_at(Point p, std::string name) {
-    if (panning_ || dragging_ || dragging_nodes_) cancel_interaction_();
-    if (!std::isfinite(p.x) || !std::isfinite(p.y)) return 0;
+    if (panning_ || dragging_ || dragging_nodes_)
+        cancel_interaction_();
+    if (!std::isfinite(p.x) || !std::isfinite(p.y))
+        return 0;
     auto before = host::GraphEditHistory::checkpoint(graph_, editor_layout());
-    if (!before.valid()) return 0;
+    if (!before.valid())
+        return 0;
     auto mutation = graph_.mutation_checkpoint();
     const auto id = graph_.add_gain_node(name);
-    if (id == 0) return 0;
+    if (id == 0)
+        return 0;
     set_node_position(id, p.x, p.y);
-    const auto recorded = history_.commit(std::move(before), graph_, "add node",
-                                          editor_layout());
+    const auto recorded = history_.commit(std::move(before), graph_, "add node", editor_layout());
     if (!recorded.ok()) {
         graph_.remove_node(id);
         positions_.erase(id);
@@ -129,10 +136,12 @@ host::NodeId GraphEditorView::add_gain_node_at(Point p, std::string name) {
 }
 
 bool GraphEditorView::undo() {
-    if (panning_ || dragging_ || dragging_nodes_) cancel_interaction_();
+    if (panning_ || dragging_ || dragging_nodes_)
+        cancel_interaction_();
     const auto identities = host::GraphSerializer::saved_node_identities(graph_);
     auto result = history_.undo(graph_);
-    if (!result.ok()) return false;
+    if (!result.ok())
+        return false;
     open_editors_.clear();
     selected_nodes_.clear();
     remap_groups_(identities, result.node_ids);
@@ -148,10 +157,12 @@ bool GraphEditorView::undo() {
 }
 
 bool GraphEditorView::redo() {
-    if (panning_ || dragging_ || dragging_nodes_) cancel_interaction_();
+    if (panning_ || dragging_ || dragging_nodes_)
+        cancel_interaction_();
     const auto identities = host::GraphSerializer::saved_node_identities(graph_);
     auto result = history_.redo(graph_);
-    if (!result.ok()) return false;
+    if (!result.ok())
+        return false;
     open_editors_.clear();
     selected_nodes_.clear();
     remap_groups_(identities, result.node_ids);
@@ -167,7 +178,8 @@ bool GraphEditorView::redo() {
 }
 
 bool GraphEditorView::copy_selection() {
-    if (selected_nodes_.empty()) return false;
+    if (selected_nodes_.empty())
+        return false;
     std::vector<CopiedNode> nodes;
     std::vector<CopiedEdge> edges;
     std::unordered_map<host::NodeId, std::size_t> indices;
@@ -175,28 +187,35 @@ bool GraphEditorView::copy_selection() {
     float min_y = std::numeric_limits<float>::max();
     for (auto id : selected_nodes_) {
         const auto* n = graph_.node(id);
-        if (!n) return false;
+        if (!n)
+            return false;
         switch (n->type) {
         case host::NodeType::AudioInput:
         case host::NodeType::AudioOutput:
         case host::NodeType::Gain:
         case host::NodeType::MidiInput:
-        case host::NodeType::MidiOutput: break;
-        default: return false;
+        case host::NodeType::MidiOutput:
+            break;
+        default:
+            return false;
         }
         auto p = node_origin_(id);
         min_x = std::min(min_x, p.x);
         min_y = std::min(min_y, p.y);
         indices[id] = nodes.size();
-        nodes.push_back({n->type, n->name, {p.x, p.y},
-                         n->type == host::NodeType::AudioInput ? n->num_output_ports
-                                                               : n->num_input_ports,
-                         n->gain});
+        nodes.push_back(
+            {n->type,
+             n->name,
+             {p.x, p.y},
+             n->type == host::NodeType::AudioInput ? n->num_output_ports : n->num_input_ports,
+             n->gain});
     }
     for (const auto& c : graph_.connections()) {
         auto src = indices.find(c.source_node), dst = indices.find(c.dest_node);
-        if (src == indices.end() || dst == indices.end()) continue;
-        if (c.automation || c.audio_rate_modulation || c.sidechain) return false;
+        if (src == indices.end() || dst == indices.end())
+            continue;
+        if (c.automation || c.audio_rate_modulation || c.sidechain)
+            return false;
         edges.push_back({src->second, dst->second, static_cast<int>(c.source_port),
                          static_cast<int>(c.dest_port), c.midi, c.feedback});
     }
@@ -210,11 +229,13 @@ bool GraphEditorView::copy_selection() {
 }
 
 bool GraphEditorView::paste_at(Point origin) {
-    if (panning_ || dragging_ || dragging_nodes_) cancel_interaction_();
+    if (panning_ || dragging_ || dragging_nodes_)
+        cancel_interaction_();
     if (clipboard_nodes_.empty() || !std::isfinite(origin.x) || !std::isfinite(origin.y))
         return false;
     auto before = host::GraphEditHistory::checkpoint(graph_, editor_layout());
-    if (!before.valid()) return false;
+    if (!before.valid())
+        return false;
     auto mutation = graph_.mutation_checkpoint();
     std::vector<host::NodeId> created;
     const auto rollback = [&] {
@@ -229,39 +250,56 @@ bool GraphEditorView::paste_at(Point origin) {
         host::NodeId id = 0;
         switch (copy.type) {
         case host::NodeType::AudioInput:
-            id = graph_.add_input_node(copy.channels, copy.name); break;
+            id = graph_.add_input_node(copy.channels, copy.name);
+            break;
         case host::NodeType::AudioOutput:
-            id = graph_.add_output_node(copy.channels, copy.name); break;
+            id = graph_.add_output_node(copy.channels, copy.name);
+            break;
         case host::NodeType::Gain:
-            id = graph_.add_gain_node(copy.name); break;
+            id = graph_.add_gain_node(copy.name);
+            break;
         case host::NodeType::MidiInput:
-            id = graph_.add_midi_input_node(copy.name); break;
+            id = graph_.add_midi_input_node(copy.name);
+            break;
         case host::NodeType::MidiOutput:
-            id = graph_.add_midi_output_node(copy.name); break;
-        default: rollback(); return false;
+            id = graph_.add_midi_output_node(copy.name);
+            break;
+        default:
+            rollback();
+            return false;
         }
-        if (id == 0) { rollback(); return false; }
+        if (id == 0) {
+            rollback();
+            return false;
+        }
         created.push_back(id);
-        set_node_position(id, origin.x + copy.position.x,
-                          origin.y + copy.position.y);
+        set_node_position(id, origin.x + copy.position.x, origin.y + copy.position.y);
         if (copy.type == host::NodeType::Gain && !graph_.set_node_gain(id, copy.gain)) {
-            rollback(); return false;
+            rollback();
+            return false;
         }
     }
     for (const auto& edge : clipboard_edges_) {
         bool ok = false;
-        if (edge.midi) ok = graph_.connect_midi(created[edge.source], created[edge.dest]);
+        if (edge.midi)
+            ok = graph_.connect_midi(created[edge.source], created[edge.dest]);
         else if (edge.feedback)
-            ok = graph_.connect_feedback(created[edge.source], edge.source_port,
-                                         created[edge.dest], edge.dest_port);
+            ok = graph_.connect_feedback(created[edge.source], edge.source_port, created[edge.dest],
+                                         edge.dest_port);
         else
-            ok = graph_.connect(created[edge.source], edge.source_port,
-                                created[edge.dest], edge.dest_port);
-        if (!ok) { rollback(); return false; }
+            ok = graph_.connect(created[edge.source], edge.source_port, created[edge.dest],
+                                edge.dest_port);
+        if (!ok) {
+            rollback();
+            return false;
+        }
     }
-    const auto recorded = history_.commit(std::move(before), graph_, "paste nodes",
-                                          editor_layout());
-    if (!recorded.ok()) { rollback(); return false; }
+    const auto recorded =
+        history_.commit(std::move(before), graph_, "paste nodes", editor_layout());
+    if (!recorded.ok()) {
+        rollback();
+        return false;
+    }
     mutation.commit();
     selected_nodes_.clear();
     selected_nodes_.insert(created.begin(), created.end());
@@ -270,7 +308,8 @@ bool GraphEditorView::paste_at(Point origin) {
 }
 
 unsigned GraphEditorView::create_group(std::string title) {
-    if (selected_nodes_.size() < 2) return 0;
+    if (selected_nodes_.size() < 2)
+        return 0;
     const auto id = next_group_id_++;
     groups_.push_back({id, std::move(title), selected_nodes_});
     request_repaint();
@@ -280,7 +319,8 @@ unsigned GraphEditorView::create_group(std::string title) {
 bool GraphEditorView::ungroup(unsigned id) {
     auto it = std::find_if(groups_.begin(), groups_.end(),
                            [id](const Group& group) { return group.id == id; });
-    if (it == groups_.end()) return false;
+    if (it == groups_.end())
+        return false;
     groups_.erase(it);
     request_repaint();
     return true;
@@ -368,7 +408,8 @@ void GraphEditorView::paint_node_(canvas::Canvas& c, const host::GraphNode& n) {
     c.set_stroke_color(is_selected(n.id) ? kNodeStrokeSel : kNodeStroke);
     if (editor_ink_enabled_ && is_selected(n.id))
         c.stroke_rect(p.x, p.y, kNodeWidth, kNodeHeight);
-    else c.stroke_path(nullptr, 0);
+    else
+        c.stroke_path(nullptr, 0);
     // Title
     c.set_fill_color(kNodeText);
     c.fill_text(n.name.empty() ? "(unnamed)" : n.name, p.x + 8, p.y + 14);
@@ -401,8 +442,10 @@ void GraphEditorView::paint_connection_(canvas::Canvas& c, const host::Connectio
     c.begin_path();
     c.move_to(from.x, from.y);
     c.cubic_to(from.x + dx, from.y, to.x - dx, to.y, to.x, to.y);
-    if (editor_ink_enabled_) c.stroke_current_path();
-    else c.stroke_path(nullptr, 0);
+    if (editor_ink_enabled_)
+        c.stroke_current_path();
+    else
+        c.stroke_path(nullptr, 0);
 }
 
 void GraphEditorView::paint_ghost_(canvas::Canvas& c) {
@@ -416,8 +459,10 @@ void GraphEditorView::paint_ghost_(canvas::Canvas& c) {
     c.move_to(origin.x, origin.y);
     c.cubic_to(origin.x + dx, origin.y, drag_cursor_.x - dx, drag_cursor_.y, drag_cursor_.x,
                drag_cursor_.y);
-    if (editor_ink_enabled_) c.stroke_current_path();
-    else c.stroke_path(nullptr, 0);
+    if (editor_ink_enabled_)
+        c.stroke_current_path();
+    else
+        c.stroke_path(nullptr, 0);
 }
 
 void GraphEditorView::paint_groups_(canvas::Canvas& c) {
@@ -427,14 +472,16 @@ void GraphEditorView::paint_groups_(canvas::Canvas& c) {
         float right = std::numeric_limits<float>::lowest();
         float bottom = std::numeric_limits<float>::lowest();
         for (auto id : group.nodes) {
-            if (!graph_.node(id)) continue;
+            if (!graph_.node(id))
+                continue;
             auto p = node_origin_(id);
             left = std::min(left, p.x);
             top = std::min(top, p.y);
             right = std::max(right, p.x + kNodeWidth);
             bottom = std::max(bottom, p.y + kNodeHeight);
         }
-        if (left > right) continue;
+        if (left > right)
+            continue;
         c.set_fill_color({0.24f, 0.35f, 0.55f, 0.18f});
         c.fill_rect(left - 16, top - 32, right - left + 32, bottom - top + 48);
         c.set_fill_color(kNodeText);
@@ -454,25 +501,25 @@ Rect GraphEditorView::graph_bounds_() const {
         right = std::max(right, p.x + kNodeWidth);
         bottom = std::max(bottom, p.y + kNodeHeight);
     }
-    if (left > right) return {0, 0, 1, 1};
-    return {left, top, std::max(1.0f, right - left),
-            std::max(1.0f, bottom - top)};
+    if (left > right)
+        return {0, 0, 1, 1};
+    return {left, top, std::max(1.0f, right - left), std::max(1.0f, bottom - top)};
 }
 
 Rect GraphEditorView::overview_rect_() const {
     auto b = local_bounds();
-    return {b.x + std::max(0.0f, b.width - 170.0f),
-            b.y + std::max(0.0f, b.height - 110.0f),
+    return {b.x + std::max(0.0f, b.width - 170.0f), b.y + std::max(0.0f, b.height - 110.0f),
             std::min(160.0f, b.width), std::min(100.0f, b.height)};
 }
 
 void GraphEditorView::paint_overview_(canvas::Canvas& c) {
-    if (!overview_visible_ || graph_.nodes().empty()) return;
+    if (!overview_visible_ || graph_.nodes().empty())
+        return;
     const auto map = overview_rect_();
     const auto world = graph_bounds_();
-    const float scale = std::min((map.width - 16) / world.width,
-                                 (map.height - 16) / world.height);
-    if (scale <= 0) return;
+    const float scale = std::min((map.width - 16) / world.width, (map.height - 16) / world.height);
+    if (scale <= 0)
+        return;
     const float ox = map.x + 8 - world.x * scale;
     const float oy = map.y + 8 - world.y * scale;
     c.set_fill_color({0.08f, 0.10f, 0.15f, 0.94f});
@@ -480,8 +527,7 @@ void GraphEditorView::paint_overview_(canvas::Canvas& c) {
     c.set_fill_color({0.38f, 0.56f, 0.82f, 1.0f});
     for (const auto& n : graph_.nodes()) {
         const auto p = node_origin_(n.id);
-        c.fill_rect(ox + p.x * scale, oy + p.y * scale,
-                    kNodeWidth * scale, kNodeHeight * scale);
+        c.fill_rect(ox + p.x * scale, oy + p.y * scale, kNodeWidth * scale, kNodeHeight * scale);
     }
     const auto view = local_bounds();
     const auto top_left = screen_to_canvas({view.x, view.y});
@@ -497,8 +543,7 @@ void GraphEditorView::paint_overview_(canvas::Canvas& c) {
 }
 
 void GraphEditorView::paint(canvas::Canvas& c) {
-    const bool transformed = canvas_pan_.x != 0.0f || canvas_pan_.y != 0.0f ||
-                             canvas_zoom_ != 1.0f;
+    const bool transformed = canvas_pan_.x != 0.0f || canvas_pan_.y != 0.0f || canvas_zoom_ != 1.0f;
     if (transformed) {
         c.save();
         c.translate(canvas_pan_.x, canvas_pan_.y);
@@ -513,7 +558,8 @@ void GraphEditorView::paint(canvas::Canvas& c) {
     for (const auto& n : graph_.nodes()) {
         paint_node_(c, n);
     }
-    if (transformed) c.restore();
+    if (transformed)
+        c.restore();
     paint_overview_(c);
 }
 
@@ -533,8 +579,7 @@ void GraphEditorView::on_mouse_event(const MouseEvent& ev) {
             pan_before_ = canvas_pan_;
             drag_cursor_ = {ev.position.x, ev.position.y};
         } else if (ev.isDrag() && panning_) {
-            pan_canvas(ev.position.x - drag_cursor_.x,
-                       ev.position.y - drag_cursor_.y);
+            pan_canvas(ev.position.x - drag_cursor_.x, ev.position.y - drag_cursor_.y);
             drag_cursor_ = {ev.position.x, ev.position.y};
         } else if (ev.isRelease()) {
             panning_ = false;
@@ -543,11 +588,11 @@ void GraphEditorView::on_mouse_event(const MouseEvent& ev) {
     }
     if (ev.is_wheel) {
         View* root = this;
-        while (root->parent()) root = root->parent();
+        while (root->parent())
+            root = root->parent();
         const Point anchor = point_to_local(ev.position, this, root);
         if (ev.isMainModifier()) {
-            set_canvas_zoom(canvas_zoom_ * std::exp(-ev.scroll_delta_y * 0.01f),
-                            anchor);
+            set_canvas_zoom(canvas_zoom_ * std::exp(-ev.scroll_delta_y * 0.01f), anchor);
         } else {
             pan_canvas(-ev.scroll_delta_x, -ev.scroll_delta_y);
         }
@@ -576,62 +621,72 @@ void GraphEditorView::on_gesture_event(const GestureEvent& ev) {
     }
     if (!std::isfinite(ev.delta_scale) || !std::isfinite(ev.scale) || ev.scale <= 0.0f)
         return;
-    const bool incremental = ev.scale == 1.0f ||
-                             std::abs(ev.scale - (1.0f + ev.delta_scale)) < 0.0001f;
-    const float factor = incremental ? 1.0f + ev.delta_scale
-                                     : ev.scale / gesture_cumulative_scale_;
+    const bool incremental =
+        ev.scale == 1.0f || std::abs(ev.scale - (1.0f + ev.delta_scale)) < 0.0001f;
+    const float factor = incremental ? 1.0f + ev.delta_scale : ev.scale / gesture_cumulative_scale_;
     gesture_cumulative_scale_ = ev.scale;
     View* root = this;
-    while (root->parent()) root = root->parent();
+    while (root->parent())
+        root = root->parent();
     const Point anchor = point_to_local(ev.position, this, root);
     set_canvas_zoom(canvas_zoom_ * factor, anchor);
 }
 
 bool GraphEditorView::on_key_event(const KeyEvent& ev) {
-    if (!ev.is_down) return false;
-    if (panning_ || dragging_ || dragging_nodes_) cancel_interaction_();
-    if (ev.isMainModifier() && ev.key == KeyCode::c) return copy_selection();
+    if (!ev.is_down)
+        return false;
+    if (panning_ || dragging_ || dragging_nodes_)
+        cancel_interaction_();
+    if (ev.isMainModifier() && ev.key == KeyCode::c)
+        return copy_selection();
     if (ev.isMainModifier() && ev.key == KeyCode::v) {
         auto b = local_bounds();
         return paste_at(screen_to_canvas({b.x + b.width / 2, b.y + b.height / 2}));
     }
     if (ev.isMainModifier() && ev.key == KeyCode::z)
         return ev.isShiftDown() ? redo() : undo();
-    if (selected_nodes_.empty()) return false;
+    if (selected_nodes_.empty())
+        return false;
     if (ev.key == KeyCode::backspace || ev.key == KeyCode::delete_) {
-        if (graph_.is_prepared()) return false;
+        if (graph_.is_prepared())
+            return false;
         for (const auto& node : graph_.nodes()) {
             switch (node.type) {
             case host::NodeType::AudioInput:
             case host::NodeType::AudioOutput:
             case host::NodeType::Gain:
             case host::NodeType::MidiInput:
-            case host::NodeType::MidiOutput: break;
-            default: return false;
+            case host::NodeType::MidiOutput:
+                break;
+            default:
+                return false;
             }
         }
         const auto regions = graph_.sample_regions();
         for (auto id : selected_nodes_) {
-            if (!graph_.node(id)) return false;
+            if (!graph_.node(id))
+                return false;
             for (const auto& region : regions) {
                 if (std::find(region.input_boundaries.begin(), region.input_boundaries.end(), id) !=
                         region.input_boundaries.end() ||
-                    std::find(region.output_boundaries.begin(), region.output_boundaries.end(), id) !=
-                        region.output_boundaries.end() ||
+                    std::find(region.output_boundaries.begin(), region.output_boundaries.end(),
+                              id) != region.output_boundaries.end() ||
                     std::any_of(region.members.begin(), region.members.end(),
                                 [id](const auto& member) { return member.node == id; }))
                     return false;
             }
         }
         auto before = host::GraphEditHistory::checkpoint(graph_, editor_layout());
-        if (!before.valid() || history_.retained_bytes() > history_.byte_budget()) return false;
-        if (2 * before.document.size() + 16 >
-            history_.byte_budget() - history_.retained_bytes()) return false;
+        if (!before.valid() || history_.retained_bytes() > history_.byte_budget())
+            return false;
+        if (2 * before.document.size() + 16 > history_.byte_budget() - history_.retained_bytes())
+            return false;
         host::SignalGraph restore_trial;
         restore_trial.set_limits(graph_.limits());
-        const auto trial = host::GraphSerializer::from_saved_document(restore_trial,
-                                                                      before.document);
-        if (!trial.ok || !trial.unrestored_node_ids.empty()) return false;
+        const auto trial =
+            host::GraphSerializer::from_saved_document(restore_trial, before.document);
+        if (!trial.ok || !trial.unrestored_node_ids.empty())
+            return false;
         const auto trial_diff = host::diff_graph_documents(
             before.document,
             host::GraphSerializer::to_saved_document(restore_trial, trial.editor_layout));
@@ -640,7 +695,8 @@ bool GraphEditorView::on_key_event(const KeyEvent& ev) {
         const auto old_identities = host::GraphSerializer::saved_node_identities(graph_);
         const auto old_selection = selected_nodes_;
         const auto rollback = [&] {
-            const auto restored = host::GraphSerializer::from_saved_document(graph_, before.document);
+            const auto restored =
+                host::GraphSerializer::from_saved_document(graph_, before.document);
             if (restored.ok) {
                 positions_.clear();
                 for (const auto& [id, point] : restored.editor_layout)
@@ -649,7 +705,8 @@ bool GraphEditorView::on_key_event(const KeyEvent& ev) {
                 selected_nodes_.clear();
                 for (auto id : old_selection) {
                     const auto identity = old_identities.find(id);
-                    if (identity == old_identities.end()) continue;
+                    if (identity == old_identities.end())
+                        continue;
                     const auto replacement = restored.identity_node_ids.find(identity->second);
                     if (replacement != restored.identity_node_ids.end())
                         selected_nodes_.insert(replacement->second);
@@ -660,21 +717,23 @@ bool GraphEditorView::on_key_event(const KeyEvent& ev) {
         std::size_t removed = 0;
         for (auto id : selected_nodes_) {
             if (!graph_.remove_node(id)) {
-                if (removed != 0) rollback();
+                if (removed != 0)
+                    rollback();
                 return false;
             }
             ++removed;
         }
         auto commit_before = before;
-        if (!history_.commit(std::move(commit_before), graph_, "delete nodes",
-                             editor_layout()).ok()) {
+        if (!history_.commit(std::move(commit_before), graph_, "delete nodes", editor_layout())
+                 .ok()) {
             rollback();
             return false;
         }
         for (auto id : old_selection) {
             close_node_editor(id);
             positions_.erase(id);
-            for (auto& group : groups_) group.nodes.erase(id);
+            for (auto& group : groups_)
+                group.nodes.erase(id);
         }
         std::erase_if(groups_, [](const Group& group) { return group.nodes.size() < 2; });
         selected_nodes_.clear();
@@ -684,17 +743,28 @@ bool GraphEditorView::on_key_event(const KeyEvent& ev) {
     float dx = 0, dy = 0;
     const float step = ev.isShiftDown() ? 10.0f : 1.0f;
     switch (ev.key) {
-    case KeyCode::left: dx = -step; break;
-    case KeyCode::right: dx = step; break;
-    case KeyCode::up: dy = -step; break;
-    case KeyCode::down: dy = step; break;
-    default: return false;
+    case KeyCode::left:
+        dx = -step;
+        break;
+    case KeyCode::right:
+        dx = step;
+        break;
+    case KeyCode::up:
+        dy = -step;
+        break;
+    case KeyCode::down:
+        dy = step;
+        break;
+    default:
+        return false;
     }
     auto before = host::GraphEditHistory::checkpoint(graph_, editor_layout());
-    if (!before.valid()) return false;
+    if (!before.valid())
+        return false;
     std::unordered_map<host::NodeId, Pos> old_positions;
     for (auto id : selected_nodes_) {
-        if (!graph_.node(id)) return false;
+        if (!graph_.node(id))
+            return false;
         old_positions[id] = node_origin_(id);
     }
     for (auto id : selected_nodes_) {
@@ -703,7 +773,8 @@ bool GraphEditorView::on_key_event(const KeyEvent& ev) {
         p.y += dy;
     }
     if (!history_.commit(std::move(before), graph_, "move nodes", editor_layout()).ok()) {
-        for (const auto& [id, position] : old_positions) positions_[id] = position;
+        for (const auto& [id, position] : old_positions)
+            positions_[id] = position;
         request_repaint();
         return false;
     }
@@ -738,14 +809,15 @@ void GraphEditorView::close_node_editor(host::NodeId id) {
 }
 
 void GraphEditorView::on_mouse_down(Point pos) {
-    if (panning_ || dragging_ || dragging_nodes_) cancel_interaction_();
+    if (panning_ || dragging_ || dragging_nodes_)
+        cancel_interaction_();
     drag_checkpoint_.reset();
     drag_positions_before_.clear();
     if (overview_visible_ && !graph_.nodes().empty() && overview_rect_().contains(pos)) {
         const auto map = overview_rect_();
         const auto world = graph_bounds_();
-        const float scale = std::min((map.width - 16) / world.width,
-                                     (map.height - 16) / world.height);
+        const float scale =
+            std::min((map.width - 16) / world.width, (map.height - 16) / world.height);
         if (scale > 0) {
             const Point target{world.x + (pos.x - map.x - 8) / scale,
                                world.y + (pos.y - map.y - 8) / scale};
@@ -780,7 +852,8 @@ void GraphEditorView::on_mouse_down(Point pos) {
         drag_cursor_ = {mx, my};
     } else if (hit_node_(mx, my, nid)) {
         if ((last_modifiers_ & kModShift) != 0) {
-            if (!selected_nodes_.erase(nid)) selected_nodes_.insert(nid);
+            if (!selected_nodes_.erase(nid))
+                selected_nodes_.insert(nid);
         } else if (!selected_nodes_.contains(nid)) {
             selected_nodes_.clear();
             selected_nodes_.insert(nid);
@@ -792,10 +865,12 @@ void GraphEditorView::on_mouse_down(Point pos) {
         if (dragging_nodes_ && (!drag_checkpoint_ || !drag_checkpoint_->valid()))
             dragging_nodes_ = false;
         if (dragging_nodes_) {
-            for (auto id : selected_nodes_) drag_positions_before_[id] = node_origin_(id);
+            for (auto id : selected_nodes_)
+                drag_positions_before_[id] = node_origin_(id);
         }
     } else {
-        if ((last_modifiers_ & kModShift) == 0) selected_nodes_.clear();
+        if ((last_modifiers_ & kModShift) == 0)
+            selected_nodes_.clear();
     }
     request_repaint();
 }
@@ -828,8 +903,8 @@ void GraphEditorView::on_mouse_up(Point pos) {
     if (dragging_nodes_) {
         dragging_nodes_ = false;
         if (drag_checkpoint_ && drag_checkpoint_->valid() &&
-            !history_.commit(std::move(*drag_checkpoint_), graph_, "move nodes",
-                             editor_layout()).ok()) {
+            !history_.commit(std::move(*drag_checkpoint_), graph_, "move nodes", editor_layout())
+                 .ok()) {
             for (const auto& [id, position] : drag_positions_before_)
                 positions_[id] = position;
             request_repaint();
@@ -862,11 +937,11 @@ void GraphEditorView::on_mouse_up(Point pos) {
         }
         host::GraphLoadOptions options;
         options.include_default_plugin_roots = false;
-        const auto trial = host::GraphSerializer::from_saved_document(
-            restore_trial, before.document, options);
+        const auto trial =
+            host::GraphSerializer::from_saved_document(restore_trial, before.document, options);
         if (!trial.ok || !trial.missing_plugins.empty() ||
-            !trial.missing_custom_node_types.empty() ||
-            !trial.state_restore_failures.empty() || !trial.unrestored_node_ids.empty()) {
+            !trial.missing_custom_node_types.empty() || !trial.state_restore_failures.empty() ||
+            !trial.unrestored_node_ids.empty()) {
             cancel_interaction_();
             return;
         }
@@ -901,26 +976,29 @@ void GraphEditorView::on_mouse_up(Point pos) {
         if (!history_.commit(std::move(before), graph_, "connect nodes", editor_layout()).ok()) {
             std::vector<host::Connection> prior;
             for (const auto& edge : connections_before) {
-                if (edge == added) prior.push_back(edge);
+                if (edge == added)
+                    prior.push_back(edge);
             }
             for (std::size_t i = 0; i <= prior.size(); ++i)
-                graph_.disconnect(added.source_node, added.source_port,
-                                  added.dest_node, added.dest_port);
+                graph_.disconnect(added.source_node, added.source_port, added.dest_node,
+                                  added.dest_port);
             for (const auto& edge : prior) {
-                if (edge.midi) graph_.connect_midi(edge.source_node, edge.dest_node);
+                if (edge.midi)
+                    graph_.connect_midi(edge.source_node, edge.dest_node);
                 else if (edge.feedback)
-                    graph_.connect_feedback(edge.source_node, edge.source_port,
-                                            edge.dest_node, edge.dest_port);
-                else graph_.connect(edge.source_node, edge.source_port,
-                                    edge.dest_node, edge.dest_port);
+                    graph_.connect_feedback(edge.source_node, edge.source_port, edge.dest_node,
+                                            edge.dest_port);
+                else
+                    graph_.connect(edge.source_node, edge.source_port, edge.dest_node,
+                                   edge.dest_port);
             }
             if (event_before && !graph_.graph_event_edge() &&
                 graph_.connect_graph_event(*event_before) !=
                     host::GraphEventBindingResult::Accepted) {
                 const auto identities = host::GraphSerializer::saved_node_identities(graph_);
                 const auto selected_before = selected_nodes_;
-                const auto restored = host::GraphSerializer::from_saved_document(
-                    graph_, rollback_document);
+                const auto restored =
+                    host::GraphSerializer::from_saved_document(graph_, rollback_document);
                 if (restored.ok) {
                     positions_.clear();
                     for (const auto& [id, point] : restored.editor_layout)
@@ -929,7 +1007,8 @@ void GraphEditorView::on_mouse_up(Point pos) {
                     selected_nodes_.clear();
                     for (auto id : selected_before) {
                         const auto identity = identities.find(id);
-                        if (identity == identities.end()) continue;
+                        if (identity == identities.end())
+                            continue;
                         const auto replacement = restored.identity_node_ids.find(identity->second);
                         if (replacement != restored.identity_node_ids.end())
                             selected_nodes_.insert(replacement->second);

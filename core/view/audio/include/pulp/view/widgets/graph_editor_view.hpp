@@ -16,7 +16,7 @@
 //
 // GraphEditorView is an opt-in host-backed widget, not part of the view-only
 // link surface. Desktop consumers that instantiate it must link both
-// `pulp::view` and `pulp::host`.
+// `pulp::view` and `pulp::view-graph-editor`.
 
 #if defined(__has_include) && __has_include(<pulp/host/signal_graph.hpp>)
 #define PULP_VIEW_HAS_GRAPH_EDITOR_VIEW 1
@@ -44,8 +44,7 @@ class GraphEditorView : public View {
 
     /// Bound retained undo documents for this editor instance.
     GraphEditorView(host::SignalGraph& graph, std::size_t history_byte_budget)
-        : graph_(graph), history_(host::GraphEditHistory::default_capacity,
-                                  history_byte_budget) {
+        : graph_(graph), history_(host::GraphEditHistory::default_capacity, history_byte_budget) {
         set_focusable(true);
         auto_layout();
     }
@@ -66,30 +65,43 @@ class GraphEditorView : public View {
         return {p.x * canvas_zoom_ + canvas_pan_.x, p.y * canvas_zoom_ + canvas_pan_.y};
     }
     Point screen_to_canvas(Point p) const {
-        return {(p.x - canvas_pan_.x) / canvas_zoom_,
-                (p.y - canvas_pan_.y) / canvas_zoom_};
+        return {(p.x - canvas_pan_.x) / canvas_zoom_, (p.y - canvas_pan_.y) / canvas_zoom_};
     }
-    float canvas_zoom() const { return canvas_zoom_; }
+    float canvas_zoom() const {
+        return canvas_zoom_;
+    }
     void set_canvas_zoom(float zoom, Point screen_anchor);
     void pan_canvas(float dx, float dy);
-    const std::set<host::NodeId>& selected_nodes() const { return selected_nodes_; }
-    bool is_selected(host::NodeId id) const { return selected_nodes_.contains(id); }
+    const std::set<host::NodeId>& selected_nodes() const {
+        return selected_nodes_;
+    }
+    bool is_selected(host::NodeId id) const {
+        return selected_nodes_.contains(id);
+    }
     host::GraphEditorLayout editor_layout() const;
     host::NodeId add_gain_node_at(Point canvas_position, std::string name = "Gain");
     bool undo();
     bool redo();
-    bool can_undo() const { return history_.can_undo(); }
-    bool can_redo() const { return history_.can_redo(); }
+    bool can_undo() const {
+        return history_.can_undo();
+    }
+    bool can_redo() const {
+        return history_.can_redo();
+    }
     bool copy_selection();
     bool paste_at(Point canvas_position);
     unsigned create_group(std::string title);
     bool ungroup(unsigned id);
-    std::size_t group_count() const { return groups_.size(); }
+    std::size_t group_count() const {
+        return groups_.size();
+    }
     void set_overview_visible(bool visible) {
         overview_visible_ = visible;
         request_repaint();
     }
-    bool overview_visible() const { return overview_visible_; }
+    bool overview_visible() const {
+        return overview_visible_;
+    }
     /// Draw connection paths and selected-node outlines. Off by default to
     /// preserve the existing graph editor picture for current consumers.
     void set_editor_ink_enabled(bool enabled) {
