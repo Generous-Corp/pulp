@@ -10,7 +10,9 @@ const packed = JSON.parse(execFileSync(
   ["pack", "--dry-run", "--json"],
   { cwd: packageRoot, encoding: "utf8" },
 ));
-const paths = new Set(packed[0].files.map(({ path }) => path));
+// npm 12 prints an object keyed by package name; earlier versions print an array.
+const [manifest] = Object.values(packed);
+const paths = new Set(manifest.files.map(({ path }) => path));
 
 for (const required of [
   "LICENSE",

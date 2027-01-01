@@ -917,7 +917,11 @@ Two limits worth knowing before trusting the driver:
 
 `tools/scripts/vellum_expansion_watch_check.py` decides which capability
 families a change touches by globbing the changed path list against
-`EXPECTED_SCOPES`. Nothing in that decision reads the diff. So adding
+`EXPECTED_SCOPES`. With one exception, nothing in that decision reads the diff:
+a file in `.github/workflows/` whose changed lines only move existing
+`uses: owner/action@<full SHA>` pins, with their version comments, needs no
+event. A tag, a reusable workflow, another action or any other changed line
+does. For everything else the path alone counts, so adding
 `#include <array>` to `test/test_browser_capture_tree.cpp` — a portability fix
 that changes no capture behavior at all — matches `test/test_browser_capture*`
 and makes `chromium-authoring-frontend` an affected family, which the trusted

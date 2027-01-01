@@ -101,6 +101,7 @@ jobs:
     # tracking issue, and a caller must grant at least what it declares.
     # report_issue: false keeps a postsubmit run from touching that issue.
     permissions:
+      actions: read
       contents: read
       issues: write
     with:

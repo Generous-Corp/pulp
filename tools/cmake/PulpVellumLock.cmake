@@ -210,6 +210,24 @@ if(DEFINED PULP_VELLUM_SDK_ARCHIVE AND NOT PULP_VELLUM_SDK_ARCHIVE STREQUAL "")
     if(NOT _pulp_sdk_digest STREQUAL PULP_VELLUM_sdk_digest)
         message(FATAL_ERROR "Pulp: SDK archive digest mismatch (lock ${PULP_VELLUM_sdk_digest}, file ${_pulp_sdk_digest})")
     endif()
+    if(PULP_VELLUM_LOCK_PLATFORM MATCHES "^(ios|android)-")
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(NOT Python3_Interpreter_FOUND)
+            message(FATAL_ERROR "Pulp: validating a mobile Vellum SDK archive needs Python 3")
+        endif()
+        execute_process(
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../deps/pulp_lock.py"
+                --lock "${PULP_VELLUM_LOCK_FILE}"
+                --sdk-archive "${PULP_VELLUM_SDK_ARCHIVE}"
+                --platform "${PULP_VELLUM_LOCK_PLATFORM}"
+            RESULT_VARIABLE _pulp_mobile_record_rc
+            OUTPUT_VARIABLE _pulp_mobile_record_out
+            ERROR_VARIABLE _pulp_mobile_record_out)
+        if(NOT _pulp_mobile_record_rc EQUAL 0)
+            string(STRIP "${_pulp_mobile_record_out}" _pulp_mobile_record_out)
+            message(FATAL_ERROR "Pulp: ${_pulp_mobile_record_out}")
+        endif()
+    endif()
 endif()
 # Same check for a caller that supplies the gpu-runtime archive outside the prefix path.
 if(DEFINED PULP_VELLUM_GPU_RUNTIME_ARCHIVE AND NOT PULP_VELLUM_GPU_RUNTIME_ARCHIVE STREQUAL "")

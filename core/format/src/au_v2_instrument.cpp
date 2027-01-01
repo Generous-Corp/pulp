@@ -3,10 +3,11 @@
 // Handles MIDI note events and renders audio output; an instrument that
 // declares input buses also receives a main input and a side chain.
 
-#include <AudioUnitSDK/AUPlugInDispatch.h>
+#include <AudioToolbox/AudioToolbox.h> // kAudioUnitProperty_CocoaUI, AudioUnitCocoaViewInfo
 #include <AudioUnitSDK/AUOutputElement.h>
-#include <AudioToolbox/AudioToolbox.h>  // kAudioUnitProperty_CocoaUI, AudioUnitCocoaViewInfo
+#include <AudioUnitSDK/AUPlugInDispatch.h>
 #include <mach/mach_time.h>
+#include <optional>
 
 #include <pulp/format/au_v2_instrument.hpp>
 #include <pulp/format/editor_prewarm.hpp>
@@ -169,11 +170,13 @@ PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci, std::unique_ptr<Pr
             // notification, wired once through the shared AU v2 bridge.
             wire_host_parameter_bridge(store_, GetComponentInstance(),
                                                ui_push_listener_);
+            state_keeper_.start();
             state_dirty_.start(*processor_, [this] {
                 // A PresentPreset notice during a gesture can end the host's
                 // automation write, so take() waits a while for it to close.
                 if (!state_dirty_.take(store_.open_gesture_count() != 0))
                     return;
+                state_keeper_.change_reported(true);
                 // Apple documents no "state changed" notice. ClassInfo is the saved
                 // state; some hosts act only on PresentPreset.
                 PropertyChanged(kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0);
@@ -334,6 +337,7 @@ OSStatus PulpAUInstrument::GetProperty(AudioUnitPropertyID inID, AudioUnitScope 
         ctx->store = &store_;
         ctx->owner_alive = owner_alive_.capture();
         ctx->contract_sessions = &contract_sessions_;
+        ctx->state_keeper = &state_keeper_;
         return noErr;
     }
     if (inID == kAudioUnitProperty_CocoaUI && g_cocoa_view_info_filler) {
@@ -472,7 +476,10 @@ OSStatus PulpAUInstrument::Initialize()
     // MIDI and SysEx payload storage belongs to the adapter, not the audio
     // callback. Reserve the full bounded block shape before Render() starts and
     // make overflow lossy rather than permitting an RT allocation.
-    midi_in_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
+    // Room for a full block and for every release a skipped block left behind.
+    midi_in_.reserve(kMaxEventsPerBlock + SkippedReleases::kMaxEvents, kMaxSysexPerBlock,
+                     kMaxSysexPayloadBytes);
+    skipped_releases_.clear();
     midi_out_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
     midi_in_.set_realtime_capacity_limit(true);
     midi_out_.set_realtime_capacity_limit(true);
@@ -678,6 +685,7 @@ OSStatus PulpAUInstrument::Render(AudioUnitRenderActionFlags& ioActionFlags,
     midi_in_.clear_sysex();
     midi_out_.clear();
     midi_out_.clear_sysex();
+    skipped_releases_.hand_over(midi_in_);
     while (auto ev = midi_in_queue_.try_pop())  // lock-free drain
         midi_in_.add(*ev);
     while (auto sx = sysex_in_queue_.try_pop()) // lock-free drain
@@ -689,8 +697,7 @@ OSStatus PulpAUInstrument::Render(AudioUnitRenderActionFlags& ioActionFlags,
         GetOutput(0)->GetStreamFormat().mSampleRate,
         static_cast<int>(inNumberFrames), offline_render_.offline());
 
-    apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_,
-                                            processor_->runtime_context().host.type);
+    apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_, bar_start_check_);
     block_timing_.publish(ctx, &inTimeStamp, 0);
 
     // Input bus views from the cached descriptor: the main input (index 0)
@@ -770,11 +777,13 @@ OSStatus PulpAUInstrument::Render(AudioUnitRenderActionFlags& ioActionFlags,
     // contended block renders silence.
     auto render_lock = state_restore_gate_.lock_for_render();
     if (!render_lock) {
+        skipped_releases_.keep(midi_in_);
         for (std::size_t b = 0; b < routed; ++b)
             silence_block(output_buses[b].buffer);
         return noErr;
     }
 
+    state_keeper_.rendering();
     {
         pulp::runtime::ScopedNoAlloc no_alloc_guard;
         if (panic_state_)
@@ -870,17 +879,22 @@ OSStatus PulpAUInstrument::SaveState(CFPropertyListRef* outData)
     auto result = MusicDeviceBase::SaveState(outData);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
-    return save_pulp_state(store_, *processor_, outData);
+    return save_pulp_state(store_, *processor_, state_keeper_, outData);
 }
 
 OSStatus PulpAUInstrument::RestoreState(CFPropertyListRef plist)
 {
+    // Asked first: the base class already writes to the instance.
+    std::optional<plugin_state_io::StateKeeper::Loading> loading;
+    if (processor_)
+        loading.emplace(state_keeper_, store_, *processor_);
     auto result = MusicDeviceBase::RestoreState(plist);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
     // store_ is the source of truth (GetParameter reads it) — no Globals
     // mirror to update.
-    return restore_pulp_state(store_, *processor_, state_restore_gate_, plist);
+    return restore_pulp_state(store_, *processor_, state_restore_gate_, state_keeper_, *loading,
+                              plist);
 }
 
 bool PulpAUInstrument::SupportsTail()

@@ -59,6 +59,10 @@ target.
 
 ## Core conventions
 
+The iOS audio-session bridge copies its listener under a mutex before invoking
+it. Tests that replace listeners concurrently must use a bounded worker loop so
+an emission or replacement failure reports as a test failure instead of hanging.
+
 ### `AUAudioUnit`, not `AUEffectBase`
 
 AU v3 uses `AUAudioUnit` as the plugin base class — Apple's modern,
@@ -428,6 +432,25 @@ when the package is not a target, when it needs shared runtime libraries, or
 (for Vellum) when the Vellum SDK has no iOS slice; it never builds an editorless
 extension for a UI that was asked for. `test/cmake/test_ios_auv3_ui_package.cmake`
 covers each case and that omitting `UI` changes nothing.
+
+`UI_ENGINE vellum` generates that package from the plug-in's parameters. With a
+package of either kind:
+
+- Every target of the extension, `<target>_Core` included, links
+  `pulp-format-core` and not `pulp::format`. The full target puts Pulp's own
+  `pulp/view` headers and definitions beside the package's, and the first sign
+  is a missing `vellum/view/audio_widgets.hpp`.
+- `PULP_AUV3_VIEW_EDITOR=0` removes the ViewBridge editor from
+  `au_view_controller_ios.mm`. Anything there that uses `_bridge` or `_viewHost`
+  belongs inside that guard. The early returns of `rebuildEditorIfReady` stay
+  outside it: the host may set the audio unit before or after the view loads.
+- The generated editor has no maximum size and no fixed aspect on iOS, because the
+  host fixes the area. An editor with its own `max_width` or aspect stays at that
+  size and leaves the rest of the pane black.
+- Configure refuses a Vellum package below iOS 16.3, the minimum that the Vellum
+  libraries are built for.
+- The iOS Vellum SDK's Skia Dawn provider is a static library. Only a shared
+  provider is copied beside a binary.
 
 ### iOS AUv3 spawn-chain gotchas
 
@@ -2005,3 +2028,17 @@ returns `false` on one path and an Objective-C `BOOL` on another compiles only
 on arm64. State the return type (`-> bool`), as the resize hook in
 `core/format/src/au_v3_contract_view.mm` does. PR checks build arm64 only.
 To check for this, configure with `-DCMAKE_OSX_ARCHITECTURES=x86_64`.
+
+### Failed saves and refused states
+
+Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
+never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
+the last good payload when `serialize_plugin_state()` throws, and gives a state a
+new instance refused back unchanged until something changes. Begin its
+`Loading` before `[super setFullState:]`, which writes the
+parameter values the base class saved; for an instance already in use the adapter
+takes those back before it loads Pulp's bytes, so a refused state leaves the
+parameters alone. `fullState` is `nil` when Pulp's bytes cannot be written, and
+a view controller calls `WindowAttempt::opened()` only once its editor exists.
+`test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
+"When a save or a load fails" in `docs/guides/formats.md`.

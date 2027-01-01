@@ -198,6 +198,12 @@
             "pulp-vellum-audio",
             "pulp-vellum-components",
             "pulp-vellum-scripted"
+        ],
+        "windows": [
+            "pulp-vellum",
+            "pulp-vellum-audio",
+            "pulp-vellum-components",
+            "pulp-vellum-scripted"
         ]
     },
     "ui_from_vellum_absent_library_stems": [

@@ -1234,6 +1234,11 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   240-minute cutoff is unchanged, and
   `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
   budget reaches it. When the suite outgrows two shards, add a shard.
+- **The compiler cache travels from night to night.** The first shard of the
+  scheduled run on `main` uploads its ccache directory as `nightly-ccache`,
+  kept three days, and the next night's shards start from it
+  (`tools/ci/nightly_ccache.py`). The budget above still fits a cold build,
+  because the cache may be missing.
 - **Other tiers call it.** The workflow is also `workflow_call`-able. Its
   `result` output is the report job's verdict (a called workflow whose jobs
   all skipped still reports success, so read `result`). The `report_issue`
@@ -7432,7 +7437,9 @@ Intel safety net for this profile. It runs GitHub-hosted `ubuntu-latest` and
 `windows-latest`, files or updates one deduped issue per broken platform, and
 auto-closes the tracker when the platform recovers. Do not add a duplicate
 nightly Intel workflow unless this one is deliberately retired. Its Linux
-ARM64 leg runs on Mondays only until it first passes.
+ARM64 leg runs on Mondays only until it first passes. A leg that a run leaves
+out on purpose does not touch its tracker. Windows counts as broken when the job
+that looks up its runner fails, although GitHub reports Windows as skipped then.
 
 After the Windows Release build succeeds, the workflow runs
 `cmake-pulp-windows-std-exceptions` separately from the main CTest suite.

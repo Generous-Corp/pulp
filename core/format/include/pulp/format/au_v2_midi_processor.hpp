@@ -232,6 +232,8 @@ private:
     state::ListenerToken ui_push_listener_;
     ParameterDisplayNamePublisher parameter_display_names_;
     detail::StateDirtyWatch state_dirty_;
+    // Keeps saved work from being replaced by less than it was.
+    plugin_state_io::StateKeeper state_keeper_;
 
     // Parameter-event sidecar, set on the Processor each block so the
     // param-events contract is uniform across formats. AU v2 has no scheduled /
@@ -254,6 +256,7 @@ private:
     // the audio thread; under flood, excess events are dropped rather than
     // blocking the render.
     runtime::SpscQueue<midi::MidiEvent, 1024> midi_in_queue_;
+    SkippedReleases skipped_releases_; // render thread, and Initialize()
     struct SysexChunk {
         std::array<uint8_t, kMaxSysexPayloadBytes> bytes{};
         uint16_t length = 0;
@@ -272,6 +275,7 @@ private:
     // Default-constructed so the first Render() after Initialize() reports no
     // changes.
     detail::PlayheadSnapshot playhead_prev_{};
+    detail::HostBarStartCheck bar_start_check_{}; // render thread
     // Neutral timing facts for each Render(): the render's mSampleTime, the
     // host transport, and a discontinuity after Initialize(), Reset() or a
     // skipped block without a sample counter.
