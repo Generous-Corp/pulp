@@ -982,6 +982,12 @@ commands:
     status: usable
     summary: Run bounded deterministic GPU evidence recipes through Pulp's existing Dawn/WebGPU Renderer3D, GpuCompute, and offline GPU-audio seams; builds with both V8 and the pinned Three.js runtime add the Three.js multi-pass recipe. Each advertised recipe has an independent oracle, declared tolerances and artifact bounds, producer-reported adapter evidence, and a seeded negative control. Only an authentic adapter identity supports a hardware claim; unknown or unverified identity remains explicit, and unavailable work never becomes a pass.
     subcommands:
+      - name: sessions
+        summary: Read recent local GPU audio sessions without contacting a running host.
+        args:
+          - name: --json
+            kind: flag
+            description: Print the newest 500 complete observations as a JSON array.
       - name: probe
         summary: Run one closed-catalog recipe and atomically publish its hash-declared artifacts.
         args:

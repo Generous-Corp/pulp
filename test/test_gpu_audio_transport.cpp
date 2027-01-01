@@ -3436,6 +3436,7 @@ TEST_CASE(
 
 #if PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS
 #include <pulp/gpu_audio/gpu_audio_session.hpp>
+#include "../tools/cli/gpu_sessions.hpp"
 #include <pulp/platform/special_dir.hpp>
 #include "support/unique_temp_dir.hpp"
 #include <choc/text/choc_JSON.h>
@@ -3508,6 +3509,16 @@ TEST_CASE("GPU session records late rejection and recovery while processing", "[
     h.transport.pump();
     log.stop();
     const auto rows = read_log(home.live);
+    std::ofstream(home.live, std::ios::app) << "{}\n{";
+    std::ostringstream plain, json;
+    REQUIRE(pulp::cli::gpu_sessions({"sessions"}, plain) == 0);
+    CHECK(plain.str().find("recovery=provider_failure") != std::string::npos);
+    REQUIRE(pulp::cli::gpu_sessions({"sessions", "--json"}, json) == 0);
+    const auto records = choc::json::parse(json.str());
+    REQUIRE(records.isArray());
+    REQUIRE(records.size() == std::count(rows.begin(), rows.end(), '\n'));
+    CHECK(records[0]["recovery"].getString() == "provider_failure");
+    CHECK(read_log(home.live) == rows + "{}\n{");
     CHECK(rows.find("\"recovery\":\"provider_failure\"") != std::string::npos);
     CHECK(rows.find("\"running\":\"cpu\"") != std::string::npos);
     CHECK(rows.find("\"cpu_fallback_blocks\":32") != std::string::npos);

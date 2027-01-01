@@ -600,6 +600,10 @@ fn maybe_reconcile_control_broker_on_startup(argv: &[String]) -> Result<(), CliE
 /// startup. In particular, `status` and `doctor` may probe an existing carrier,
 /// but must never install or start one as a side effect of observation.
 fn command_may_reconcile_control_broker(argv: &[String]) -> bool {
+    let mut words = pulp_rs::stale_cli::command_words(argv);
+    if words.next() == Some("gpu") && words.next() == Some("sessions") {
+        return false;
+    }
     !matches!(
         pulp_rs::stale_cli::first_command(argv),
         None | Some(
@@ -1069,6 +1073,8 @@ mod control_broker_startup_tests {
 
     #[test]
     fn observational_and_installer_owned_commands_do_not_reconcile() {
+        let sessions = ["--no-color", "gpu", "sessions", "--json"].map(str::to_owned);
+        assert!(!command_may_reconcile_control_broker(&sessions));
         for command in [
             None,
             Some("__control-broker-reconcile"),

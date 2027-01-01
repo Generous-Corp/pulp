@@ -3878,6 +3878,11 @@ build, and (optionally) open PRs across many repositories.
 
 **Status**: usable
 
+Use `pulp gpu sessions [--json]` to read the newest 500 observations from
+[GPU audio sessions](../guides/gpu-audio-sessions.md) on this computer.
+The command works over SSH as the same user, even after the host exits.
+Times are Unix milliseconds. JSON output is an array, newest first.
+
 Run a bounded numeric or image-content probe through Pulp's existing GPU seams:
 
 ```bash

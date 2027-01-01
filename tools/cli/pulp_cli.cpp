@@ -40,7 +40,7 @@ static const Command commands[] = {
     {"create", "Scaffold a new plugin project", cmd_create},
     {"validate", "Run plugin format validators", cmd_validate},
     {"doctor", "Diagnose environment issues", cmd_doctor},
-    {"gpu", "Run deterministic GPU evidence probes", cmd_gpu},
+    {"gpu", "Run GPU probes or read GPU audio sessions", cmd_gpu},
     {"ship", "Sign, package, and distribute", cmd_ship},
     {"bake", "Freeze a graph into a signed .pulpbake", cmd_bake},
     {"graph", "Inspect and validate .pulpgraph notation", cmd_graph},
@@ -583,6 +583,8 @@ int main(int argc, char* argv[]) {
     if (command == "version" && args.empty())
         return cmd_version(args);
     // Bench and authority queries must also avoid update hooks.
+    if (command == "gpu" && !args.empty() && args.front() == "sessions")
+        return cmd_gpu(args);
     if (command == "bench")
         return cmd_bench(args);
     if (command == "authority")
