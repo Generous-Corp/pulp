@@ -9,7 +9,7 @@
     "design-output-and-packaging",
     "design-source-ingest"
   ],
-  "rationale": "Keep native CLI release checks offline, guard standalone tool replacement and document how to repair installed tools. Design import and rendering stay unchanged.",
+  "rationale": "Keep CLI upgrades in the launcher, make native checks read-only and document repair commands. Design import and rendering stay unchanged.",
   "tests": [
     "pulp-test-cli-shellout \"[native-upgrade]\"",
     "pulp-test-cli-shellout-lifecycle \"[upgrade]\"",

@@ -3686,7 +3686,7 @@ TEST_CASE("pulp ship package json remains structured on inspector refusal",
 }
 
 #ifndef _WIN32
-TEST_CASE("native upgrade only replaces an explicit single-tool install",
+TEST_CASE("native upgrade reports cached versions and never replaces tools",
           "[cli][shellout][native-upgrade]") {
     if (!binary_exists()) {
         SKIP("pulp not built");
@@ -3705,20 +3705,12 @@ TEST_CASE("native upgrade only replaces an explicit single-tool install",
         fs::permissions(path, fs::perms::owner_all);
     };
     // No system curl or launcher on PATH, even if a refusal regresses.
-    script(tools / "curl", R"(echo "$4" >> "$HOME/downloads"
-case "$4" in
-  */SHA256SUMS) exit 22 ;;
-  *.tar.gz) exec /bin/cp "$HOME/payload.tar.gz" "$3" ;;
-  *) exit 87 ;;
-esac)");
+    script(tools / "curl", "echo attempted >> \"$HOME/downloads\"\nexit 87");
     script(tools / "pulp", "echo wrong >> \"$HOME/wrong\"\nexit 87");
-    script(tools / "tar", "PATH=/usr/bin:/bin exec tar \"$@\"");
     ScopedEnvVar home("HOME"), pulp_home("PULP_HOME"), path("PATH"), quiet("PULP_NO_UPDATE_CHECK"),
-        disabled("PULP_UPDATE_CHECK_DISABLED"), no_path("PULP_NO_MODIFY_PATH"),
-        rollback("PULP_USE_CPP");
+        disabled("PULP_UPDATE_CHECK_DISABLED"), rollback("PULP_USE_CPP");
     home.set(root.string());
     pulp_home.set(root.string());
-    no_path.set("1");
     path.set(tools.string());
     quiet.set("1");
     disabled.set("1");
@@ -3835,12 +3827,12 @@ esac)");
             CHECK_FALSE(fs::exists(root / "wrong"));
             CHECK_FALSE(fs::exists(root / "downloads"));
         }
-        SECTION("only the single native pulp can take the legacy path") {
+        SECTION("a standalone engine named pulp refuses installation without writing") {
             fs::rename(native, launcher);
-            const auto install = [&] {
-                return exec(launcher.string(),
-                            {"upgrade", "--install", "--cli-only", "--to", "0.77.0"}, 30000);
-            };
+            const auto backup = fs::path(launcher.string() + ".pulp.old");
+            write_text(backup, "untouched");
+            const auto modified = fs::last_write_time(launcher);
+            const auto bytes = fs::file_size(launcher);
             disabled.unset();
             for (const auto& args : std::vector<std::vector<std::string>>{
                      {"upgrade", sdk},
@@ -3852,39 +3844,31 @@ esac)");
                      {"upgrade", "--install", "--to", sdk, "--unknown"}}) {
                 CHECK(exec(launcher.string(), args).exit_code == 2);
             }
-            fs::create_directory(bin / ".pulp-upgrade.lock");
-            CHECK(install().exit_code == 2);
-            REQUIRE(fs::remove(bin / ".pulp-upgrade.lock"));
-            fs::create_symlink(root / "absent", native);
-            CHECK(install().exit_code == 2);
-            fs::remove(native);
-            write_text(bin / "pulp-mcp", "old");
-            CHECK(install().exit_code == 2);
-            fs::remove(bin / "pulp-mcp");
-            disabled.set("1");
-            CHECK(install().exit_code == 2);
-            CHECK_FALSE(fs::exists(root / "downloads"));
-            disabled.unset();
-            script(root / "payload" / "pulp", "echo single");
-            REQUIRE(
-                exec((tools / "tar").string(), {"-czf", "payload.tar.gz", "-C", "payload", "pulp"})
-                    .exit_code == 0);
-            // A dual-tool release without its native engine must leave this executable intact.
-            const auto before = fs::file_size(launcher);
-            const auto partial =
-                exec(launcher.string(), {"upgrade", "--install", "--cli-only", "--to", "0.78.0"});
-            CHECK(partial.exit_code == 1);
-            REQUIRE(fs::file_size(launcher) == before);
-            REQUIRE_FALSE(fs::exists(native));
-            fs::remove(root / "downloads");
-            write_text(bin / "pulp.bak", "unrelated backup");
-            const auto result = install();
-            INFO(result.stderr_output);
-            CHECK(read_file(bin / "pulp.bak") == "unrelated backup");
-            CHECK_FALSE(fs::exists(bin / ".pulp-upgrade.lock"));
-            CHECK(result.exit_code == 0);
-            REQUIRE(fs::file_size(launcher) == fs::file_size(root / "payload" / "pulp"));
-            CHECK(read_file(launcher) == read_file(root / "payload" / "pulp"));
+            const auto refuse = [&] {
+                const auto r = exec(launcher.string(),
+                                    {"upgrade", "--install", "--cli-only", "--to", sdk}, 30000);
+                REQUIRE(r.exit_code == 2);
+                CHECK(r.stderr_output.find("https://www.generouscorp.com/pulp/install.sh") !=
+                      std::string::npos);
+                CHECK(r.stderr_output.find("--version " + sdk) != std::string::npos);
+                CHECK(r.stderr_output.find("upgrade --install") == std::string::npos);
+                CHECK(fs::last_write_time(launcher) == modified);
+                CHECK(fs::file_size(launcher) == bytes);
+                CHECK(read_file(marker) == pending);
+                CHECK(read_file(backup) == "untouched");
+                CHECK(read_file(root / "update-cache.json") == cache);
+                CHECK_FALSE(fs::exists(root / "downloads"));
+                CHECK_FALSE(fs::exists(bin / ".pulp-upgrade.lock"));
+                CHECK_FALSE(fs::exists(root / "wrong"));
+            };
+            refuse();
+            write_text(bin / "jsx-runtime" / "personal", "keep");
+            write_text(bin / "pulp-mcp", "unrelated");
+            refuse();
+            CHECK(read_file(bin / "jsx-runtime" / "personal") == "keep");
+            CHECK(read_file(bin / "pulp-mcp") == "unrelated");
+            // A download attempt really would be visible to the fixture.
+            CHECK(exec((tools / "curl").string(), {}).exit_code == 87);
             CHECK(fs::exists(root / "downloads"));
         }
     }

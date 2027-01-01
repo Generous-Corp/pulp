@@ -353,6 +353,13 @@ fn leading_color_flags_leave_version_on_the_selected_installation() {
 #[cfg(unix)]
 #[test]
 fn upgrade_checks_and_parse_errors_cannot_reach_a_native_installer() {
+    for rollback in [false, true] {
+        check_upgrade_routing(rollback);
+    }
+}
+
+#[cfg(unix)]
+fn check_upgrade_routing(rollback: bool) {
     let td = pulp_checkout("0.876.1");
     let root = td.path();
     fake_checkout_cli(&root.join("build/pulp"), &root.join("redirect.log"), 7);
@@ -361,30 +368,45 @@ fn upgrade_checks_and_parse_errors_cannot_reach_a_native_installer() {
     fs::write(home.join("pending-upgrade"), b"unchanged").unwrap();
     for args in [
         &["upgrade", "--json"][..],
+        &["upgrade", "--install", "--to", "1.2.3", "--json"],
         &["--no-color", "--no-color", "upgrade", "--json"],
         &["upgrade", "--check-only", "--json", "--no-color"],
         &["--no-color", "upgrade", "--no-color", "--install", "--json"],
     ] {
-        let out = run_with_color(root, false, args);
+        let out = run_with_color(root, rollback, args);
         assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
         let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(report["source"], "disabled");
     }
-    let help = run_with_color(root, false, &["--no-color", "upgrade", "--help"]);
+    for args in [
+        &["upgrade"][..],
+        &["upgrade", "--install"],
+        &["upgrade", "--notes"],
+    ] {
+        let reply = run_with_color(root, rollback, args);
+        assert!(reply.status.success(), "{args:?}: {reply:?}");
+    }
+    let help = run_with_color(root, rollback, &["--no-color", "upgrade", "--help"]);
     assert!(help.status.success());
     let usage = String::from_utf8_lossy(&help.stdout);
-    for term in ["--install", "--to X.Y.Z", "--no-color", ".pulp-upgrade.lock"] {
+    for term in [
+        "--install",
+        "--to X.Y.Z",
+        "--no-color",
+        ".pulp-upgrade.lock",
+    ] {
         assert!(usage.contains(term), "missing {term} in {usage}");
     }
     for args in [
         &["upgrade", "1.2.3"][..],
         &["--no-color", "upgrade", "--json", "1.2.3"],
         &["upgrade", "--unknown"],
+        &["--no-color", "upgrade", "--unknown", "--no-color"],
         &["upgrade", "--install", "--to", "--no-color"],
         &["--no-color", "upgrade", "--install", "--to="],
         &["upgrade", "--install", "1.2.3"],
     ] {
-        let out = run_with_color(root, false, args);
+        let out = run_with_color(root, rollback, args);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
         assert!(!out.stderr.is_empty());
     }
@@ -396,14 +418,8 @@ fn upgrade_checks_and_parse_errors_cannot_reach_a_native_installer() {
     );
     assert!(!home.join("update-cache.json").exists());
 
-    // The explicit rollback still gets the complete original invocation.
-    let args = [
-        "--no-color",
-        "--no-color",
-        "upgrade",
-        "--check-only",
-        "--json",
-    ];
+    // Positive control for the argument recorder and the rollback route.
+    let args = ["--no-color", "--no-color", "version", "check"];
     let out = run_with_color(root, true, &args);
     assert_eq!(out.status.code(), Some(24));
     assert_eq!(

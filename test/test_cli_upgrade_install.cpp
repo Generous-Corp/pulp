@@ -448,62 +448,6 @@ TEST_CASE("upgrade install rolls back all siblings after a publish failure",
     fs::remove_all(install);
 }
 
-TEST_CASE("upgrade install keeps the old set when primary commit fails and retries",
-          "[cli][upgrade][transaction][negative]") {
-    auto extracted = make_tmpdir("primary-commit-failure-extracted");
-    auto install = make_tmpdir("primary-commit-failure-install");
-    const auto primary = extracted / ui::primary_binary_name();
-    const auto archive = extracted / "pulp-test.tar.gz";
-    const auto cpp = ui::cpp_binary_name();
-    const auto mcp = ui::mcp_binary_name();
-    write_file(primary, "new-primary");
-    write_file(archive, "archive");
-    write_file(extracted / cpp, "new-cpp");
-    write_file(extracted / mcp, "new-mcp");
-    const auto original = install / primary.filename();
-    write_file(original, "old-primary");
-    write_file(install / cpp, "old-cpp");
-    write_file(install / mcp, "old-mcp");
-
-    const auto publish = [&](auto observe) {
-        return ui::install_sibling_payloads_impl(extracted, install, primary, archive, observe,
-                                                 ui::PrimaryInstall::replace_last);
-    };
-    const auto fail = exception_message([&] {
-        publish([&](ui::SiblingInstallPhase phase) {
-            if (phase == ui::SiblingInstallPhase::primary_published) {
-                REQUIRE(read_file(original) == "new-primary");
-                REQUIRE(read_file(install / cpp) == "new-cpp");
-                REQUIRE(read_file(install / mcp) == "new-mcp");
-                throw std::runtime_error("injected primary commit failure");
-            }
-        });
-    });
-    REQUIRE(fail == "injected primary commit failure");
-    REQUIRE(read_file(original) == "old-primary");
-    REQUIRE(read_file(install / cpp) == "old-cpp");
-    REQUIRE(read_file(install / mcp) == "old-mcp");
-    REQUIRE_FALSE(has_import_design_transaction(install));
-
-    fs::create_directory(extracted / "conflict");
-    write_file(install / "conflict", "user data");
-    REQUIRE(exception_message([&] {
-                publish([](ui::SiblingInstallPhase) {});
-            }).find("conflicting upgrade destination") != std::string::npos);
-    CHECK(read_file(install / "conflict") == "user data");
-    CHECK(read_file(original) == "old-primary");
-    fs::remove(extracted / "conflict");
-    const auto installed = publish([](ui::SiblingInstallPhase) {});
-    REQUIRE(installed.size() == 3);
-    REQUIRE(read_file(original) == "new-primary");
-    REQUIRE(read_file(install / cpp) == "new-cpp");
-    REQUIRE(read_file(install / mcp) == "new-mcp");
-    REQUIRE_FALSE(has_import_design_transaction(install));
-
-    fs::remove_all(extracted);
-    fs::remove_all(install);
-}
-
 TEST_CASE("upgrade install allocates unique import-design staging roots",
           "[cli][upgrade][import-design]") {
     auto install = make_tmpdir("unique-import-staging");
@@ -1112,66 +1056,50 @@ TEST_CASE("installed_mcp_server identifies the release sibling payload",
     REQUIRE(ui::installed_mcp_server({}).empty());
 }
 
-TEST_CASE("Windows upgrade persists MCP path without command-shell expansion",
-          "[cli][upgrade][mcp][windows]") {
+TEST_CASE("native upgrade routes explicit installs to read-only repair guidance",
+          "[cli][upgrade][native-upgrade]") {
     const auto source = read_file(
         fs::path{PULP_REPO_ROOT} / "tools" / "cli" / "cmd_upgrade.cpp");
-
-    REQUIRE(source.find("RegCreateKeyExW(") != std::string::npos);
-    REQUIRE(source.find("RegSetValueExW(") != std::string::npos);
-    REQUIRE(source.find("REG_SZ") != std::string::npos);
-    REQUIRE(source.find(R"(L"Software\\Pulp")") != std::string::npos);
-    REQUIRE(source.find(R"(L"ManagedPulpMcpBinary")") !=
-            std::string::npos);
-    REQUIRE(source.find("setx PULP_MCP_BINARY") == std::string::npos);
+    REQUIRE(source.find("return refuse_native_install(") != std::string::npos);
+    REQUIRE(source.find("pulp_release_version_is_well_formed(to_override)") != std::string::npos);
+    for (const char* writer :
+         {"RegCreateKeyExW(", "RegSetValueExW(", "setx PULP_MCP_BINARY", "ensure_dir_on_path(",
+          "install_sibling_payloads(", "upgrade_install.hpp", "tar_extract_arguments(",
+          "fs::rename(", "write_cache_file(", "write_pending_upgrade("}) {
+        INFO(writer);
+        CHECK(source.find(writer) == std::string::npos);
+    }
 }
 
 // The checksum gate only protects an install if it runs before the archive
-// is handed to tar; both download paths are read as text so a reordering or
-// a removed call fails here rather than in a user's shell.
+// is handed to tar. The SDK download still belongs to the native CLI.
 TEST_CASE("release downloads are verified against SHA256SUMS before tar runs",
           "[cli][upgrade][release-checksum]") {
-    for (const char* file : {"cmd_upgrade.cpp", "cli_sdk.cpp"}) {
-        INFO(file);
-        const auto source = read_file(fs::path{PULP_REPO_ROOT} / "tools" / "cli" / file);
-        const auto verify = source.find("relcheck::verify_release_archive(");
-        std::smatch extract_call;
-        REQUIRE(std::regex_search(
-            source, extract_call,
-            std::regex{R"(const\s+auto\s+extract_result\s*=\s*pulp::platform::exec\s*\()"}));
-        const auto extract = static_cast<size_t>(extract_call.position());
-        REQUIRE(verify != std::string::npos);
-        REQUIRE(verify < extract);
-        REQUIRE(source.find("pulp::cli::tar_extract_arguments(", extract) != std::string::npos);
-        REQUIRE(source.find("if (!verdict.ok())", verify) < extract);
-        REQUIRE(source.find("PULP_RELEASE_CHECKSUM_MANIFEST_FLOOR", verify) < extract);
-        REQUIRE(std::regex_search(source,
-                                  std::regex{R"(pulp::platform::exec\s*\(\s*"powershell"\s*,\s*)"
+    const auto source = read_file(fs::path{PULP_REPO_ROOT} / "tools" / "cli" / "cli_sdk.cpp");
+    const auto verify = source.find("relcheck::verify_release_archive(");
+    std::smatch extract_call;
+    REQUIRE(std::regex_search(
+        source, extract_call,
+        std::regex{R"(const\s+auto\s+extract_result\s*=\s*pulp::platform::exec\s*\()"}));
+    const auto extract = static_cast<size_t>(extract_call.position());
+    REQUIRE(verify != std::string::npos);
+    REQUIRE(verify < extract);
+    REQUIRE(source.find("pulp::cli::tar_extract_arguments(", extract) != std::string::npos);
+    REQUIRE(source.find("if (!verdict.ok())", verify) < extract);
+    REQUIRE(source.find("PULP_RELEASE_CHECKSUM_MANIFEST_FLOOR", verify) < extract);
+    REQUIRE(
+        std::regex_search(source, std::regex{R"(pulp::platform::exec\s*\(\s*"powershell"\s*,\s*)"
                                              R"(pulp::cli::powershell_download_arguments\s*\()"}));
-    }
 }
 
-// The user-supplied version is refused unless it is a plain M.m.p before any
-// command interpolates it, and the one place it still enters a shell command
-// is quoted.
-TEST_CASE("the upgrade version is validated before it reaches a shell command",
+TEST_CASE("the SDK version is validated before downloading a release",
           "[cli][upgrade][release-checksum]") {
-    for (const char* file : {"cmd_upgrade.cpp", "cli_sdk.cpp"}) {
-        INFO(file);
-        const auto source = read_file(fs::path{PULP_REPO_ROOT} / "tools" / "cli" / file);
-        const auto ensure = source.find("fs::path ensure_sdk(");
-        const auto guard = source.find("pulp_release_version_is_well_formed(version)");
-        const auto first_command =
-            std::string(file) == "cli_sdk.cpp"
-                ? source.find("download_file(", ensure)
-                : std::min(source.find("run(\""), source.find("run_with_spinner("));
-        if (std::string(file) == "cli_sdk.cpp")
-            REQUIRE(ensure != std::string::npos);
-        REQUIRE(guard != std::string::npos);
-        REQUIRE(first_command != std::string::npos);
-        REQUIRE(guard < first_command);
-    }
-    const auto upgrade = read_file(fs::path{PULP_REPO_ROOT} / "tools" / "cli" / "cmd_upgrade.cpp");
-    REQUIRE(upgrade.find("--version \" + version") == std::string::npos);
-    REQUIRE(upgrade.find("shell_quote(version)") != std::string::npos);
+    const auto source = read_file(fs::path{PULP_REPO_ROOT} / "tools" / "cli" / "cli_sdk.cpp");
+    const auto ensure = source.find("fs::path ensure_sdk(");
+    REQUIRE(ensure != std::string::npos);
+    const auto guard = source.find("pulp_release_version_is_well_formed(version)", ensure);
+    const auto first_command = source.find("download_file(", ensure);
+    REQUIRE(guard != std::string::npos);
+    REQUIRE(first_command != std::string::npos);
+    REQUIRE(guard < first_command);
 }

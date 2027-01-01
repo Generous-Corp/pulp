@@ -46,15 +46,16 @@ Check which installation and project the user wants to change.
 | Claude plugin | `.claude-plugin/plugin.json` | `/plugin install pulp` in Claude Code |
 | Shipyard pin | `tools/install-shipyard.sh` | Dependency Update Workflow (out of scope) |
 
-Check for a nonempty `PULP_USE_CPP` first. It sends even an absolute
-launcher path to C++. With that override or an unknown launcher, use
-`pulp upgrade --check-only` and stop before making changes. The response can
-be cached text. Older native commands may install even with `--json`.
-Keep explicit overrides intact. A current `pulp-cpp` reads the cache
-with `upgrade --check-only --json`. Read `source` for empty or disabled
-checks. A paired engine refuses to install with exit 2. Confirm the Rust
-launcher's `--install` help mentions `.pulp-upgrade.lock` and that rollback
-is inactive before using the Rust commands below.
+The current Rust launcher handles `upgrade` even when `PULP_USE_CPP` is
+set. Keep that override intact. If the version is unknown, use
+`pulp upgrade --check-only` and stop. Some older engines install with
+`--json` alone. Confirm the launcher's `upgrade --help` describes
+`--install` and `.pulp-upgrade.lock` before installing.
+
+Use a current `pulp-cpp upgrade --check-only --json` for a local cache
+check. Inspect `source` for empty or disabled checks. A direct
+`pulp-cpp upgrade --install` exits 2 without changing files. Follow the
+matching launcher command or the installer instructions it prints.
 
 The installed Rust launcher checks for a release when you run `pulp upgrade`.
 For a chosen release, use `pulp upgrade --install --to X.Y.Z`. The Rust
@@ -73,9 +74,8 @@ use both tools by absolute path from the intended installation.
 
 ## Release archives are verified against `SHA256SUMS` before extraction
 
-Both upgrade paths (Rust `install.rs`, which the shipped `pulp` runs, and
-C++ `cmd_upgrade.cpp` for pre-cutover CLIs) and `pulp sdk install`
-(`cli_sdk.cpp`) fetch the release's `SHA256SUMS` beside the archive and
+The Rust launcher (`install.rs`) and `pulp sdk install` (`cli_sdk.cpp`)
+fetch the release's `SHA256SUMS` beside the archive and
 refuse to run `tar` unless the archive's digest equals its manifest entry
 (exact basename match, no substring). Expect `Verified SHA-256: <digest>`
 on success. Refusals name the expected and observed digests, or say the

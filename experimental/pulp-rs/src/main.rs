@@ -65,7 +65,7 @@ enum Command {
     /// Read + write `~/.pulp/config.toml`.
     Config(ConfigArgs),
 
-    /// Check for updates or install the CLI tools. Accepts --no-color. Project SDK pins stay unchanged.
+    /// Check for updates or install the CLI tools. Always uses the launcher, even with PULP_USE_CPP. Accepts --no-color. Project SDK pins stay unchanged.
     Upgrade(UpgradeArgs),
 
     /// Delegate to `shipyard pr`.
@@ -371,13 +371,11 @@ fn main() -> ExitCode {
         println!("{}", pulp_rs::build_info::cli_version_string());
         return ExitCode::SUCCESS;
     }
-    // Rollback lever. When `$PULP_USE_CPP=1` is set, skip the Rust
-    // dispatch entirely and exec the C++ binary with the user's full
-    // argv unchanged.
-    //
-    // If `pulp-cpp` is not on PATH, print a clear "install pulp-cpp
-    // to enable rollback" message and exit 2.
-    if std::env::var_os("PULP_USE_CPP").is_some_and(|v| !v.is_empty()) {
+    // A legacy engine can treat even an upgrade query as an install.
+    // Keep the entire command, including help and parse errors, in Rust.
+    if pulp_rs::stale_cli::first_command(&argv) != Some("upgrade")
+        && std::env::var_os("PULP_USE_CPP").is_some_and(|v| !v.is_empty())
+    {
         return force_cpp_fallthrough();
     }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("bench")) {
@@ -612,8 +610,7 @@ fn parse_cli(argv: &[String]) -> Result<Cli, ExitCode> {
     if pulp_rs::stale_cli::first_command(argv) != Some("upgrade") {
         return Cli::try_parse().map_err(|error| clap_exit_code(&error));
     }
-    // Older engines can interpret an update query as an install. Only the
-    // explicit rollback above may send upgrade arguments to that parser.
+    // Keep clap errors local too. The general parser can delegate unknown arguments.
     let words = std::iter::once("pulp").chain(pulp_rs::stale_cli::command_words(argv));
     Cli::try_parse_from(words).map_err(|error| {
         let code = if error.use_stderr() { 2 } else { 0 };

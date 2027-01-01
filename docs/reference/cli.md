@@ -3539,18 +3539,21 @@ With `PULP_UPDATE_CHECK_DISABLED=1` the source is `disabled` and `latest`
 is empty. The command leaves pending upgrades and backups untouched.
 The same applies to `upgrade --json` on this engine.
 
-A nonempty `PULP_USE_CPP` sends the launcher to the native engine. If you
-are unsure which version is installed, use only `pulp upgrade --check-only`
-and stop. Older native versions may return text or install with `--json`
-alone. A current `pulp-cpp` refuses `--install` with exit 2. It prints a
-repair command only for a matching neighboring launcher that advertises
-the installation lock. Otherwise, follow the installer guidance.
+**Which tool handles the command?** The current Rust launcher handles every
+`pulp upgrade` invocation, even with `PULP_USE_CPP=1`. If you have an older
+or unidentified CLI, use `pulp upgrade --check-only` and stop. Older engines
+can interpret `--json` alone as a request to install.
 
-**Upgrade with the Rust launcher.** Confirm that rollback is inactive and
-`pulp upgrade --help` describes `--install` and `.pulp-upgrade.lock`.
+A direct `pulp-cpp upgrade --install` exits 2 without changing files. A
+matching launcher beside the engine gets a quoted repair command if its
+help describes the installation lock. Otherwise the engine points to the
+platform installer. With updates disabled it reports the setting instead.
+
+**Install a CLI release.** Check that `pulp upgrade --help` describes
+`--install` and `.pulp-upgrade.lock` before choosing a release.
 The Rust launcher accepts `--no-color` before or after `upgrade`. Supply an
 explicit release as `--install --to X.Y.Z`. A positional version or an empty
-`--to` returns exit 2 without invoking the native installer.
+`--to` returns exit 2 before installation.
 
 ```bash
 pulp upgrade                                      # refresh the latest release, no install

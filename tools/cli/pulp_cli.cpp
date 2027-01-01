@@ -65,7 +65,7 @@ static const Command commands[] = {
     {"render", "Render a timeline project to WAV", cmd_render},
 #endif
     {"sdk", "Manage the Pulp SDK installation", cmd_sdk},
-    {"upgrade", "Check for updates or install the CLI tools", cmd_upgrade},
+    {"upgrade", "Check for updates. Use the Rust launcher to install CLI tools", cmd_upgrade},
     {"version", "Show versions without update checks, or bump or check versions", cmd_version},
     {"dev", "Unified dev loop: watch, build, test, run", cmd_dev},
     {"loop", "Leveraged-prototype focus marker + watch loop", cmd_loop},
@@ -251,9 +251,7 @@ static void print_usage() {
 //        off    → no banner, no network
 //   4. Kick off a non-blocking background refresh if the cache is
 //      older than `update.check_interval_hours` (default 24).
-//   5. For `auto`: if a newer release is known, stage a background
-//      download and write ~/.pulp/pending-upgrade so the next
-//      invocation completes the swap.
+//   5. For auto mode, record the requested release for the next invocation.
 //
 // Current mode-enforcement scope:
 //   - All four modes wired into the invocation path.
@@ -370,35 +368,14 @@ void kick_background_refresh(const fs::path& cache_path) {
     }).detach();
 }
 
-// Stage an auto-mode background download. Writes the pending-upgrade
-// marker so the NEXT invocation can complete the swap. No direct binary
-// replacement here — that happens in cmd_upgrade's existing swap path
-// (or on the next invocation for this stubbed implementation). The
-// network fetch is delegated to a detached thread so we don't block
-// the user's command.
-//
-// This wiring intentionally stops short of actually downloading the
-// tarball — cmd_upgrade already owns that code and we don't want to
-// duplicate the signature/platform arch matrix. The marker we drop here
-// is the signal for the next invocation (or the user's next
-// `pulp upgrade`) to perform the swap. This preserves the Section G
-// non-goal "no binary is ever replaced without the user's session
-// touching `pulp` again".
-//
-// Returns true if the marker was successfully written; false otherwise
-// (empty args, unwritable PULP_HOME, etc.). The auto-mode banner
-// suppresses its "downloaded / will complete next invocation" notice
-// on false so the user isn't promised a completion that cannot happen.
+// This marker records intent only. Only the launcher installs releases.
+// Suppress the notice if the marker could not be written.
 bool kick_auto_stage(const fs::path& marker_path, const std::string& staged_version) {
     if (marker_path.empty() || staged_version.empty())
         return false;
     um::PendingUpgrade p;
     p.version = staged_version;
     p.staged_at_epoch_sec = uc::now_epoch_sec();
-    // Leave staged_binary_path empty — cmd_upgrade's next invocation
-    // will perform the download + swap. The marker's purpose here is
-    // to signal intent; the binary path field is reserved for a staged
-    // background download path.
     p.staged_binary_path = "";
     return um::write_pending_upgrade(marker_path, p);
 }
@@ -517,9 +494,6 @@ void maybe_emit_update_banner_and_refresh(const std::string& command) {
         //
         // If a newer release is known and we haven't already staged
         // it, drop the pending-upgrade marker + print a one-liner.
-        // cmd_upgrade is responsible for the actual swap on the next
-        // invocation. We never replace the binary mid-command — the
-        // design explicitly forbids that (Section G).
         if (mode == um::Mode::Auto && !latest.empty() && uc::is_newer(installed, latest)) {
             auto marker = pending_upgrade_path();
             auto existing = marker.empty() ? std::optional<um::PendingUpgrade>{}
@@ -583,7 +557,6 @@ int main(int argc, char* argv[]) {
     if (command == "version" && args.empty())
         return cmd_version(args);
     // A cache query must not acknowledge a pending upgrade or start a refresh.
-    // The explicit install path owns its own version lookup.
     if (command == "upgrade")
         return cmd_upgrade(args);
 

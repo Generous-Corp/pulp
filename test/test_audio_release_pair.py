@@ -11,7 +11,6 @@ import signal
 import struct
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import unittest
@@ -71,26 +70,21 @@ class AudioRelease(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "uses shell argument quoting and a curl trap")
     def test_native_upgrade_discovery_and_repair(self):
-        # Use the actual launcher, including its rollback route and shipped help.
+        # Version skew must never let the direct engine install over a launcher.
         curl = self.home / "curl"
         curl.write_text('#!/bin/sh\necho attempted >> "$HOME/invoked"\nexit 91\n')
         curl.chmod(0o700)
         cache = self.home / "update-cache.json"
-        marker = self.home / "pending-upgrade"
-        old = self.bin / (self.cpp.name + ".pulp.old")
-        before = {
-            cache: json.dumps(dict(schema=1, last_check_epoch_sec=int(time.time()),
-                                   latest_version=self.version, release_notes_url="")).encode(),
-            marker: json.dumps(dict(version=self.version, staged_at=1, binary="")).encode(),
-            old: b"previous engine",
-        }
-        for path, contents in before.items():
-            path.write_bytes(contents)
+        cache.write_text(json.dumps(dict(schema=1, last_check_epoch_sec=int(time.time()),
+                                         latest_version=self.version, release_notes_url="")))
+        (self.home / "pending-upgrade").write_text(
+            json.dumps(dict(version=self.version, staged_at=1, binary="")))
+        (self.bin / (self.cpp.name + ".pulp.old")).write_bytes(b"previous engine")
+        self.env["PULP_USE_CPP"] = "1"
         self.env["PULP_UPGRADE_INSTALL_DRY_RUN"] = "1"
+        install = ["upgrade", "--install", "--to", self.version]
+        before = self.install_snapshot()
         for command in (self.cpp, self.cli):
-            if command == self.cli:
-                self.env["PULP_USE_CPP"] = "1"
-            self.env["PULP_UPDATE_CHECK_DISABLED"] = "1"
             for options in [("--json",), ("--check-only", "--json")]:
                 q = self.run_cli("--no-color", "--no-color", "upgrade", *options, "--no-color",
                                  command=command)
@@ -98,92 +92,60 @@ class AudioRelease(unittest.TestCase):
                 self.assertEqual(json.loads(q.stdout),
                                  dict(source="disabled", installed=self.version, latest="",
                                       is_newer=False, release_notes_url=""))
-            install = ["upgrade", "--install", "--to", self.version]
-            q = self.run_cli(*install, command=command)
-            self.assertEqual(q.returncode, 2, q)
-            self.assertIn("PULP_UPDATE_CHECK_DISABLED", q.stderr)
-            self.assertNotIn("Run:", q.stderr)
-            del self.env["PULP_UPDATE_CHECK_DISABLED"]
-            q = self.run_cli("upgrade", "--check-only", "--json", command=command)
-            self.assertEqual((q.returncode, q.stderr), (0, ""), q)
-            self.assertEqual(json.loads(q.stdout)["source"], "cache")
             q = self.run_cli("upgrade", "--install", "bad", command=command)
             self.assertEqual(q.returncode, 2, q)
             self.assertNotIn("Run:", q.stderr)
-            q = self.run_cli(*install, command=command)
-            self.assertEqual(q.returncode, 2, q)
-            self.assertEqual(shlex.split(q.stderr.split("Run: ")[-1]),
-                             ["/usr/bin/env", "-u", "PULP_USE_CPP", str(self.cli), *install])
-            for path, contents in before.items():
-                self.assertEqual(path.read_bytes(), contents, path)
-            self.assertFalse(self.marker.exists(), "native query attempted a download")
-        # A broken identity must suppress the install command even if PATH has a launcher.
-        self.cli.rename(self.home / self.cli.name)
+        # A forced rollback still reaches the Rust parser and its disabled-install guard.
+        q = self.run_cli(*install, "--json")
+        self.assertEqual(q.returncode, 0, q)
+        self.assertEqual(json.loads(q.stdout)["source"], "disabled")
         q = self.run_cli(*install, command=self.cpp)
         self.assertEqual(q.returncode, 2, q)
-        self.assertIn("installer", q.stderr)
+        self.assertIn("PULP_UPDATE_CHECK_DISABLED", q.stderr)
         self.assertNotIn("Run:", q.stderr)
-
-    @unittest.skipUnless(os.name == "posix", "uses shell executables")
-    def test_single_native_installs_only_a_verified_set(self):
-        root = self.home / "legacy"
-        root.mkdir()
-        original = root / "pulp"
-        shutil.copy2(self.cpp, original)
-        identity = original.stat().st_ino
-        payload = self.home / "payload"
-        payload.mkdir()
-        archive = self.home / "local.tar.gz"
-        version = "1.320.0"
-        args = ["upgrade", "--install", "--cli-only", "--to", version]
         del self.env["PULP_UPDATE_CHECK_DISABLED"]
-        self.env["PULP_NO_MODIFY_PATH"] = "1"
+        q = self.run_cli("upgrade", "--check-only", "--json", command=self.cpp)
+        self.assertEqual((q.returncode, q.stderr), (0, ""), q)
+        self.assertEqual(json.loads(q.stdout)["source"], "cache")
+        q = self.run_cli(*install, command=self.cpp)
+        self.assertEqual(q.returncode, 2, q)
+        self.assertEqual(shlex.split(q.stderr.split("Run: ")[-1]),
+                         ["/usr/bin/env", "-u", "PULP_USE_CPP", str(self.cli), *install])
+        self.assertEqual(self.install_snapshot(), before)
+        # A launcher on PATH cannot repair a broken pair by guessing the install directory.
+        self.cli.rename(self.home / self.cli.name)
+        before = self.install_snapshot()
+        q = self.run_cli(*install, command=self.cpp)
+        self.assertEqual(q.returncode, 2, q)
+        self.assertIn("https://www.generouscorp.com/pulp/install.sh", q.stderr)
+        self.assertNotIn("Run:", q.stderr)
+        self.assertEqual(self.install_snapshot(), before)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.run_cli(command=curl).returncode, 91)
+        self.assertTrue(self.marker.is_file())
 
-        def script(path, body):
-            path.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
-            path.chmod(0o700)
+    def install_snapshot(self):
+        # Include file identity as well as bytes to catch replacement with an identical copy.
+        return {p.relative_to(self.home): (p.stat().st_ino, hashlib.sha256(p.read_bytes()).digest()
+                                           if p.is_file() else None) for p in self.home.rglob("*")}
 
-        # Only the local archive is reachable. Record the platform-specific
-        # asset name requested by the binary for the checksum manifest.
-        script(self.home / "curl", """
-case "$4" in
-  */SHA256SUMS) printf '%s  %s\\n' "$LOCAL_DIGEST" "$(/bin/cat "$HOME/asset")" > "$3" ;;
-  *.tar.gz) echo "${4##*/}" > "$HOME/asset"; /bin/cp "$HOME/local.tar.gz" "$3" ;;
-  *) exit 90 ;;
-esac""")
-        script(self.home / "tar", 'PATH=/usr/bin:/bin exec tar "$@"')
-
-        def publish(fault):
-            for name, option, prefix in (("pulp", "--version", ""),
-                                         ("pulp-cpp", "version", "Pulp SDK version: "),
-                                         ("pulp-mcp", "--version", "pulp-mcp ")):
-                value = "0.0.0" if name == fault else version
-                script(payload / name,
-                       f'test "$*" = "{option}"\n'
-                       'test "$PULP_UPDATE_CHECK_DISABLED" = 1\n'
-                       'test "$HOME" = "$PULP_HOME"\n'
-                       'test "$HOME" = "$PWD"\n'
-                       'if read -r unexpected; then exit 93; fi\n'
-                       f'echo "{prefix}{value}"')
-            with tarfile.open(archive, "w:gz") as pack:
-                for tool in payload.iterdir():
-                    pack.add(tool, arcname=tool.name)
-            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-            self.env["LOCAL_DIGEST"] = "0" * 64 if fault == "digest" else digest
-            return self.run_cli(*args, command=original, request="caller input\n")
-
-        for fault in ("digest", "pulp", "pulp-cpp", "pulp-mcp"):
-            with self.subTest(fault=fault):
-                q = publish(fault)
-                self.assertEqual(q.returncode, 1, q)
-                self.assertIn("mismatch", q.stderr.lower())
-                self.assertEqual(original.stat().st_ino, identity)
-                self.assertEqual(list(root.iterdir()), [original])
-        q = publish(None)
-        self.assertEqual(q.returncode, 0, q)
-        self.assertEqual(sorted(p.name for p in root.iterdir()), ["pulp", "pulp-cpp", "pulp-mcp"])
-        for tool in payload.iterdir():
-            self.assertEqual((root / tool.name).read_bytes(), tool.read_bytes())
+    @unittest.skipUnless(os.name == "posix", "uses a shell delegate")
+    def test_rollback_never_hands_upgrade_to_an_old_engine(self):
+        self.env["PULP_USE_CPP"] = "1"
+        self.cpp.unlink()
+        self.cpp.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/invoked"\nexit 91\n')
+        self.cpp.chmod(0o700)
+        before = self.install_snapshot()
+        for options, expected in [((), 0), (("--json",), 0), (("--check-only",), 0),
+                                  (("--install", "--to", self.version), 0), (("--help",), 0),
+                                  (("--bad",), 2), (("--install", "bad"), 2)]:
+            q = self.run_cli("--no-color", "upgrade", *options, "--no-color")
+            self.assertEqual(q.returncode, expected, q)
+            self.assertFalse(self.marker.exists(), q)
+        self.assertEqual(self.install_snapshot(), before)
+        control = self.run_cli("--no-color", "version", "check")
+        self.assertEqual(control.returncode, 91, control)
+        self.assertEqual(self.marker.read_text(), "--no-color\nversion\ncheck\n")
 
     def test_matched(self):
         # A compatible downstream project pin is irrelevant to two standalone files.
