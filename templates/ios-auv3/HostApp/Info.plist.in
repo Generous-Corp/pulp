@@ -73,6 +73,10 @@
     <array>
         <string>audio</string>
     </array>
+    <!-- Whether ContentView.swift closes the editor while the app is in the
+         background: true for a Vellum editor. Playback goes on either way. -->
+    <key>PulpReleasesEditorInBackground</key>
+    @PLUGIN_RELEASES_EDITOR_PLIST@
     <!-- Mirror the embedded AUv3 extension's AudioComponent so the
          HostApp's AVAudioUnitComponentManager filter resolves the
          right plug-in. These fields are populated from the AUv3

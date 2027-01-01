@@ -472,6 +472,11 @@ private:
     /// destroyed finds a cleared pointer rather than freed memory.
     struct MidiPortLink;
 
+    /// Indirection an AudioSystem's device-change callback holds instead of
+    /// `this`, so a notification copied before unregistering cannot call a
+    /// destroyed manager.
+    struct AudioSystemLink;
+
     // RAII guard used by every dispatcher; blocks latch_close() until
     // all in-flight dispatches return.
     class DispatchGuard;
@@ -512,6 +517,7 @@ private:
     bool endpoints_known_ = false; ///< Guarded by midi_ep_mu_.
 
     AudioSystem*                                    attached_system_ = nullptr;
+    std::shared_ptr<AudioSystemLink> audio_system_link_;
 
     /// Enabled MIDI inputs. `input_mu_` serialises every open/close so a
     /// plug event on a system thread cannot interleave with the user's
