@@ -5131,6 +5131,7 @@ out to be non-hardware (a misdiagnosis worth not repeating). Check in this order
    a false pass); raising is not. So: never raise it, always lower it when you
    shrink. A PR that both grows one hotspot and shrinks another needs a
    `Hotspot-Grow:` trailer *and* a `max_loc` reduction.
+   Count blank lines and comments too. The guard counts a final line even if it lacks a newline.
 2b4. **Header fan-out grew?** The `header-fanout` gate
    (`header_fanout_guard.py`, ledger `header_fanout_guard.json`) counts the
    translation units whose `#include` closure holds each tracked header, from the
