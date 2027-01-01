@@ -20,6 +20,7 @@ import hashlib
 import json
 import re
 import sys
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -68,16 +69,27 @@ def download(url: str) -> bytes:
         return response.read()
 
 
+def on_github(address: str) -> bool:
+    return urllib.parse.urlsplit(address).hostname == "github.com"
+
+
 def source_address(remote: str, commit: str, path: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or not re.fullmatch(r"[\w./-]+", path) or ".." in path:
         raise ValueError(f"unexpected pin or path: {commit} {path}")
     remote = remote.removesuffix(".git")
-    return f"{remote}/blob/{commit}/{path}" if "//github.com/" in remote else f"{remote}/+/{commit}/{path}"
+    return f"{remote}/blob/{commit}/{path}" if on_github(remote) else f"{remote}/+/{commit}/{path}"
 
 
 def read_source(address: str) -> str:
-    if "//github.com/" in address:
-        return download(address.replace("//github.com/", "//raw.githubusercontent.com/").replace("/blob/", "/")).decode()
+    if on_github(address):
+        parts = urllib.parse.urlsplit(address)
+        match = re.fullmatch(r"/([^/]+/[^/]+)/blob/([^/]+/[^/].*)", parts.path)
+        if match is None:
+            raise ValueError("expected a GitHub blob path with an owner, repository, ref and file")
+        repository, pinned_file = match.groups()
+        raw_address = parts._replace(netloc="raw.githubusercontent.com",
+                                     path=f"/{repository}/{pinned_file}").geturl()
+        return download(raw_address).decode()
     return base64.b64decode(download(address + "?format=TEXT")).decode()
 
 
