@@ -170,7 +170,8 @@ struct ProcessContext {
     /// VST3 `Vst::ProcessContext::systemTime` (already nanoseconds on
     /// Apple; otherwise host-defined); AU `mach_absolute_time()`
     /// converted via `mach_timebase_info` (the AU adapter performs the
-    /// conversion before writing here); CLAP has no host-time field
+    /// conversion before writing here); the macOS standalone CoreAudio
+    /// callback's output timestamp, converted via the same timebase; CLAP has no host-time field
     /// today, so the adapter leaves the value at 0 (sentinel = "not
     /// provided"); AAX `IACFTransport`'s sample-position only — host
     /// time is unavailable, so leave at 0.
