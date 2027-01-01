@@ -33,7 +33,8 @@ public:
             ->setChannelCount(oboe::ChannelCount::Mono)
             ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Best)
             ->setDataCallback(this)
-            ->setErrorCallback(this);
+            ->setErrorCallback(this)
+            ->setSpatializationBehavior(oboe::SpatializationBehavior::Never);
 
         auto result = builder.openManagedStream(stream_);
         if (result != oboe::Result::OK) {
