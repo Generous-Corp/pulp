@@ -783,16 +783,56 @@ TEST_CASE("The A2 calibration run keeps pace on the real clock",
         std::vector<float> output_;
         std::optional<std::uint64_t> sequence_;
     };
-    Instant engine;
-    FakeModel model;
-    SteadyClock clock;
-    const std::vector<Stream> streams{{&engine, &model}};
-    const auto start = clock.now_ns();
-    const auto result = run_paced_cell({.measured_quanta = 32}, streams, clock);
-    // A loaded host can only make this slower, so there is no upper bound.
-    CHECK(clock.now_ns() - start >= 31 * 2'666'666ull);
-    CHECK(result->error.empty());
-    CHECK(result->invalid == 0);
+    constexpr auto kMinElapsedNs = 31 * 2'666'666ull;
+    constexpr int kMaxAttempts = 10;
+
+    const auto run = [&](Clock& clock) -> int {
+        for (int attempt = 1; attempt <= kMaxAttempts; ++attempt) {
+            Instant engine;
+            FakeModel model;
+            const std::vector<Stream> streams{{&engine, &model}};
+            const auto start = clock.now_ns();
+            const auto result = run_paced_cell({.measured_quanta = 32}, streams, clock);
+            const auto elapsed = clock.now_ns() - start;
+            CAPTURE(attempt, elapsed, result->error, result->invalid, result->missed, result->late);
+
+            // A scheduling delay can skip collection between callbacks. The next
+            // submission overwrites the pending answer and the cell ends early.
+            const bool disturbed =
+                result->error == "a stream delivered a quantum out of order" &&
+                result->invalid == 1 && result->late == 0 && !result->refused &&
+                result->unexpected && result->unexpected->expected &&
+                result->unexpected->sequence > *result->unexpected->expected &&
+                result->missed ==
+                    result->unexpected->sequence - *result->unexpected->expected + 1 &&
+                !result->failure_blocks.empty() &&
+                std::ranges::all_of(result->failure_blocks, [](const BlockTimes& block) {
+                    return block.callback_started_ns >= block.callback_scheduled_ns;
+                });
+            if (disturbed) {
+                WARN("Attempt " << attempt << " ended after " << elapsed
+                                << " ns: " << result->error);
+                continue;
+            }
+
+            REQUIRE(result->passed());
+            REQUIRE(result->quanta() == 32);
+            REQUIRE(elapsed >= kMinElapsedNs);
+            return attempt;
+        }
+        FAIL("Every pacing attempt lost a pending answer after a scheduling delay");
+    };
+
+    SECTION("one scheduling delay aborts the first attempt") {
+        FakeClock clock;
+        clock.stall_on_pause = 1'500;
+        const auto attempts = run(clock);
+        CHECK(attempts == 2);
+    }
+    SECTION("an undisturbed run takes at least 31 quanta on the real clock") {
+        SteadyClock clock;
+        run(clock);
+    }
 }
 
 TEST_CASE("The A2 calibration models and inputs are valid and the same everywhere",

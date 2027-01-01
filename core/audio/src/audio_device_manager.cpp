@@ -218,7 +218,7 @@ bool AudioDeviceManager::save_selection(pulp::state::ApplicationProperties& prop
     // load()ed (so path_ is empty), point it at the platform-standard
     // location `user_settings_dir(app_name)/settings.json` so the
     // first save() succeeds without round-tripping through
-    // ApplicationProperties::save() (which is void).
+    // ApplicationProperties::save(), which also writes the common file.
     if (user.path().empty()) {
         const std::string dir = pulp::state::ApplicationProperties::user_settings_dir(props.app_name());
         return user.save(dir + "/settings.json");
