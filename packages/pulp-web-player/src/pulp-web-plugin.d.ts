@@ -21,8 +21,8 @@ export interface PulpWebTransport {
   readonly timeSig: readonly [number, number];
 }
 export interface PulpWebChannels {
-  readonly inputs: number;
-  readonly outputs: number;
+  readonly inputs: number | null;
+  readonly outputs: number | null;
 }
 export interface PulpWebPlugin {
   readonly parameters: ReadonlyArray<PulpWebParameter>;

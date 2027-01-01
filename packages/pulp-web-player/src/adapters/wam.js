@@ -34,7 +34,10 @@ function wrapWamInstance(ctx, wam) {
     // WAMv2's parameter port has no host timestamp field. The public facade
     // preserves atTime for adapters that can schedule it; this backend remains
     // immediate/block-quantized until a timestamp-capable WAM seam exists.
-    setParameter: (id, value, _atTime) => wam.setParameterValue(id, value),
+    setParameter: (id, value, atTime) => {
+      if (atTime !== undefined) throw new RangeError("parameter atTime is not supported by this adapter");
+      wam.setParameterValue(id, value);
+    },
     supportsTransport: typeof wam.setTransport === "function",
     setTransport: (t = {}) => {
       if (typeof wam.setTransport !== "function") {
@@ -58,8 +61,8 @@ function wrapWamInstance(ctx, wam) {
     get channels() {
       const d = wam.descriptor || {};
       return {
-        inputs: d.inputChannels ?? (d.hasAudioInput ? 2 : 0),
-        outputs: d.outputChannels ?? (d.hasAudioOutput ? 2 : 0),
+        inputs: Number.isInteger(d.inputChannels) && d.inputChannels >= 0 ? d.inputChannels : (d.hasAudioInput === false ? 0 : null),
+        outputs: Number.isInteger(d.outputChannels) && d.outputChannels >= 0 ? d.outputChannels : (d.hasAudioOutput === false ? 0 : null),
       };
     },
     supportsMidiScheduling: false,

@@ -63,6 +63,10 @@ export interface HostAdapter {
 
   /** Parameter metadata array (may resolve empty until the worklet is ready). */
   getParameterInfo(): Promise<ParameterInfo[]>;
+  /** Optional live metadata catalog, including a valid empty array. */
+  readonly parameters?: ParameterInfo[];
+  /** Null means the plug-in did not declare a bus width. */
+  readonly channels?: { inputs: number | null; outputs: number | null };
   /** Set a parameter by id. Fire-and-forget. */
   setParameterValue(id: number, value: number): void;
   /**
@@ -83,6 +87,8 @@ export interface HostAdapter {
   supportsTransport?: boolean;
   /** True only when sendMidi preserves an explicit AudioContext timestamp. */
   supportsMidiScheduling?: boolean;
+  /** Optional timed MIDI path; the required methods below cover immediate MIDI. */
+  sendMidi?: (bytes: Uint8Array, atTime?: number) => void;
   /** Transport updates require this method and a supported backend. */
   setTransport?: (t: { playing: boolean; bpm: number; ppq: number; timeSig: readonly [number, number] }) => void;
   /** Read a parameter by id. */
@@ -96,7 +102,7 @@ export interface HostAdapter {
   /** Opaque host-state blob (the shell wraps it in the PLST envelope). */
   getState(): Promise<Uint8Array>;
   /** Restore an opaque host-state blob. */
-  setState(bytes: Uint8Array): void;
+  setState(bytes: Uint8Array): void | Promise<void>;
 
   /**
    * Assignable handler the shell sets to receive plugin-produced MIDI.

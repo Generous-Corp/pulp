@@ -48,11 +48,16 @@ try {
   PulpWAM.createInstance = async () => ({
     descriptor: {}, audioNode: {}, parameters: [],
     getParameterInfo: async () => [],
+    setParameterValue: (id, value) => posts.push({ id, value }),
     setTransport: (value) => posts.push(value),
     destroy: () => { destroys++; },
   });
   const wam = await createWamAdapter({});
   assert.equal(wam.supportsTransport, true);
+  assert.throws(() => wam.setParameter(7, 0.5, 3), /atTime is not supported/);
+  assert.deepEqual(posts, [], "direct WAM scheduled setter cannot write");
+  wam.setParameter(7, 0.5);
+  assert.deepEqual(posts.pop(), { id: 7, value: 0.5 }, "direct WAM immediate setter still writes");
   const plugin = await createPulpWebPlugin(wam);
   plugin.setTransport(transport(90, 3.5));
   plugin.setTransport(transport(140, 7.25));
@@ -104,6 +109,10 @@ try {
   const ctx = { sampleRate: 48000, audioWorklet: { addModule: async () => {} } };
   const wclap = await createWclapAdapter(ctx, { dsp: "memory:plugin", processor: "memory:worklet" });
   assert.equal(wclap.supportsTransport, false);
+  assert.throws(() => wclap.setParameter(1, 0.5, 3), /atTime is not supported/);
+  assert.deepEqual(posts.map((message) => message.type), ["load"], "direct WebCLAP scheduled setter cannot write");
+  wclap.setParameter(1, 0.5);
+  assert.deepEqual(posts.pop(), { type: "param", id: 1, value: 0.5 }, "direct WebCLAP immediate setter still writes");
   const plugin = await createPulpWebPlugin(wclap);
   assert.throws(() => plugin.setTransport(transport(90, 3.5)), /transport is not supported/);
   assert.throws(() => wclap.setTransport(transport(140, 7.25)), /transport is not supported/);

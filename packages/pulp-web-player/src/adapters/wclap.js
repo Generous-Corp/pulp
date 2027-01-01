@@ -121,6 +121,8 @@ export async function createWclapAdapter(ctx, urls = {}, opts = {}) {
             isInstrument: !!m.descriptor.isInstrument,
             hasAudioInput: !!m.descriptor.hasAudioInput,
             hasAudioOutput: m.descriptor.hasAudioOutput !== false,
+            inputChannels: m.descriptor.inputChannels,
+            outputChannels: m.descriptor.outputChannels,
             hasMidiInput: !!m.descriptor.hasMidiInput,
             hasMidiOutput: !!m.descriptor.hasMidiOutput,
             hasState: !!m.descriptor.hasState,
@@ -254,7 +256,8 @@ export async function createWclapAdapter(ctx, urls = {}, opts = {}) {
     get parameters() { return paramInfo; },
     // The current worklet message carries no timestamp. Keep the facade seam
     // ready for a scheduled event path without claiming timing parity yet.
-    setParameter(id, value, _atTime) {
+    setParameter(id, value, atTime) {
+      if (atTime !== undefined) throw new RangeError("parameter atTime is not supported by this adapter");
       paramValues.set(id, value);
       node.port.postMessage({ type: "param", id, value });
     },
@@ -269,8 +272,8 @@ export async function createWclapAdapter(ctx, urls = {}, opts = {}) {
     },
     get channels() {
       return {
-        inputs: descriptor?.inputChannels ?? (descriptor?.hasAudioInput ? channelCount : 0),
-        outputs: descriptor?.outputChannels ?? (descriptor?.hasAudioOutput ? channelCount : 0),
+        inputs: Number.isInteger(descriptor?.inputChannels) && descriptor.inputChannels >= 0 ? descriptor.inputChannels : (descriptor?.hasAudioInput === false ? 0 : null),
+        outputs: Number.isInteger(descriptor?.outputChannels) && descriptor.outputChannels >= 0 ? descriptor.outputChannels : (descriptor?.hasAudioOutput === false ? 0 : null),
       };
     },
     supportsMidiScheduling: false,
@@ -310,7 +313,9 @@ export async function createWclapAdapter(ctx, urls = {}, opts = {}) {
       // caller's buffer (the shell reuses its `saved` snapshot across load/save).
       const u8 = bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes);
       if (u8.byteLength > MAX_STATE_BYTES) throw new RangeError("WebCLAP state payload exceeds limit");
-      await requestState({ type: "setState", bytes: u8 });
+      if (await requestState({ type: "setState", bytes: u8 }) !== true) {
+        throw new Error("WebCLAP state restore was refused");
+      }
     },
 
     get onMidiOut() { return onMidiOutCb; },

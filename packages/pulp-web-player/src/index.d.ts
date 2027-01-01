@@ -43,18 +43,40 @@ export interface OnReadyContext {
   root: HTMLElement;
 }
 
-export interface PlayerOptions extends WebPlayerUrls {
+export interface PlayerOptions {
   root?: HTMLElement;
   title?: string;
   subtitle?: string;
   mode?: string;
-  audioContext?: AudioContext;
+  dspUrl?: string;
+  processorUrl?: string;
+  paramRows?: number;
+  midiViz?: string;
+  synthUrls?: WebPlayerUrls;
+  galleryHref?: string;
+  sourceHref?: string;
+  hostLabel?: string;
+  hostDocsHref?: string;
+  tokensHref?: string;
+  fontHref?: string;
+  theme?: string;
+  inputGain?: number;
+  stateMemo?: boolean;
+  initialParams?: Record<string, number>;
+  choices?: Record<string, unknown>;
+  widgets?: Record<string, unknown>;
+  controllers?: unknown;
+  customUi?: unknown;
+  fileUpload?: unknown;
   createAdapter?: (ctx: BaseAudioContext, urls: WebPlayerUrls) => Promise<HostAdapter>;
   onReady?: (context: OnReadyContext) =>
     | void
     | { destroy?: () => void | Promise<void> }
     | Promise<void | { destroy?: () => void | Promise<void> }>;
-  [key: string]: unknown;
+}
+
+export interface ShellOptions extends PlayerOptions {
+  createAdapter: (ctx: BaseAudioContext, urls: WebPlayerUrls) => Promise<HostAdapter>;
 }
 
 /** Mount the shared player shell and return its lifecycle handle. */
@@ -69,7 +91,7 @@ export function createPulpWebPlugin(
 export function createWamAdapter(ctx: BaseAudioContext, urls?: WebPlayerUrls): Promise<HostAdapter>;
 export function createWclapAdapter(
   ctx: BaseAudioContext,
-  urls: WebPlayerUrls & { wasmUrl?: string; workletUrl?: string },
+  urls: { dsp?: string; processor?: string; wasmUrl?: string; workletUrl?: string },
   options?: Record<string, unknown>,
 ): Promise<HostAdapter>;
 
@@ -85,5 +107,5 @@ export function kindFor(parameter: ParameterInfo, override?: string): string;
 export function formatValue(parameter: ParameterInfo, value: number): string;
 export function initModality(root?: HTMLElement): void;
 
-export { mountDemo as mountShell };
+export function mountShell(options: ShellOptions): Promise<PlayerHandle>;
 export { mountDemo as default };

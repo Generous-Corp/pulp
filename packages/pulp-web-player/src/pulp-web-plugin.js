@@ -2,6 +2,7 @@
 // and WAM transport vocabulary into the stable, backend-neutral page API.
 
 import { disposeAdapterOnce } from "./disposable-adapter.js";
+import { midiMessage } from "./adapters/midi-message.js";
 
 function mapParameter(p) {
   return {
@@ -36,14 +37,21 @@ function rejectUnsupportedTransport(adapter) {
  */
 export async function createPulpWebPlugin(adapter, context = {}) {
   const raw = await adapter.getParameterInfo();
-  const info = raw.map(mapParameter);
-  const byId = new Map(info.map((p) => [p.id, p]));
+  let info = raw.map(mapParameter);
+  let byId = new Map(info.map((p) => [p.id, p]));
+  const refreshCatalog = () => {
+    const live = adapter.parameters;
+    if (!Array.isArray(live)) return;
+    info = live.map(mapParameter);
+    byId = new Map(info.map((p) => [p.id, p]));
+  };
   let dead = false;
   const ensureLive = () => { if (dead) throw new Error("PulpWebPlugin has been destroyed"); };
   return {
-    get parameters() { return info.slice(); },
+    get parameters() { refreshCatalog(); return info.slice(); },
     setParameter(id, value, atTime) {
       ensureLive();
+      refreshCatalog();
       const p = byId.get(String(id));
       if (!p) throw new RangeError(`unknown parameter: ${id}`);
       rejectUnsupportedTimestamp(adapter, atTime);
@@ -56,14 +64,15 @@ export async function createPulpWebPlugin(adapter, context = {}) {
       adapter.setTransport(t);
     },
     get latencySeconds() { return Number(adapter.latencySeconds) || 0; },
-    get channels() { return adapter.channels || { inputs: 0, outputs: 0 }; },
+    get channels() { return adapter.channels || { inputs: null, outputs: null }; },
     sendMidi(bytes, atTime) {
       ensureLive();
-      if (typeof adapter.sendMidi !== "function" ||
-          (atTime !== undefined && adapter.supportsMidiScheduling !== true)) {
-        throw new RangeError("MIDI atTime or MIDI input is not supported by this adapter");
-      }
-      adapter.sendMidi(bytes, atTime);
+      if (atTime !== undefined && (adapter.supportsMidiScheduling !== true ||
+          typeof adapter.sendMidi !== "function")) throw new RangeError("MIDI atTime is not supported by this adapter");
+      if (typeof adapter.sendMidi === "function") return adapter.sendMidi(bytes, atTime);
+      const { data, sysex } = midiMessage(bytes);
+      if (sysex) return adapter.sendSysex(data, 0);
+      return adapter.scheduleMidi(data[0], data[1], data[2] ?? 0, 0);
     },
     getState() { ensureLive(); return adapter.getState(); },
     async setState(bytes) { ensureLive(); await adapter.setState(bytes); },

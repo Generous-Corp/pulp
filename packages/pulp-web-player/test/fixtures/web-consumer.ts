@@ -47,4 +47,15 @@ export async function mountPage(): Promise<void> {
   await usePagePlugin(plugin);
   plugin.destroy();
   await mountDemo({ dspUrl: "./wam-dsp.js", processorUrl: "./wam-processor.js" });
+  await mountShell({ createAdapter: async () => adapter });
+  // @ts-expect-error the shell requires options and an adapter factory
+  await mountShell();
+  // @ts-expect-error the default mount does not accept adapter URL field names
+  await mountDemo({ dsp: "./wam-dsp.js" });
+  // @ts-expect-error the default mount does not accept processor URL field names
+  await mountDemo({ processor: "./wam-processor.js" });
+  // @ts-expect-error this shell does not forward a channel-count option
+  await mountDemo({ channelCount: 4 });
+  // @ts-expect-error this shell creates its own AudioContext
+  await mountDemo({ audioContext: new AudioContext() });
 }
