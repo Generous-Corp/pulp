@@ -650,6 +650,9 @@ pulp_test_data(pulp-test-spectral-codec NO_DEFINE
     PATHS test/fixtures/spectral-frame-codec/zero.hex
           test/fixtures/spectral-frame-codec/asymmetric.hex)
 
+pulp_add_test_suite(pulp-test-wavenet-cpu-reference
+    SOURCES test_wavenet_cpu_reference.cpp)
+
 # Spectral primitives: STFT/WOLA engine, pitch/time, formant, smoothing.
 pulp_add_test_suite(pulp-test-spectral-guarded-split
     SOURCES test_spectral_frame_engine_guarded.cpp

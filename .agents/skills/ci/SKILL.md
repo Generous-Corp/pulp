@@ -53,8 +53,9 @@ on a real PR. Do them in order.
    m5s `dev-overflow`), `gates.sh` compiles nothing and runs no diff-coverage.
    The build-free Python lanes (source-only selftests, workflow-lint, pr-fast,
    ctest-registered Python, and the sync job's fixture tests) still run there, at
-   `nice -n 19` and background QoS (`taskpolicy -b`), at most two suites at a time
-   (one when `PULP_BUILD_JOBS=1`), each lane under a wall-time cap
+   `nice -n 19` (no `taskpolicy` clamp: that throttles disk reads too), at most two suites at a time
+   (one when `PULP_BUILD_JOBS=1`), each suite with three times its registered time
+   limit (`--time-limit-scale 3`; CI keeps the registered one), each lane under a wall-time cap
    (`PULP_GATES_GATE_HOST_CAP_S`, default 600 s, via `run_capped.py`; the cap holds
    if the wrapper is killed, and a descendant that ignores TERM is SIGKILLed).
    Suites that configure or compile something (`--no-compile`: `test_object_deps`,
@@ -2108,8 +2109,8 @@ What it does **not** cover is GCC *behavior* — nothing is executed, so a
 construct both compilers accept but implement differently is still only caught
 by the Clang test lanes.
 
-MSVC sees PR code in one place: `windows-cli-compile.yml`, scoped to the CLI and
-MCP targets (see "Windows is nightly-only" below). Everything else Windows-only is
+On pull requests, `windows-cli-compile.yml` runs MSVC for the CLI, MCP server
+and LV2 manifest generator (see "Windows is nightly-only" below). Other Windows code is
 compiled by the nightly `cross-platform-check.yml` and by the release legs.
 
 Release-path configurations use `PULP_ENABLE_INSPECTOR=ON` starting at the
@@ -2862,7 +2863,7 @@ an awaited Spectr build ran background-throttled). Read a host's knobs with
 `tartci governor show`; `tartci governor explain` says what each class would get
 now, which is the first thing to run when a build reports a small `-j`.
 A denied `background` build runs leaseless at the host's `TARTCI_AGENT_FLOOR_QOS`.
-`taskpolicy -b` also throttles disk reads: on a busy host a build under it can
+`taskpolicy -b` and `-c utility` also throttle disk reads: on a busy host a build under it can
 stand still for minutes without an error, so check `ps -o pri` (4 = background)
 before looking for a hang.
 
@@ -6219,11 +6220,12 @@ tag: an MSVC-only error under `#ifdef _WIN32` (a helper defined twice in
 `tools/cli/kit_profile_verification.cpp`, C2668) failed the Windows legs of
 v0.897.3, v0.898.0 and v0.899.0 on 2026-10-03, and the nightly that should have
 caught it had been cancelled on both preceding nights.
-`windows-cli-compile.yml` compiles only `pulp-cli` and `pulp-mcp`, and only when
+
+`windows-cli-compile.yml` compiles `pulp-cli`, `pulp-mcp` and `pulp-lv2-ttlgen` when
 `tools/scripts/windows_cli_compile_scope.py` says the change can reach them
-(`tools/cli/`, `tools/mcp/`, `tools/cmake/`, or C/C++ carrying a Windows/MSVC
-marker) — ~3 merges a day, one hosted Windows job each, against the four jobs per
-PR this section removed. It is advisory. Its main-push runs post a
+(`tools/cli/`, `tools/mcp/`, `tools/lv2-ttlgen/`, its loader headers,
+`tools/cmake/`, or C/C++ carrying a Windows/MSVC marker). Each relevant change
+uses one hosted Windows job. It is advisory. Its main-push runs post a
 `Windows CLI compile verdict` check, which feeds a **blocking** pre-tag check in
 `auto-release.yml` (`windows_cli_release_precheck.py`): while the newest verdict
 for an ancestor of the tagged commit is a failure, the SDK tag is withheld and the
@@ -10573,6 +10575,13 @@ What it does:
   `COMMIT` and `SHA256SUMS`. The runner is a shared virtual Mac, so these timings
   follow its load; a quiet Mac can rerun them from the archive without a build.
   Take the archive only from a `schedule` run on `main`.
+- The build uses the compiler cache of the last scheduled run on `main`, which
+  the first shard uploads as `nightly-ccache` (kept three days)
+  (`tools/ci/nightly_ccache.py`). Each shard's summary shows the hits, the
+  misses and the build's minutes. A manual run reads that cache and leaves
+  none; a tier that calls this workflow builds cold. When there is no usable
+  cache, the step warns and the build is only slower, so keep the build budget
+  sized for a cold build.
 - On a **failed** run, opens or updates a single de-duplicated
   tracking issue and auto-closes it on the next green run — the same
   watchdog pattern as `auto-release-watchdog.yml` and
@@ -15085,7 +15094,23 @@ The workflows that check a merge, base, head or review-verdict commit (`build.ym
 ### Manual diagnosis jobs in `cross-platform-check.yml`
 
 The `x11-diagnosis` job runs only on a `workflow_dispatch` that names a ref, on hosted
-`ubuntu-24.04`. A job in a scheduled workflow still needs the schedule fork guard even
+`ubuntu-24.04`. Dispatch it from a throwaway branch at `main`, never from `main`:
+
+```bash
+git push origin origin/main:refs/heads/throwaway/x11-diagnosis
+ghapp workflow run cross-platform-check.yml --ref throwaway/x11-diagnosis \
+  -f x11_ref_a=<before> -f x11_ref_b=<after>
+```
+
+It builds and runs whatever code the refs name, and that code can write the Actions
+cache of the branch the run was started on even with no cache step in the job. Its
+first step therefore refuses the default branch, `release/*`, tags and any protected
+branch. CodeQL's `actions/cache-poisoning/poisonable-step` recognises no guard on a
+`workflow_dispatch`, so it can keep reporting this job, and `build.yml`'s `pr_number`
+path, while the guard holds. Do not rename the ref field to quiet it: that changes
+what the query matches, not what the job can write.
+
+A job in a scheduled workflow still needs the schedule fork guard even
 when its own condition cannot match a schedule, because the guard check reads the job
 entry, not its logic. Its governed build line is counted by
 `tools/ci/test_build_governance_paths.py`, so adding another `governed-build.sh cmake

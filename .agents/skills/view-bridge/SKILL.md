@@ -1379,6 +1379,12 @@ move `notify_attached()` back inline; it reintroduces the first-paint clip.
 Rationale + the view-config/first-paint root cause are in
 `.agents/skills/auv3/SKILL.md → "Logic OOP first-paint clip"`. The same controller also calls `set_design_viewport_top_align(true)` so the AU design anchors to the TOP of a taller host pane (REAPER FX-chain) like CLAP/VST3 instead of centering between bands — see the auv3 SKILL.
 
+**With a UI package the iOS controller has no ViewBridge.** The build defines
+`PULP_AUV3_VIEW_EDITOR=0`, which compiles `_bridge`, `_viewHost` and everything
+that uses them out of `au_view_controller_ios.mm`; only the contract view is left.
+Put new ViewBridge code in that file inside the guard, or the extension links
+Pulp's view layer beside the package's.
+
 **iOS editor sizing differs from macOS — it FILLS the pane.**
 `au_view_controller_ios.mm` deliberately does NOT pin a design viewport: it
 lays the root out at the actual pane bounds (via `resizeEditorToViewBounds` →
@@ -4548,6 +4554,14 @@ a shell. `StandaloneApp` recreates its audio system on every `start()`, so a
 settings UI must re-read `audio_system()` / `midi_system()` after an apply rather
 than cache them. Replace the default window with
 `StandaloneApp::set_settings_window_opener()`.
+
+## Host time in the standalone is only valid on CoreAudio
+
+On macOS the standalone passes the output callback's host time to the processor
+as `ProcessContext::host_time_ns`. Check `TransportField::HostTime` in
+`transport_validity` before you use it to line up a meter or an animation with
+the audio. The bit stays clear when CoreAudio gives no host time for a block, and
+on audio devices that do not fill `CallbackContext::host_time_valid`.
 
 ## Tests render offscreen by default; a visible window is opt-in
 

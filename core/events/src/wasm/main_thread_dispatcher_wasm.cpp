@@ -20,4 +20,11 @@ bool MainThreadDispatcher::has_backend() { return false; }
 
 bool MainThreadDispatcher::is_main_thread() { return false; }
 
+// StateStore references the posting entry point even though has_backend()
+// keeps the wasm path inline. Keep the shim link-complete without pulling in
+// the exception-using native dispatcher implementation.
+bool MainThreadDispatcher::call_async(Task) {
+    return false;
+}
+
 }  // namespace pulp::events

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "event_id": "20261231-main-listeners-on-main-20261231",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-31T23:26:31Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/state/include/pulp/state/listener_token.hpp",
+    "core/state/include/pulp/state/store.hpp",
+    "core/state/src/store.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Main parameter listeners now run on the main thread when no EventLoop is installed and another thread wrote the value. Vellum is past its framework transfer and changes its own copy of these files; it has the same code, and the fix is tracked in the Vellum issue.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1888",
+  "covers_commits": [
+    "99600b745c6b1ffbb26f9c890108090474c65c95",
+    "e0c5db6f25615c64082d8e63522b16d4d0a314ed"
+  ]
+}

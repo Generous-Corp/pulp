@@ -6,6 +6,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <pulp/format/ios_audio_session.hpp>
 
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <vector>
 
 using namespace pulp::format;
@@ -161,6 +164,38 @@ TEST_CASE("audio session listener replacement detaches the previous sink",
 
     set_ios_audio_session_listener({});
     REQUIRE_FALSE(emit_ios_audio_session_event(e));
+}
+
+TEST_CASE("audio session callback replacement is safe during emission",
+          "[ios][audio-session][threading]") {
+    std::atomic<bool> run{true};
+    std::atomic<int> calls{0};
+    PulpIosAudioSessionEvent e{};
+    e.event = PULP_IOS_AUDIO_EVENT_ROUTE_CHANGED;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+
+    std::thread emitter([&] {
+        while (run.load(std::memory_order_relaxed) && std::chrono::steady_clock::now() < deadline)
+            pulp_ios_audio_session_emit(&e);
+    });
+    std::thread replacer([&] {
+        // Go on until one event arrived: on a busy host the emitter can start
+        // after 2000 replacements are done.
+        for (int i = 0; i < 2000 || (calls.load(std::memory_order_relaxed) == 0 &&
+                                     std::chrono::steady_clock::now() < deadline);
+             ++i) {
+            set_ios_audio_session_listener([&](const PulpIosAudioSessionEvent&) {
+                calls.fetch_add(1, std::memory_order_relaxed);
+            });
+            set_ios_audio_session_listener({});
+        }
+        run.store(false, std::memory_order_relaxed);
+    });
+
+    replacer.join();
+    emitter.join();
+    set_ios_audio_session_listener({});
+    REQUIRE(calls.load(std::memory_order_relaxed) > 0);
 }
 
 TEST_CASE("to_string covers every event code",

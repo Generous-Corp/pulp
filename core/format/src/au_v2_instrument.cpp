@@ -476,7 +476,15 @@ OSStatus PulpAUInstrument::Initialize()
     // MIDI and SysEx payload storage belongs to the adapter, not the audio
     // callback. Reserve the full bounded block shape before Render() starts and
     // make overflow lossy rather than permitting an RT allocation.
-    midi_in_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
+    // Room for a full block and for every release a skipped block left behind.
+    midi_in_.reserve(kMaxEventsPerBlock + SkippedReleases::kMaxEvents, kMaxSysexPerBlock,
+                     kMaxSysexPayloadBytes);
+    skipped_releases_.clear();
+    // MIDI queued in an earlier render session must not sound in this one.
+    while (midi_in_queue_.try_pop()) {
+    }
+    while (sysex_in_queue_.try_pop()) {
+    }
     midi_out_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
     midi_in_.set_realtime_capacity_limit(true);
     midi_out_.set_realtime_capacity_limit(true);
@@ -577,6 +585,8 @@ bool PulpAUInstrument::CanScheduleParameters() const noexcept
 OSStatus PulpAUInstrument::HandleNoteOn(UInt8 inChannel, UInt8 inNoteNumber,
                                         UInt8 inVelocity, UInt32 inStartFrame)
 {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     auto me = midi::MidiEvent::note_on(inChannel, inNoteNumber, inVelocity);
     me.sample_offset = static_cast<int32_t>(inStartFrame);
     midi_in_queue_.try_push(me); // lock-free; dropped if full (flood backstop)
@@ -586,6 +596,8 @@ OSStatus PulpAUInstrument::HandleNoteOn(UInt8 inChannel, UInt8 inNoteNumber,
 OSStatus PulpAUInstrument::HandleNoteOff(UInt8 inChannel, UInt8 inNoteNumber,
                                          UInt8 inVelocity, UInt32 inStartFrame)
 {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     auto me = midi::MidiEvent::note_off(inChannel, inNoteNumber, inVelocity);
     me.sample_offset = static_cast<int32_t>(inStartFrame);
     midi_in_queue_.try_push(me);
@@ -594,6 +606,8 @@ OSStatus PulpAUInstrument::HandleNoteOff(UInt8 inChannel, UInt8 inNoteNumber,
 
 OSStatus PulpAUInstrument::HandleNonNoteEvent(UInt8 inStatus, UInt8 inChannel, UInt8 inData1,
                                               UInt8 inData2, UInt32 inStartFrame) {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     auto me = decode_midi_event(static_cast<uint8_t>(inStatus), static_cast<uint8_t>(inChannel),
                                 static_cast<uint8_t>(inData1), static_cast<uint8_t>(inData2));
     me.sample_offset = static_cast<int32_t>(inStartFrame);
@@ -602,6 +616,8 @@ OSStatus PulpAUInstrument::HandleNonNoteEvent(UInt8 inStatus, UInt8 inChannel, U
 }
 
 OSStatus PulpAUInstrument::HandleSysEx(const UInt8* inData, UInt32 inLength) {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     if (!inData || inLength == 0)
         return noErr;
     SysexChunk chunk;
@@ -682,6 +698,7 @@ OSStatus PulpAUInstrument::Render(AudioUnitRenderActionFlags& ioActionFlags,
     midi_in_.clear_sysex();
     midi_out_.clear();
     midi_out_.clear_sysex();
+    skipped_releases_.hand_over(midi_in_);
     while (auto ev = midi_in_queue_.try_pop())  // lock-free drain
         midi_in_.add(*ev);
     while (auto sx = sysex_in_queue_.try_pop()) // lock-free drain
@@ -693,8 +710,7 @@ OSStatus PulpAUInstrument::Render(AudioUnitRenderActionFlags& ioActionFlags,
         GetOutput(0)->GetStreamFormat().mSampleRate,
         static_cast<int>(inNumberFrames), offline_render_.offline());
 
-    apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_,
-                                            processor_->runtime_context().host.type);
+    apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_, bar_start_check_);
     block_timing_.publish(ctx, &inTimeStamp, 0);
 
     // Input bus views from the cached descriptor: the main input (index 0)
@@ -774,6 +790,7 @@ OSStatus PulpAUInstrument::Render(AudioUnitRenderActionFlags& ioActionFlags,
     // contended block renders silence.
     auto render_lock = state_restore_gate_.lock_for_render();
     if (!render_lock) {
+        skipped_releases_.keep(midi_in_);
         for (std::size_t b = 0; b < routed; ++b)
             silence_block(output_buses[b].buffer);
         return noErr;

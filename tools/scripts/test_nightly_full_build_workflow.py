@@ -127,6 +127,31 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertEqual(upload["with"]["name"], "nightly-ctest-junit-shard-${{ matrix.shard }}")
         self.assertEqual(upload["with"]["path"], "ctest-junit-shard-${{ matrix.shard }}.xml")
 
+    def test_only_the_scheduled_run_on_main_leaves_a_compiler_cache(self):
+        restore = self.steps["Restore the last night's compiler cache"]
+        pack = self.steps["pack_ccache"]
+        upload = self.steps["Upload the compiler cache"]
+        direct = "format('{0}', inputs.report_issue) == ''"
+        self.assertEqual(restore["if"], direct)
+        self.assertEqual(pack["if"].split(" && "), [
+            "always()", "matrix.shard == 1", "steps.build.outcome != 'skipped'",
+            "github.event_name == 'schedule'", "github.ref == 'refs/heads/main'", direct])
+        self.assertEqual(upload["if"], "always() && steps.pack_ccache.outcome == 'success'")
+        self.assertEqual(self.job["permissions"], {"actions": "read", "contents": "read"})
+        self.assertLessEqual(upload["with"]["retention-days"], 3)
+        # The script looks for this name, and unpacks this file into the
+        # directory the build uses.
+        sys.path.insert(0, str(ROOT / "tools" / "ci"))
+        import nightly_ccache
+        self.assertEqual(upload["with"]["name"], nightly_ccache.ARTIFACT)
+        self.assertEqual(self.steps["build"]["env"]["CCACHE_DIR"], "${{ runner.temp }}/nightly-ccache")
+        self.assertIn('--dir "${RUNNER_TEMP}/nightly-ccache"', restore["run"])
+        self.assertIn('--dir "${RUNNER_TEMP}/nightly-ccache" --output "${RUNNER_TEMP}/ccache.tar"', pack["run"])
+        self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/ccache.tar")
+        names = [step.get("id") or step.get("name") for step in self.job["steps"]]
+        order = [names.index(name) for name in ("Install ccache", restore["name"], "build", "test", "pack_ccache")]
+        self.assertEqual(order, sorted(order))
+
     def test_the_timing_tests_are_packed_whole_and_run_from_the_archive(self):
         names = list(self.steps)
         step, upload = self.steps["Pack the timing tests"], self.steps["Upload the timing tests"]
