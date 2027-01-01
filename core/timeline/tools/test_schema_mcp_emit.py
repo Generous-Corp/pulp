@@ -167,13 +167,13 @@ def main() -> int:
         "command batches exclude empty transactions",
         command_apply["inputSchema"]["properties"]["commands"]["minItems"] == 1,
     )
+    apply_schema = command_apply["inputSchema"]
     check(
-        "command apply requires exactly one project source",
-        command_apply["inputSchema"]["oneOf"]
-        == [
-            {"required": ["project"], "not": {"required": ["session_id"]}},
-            {"required": ["session_id"], "not": {"required": ["project"]}},
-        ],
+        "command apply describes the mutually exclusive project sources",
+        apply_schema["required"] == ["commands"]
+        and "exactly one of project or session_id" in command_apply["description"]
+        and "Omit session_id." in apply_schema["properties"]["project"]["description"]
+        and "Omit project." in apply_schema["properties"]["session_id"]["description"],
     )
     writer_profile_tools = [
         name
@@ -339,37 +339,13 @@ def main() -> int:
         export_tool["inputSchema"]["properties"]["accept_losses"]["uniqueItems"] is True
         and "force" not in export_tool["inputSchema"]["properties"],
     )
+    export_schema = export_tool["inputSchema"]
     check(
-        "export plan-only is an optional strict boolean",
-        export_tool["inputSchema"]["properties"]["plan_only"] == {
-            "type": "boolean",
-            "description": (
-                "Return the canonical loss manifest and required consent without "
-                "writing or publishing artifacts."
-            ),
-        }
-        and "plan_only" not in export_tool["inputSchema"]["required"]
-        and export_tool["inputSchema"]["required"] == ["format", "project"],
-    )
-    check(
-        "export schema separates outputless planning from publication",
-        export_tool["inputSchema"]["oneOf"]
-        == [
-            {
-                "properties": {"plan_only": {"const": True}},
-                "required": ["plan_only"],
-                "not": {
-                    "anyOf": [
-                        {"required": ["output"]},
-                        {"required": ["accept_losses"]},
-                    ]
-                },
-            },
-            {
-                "properties": {"plan_only": {"const": False}},
-                "required": ["output"],
-            },
-        ],
+        "export describes the two forms with an optional strict boolean",
+        export_schema["properties"]["plan_only"]["type"] == "boolean"
+        and export_schema["required"] == ["format", "project"]
+        and "omit output and accept_losses" in export_tool["description"]
+        and "supply output and leave plan_only unset or set it to false" in export_tool["description"],
     )
     check(
         "import documents the packaged DAWproject boundary",

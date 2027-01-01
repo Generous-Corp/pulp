@@ -22,6 +22,12 @@ headless and discoverable. The reference page should point agents to
 `pulp audio render`, `pulp audio validate doctor`, and `pulp audio validate
 compare`, including the JSON availability/reason and exit-code contract.
 
+Exercise the macOS and Linux shell installer in an isolated home.
+A partial archive must fail
+before it replaces the launcher, engine or MCP server. A cache listing
+needs matching version markers and CMake target declarations. Only a
+consumer build tests the libraries and dependencies.
+
 ## Project design import delegation
 
 `pulp import-design --project` forwards to `vellum import` before resolving
@@ -41,6 +47,20 @@ Vellum build and look for the real staged project import in verbose CTest
 output as well as the stub arguments and exit codes.
 
 ## Silent validation
+
+Keep plain `pulp-cpp version` ahead of update hooks. A measurement or
+installation can probe a binary while an upgrade is pending. The shellout
+test uses `version check` as the positive control for marker consumption.
+
+Keep `audio validate list` ahead of the update hooks. The launcher, `pulp-cpp`
+and `tools/mcp/mcp_audio_tools.cpp` read the rows from
+`tools/audio_validation_catalog.inc`. This listing starts no measurement engine.
+Only the list operation omits `file` in `pulp_audio_validate`.
+
+Keep the installed launcher and MCP version checks ahead of `audio render`
+and `audio validate` execution. Exercise the paired binaries with the
+`pulp-audio-release-pair` test. Discovery must remain independent of a render
+or analysis run.
 
 Keep `--input-signal` and MCP `input_signal` in sync. Validate time and
 frequency fields after resolving duration and rate so flag order is immaterial.

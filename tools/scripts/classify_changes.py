@@ -297,6 +297,7 @@ IOS_COMPILE_REQUIRED_PATTERNS = (
     "test/test_au_v2_contract_view.mm",
     "test/test_au_v3_contract_view.mm",
     "test/test_standalone_contract_editor.mm",
+    "test/test_editor_formats_x11.cpp",
     "test/cmake/au_v2_vellum_view_tests.cmake",
     "test/test_control_phase15_aggregate_e2e.cpp",
     "test/mac_objc_coload_probe.cpp",
@@ -319,6 +320,9 @@ IOS_COMPILE_REQUIRED_PATTERNS = (
     "test/test_isolated_clap_launch_budget.cpp",
     "test/test_isolated_clap_worker.cpp",
     "test/test_isolated_clap_worker_windows.cpp",
+    # The release-pair Python harness is named by the non-test CMake
+    # registration and must keep the iOS compile gate selected with it.
+    "test/test_audio_release_pair.py",
     "test/cmake/pulp_state_link_closure.cmake.in",
     "docs/contracts/**",
     "docs/status/*.schema.json",

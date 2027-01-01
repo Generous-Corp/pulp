@@ -573,9 +573,7 @@ TEST_CASE("control MCP bindings are generated from every canonical operation",
         }
     }
     REQUIRE(tools.find("\"required\":[\"instance_id\",\"input\"]") != std::string::npos);
-    REQUIRE(
-        tools.find("\"oneOf\":[{\"required\":[\"profile\"]},{\"required\":[\"operation_id\"]}]") !=
-        std::string::npos);
+    REQUIRE(tools.find("\"name\":\"pulp_control_grant_request\"") != std::string::npos);
 }
 
 TEST_CASE("sequencer transport loop operations reach the generic MCP catalog",
@@ -703,20 +701,45 @@ TEST_CASE("control MCP grant requests accept exactly one authority selector",
     auto state = std::make_shared<FakeState>();
     ControlMcpAdapter adapter(factory(state));
 
+    for (const auto* arguments : {
+             R"({"profile":"develop"})",
+             R"({"instance_id":"","profile":"develop"})",
+             R"({"instance_id":1,"profile":"develop"})",
+             R"({"instance_id":"instance-1"})",
+             R"({"instance_id":"instance-1","profile":"develop","operation_id":"operation-1"})",
+             R"({"instance_id":"instance-1","profile":"develop","operation_id":null})",
+             R"({"instance_id":"instance-1","profile":"","operation_id":"operation-1"})",
+             R"({"instance_id":"instance-1","profile":[]})",
+             R"({"instance_id":"instance-1","profile":"custom"})",
+             R"({"instance_id":"instance-1","operation_id":""})",
+             R"({"instance_id":"instance-1","operation_id":false})",
+             R"({"instance_id":"instance-1","profile":"develop","scope":"extra"})",
+         }) {
+        CAPTURE(arguments);
+        const auto refused = adapter.call_tool("pulp_control_grant_request", arguments);
+        CHECK(refused.find("invalid-arguments") != std::string::npos);
+    }
+    CHECK(state->grant_requests == 0);
+    CHECK(state->session_opens == 0);
+
+    for (const std::string profile : {"inspect-readonly", "observe", "develop"}) {
+        const auto result =
+            adapter.call_tool("pulp_control_grant_request",
+                              R"({"instance_id":"instance-1","profile":")" + profile + R"("})");
+        CHECK(choc::json::parse(result)["structuredContent"]["status"].getString() == "granted");
+    }
+    const auto read =
+        adapter.call_tool("pulp_control_grant_request",
+                          R"({"instance_id":"instance-1","operation_id":"dev.pulp.state/read@1"})");
+    CHECK(choc::json::parse(read)["structuredContent"]["status"].getString() == "granted");
     const auto operation = adapter.call_tool(
         "pulp_control_grant_request",
         R"({"instance_id":"instance-1","operation_id":"dev.pulp.runtime/evaluate@1"})");
     CHECK(operation.find("consent-required") != std::string::npos);
     CHECK(state->grant_authorities ==
-          std::vector<std::string>{"operation:dev.pulp.runtime/evaluate@1"});
-
-    const auto missing =
-        adapter.call_tool("pulp_control_grant_request", R"({"instance_id":"instance-1"})");
-    CHECK(missing.find("exactly one of profile or operation_id") != std::string::npos);
-    const auto conflicting = adapter.call_tool(
-        "pulp_control_grant_request",
-        R"({"instance_id":"instance-1","profile":"develop","operation_id":"dev.pulp.runtime/evaluate@1"})");
-    CHECK(conflicting.find("exactly one of profile or operation_id") != std::string::npos);
+          std::vector<std::string>{"profile:inspect-readonly", "profile:observe", "profile:develop",
+                                   "operation:dev.pulp.state/read@1",
+                                   "operation:dev.pulp.runtime/evaluate@1"});
 }
 
 TEST_CASE("control MCP and CLI semantics produce the same canonical service request",

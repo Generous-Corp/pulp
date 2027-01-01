@@ -14,7 +14,12 @@
       "requires_tools": ["uv"],
       "managed_by_pulp": true,
       "bundleable": false,
-      "bundle_note": "Developer/agent + CI tool only. Never linked into the MIT core or shipped in a plugin."
+      "bundle_note": "Developer/agent + CI tool only. Never linked into the MIT core or shipped in a plugin.",
+      "discovery": {
+        "command": "pulp audio validate list --json",
+        "status": "optional delegate",
+        "next_step": "Install explicitly with pulp tool install audio-quality-lab before pulp audio compare; discovery never installs tools."
+      }
     },
     "trace-processor": {
       "display_name": "Perfetto trace_processor",

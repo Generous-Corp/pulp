@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/drum/cymbal.hpp",
-  "fingerprint": "sha256:99a8c81b3359f87fa8e65201576d62fb78e652090d08e08b085fb0efefba0c30",
+  "fingerprint": "sha256:4f5077d5b460ca48112c127bc792b70a7250e0f7be8cb500b8ca02aee5511036",
   "include": "pulp/signal/drum/cymbal.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Existing drum catalog comb voice; delay taps account for the read-before-write sample while retaining damping and excitation paths. No new authoring capability."
 }

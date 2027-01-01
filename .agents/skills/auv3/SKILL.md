@@ -59,6 +59,10 @@ target.
 
 ## Core conventions
 
+The iOS audio-session bridge copies its listener under a mutex before invoking
+it. Tests that replace listeners concurrently must use a bounded worker loop so
+an emission or replacement failure reports as a test failure instead of hanging.
+
 ### `AUAudioUnit`, not `AUEffectBase`
 
 AU v3 uses `AUAudioUnit` as the plugin base class — Apple's modern,
@@ -429,6 +433,26 @@ when the package is not a target, when it needs shared runtime libraries, or
 extension for a UI that was asked for. `test/cmake/test_ios_auv3_ui_package.cmake`
 covers each case and that omitting `UI` changes nothing.
 
+`UI_ENGINE vellum` generates that package from the plug-in's parameters. With a
+package of either kind:
+
+- Every target of the extension, `<target>_Core` included, links
+  `pulp-format-core` and not `pulp::format`. The full target puts Pulp's own
+  `pulp/view` headers and definitions beside the package's, and the first sign
+  is a missing `vellum/view/audio_widgets.hpp`.
+- `PULP_AUV3_VIEW_EDITOR=0` removes the ViewBridge editor from
+  `au_view_controller_ios.mm`. Anything there that uses `_bridge` or `_viewHost`
+  belongs inside that guard. The early returns of `rebuildEditorIfReady` stay
+  outside it: the host may set the audio unit before or after the view loads, and
+  `test/ios/auv3_vellum_ui/controller_order.mm` checks both orders.
+- The generated editor has no maximum size and no fixed aspect on iOS, because the
+  host fixes the area. An editor with its own `max_width` or aspect stays at that
+  size and leaves the rest of the pane black.
+- Configure refuses a Vellum package below iOS 16.3, the minimum that the Vellum
+  libraries are built for.
+- The iOS Vellum SDK's Skia Dawn provider is a static library. Only a shared
+  provider is copied beside a binary.
+
 ### iOS AUv3 spawn-chain gotchas
 
 iOS AUv3 was historically "scaffolded but never actually loaded" — the
@@ -771,6 +795,21 @@ You MUST:
    → Pluginkit then registers the embedded extension
 
 The full recipe is in `tools/scripts/sign-notarize-auv3-mac.sh`.
+
+**Access beyond the default** (network, microphone, files) is declared with
+`PERMISSIONS` on `pulp_add_plugin()` / `pulp_add_ios_auv3()`, mapped by
+`tools/permissions/permissions.json`. Do not edit entitlement templates for one
+plug-in. See [Permissions](../../../docs/reference/cmake.md#permissions). A
+written entitlements file does nothing until the bundle is signed with it.
+
+Call `_pulp_permissions_check_arguments()` before parsing. It reads every original
+argument, and refuses a usage sentence with a semicolon, a repeated usage keyword
+and a permission keyword inside a quoted list: expanding `${ARGN}` would turn that
+text into recognized keywords. A `PARSE_ARGV` pass is not enough, because it keeps
+only the last occurrence. Other quoted lists such as `FORMATS "${formats}"` still
+split. When patching a template before
+`configure_file`, register the original in `CMAKE_CONFIGURE_DEPENDS`; tracking
+only the generated copy can leave a revoked entitlement in incremental output.
 
 For a local macOS discovery check, use an ad-hoc signature and the generated
 entitlements. This does not use a real signing identity or produce a release

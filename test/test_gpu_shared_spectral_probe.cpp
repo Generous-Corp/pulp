@@ -45,7 +45,8 @@ int run_case(unsigned n, unsigned h, unsigned c, bool impulse) {
     pulp::signal::SpectralFrameEngine cpu;
     cpu.prepare(
         {.fft_size = int(n), .analysis_hop = int(h), .channels = int(c), .max_block = int(h)});
-    std::vector<float> input(c * h), expected(c * h), actual(c * h);
+    const std::size_t block = std::size_t{c} * h;
+    std::vector<float> input(block), expected(block), actual(block);
     std::vector<const float*> in(c);
     std::vector<float*> out(c);
     for (unsigned ch = 0; ch < c; ++ch) {
@@ -99,8 +100,9 @@ int run_case(unsigned n, unsigned h, unsigned c, bool impulse) {
         report.adapter_name.empty() || report.runtime_write_buffer_calls ||
         report.runtime_copy_buffer_calls || report.runtime_map_async_calls ||
         report.imported_allocations != 6 || report.retired_success != 48 ||
-        report.retired_failure || report.cpu_input_bytes != 48 * c * h * sizeof(float) ||
-        report.cpu_output_bytes != 48 * c * h * sizeof(float))
+        report.retired_failure ||
+        report.cpu_input_bytes != 48 * std::size_t{c} * h * sizeof(float) ||
+        report.cpu_output_bytes != 48 * std::size_t{c} * h * sizeof(float))
         return 10;
     if (!gpu.release() || !gpu.diagnostics().physical_release_confirmed || gpu.prepared())
         return 11;
@@ -154,7 +156,8 @@ int capacity_case() {
 // Queue distinct masks before observing completion. Mutating the caller's table
 // after each successful submission must not alter any still-owned GPU slot.
 int live_gain_case(unsigned n, unsigned h, unsigned c) {
-    std::vector<float> initial(n / 2 + 1, 1.f), gains(initial), input(c * h), actual(c * h);
+    const std::size_t block = std::size_t{c} * h;
+    std::vector<float> initial(n / 2 + 1, 1.f), gains(initial), input(block), actual(block);
     auto created = Session::create_with_per_hop_gains({n, h, c, 48000, 3, initial});
     if (!created)
         return 40;
@@ -162,7 +165,7 @@ int live_gain_case(unsigned n, unsigned h, unsigned c) {
     pulp::signal::SpectralFrameEngine cpu;
     cpu.prepare(
         {.fft_size = int(n), .analysis_hop = int(h), .channels = int(c), .max_block = int(h)});
-    std::vector<float> expected(48 * c * h);
+    std::vector<float> expected(48 * block);
     std::vector<const float*> in(c);
     std::vector<float*> out(c);
     unsigned rng = 91234;
@@ -212,7 +215,7 @@ int live_gain_case(unsigned n, unsigned h, unsigned c) {
     auto report = gpu.diagnostics();
     if (report.runtime_write_buffer_calls || report.runtime_copy_buffer_calls ||
         report.runtime_map_async_calls || report.retired_success != 48 || report.retired_failure ||
-        report.cpu_input_bytes != 48 * (c * h + initial.size()) * sizeof(float))
+        report.cpu_input_bytes != 48 * (block + initial.size()) * sizeof(float))
         return 47;
     if (!gpu.release() || !gpu.diagnostics().physical_release_confirmed)
         return 48;

@@ -12,6 +12,13 @@ if(NOT IOS)
     return()
 endif()
 
+# The editor is Vellum's when this Pulp is configured with it, and the generated
+# editor of Pulp's own view layer otherwise.
+set(_pulp_sine_synth_ui "")
+if(PULP_ENABLE_PULP_VELLUM)
+    set(_pulp_sine_synth_ui UI_ENGINE vellum)
+endif()
+
 # The example opts in to the ios-auv3 template via the pulp_add_ios_auv3
 # helper in tools/cmake/PulpUtils.cmake.
 pulp_add_ios_auv3(
@@ -22,6 +29,7 @@ pulp_add_ios_auv3(
     SUBTYPE_CODE    PsSn
     AU_TYPE         aumu            # music device (instrument)
     VERSION         0.1.0
+    ${_pulp_sine_synth_ui}
     SOURCES
         src/sine_synth.cpp
         src/sine_synth.hpp

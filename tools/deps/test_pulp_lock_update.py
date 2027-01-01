@@ -264,7 +264,10 @@ class UpdaterTests(unittest.TestCase):
         fetcher.sums_extra.update({name: sha(data) for name, data in extra.items()})
         return fetcher
 
-    PUBLISHED = {key: sdk_archive_bytes(STAGEABLE + ((f"sdk/lib/{key}.a", key.encode()),))
+    # Each phone archive names its platform, which the updater's own check of the lock requires.
+    PUBLISHED = {key: sdk_archive_bytes(STAGEABLE + ((f"sdk/lib/{key}.a", key.encode()), (
+                     "sdk/mirror/share/provenance/platform/record.json",
+                     json.dumps({"schema": "vellum.framework-platform-closure.v1", "platform": key}).encode())))
                  for key in ("darwin-x64", "darwin-universal", "ios-device-arm64",
                              "ios-simulator-arm64", "android-arm64-v8a", "android-x86_64")}
 

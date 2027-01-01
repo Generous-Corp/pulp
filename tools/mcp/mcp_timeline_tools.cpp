@@ -11,13 +11,16 @@
 #include <pulp/timebase/compiled_tempo_map.hpp>
 #include <pulp/timeline/schema_json.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <filesystem>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -77,6 +80,14 @@ parse_timeline_arguments(const std::string& params_json) {
     result.absolute = root.find("absolute");
     result.after = root.find("after");
     return pulp::runtime::Ok(std::move(result));
+}
+
+const std::string* unexpected_member(const pulp::timeline::JsonValue& object,
+                                     std::initializer_list<std::string_view> fields) {
+    for (const auto& member : object.object)
+        if (std::ranges::find(fields, member.first) == fields.end())
+            return &member.first;
+    return nullptr;
 }
 
 std::string timeline_argument_error(std::string_view message) {
@@ -227,21 +238,37 @@ std::string handle_timeline_command_apply(const std::string& params_json) {
     auto arguments = parse_timeline_arguments(params_json);
     if (!arguments)
         return timeline_argument_error(arguments.error());
-    const auto* project = required_timeline_string(arguments.value().project);
-    const auto* session_id = required_timeline_string(arguments.value().session_id);
-    if ((project == nullptr) == (session_id == nullptr))
+    if (const auto* extra =
+            unexpected_member(arguments.value().parsed->root(),
+                              {"project", "session_id", "commands", "writer_profile",
+                               "idempotency_key", "expected_revision"}))
+        return timeline_argument_error("Error: unexpected timeline argument: " + *extra);
+    const auto* project_arg = arguments.value().project;
+    const auto* session_arg = arguments.value().session_id;
+    if ((project_arg == nullptr) == (session_arg == nullptr))
         return timeline_argument_error("Error: exactly one of project or session_id is required");
+    const auto* project = required_timeline_string(project_arg);
+    const auto* session_id = required_timeline_string(session_arg);
+    if (project == nullptr && session_id == nullptr)
+        return timeline_argument_error("Error: project or session_id must be a non-empty string");
     const auto* commands = arguments.value().commands;
     if (commands == nullptr || commands->kind != pulp::timeline::JsonValue::Kind::Array ||
         commands->array.empty())
         return timeline_argument_error("Error: commands must be a non-empty array");
+    for (const auto& command : commands->array)
+        if (const auto* extra = unexpected_member(command, {"type_name", "version", "data"}))
+            return timeline_argument_error("Error: unexpected command envelope member: " + *extra);
     const auto commands_json = arguments.value().parsed->raw(*commands);
     auto options = timeline_apply_options(arguments.value());
     if (!options)
         return timeline_argument_error(options.error());
-    if (session_id != nullptr)
+    if (session_id != nullptr) {
+        const auto* writer_profile = arguments.value().writer_profile;
+        if (writer_profile != nullptr && required_timeline_string(writer_profile) == nullptr)
+            return timeline_argument_error("Error: writer_profile must be a non-empty string");
         return timeline_result(
             apply_timeline_session(*session_id, commands_json, options.value()));
+    }
     // Both controls are session state: a stateless apply opens its own document
     // and keeps no retry record, so honouring either here would report a
     // deduplication or a staleness check that nothing performed.
@@ -333,6 +360,10 @@ std::string handle_timeline_export(const std::string& params_json) {
     auto arguments = parse_timeline_arguments(params_json);
     if (!arguments)
         return timeline_argument_error(arguments.error());
+    if (const auto* extra =
+            unexpected_member(arguments.value().parsed->root(),
+                              {"project", "format", "output", "accept_losses", "plan_only"}))
+        return timeline_argument_error("Error: unexpected timeline argument: " + *extra);
     const auto* project = required_timeline_string(arguments.value().project);
     const auto* format = required_timeline_string(arguments.value().format);
     if (project == nullptr || format == nullptr)
@@ -359,11 +390,14 @@ std::string handle_timeline_export(const std::string& params_json) {
     if (const auto* losses = arguments.value().accept_losses) {
         if (losses->kind != pulp::timeline::JsonValue::Kind::Array)
             return timeline_argument_error("Error: accept_losses must be an array");
+        std::unordered_set<std::string_view> seen;
         accepted_losses.reserve(losses->array.size());
         for (const auto& loss : losses->array) {
             if (loss.kind != pulp::timeline::JsonValue::Kind::String || loss.scalar.empty())
                 return timeline_argument_error(
                     "Error: every accept_losses entry must be a concept id");
+            if (!seen.insert(loss.scalar).second)
+                return timeline_argument_error("Error: accept_losses entries must be unique");
             accepted_losses.push_back(loss.scalar);
         }
     }

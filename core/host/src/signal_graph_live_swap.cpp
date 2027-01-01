@@ -711,16 +711,17 @@ SignalGraph::SwapResult SignalGraph::prepare_swap(double sample_rate,
         // control thread when a later edit collapses the wrapper (see
         // begin_swap_edit's fade-done reclaim). fade_ms == 0 keeps the instant switch.
         const int fade_ms = n->live_swap_policy.fade_ms;
-        if (fade_ms > 0 && r.old_slot) {
+        const auto& old_slot = restore.back().old_slot;
+        if (fade_ms > 0 && old_slot) {
             const auto fade_samples = static_cast<std::size_t>(
                 std::max<long long>(0, static_cast<long long>(
                     static_cast<double>(fade_ms) * sample_rate / 1000.0)));
             const auto curve = n->live_swap_policy.curve == LiveSwapCurve::Smoothstep
                                    ? signal::TransitionCurve::Smoothstep
                                    : signal::TransitionCurve::EqualPower;
-            n->plugin = std::make_shared<CrossfadePluginSlot>(
-                staged.slot, r.old_slot, fade_samples, curve,
-                staged.info.num_outputs, max_block_size);
+            n->plugin =
+                std::make_shared<CrossfadePluginSlot>(staged.slot, old_slot, fade_samples, curve,
+                                                      staged.info.num_outputs, max_block_size);
         } else {
             n->plugin = staged.slot;
         }

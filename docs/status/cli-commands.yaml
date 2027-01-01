@@ -496,6 +496,21 @@ commands:
           - name: --trust
             required: false
             description: A trusted signer public-key file (repeatable). No trusted key that matches the signer => REJECTED.
+  - name: music
+    status: experimental
+    summary: Validate deterministic, data-only music rule files.
+    subcommands:
+      - name: rules check
+        summary: Validate a music rule JSON document and report bounded diagnostics.
+        args:
+          - name: file
+            kind: positional
+            required: true
+          - name: --json
+            kind: flag
+            required: false
+    docs: reference/cli.md#music
+
   - name: pr
     status: usable
     summary: Compatibility wrapper for the Shipyard-managed PR flow. Defaults to `shipyard pr`, with explicit `github` and `manual` workflows for users who opt out of Shipyard tracking.
@@ -832,7 +847,7 @@ commands:
 
   - name: version
     status: usable
-    summary: Show, bump, or check version consistency across Pulp framework, plugin, changelog, and generated metadata surfaces.
+    summary: Show versions, bump a version, or check consistency. A plain pulp-cpp version leaves pending upgrades untouched.
     args:
       - name: --json
         kind: flag
@@ -2423,7 +2438,7 @@ commands:
 
   - name: audio
     status: experimental
-    summary: Render a plug-in, validate phase and group delay, aliasing and modulation sidebands, and analyze audio files. Manage offline audio model metadata, read reproducible WAV-first excerpt bundles, build streamed-sampler mip sidecars, run live/offline Audio Scope analysis, and render display-only spectrogram and waveform PNGs with sidecars.
+    summary: Render a plug-in, validate phase and group delay, aliasing and modulation sidebands, and analyze audio files. An installed release mismatch stops render and validate before measurement with exit 2 and recovery instructions. Manage offline audio model metadata, read reproducible WAV-first excerpt bundles, build streamed-sampler mip sidecars, run live/offline Audio Scope analysis, and render display-only spectrogram and waveform PNGs with sidecars.
     subcommands:
       - name: model list
         summary: List registered audio models with backend and tags
@@ -2658,6 +2673,12 @@ commands:
             required: false
           - name: --absolute-paths
             kind: flag
+      - name: validate list
+        summary: "List offline audio checks, MCP support and optional delegate status without starting a measurement engine"
+        args:
+          - name: --json
+            kind: flag
+            description: Emit pulp.audio.validate-discovery.v1 with operation status, prerequisites, and remedies
       - name: validate summarize
         summary: "Decode a WAV and print an agent-readable signal summary (peak/RMS/DC/pitch); --json emits pulp.audio.summarize.v1 with the input named by basename unless --absolute-paths"
         args:
@@ -2753,7 +2774,7 @@ commands:
             description: Maximum residual energy in dBc, default -60
           - name: --json
             kind: flag
-            description: Return typed evidence, phase checkpoints, loudness availability and reasons, including when the command exits 1 or 2
+            description: Return typed evidence for phase, latency, aliasing, sidebands or loudness. THD and response accept text output only.
           - name: --loudness
             kind: flag
           - name: --integrated-lufs-min
@@ -2788,8 +2809,12 @@ commands:
             kind: option
           - name: --threshold
             kind: option
+          - name: --align
+            kind: option
+            description: Select none, latency, varispeed:R, stretch:R, pitch:S or ratio:auto.
           - name: --json
             kind: option
+            description: Write the advisory report to this path.
       - name: plugin-inspect
         summary: "Load a third-party plugin in a disposable worker and emit its host-visible metadata, buses, latency, tail, and complete parameter API as pulp.audio.plugin-inspect.v1 JSON."
         args:
@@ -2817,7 +2842,23 @@ commands:
           - name: --out
             kind: option
             required: true
+          - name: --latency-report
+            kind: option
+            description: Write bundle latency evidence to this JSON path. Use noise for delayed-null or one impulse for marker.
+          - name: --latency-policy
+            kind: option
+            description: Choose delayed-null or marker with --latency-report.
+          - name: --latency-expect
+            kind: option
+            description: Expected latency in samples for the report.
+          - name: --latency-tolerance
+            kind: option
+            description: Allowed error in samples for the report.
+          - name: --latency-intrinsic
+            kind: option
+            description: Intrinsic delay in samples for marker only.
           - name: --duration-ms
+            description: Supply exactly one duration in milliseconds or frames.
             kind: option
             required: false
           - name: --duration-frames
@@ -2861,9 +2902,11 @@ commands:
             kind: option
             required: false
           - name: --param
+            description: Repeat for each event.
             kind: option
             required: false
           - name: --midi
+            description: Repeat for each event.
             kind: option
             required: false
           - name: --tail-ms
@@ -2903,7 +2946,7 @@ commands:
       - name: available
         summary: List SDK versions available on GitHub releases
       - name: status
-        summary: Show downloaded, locally-built, and immutable development SDKs
+        summary: List downloaded, local and development SDKs. A cache entry alone cannot confirm package completeness or the SDK a project selected.
       - name: clean
         summary: Remove all cached SDK versions and development SDK profiles
     docs: reference/cli.md#sdk

@@ -580,9 +580,12 @@ and v0.899.0 went unpublished on 2026-10-03 (a helper defined twice under
 
 **PR time (advisory).** `Windows CLI compile (MSVC)` configures exactly like the
 release's Windows legs (`test_windows_cli_compile_workflow.py` fails on drift)
-and builds `pulp-cli` and `pulp-mcp` with Ninja, `cl.exe` and a weekly ccache.
+and builds `pulp-cli`, `pulp-mcp` and `pulp-lv2-ttlgen` with Ninja, `cl.exe` and a
+weekly ccache. The release builds the generator independently of the other two
+targets. The required `workflow-lint` check also verifies the generator's
+include paths for the Windows loader.
 A `scope` job on ubuntu first runs the classifier and the Windows job runs only
-when the change can reach that compile: `tools/cli/`, `tools/mcp/`,
+when the change touches `tools/cli/`, `tools/mcp/`, `tools/lv2-ttlgen/`, the loader headers,
 `tools/cmake/`, or C/C++ outside `test/`, `examples/` and `external/` that names
 a Windows platform path or carries `_WIN32` / `_WIN64` / `_MSC_VER` /
 `WIN32_LEAN_AND_MEAN` / `NOMINMAX`. That was 39 of 556 merges in the two weeks
@@ -591,8 +594,8 @@ made `build.yml` drop Windows from PR heads. It is not a required check, but it
 is shaped to be one: the scope job always reports and an irrelevant change skips
 the compile job, so promotion needs a `merge_group` trigger and the ruleset
 entry, not a redesign. Its boundaries: it does not compile Windows code outside
-the CLI's link closure, and MSVC strictness in a file with no Windows marker is
-only caught here when the file is under `tools/cli/` or `tools/mcp/` (the
+these targets and their dependencies, and MSVC strictness in a file with no Windows marker is
+only caught here for inputs selected by the classifier (the
 nightly `cross-platform-check.yml` builds everything).
 
 **Release time (blocking).** The same workflow runs on every push to `main`

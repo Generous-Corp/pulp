@@ -27,6 +27,7 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <new>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -597,6 +598,8 @@ void StandaloneApp::render_audio_block(
         proc_ctx.process_mode = ProcessMode::Realtime;
         proc_ctx.render_speed_hint = RenderSpeedHint::Realtime;
         proc_ctx.position_samples = block_start_samples;
+        proc_ctx.host_time_ns = ctx.host_time_ns;
+        proc_ctx.transport_validity.set(TransportField::HostTime, ctx.host_time_valid);
         proc_ctx.is_playing = transport.playing;
         proc_ctx.is_recording = config_.transport_recording;
         proc_ctx.tempo_bpm = transport.tempo_bpm;
@@ -1324,11 +1327,7 @@ bool StandaloneApp::save_persisted_config(std::string_view app_name,
     user.set_bool(kKeyPlaying, config.transport_playing);
     user.set_bool(kKeyRecording, config.transport_recording);
 
-    // ApplicationProperties::save() walks both user + common files and
-    // returns void; check the user file's persisted path is non-empty as
-    // a proxy for "the platform let us pick a location to write to".
-    props.save();
-    return !user.path().empty();
+    return props.save();
 }
 
 std::optional<std::vector<uint8_t>> StandaloneApp::load_persisted_state(std::string_view app_name) {
@@ -1337,6 +1336,8 @@ std::optional<std::vector<uint8_t>> StandaloneApp::load_persisted_state(std::str
 
     state::ApplicationProperties props(app_name);
     props.load();
+    if (props.user_settings().unread())
+        throw std::bad_alloc(); // there may be a state; "nothing saved" would be wrong
     const auto text = props.user_settings().get_string(kKeyPluginState);
     if (!text || text->empty())
         return std::nullopt;
@@ -1361,8 +1362,7 @@ bool StandaloneApp::save_persisted_state(std::string_view app_name, std::span<co
     props.load(); // keep the device selection and any other keys already saved
     auto& user = props.user_settings();
     user.set_string(kKeyPluginState, runtime::base64_encode(blob.data(), blob.size()));
-    props.save();
-    return !user.path().empty();
+    return props.save();
 }
 
 // State parameters the user can change, hashed. Read-only parameters (meters)
@@ -1400,9 +1400,18 @@ void StandaloneApp::restore_persisted_state() {
     const std::string name = processor_->descriptor().name;
     if (name.empty())
         return;
-    state_persist_.active = true;
 
-    const auto blob = load_persisted_state(name);
+    std::optional<std::vector<uint8_t>> blob;
+    try {
+        blob = load_persisted_state(name);
+    } catch (const std::bad_alloc&) {
+        // Saving from here on would replace a state nobody has seen.
+        runtime::log_warn("Standalone: no memory to read the saved plug-in state for '{}'; "
+                          "starting clean and leaving it as it is",
+                          name);
+        return;
+    }
+    state_persist_.active = true;
     if (!blob) {
         runtime::log_info("Standalone: no saved plug-in state for '{}'; starting clean", name);
     } else {

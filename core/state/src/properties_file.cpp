@@ -1,13 +1,14 @@
 #include <pulp/state/properties_file.hpp>
 #include <pulp/platform/special_dir.hpp>
-#include <choc/text/choc_JSON.h>
+#include <pulp/runtime/json_text.hpp>
 #include <cerrno>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
-#include <sstream>
+#include <iterator>
 #include <filesystem>
+#include <new>
 
 namespace pulp::state {
 
@@ -41,60 +42,59 @@ static bool parse_property_double(const std::string& text, double& out) {
     return true;
 }
 
-bool PropertiesFile::load(std::string_view path) {
+bool PropertiesFile::load(std::string_view path) try {
+    unread_ = true;
     path_ = std::string(path);
-
     std::ifstream file(path_);
-    if (!file) return false;
-
-    std::ostringstream ss;
-    ss << file.rdbuf();
-    std::string content = ss.str();
-
-    if (content.empty()) {
-        values_.clear();  // Clear any stale state when loading empty file
-        return true;
-    }
-
-    try {
+    if (!file)
+        return unread_ = false;
+    const std::string content((std::istreambuf_iterator<char>(file)), {});
+    decltype(values_) next;
+    if (!content.empty()) {
         auto json = choc::json::parse(content);
-
-        if (!json.isObject()) return false;
-
-        values_.clear();
+        if (!json.isObject())
+            return unread_ = false;
         for (uint32_t i = 0; i < json.size(); ++i) {
             auto member = json.getObjectMemberAt(i);
             std::string key(member.name);
 
             if (member.value.isString())
-                values_[key] = std::string(member.value.getString());
+                next[key] = std::string(member.value.getString());
             else if (member.value.isBool())
-                values_[key] = member.value.getBool() ? "true" : "false";
+                next[key] = member.value.getBool() ? "true" : "false";
             else if (member.value.isInt32())
-                values_[key] = std::to_string(member.value.getInt32());
+                next[key] = std::to_string(member.value.getInt32());
             else if (member.value.isInt64())
-                values_[key] = std::to_string(member.value.getInt64());
+                next[key] = std::to_string(member.value.getInt64());
             else if (member.value.isFloat64())
-                values_[key] = std::to_string(member.value.getFloat64());
+                next[key] = std::to_string(member.value.getFloat64());
         }
-
-        return true;
-    } catch (...) {
-        return false;
     }
+    values_.swap(next);
+    unread_ = false;
+    return true;
+} catch (const std::bad_alloc&) {
+    return false;
+} catch (...) {
+    return unread_ = false;
 }
 
-bool PropertiesFile::save(std::string_view path) {
+bool PropertiesFile::save(std::string_view path) try {
+    if (unread_)
+        return false;
     path_ = std::string(path);
     return save_to(path_);
+} catch (const std::bad_alloc&) {
+    return false;
 }
 
 bool PropertiesFile::save() const {
-    if (path_.empty()) return false;
+    if (unread_ || path_.empty())
+        return false;
     return save_to(path_);
 }
 
-bool PropertiesFile::save_to(const std::string& dest) const {
+bool PropertiesFile::save_to(const std::string& dest) const try {
     auto parent = std::filesystem::path(dest).parent_path();
     if (!parent.empty()) {
         std::error_code ec;
@@ -103,7 +103,7 @@ bool PropertiesFile::save_to(const std::string& dest) const {
     auto obj = choc::value::createObject("settings");
     for (auto& [key, value] : values_)
         obj.addMember(key, value);
-    std::string json = choc::json::toString(obj, true);
+    const std::string json = runtime::json_text(obj, true);
 
     // Atomic save: write to a sibling temp file, fully flush it, then rename it
     // onto the destination. A crash, power loss, or full disk mid-write
@@ -133,6 +133,8 @@ bool PropertiesFile::save_to(const std::string& dest) const {
         return false;
     }
     return true;
+} catch (const std::bad_alloc&) {
+    return false; // out of memory: the file on disk is as it was
 }
 
 std::optional<std::string> PropertiesFile::get_string(std::string_view key) const {
@@ -206,6 +208,8 @@ ApplicationProperties::ApplicationProperties(std::string_view app_name)
     : app_name_(app_name) {}
 
 void ApplicationProperties::load() {
+    // Making a path can throw: until a file has been read, it is not saved over.
+    user_.unread_ = common_.unread_ = true;
     auto user_dir = user_settings_dir(app_name_);
     auto common_dir = common_settings_dir(app_name_);
 
@@ -213,12 +217,14 @@ void ApplicationProperties::load() {
     common_.load(common_dir + "/settings.json");
 }
 
-void ApplicationProperties::save() {
-    auto user_dir = user_settings_dir(app_name_);
-    auto common_dir = common_settings_dir(app_name_);
+bool ApplicationProperties::save() {
+    // Both paths first: once the user file is written, nothing may throw.
+    const auto user_file = user_settings_dir(app_name_) + "/settings.json";
+    const auto common_file = common_settings_dir(app_name_) + "/settings.json";
 
-    user_.save(user_dir + "/settings.json");
-    common_.save(common_dir + "/settings.json");
+    const bool saved = user_.save(user_file);
+    common_.save(common_file);
+    return saved;
 }
 
 std::string ApplicationProperties::user_settings_dir(std::string_view app_name) {
