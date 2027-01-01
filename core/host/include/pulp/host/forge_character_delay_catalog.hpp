@@ -162,10 +162,9 @@ inline CustomNodeType make_character_delay_node(Character character,
         float* out_left = out.channel_ptr(0);
         float* out_right = out.channel_ptr(1);
 
-        // One sample at a time so every knob is sample-accurate. The setters
-        // are a clamp and a store — the module smooths internally and only
-        // recomputes coefficients at its own control rate — so this costs an
-        // inlined call per param rather than a filter redesign per sample.
+        // Read every knob at its sample offset. A moving high cut updates
+        // the existing pair of SVFs immediately. Repeating a cutoff value
+        // is free of coefficient work, including the default bypass.
         for (int k = 0; k < n; ++k) {
             const auto offset = static_cast<std::int32_t>(k);
             s->delay.set_time_ms(params.value_at(kTimeMs, offset));
@@ -182,7 +181,7 @@ inline CustomNodeType make_character_delay_node(Character character,
 
             float left = in_left[static_cast<std::size_t>(k)];
             float right = in_right[static_cast<std::size_t>(k)];
-            s->delay.process(&left, &right, 1);
+            s->delay.process_with_feedback_only_tone(&left, &right, 1);
             out_left[static_cast<std::size_t>(k)] = left;
             out_right[static_cast<std::size_t>(k)] = right;
         }
@@ -252,7 +251,7 @@ inline ForgeNodeDescriptor character_delay_descriptor() {
          ForgeParamCurve::linear,
          {{"off", "Off", 0.0f}, {"on", "On", 1.0f}}},
         {"loop_high_cut_hz", kLoopHighCutHz, "Loop High Cut", "Hz",
-         "Softens successive repeats. The filter is bypassed at 20 kHz.",
+         "Keeps the first echo clear and softens later repeats. Bypassed at 20 kHz.",
          ForgeParamKind::continuous, ForgeParamCurve::logarithmic},
     };
     return d;

@@ -73,16 +73,16 @@ All six realizations use the same node-local parameters. IDs 1–10 retain their
 ranges and defaults for time, time offset, feedback, crossfeed, character amount,
 modulation rate, modulation depth, duck, freeze and reverse.
 
-Use `loop_high_cut_hz` (ID 11) to darken each repeat. It takes a frequency in
-Hz, with a logarithmic control from 200 to 20,000. An omitted value or 20,000
+Use `loop_high_cut_hz` (ID 11) to darken successive echoes after the first.
+Its logarithmic range is 200 to 20,000 Hz. An omitted value or 20,000
 bypasses the filter, so older graphs can be loaded without changing their
 sound. Older SDKs that only declare the first ten parameters need an upgrade
 before a generator can bind ID 11.
 
 For example, choose `delay.clean`, set time to 375 ms, feedback to 0.5,
 character amount to zero and `loop_high_cut_hz` to 3500. At 120 BPM this
-gives a dotted eighth with progressively softer highs. The first repeat passes
-through the filter once and every following repeat passes through it again.
+gives a dotted eighth with progressively softer highs. The first echo keeps the
+chosen character. The second passes through the high cut once, the third twice.
 Keep modulation depth at zero for fixed timing.
 
 Use `delay.tape` when slight drift is part of the sound. All nodes produce
@@ -208,6 +208,11 @@ preserve unity recirculation.
 | `latency_samples() const noexcept` | Always returns `0`. Internal physical-tape delay is compensated inside the requested echo time rather than reported to the host. |
 | `reset() noexcept` | Allocation-free. Clears delay, reverse, tone, solver, modulation, diffusion-tank, and detector state; reseeds noise sources; and snaps smoothing state and initial tank tap positions to current targets. Repeated renders after reset are deterministic. Call on the audio thread between blocks or while stopped, never concurrently with `process()`. |
 | `process(SampleType* left, SampleType* right, int num_samples) noexcept` | Processes stereo buffers in place and writes wet-only output. It is allocation-free after preparation. A null channel pointer is a no-op. Non-positive sample counts process no samples. |
+| `process_with_feedback_only_tone(SampleType* left, SampleType* right, int num_samples) noexcept` | Uses the same buffers and feedback path as `process()`. Only recirculated audio goes through the tone filters. The catalog uses this method to preserve the first echo. |
+
+Use `process()` to filter the first echo too. At the open filter settings the
+two methods produce identical audio. Both apply ducking and output diffusion
+after taking the feedback tap. Call only one method per block of samples.
 
 ### Diagnostic and validation methods
 

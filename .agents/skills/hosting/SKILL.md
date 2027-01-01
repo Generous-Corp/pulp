@@ -1796,8 +1796,10 @@ For a fixed-tempo echo that gets darker on each pass, choose `delay.clean`,
 keep modulation depth at zero and bind `loop_high_cut_hz` (node-local ID 11).
 It adjusts the cutoff of the two existing channel SVFs with a bounded scalar
 update. It never replaces the filters or prepares a tape-speed FIR bank.
-At 20,000 Hz it bypasses the extra stage. At 3,500 Hz it attenuates highs
-again on each pass through the feedback loop. A filter on the final wet
+At 20,000 Hz it bypasses the extra stage. The catalog uses
+`process_with_feedback_only_tone()`. At 3,500 Hz the first echo keeps the
+chosen character and every return loses more highs. Direct `process()`
+also filters the first echo. A filter on the final wet
 output only applies once. Test a moving cutoff under the allocation probe
 because testing the bypass alone skips every coefficient update. Verify
 echo spacing and relative high-frequency energy separately.

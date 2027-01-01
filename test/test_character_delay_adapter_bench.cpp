@@ -158,13 +158,13 @@ struct DirectRunner {
 
     void process_block_constant(std::uint64_t block_start) {
         apply_controls(delay, controls_at(block_start));
-        delay.process(audio.left.data(), audio.right.data(), kBlockFrames);
+        delay.process_with_feedback_only_tone(audio.left.data(), audio.right.data(), kBlockFrames);
     }
 
     void process_sample_automated(std::uint64_t block_start) {
         for (int i = 0; i < kBlockFrames; ++i) {
             apply_controls(delay, controls_at(block_start + static_cast<std::uint64_t>(i)));
-            delay.process(audio.left.data() + i, audio.right.data() + i, 1);
+            delay.process_with_feedback_only_tone(audio.left.data() + i, audio.right.data() + i, 1);
         }
     }
 

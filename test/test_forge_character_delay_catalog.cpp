@@ -327,7 +327,45 @@ TEST_CASE("Forge CharacterDelay bake produces its default repeat",
     CHECK(std::abs(repeat_sample - 16800) <= 96);
 }
 
-TEST_CASE("A baked delay can soften each repeat without moving the echo",
+TEST_CASE("An open catalog filter preserves each direct delay realization",
+          "[forge][character-delay][catalog][loop-tone]") {
+    for (const auto& mode : kRealizations) {
+        CAPTURE(mode.type_id);
+        const auto type = catalog::make_character_delay_node(mode.character, mode.tier);
+        DirectDelay before(type);
+        DirectDelay after(type);
+        FixedParamView params;
+        params.set(catalog::kTimeMs, 20.0f);
+        params.set(catalog::kCrossfeed, 0.25f);
+        // Prime both engines with the same targets, then compare the original
+        // block call with the catalog's sample-wise callback, including tails.
+        StereoBlock silent;
+        StereoBlock scratch;
+        for (auto* engine : {&before, &after}) {
+            engine->process(silent, scratch, params);
+            engine->type.reset(engine->instance);
+        }
+        auto& direct = static_cast<catalog::CharacterDelayInstance*>(before.instance)->delay;
+        float peak = 0.0f;
+        for (int block = 0; block < 64; ++block) {
+            StereoBlock input;
+            if (block == 0) {
+                input.left[0] = 0.4f;
+                input.right[31] = -0.2f;
+            }
+            StereoBlock output;
+            after.process(input, output, params);
+            direct.process(input.left.data(), input.right.data(), kFrames);
+            REQUIRE((output.left == input.left));
+            REQUIRE((output.right == input.right));
+            for (float x : output.left)
+                peak = std::max(peak, std::abs(x));
+        }
+        CHECK(peak > 1.0e-5f);
+    }
+}
+
+TEST_CASE("The feedback filter preserves the first echo and darkens the tail",
           "[forge][character-delay][catalog][loop-tone]") {
     constexpr pulp::state::ParamID cut = 11;
     const auto descriptor = catalog::character_delay_descriptor();
@@ -342,13 +380,13 @@ TEST_CASE("A baked delay can soften each repeat without moving the echo",
     // filter must reproduce the exact same signal, including the tail.
     constexpr int impulse = 48000;
     constexpr int interval = 18000; // Dotted eighth at 120 BPM.
-    const auto render = [](float hz, float amount) {
+    const auto render = [](float hz, float amount, float feedback = 0.34f) {
         BakedDelay fixture(catalog::make_character_delay_node(Character::clean));
         auto injector = fixture.baked().claim_param_injection(fixture.node);
         REQUIRE(injector.valid());
         pulp::state::ParameterEventQueue events;
         REQUIRE(events.push(immediate(catalog::kTimeMs, 375.0f)));
-        REQUIRE(events.push(immediate(catalog::kFeedback, 0.5f)));
+        REQUIRE(events.push(immediate(catalog::kFeedback, feedback)));
         REQUIRE(events.push(immediate(catalog::kCharacter, amount)));
         if (hz > 0)
             REQUIRE(events.push(immediate(cut, hz)));
@@ -358,7 +396,7 @@ TEST_CASE("A baked delay can soften each repeat without moving the echo",
             StereoBlock input;
             StereoBlock output;
             if (samples.size() == impulse)
-                input.left[0] = 0.5f;
+                input.left[0] = 0.25f;
             process_block(*fixture.result.processor, input, output);
             samples.insert(samples.end(), output.left.begin(), output.left.end());
             REQUIRE(std::all_of(output.right.begin(), output.right.end(),
@@ -382,10 +420,14 @@ TEST_CASE("A baked delay can soften each repeat without moving the echo",
             high += delta * delta;
         }
         CAPTURE(repeat, onset, pos);
-        REQUIRE(std::abs(onset - pos) <= repeat);
+        REQUIRE(std::abs(onset - pos) <= 2);
         REQUIRE(total > 1.0e-7);
         return high / total;
     };
+    // Without recirculation, even the lowest cutoff must be transparent.
+    // Filtering the wet output too would fail this check.
+    CHECK((render(200.0f, 0.0f, 0.0f) == render(20000.0f, 0.0f, 0.0f)));
+
     // Clean at 0.5 already has a 12 kHz low-pass in its own loop. Test
     // the additional tone control both with and without that coloration.
     for (float amount : {0.0f, 0.5f}) {
@@ -395,9 +437,12 @@ TEST_CASE("A baked delay can soften each repeat without moving the echo",
         const auto filtered = render(3500.0f, amount);
         REQUIRE(legacy == open);
 
+        // Compare the complete first-echo window. Fractional interpolation
+        // can start the next echo a few samples before its nominal grid point.
+        CHECK(std::equal(open.begin(), open.begin() + impulse + interval + 512, filtered.begin()));
         const auto reference = brightness(open, 1);
-        auto previous = reference;
-        for (int repeat = 1; repeat <= 3; ++repeat) {
+        auto previous = brightness(filtered, 1);
+        for (int repeat = 2; repeat <= 3; ++repeat) {
             const auto current = brightness(filtered, repeat);
             const auto baseline = brightness(open, repeat);
             CAPTURE(repeat, current, previous, baseline);
