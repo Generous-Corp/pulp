@@ -430,6 +430,10 @@ Event::kPolyPressureEvent → MidiEvent::poly_pressure   (status 0xA0)
 Event::kDataEvent (type=kMidiSysEx) → midi_in_.add_sysex_copy(bytes, size, sampleOffset, 0.0)
 ```
 
+The MIDI 1.0 conversion rounds normalized note velocity to the nearest byte,
+clamps note-on to 1–127 and note-off to 0–127, and maps non-finite input to
+the corresponding minimum.
+
 **Poly (per-key) aftertouch is the exception to the `IMidiMapping` rule below**
 and is easy to miss for exactly that reason. `IMidiMapping`'s controller space
 is 130 slots per channel — 128 CCs plus *channel* aftertouch and pitch bend —

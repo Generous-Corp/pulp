@@ -118,7 +118,7 @@ if(NOT TARGET yogacore)
     else()
         FetchContent_Declare(yoga
             GIT_REPOSITORY https://github.com/facebook/yoga.git
-            GIT_TAG v3.2.1
+            GIT_TAG v3.2.2
             GIT_SHALLOW TRUE
             SOURCE_SUBDIR yoga)
     endif()

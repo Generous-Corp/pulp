@@ -385,46 +385,45 @@ public:
     }
 
     void publish(std::shared_ptr<const SampleResourcePageWindow> window) {
+        // Only publishers touch the ownership list. Readers pin the raw view
+        // before loading it, and never destroy a window on the render thread.
+        std::lock_guard lock(publish_mutex_);
+        if (auto previous = snapshot())
+            retired_.push_back(std::move(previous));
+        const auto* next = window.get();
         std::atomic_store_explicit(&window_, std::move(window), std::memory_order_release);
+        current_.store(next, std::memory_order_seq_cst);
+        // The shared total order makes a reader either visible here or observe
+        // the new pointer. Only a quiescent publisher releases retired pages.
+        if (readers_.load(std::memory_order_seq_cst) == 0)
+            retired_.clear();
         page_misses_.store(0, std::memory_order_relaxed);
         last_miss_frame_.store(0, std::memory_order_relaxed);
     }
 
     void clear() {
-        std::shared_ptr<const SampleResourcePageWindow> empty;
-        std::atomic_store_explicit(&window_, std::move(empty), std::memory_order_release);
-        page_misses_.store(0, std::memory_order_relaxed);
-        last_miss_frame_.store(0, std::memory_order_relaxed);
+        publish(std::shared_ptr<const SampleResourcePageWindow>{});
     }
 
+    /// Control-side owning snapshot; shared ownership may use a library lock.
     std::shared_ptr<const SampleResourcePageWindow> snapshot() const {
         return std::atomic_load_explicit(&window_, std::memory_order_acquire);
     }
 
     float sample_or_zero(uint32_t channel, uint64_t frame) const noexcept {
-        const auto window = snapshot();
-        if (!window) {
-            record_miss(frame);
-            return 0.0f;
-        }
-
-        const auto* page = window->find_page(frame);
-        if (!page) {
-            record_miss(frame);
-            return 0.0f;
-        }
-
-        return page->sample(channel, frame);
+        const ReadScope scope(*this);
+        return sample_from(scope.window, channel, frame);
     }
 
     void read_channel(float* dest,
                       uint32_t channel,
                       uint64_t start_frame,
                       uint64_t frame_count) const noexcept {
-        if (!dest) return;
-        for (uint64_t i = 0; i < frame_count; ++i) {
-            dest[i] = sample_or_zero(channel, start_frame + i);
-        }
+        if (!dest || frame_count == 0)
+            return;
+        const ReadScope scope(*this);
+        for (uint64_t i = 0; i < frame_count; ++i)
+            dest[i] = sample_from(scope.window, channel, start_frame + i);
     }
 
     SampleResourcePageHandoffDiagnostics diagnostics() const {
@@ -438,13 +437,49 @@ public:
         };
     }
 
-private:
+  private:
+    class ReadScope {
+      public:
+        explicit ReadScope(const SampleResourcePageHandoff& owner) noexcept : owner_(owner) {
+            owner_.readers_.fetch_add(1, std::memory_order_seq_cst);
+            window = owner_.current_.load(std::memory_order_seq_cst);
+        }
+        ~ReadScope() {
+            owner_.readers_.fetch_sub(1, std::memory_order_seq_cst);
+        }
+        ReadScope(const ReadScope&) = delete;
+        ReadScope& operator=(const ReadScope&) = delete;
+        const SampleResourcePageWindow* window = nullptr;
+
+      private:
+        const SampleResourcePageHandoff& owner_;
+    };
+
+    float sample_from(const SampleResourcePageWindow* window, uint32_t channel,
+                      uint64_t frame) const noexcept {
+        const auto* page = window ? window->find_page(frame) : nullptr;
+        if (!page) {
+            record_miss(frame);
+            return 0.0f;
+        }
+        return page->sample(channel, frame);
+    }
+
     void record_miss(uint64_t frame) const noexcept {
         page_misses_.fetch_add(1, std::memory_order_relaxed);
         last_miss_frame_.store(frame, std::memory_order_relaxed);
     }
 
+    // Retired windows remain owned until publish/clear observes no readers.
+    // Continuous overlapping reads can defer reclamation across publications.
+    // Destruction releases the remaining windows and requires stopped readers.
+    std::mutex publish_mutex_;
+    std::vector<std::shared_ptr<const SampleResourcePageWindow>> retired_;
     std::shared_ptr<const SampleResourcePageWindow> window_;
+    std::atomic<const SampleResourcePageWindow*> current_{nullptr};
+    mutable std::atomic<std::uint32_t> readers_{0};
+    static_assert(std::atomic<const SampleResourcePageWindow*>::is_always_lock_free);
+    static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
     mutable std::atomic<uint64_t> page_misses_{0};
     mutable std::atomic<uint64_t> last_miss_frame_{0};
 };

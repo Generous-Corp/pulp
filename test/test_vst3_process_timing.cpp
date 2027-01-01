@@ -8,6 +8,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "support/note_velocity_cases.hpp"
+
 #include <pulp/format/processor.hpp>
 #include <pulp/format/vst3_adapter.hpp>
 #include <pulp/host/graph_event_contract.hpp>
@@ -500,7 +502,8 @@ std::unique_ptr<format::Processor> make_no_output_probe() {
 
 } // namespace
 
-TEST_CASE("VST3 runs a processor that declares no output bus", "[process-timing][vst3]") {
+TEST_CASE("VST3 round-trips notes through a processor with no audio buses",
+          "[process-timing][vst3][note-velocity]") {
     g_midi_effect_calls = 0;
     HostApp app;
     format::vst3::PulpVst3Processor processor{&make_no_output_probe};
@@ -514,29 +517,42 @@ TEST_CASE("VST3 runs a processor that declares no output bus", "[process-timing]
     REQUIRE(processor.setActive(true) == Steinberg::kResultOk);
     (void)processor.setProcessing(true);
 
-    Steinberg::Vst::EventList in_events(4);
-    Steinberg::Vst::EventList out_events(4);
-    Steinberg::Vst::Event note{};
-    note.type = Steinberg::Vst::Event::kNoteOnEvent;
-    note.sampleOffset = 5;
-    note.noteOn.pitch = 60;
-    note.noteOn.velocity = 0.8f;
-    note.noteOn.noteId = -1;
-    in_events.addEvent(note);
-
     Steinberg::Vst::ProcessData data{};
     data.processMode = Steinberg::Vst::kRealtime;
     data.symbolicSampleSize = Steinberg::Vst::kSample32;
     data.numSamples = 64;
-    data.inputEvents = &in_events;
-    data.outputEvents = &out_events;
-    REQUIRE(processor.process(data) == Steinberg::kResultOk);
+    pulp::test::check_note_velocity_cases<float>([&](float velocity, int on, int off) {
+        using Steinberg::Vst::Event;
+        CAPTURE(velocity);
+        Steinberg::Vst::EventList in_events(2);
+        Steinberg::Vst::EventList out_events(2);
+        Event note{};
+        note.type = Event::kNoteOnEvent;
+        note.sampleOffset = 5;
+        note.noteOn = {.pitch = 60, .velocity = velocity, .noteId = -1};
+        REQUIRE(in_events.addEvent(note) == Steinberg::kResultOk);
+        note.type = Event::kNoteOffEvent;
+        note.sampleOffset = 18;
+        note.noteOff = {.pitch = 60, .velocity = velocity, .noteId = -1};
+        REQUIRE(in_events.addEvent(note) == Steinberg::kResultOk);
 
-    CHECK(g_midi_effect_calls == 1);
-    REQUIRE(out_events.getEventCount() == 1);
-    Steinberg::Vst::Event sent{};
-    REQUIRE(out_events.getEvent(0, sent) == Steinberg::kResultOk);
-    CHECK(sent.sampleOffset == 5);
+        data.inputEvents = &in_events;
+        data.outputEvents = &out_events;
+        const auto calls_before = g_midi_effect_calls;
+        REQUIRE(processor.process(data) == Steinberg::kResultOk);
+        CHECK(g_midi_effect_calls == calls_before + 1);
+
+        REQUIRE(out_events.getEventCount() == 2);
+        Event sent{};
+        REQUIRE(out_events.getEvent(0, sent) == Steinberg::kResultOk);
+        REQUIRE(sent.type == Event::kNoteOnEvent);
+        CHECK(sent.sampleOffset == 5);
+        CHECK(sent.noteOn.velocity == on / 127.0f);
+        REQUIRE(out_events.getEvent(1, sent) == Steinberg::kResultOk);
+        REQUIRE(sent.type == Event::kNoteOffEvent);
+        CHECK(sent.sampleOffset == 18);
+        CHECK(sent.noteOff.velocity == off / 127.0f);
+    });
 
     processor.setProcessing(false);
     processor.setActive(false);
