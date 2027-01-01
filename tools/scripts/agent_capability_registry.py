@@ -202,6 +202,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         "capability_keys": [],
         "rationale": "Audio device enumeration and callback contract used by standalone hosts. The callback carries an optional host time with a validity flag that stays false on devices without one; no separate installed agent capability.",
     },
+    {
+        'include': 'pulp/signal/pitched_feedback_delay.hpp',
+        'fingerprint': 'sha256:466619552673703a8ecb665c58b8efaaedc57f0920b4c093604ebe1ae9b15219',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Prepared feedback delay infrastructure with bounded ring storage and optional in-loop processing; no independent installed agent capability.',
+    },
     {'include': 'pulp/signal/character_delay/primitives.hpp', 'fingerprint': 'sha256:8f6d360cc5ff62363b96182a1bc32fec9f17dd16e6ebc2a2b6369285f94c8851', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Shared delay-loop filter and state primitives; inverse shelves preserve the forward cutoff clamp and invert the prewarped pole without changing sample loops.'},
     {'include': 'pulp/audio/sample_heritage_engine.hpp', 'fingerprint': 'sha256:be05157c7cc2d5d1d48f418e78f80350a96db7376e7ebf3996c359d8365487d1', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Prepared sampler heritage execution and fixed-capacity filter state; processing infrastructure behind the sampler rather than an independent authoring capability.'},
     {'include': 'pulp/audio/sample_heritage_voice_dsp.hpp', 'fingerprint': 'sha256:ce2acce9f6864255ae7d1c3734bd8f69d0e25b184e6eea42f94c39b4d0f3c623', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Typed per-voice heritage block execution with prepared coefficients and fixed filter storage; shared sampler processing infrastructure.'},
@@ -354,7 +361,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
 
     {'include': 'pulp/midi/synthesiser.hpp', 'fingerprint': 'sha256:2611124e14f31cf1481b9605e99d6bdff7c46fe751073ff1922b01e73e97522c', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Polyphonic voice allocator used by instrument processors; reviewed when panic() was added. Not a generator-facing capability.'},
     {'include': 'pulp/midi/panic.hpp', 'fingerprint': 'sha256:5de1b463081d7a2bb4c01c83886bc2b341d54b492c43259dace4a944b67e5495', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Pure MIDI 1.0 panic message generation and held-note offs used by processors and adapters; not a generator-facing capability.'},
-    {'include': 'pulp/audio/audio_device_manager.hpp', 'fingerprint': 'sha256:f6a0109662da123a56a199f8581b5a3d8160b1c44701a283ecb4665c5eabdb6b', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Application-level audio and MIDI device manager: persistence, enabled-input reconnection and hotplug policy used by hosts; not a generator-facing capability.'},
+    {'include': 'pulp/audio/audio_device_manager.hpp', 'fingerprint': 'sha256:affdc69a4cd096da5abe3cb8d74acc1f40b7cbcd65e2d6a9d0bc866821db36c1', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Application-level audio and MIDI device manager: persistence, enabled-input reconnection and hotplug policy used by hosts; not a generator-facing capability.'},
     {'include': 'pulp/audio/output_device_session.hpp', 'fingerprint': 'sha256:b1535a471e5e3531a8bacb5fa55ffb109190dda2f340982d143d6ee53aa878fa', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Host-side output device session: keeps one output device open on the system default or a named device across unplug and replug; application plumbing, not a generator-facing capability.'},
     {'include': 'pulp/audio/pcm_capabilities.hpp', 'fingerprint': 'sha256:d52260fa3447b8c4b48ca1a52e2113cf9c6a3b37b73f2ec0e7ebd43da78d6ed3', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Pure conversion of driver-reported PCM ranges into DeviceInfo lists for the ALSA backend; not a generator-facing capability.'},
     {'include': 'pulp/midi/keyboard_state.hpp', 'fingerprint': 'sha256:34651c7b16a73f0fcc14469e5652039d8350319f4907febad08db449fea8cc34', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Held-key tracker for on-screen keyboards; now also honours All Sound Off and All Notes Off. Not a generator-facing capability.'},

@@ -850,7 +850,10 @@ OSStatus PulpAUEffect::Initialize()
     // without heap allocation. Capacity-limited: add()/add_sysex_copy() drop
     // past the reserved bound instead of growing the underlying vectors
     // (matches the VST3/CLAP adapters).
-    midi_in_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
+    // Room for a full block and for every release a skipped block left behind.
+    midi_in_.reserve(kMaxEventsPerBlock + SkippedReleases::kMaxEvents, kMaxSysexPerBlock,
+                     kMaxSysexPayloadBytes);
+    skipped_releases_.clear();
     midi_out_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
     midi_in_.set_realtime_capacity_limit(true);
     midi_out_.set_realtime_capacity_limit(true);
@@ -1238,6 +1241,7 @@ OSStatus PulpAUEffect::ProcessBufferLists(AudioUnitRenderActionFlags& ioActionFl
     // here; aufx-typed effects simply find the queues empty. add_sysex_copy
     // (not add_sysex(vector)) copies into the buffer's pre-reserved realtime
     // payload pool instead of allocating a fresh heap vector per message.
+    skipped_releases_.hand_over(midi_in);
     while (auto ev = midi_in_queue_.try_pop())
         midi_in.add(*ev);
     while (auto sx = sysex_in_queue_.try_pop())
@@ -1249,8 +1253,8 @@ OSStatus PulpAUEffect::ProcessBufferLists(AudioUnitRenderActionFlags& ioActionFl
         GetSampleRate(), static_cast<int>(inFramesToProcess),
         offline_render_.offline());
 
-    apply_host_callbacks_to_process_context(
-        ctx, *this, playhead_prev_, processor_->runtime_context().host.type, slice_frame_offset_);
+    apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_, bar_start_check_,
+                                            slice_frame_offset_);
     block_timing_.publish(ctx, has_render_time_ ? &render_time_ : nullptr, slice_frame_offset_);
 
     // A normal AU render has no scheduled events, while ProcessScheduledSlice
@@ -1333,6 +1337,7 @@ OSStatus PulpAUEffect::ProcessBufferLists(AudioUnitRenderActionFlags& ioActionFl
     // read plugin state a restore is halfway through rewriting.
     auto render_lock = state_restore_gate_.lock_for_render();
     if (!render_lock) {
+        skipped_releases_.keep(midi_in);
         passthrough_block(output_view, input_view);
         return noErr;
     }

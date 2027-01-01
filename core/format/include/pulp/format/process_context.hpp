@@ -264,7 +264,9 @@ struct ProcessContext {
     /// bar start itself sends hosted CLAP, VST3 and AU v3 plug-ins one counted
     /// from beat 0, and hosted LV2 plug-ins only when its context has no
     /// validity mask.) A value the playhead does not lie in, when position and
-    /// meter are known, is left unavailable.
+    /// meter are known, is left unavailable. AU v2 also drops a value that
+    /// contradicts itself while the song plays, until the next start; until
+    /// then it can have been wrong for up to about a bar.
     /// Sources: VST3
     /// `barPositionMusic`; AU `currentMeasureDownBeat`; CLAP `bar_start`; LV2
     /// `time:beat - time:barBeat` of one Position. Unavailable on AAX, WAM,

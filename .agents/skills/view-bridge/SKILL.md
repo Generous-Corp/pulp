@@ -1358,6 +1358,12 @@ move `notify_attached()` back inline; it reintroduces the first-paint clip.
 Rationale + the view-config/first-paint root cause are in
 `.agents/skills/auv3/SKILL.md → "Logic OOP first-paint clip"`. The same controller also calls `set_design_viewport_top_align(true)` so the AU design anchors to the TOP of a taller host pane (REAPER FX-chain) like CLAP/VST3 instead of centering between bands — see the auv3 SKILL.
 
+**With a UI package the iOS controller has no ViewBridge.** The build defines
+`PULP_AUV3_VIEW_EDITOR=0`, which compiles `_bridge`, `_viewHost` and everything
+that uses them out of `au_view_controller_ios.mm`; only the contract view is left.
+Put new ViewBridge code in that file inside the guard, or the extension links
+Pulp's view layer beside the package's.
+
 **iOS editor sizing differs from macOS — it FILLS the pane.**
 `au_view_controller_ios.mm` deliberately does NOT pin a design viewport: it
 lays the root out at the actual pane bounds (via `resizeEditorToViewBounds` →

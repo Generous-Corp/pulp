@@ -655,8 +655,9 @@ void SignalGraph::run_reference_walk_(audio::BufferView<float>& output,
         auto& dl = cg->connection_delays[ci];
         if (dl.feedback_prev.empty()) continue;
         const float* src = src_rt.output_ptrs[sport];
-        std::memcpy(dl.feedback_prev.data(), src,
-                    sizeof(float) * static_cast<size_t>(num_samples));
+        // Keep nonfinite samples out of retained feedback history.
+        std::transform(src, src + num_samples, dl.feedback_prev.data(),
+                       [](float sample) { return std::isfinite(sample) ? sample : 0.0f; });
     }
 
     // Drain MidiInput nodes' audio-thread scratch so events consumed for THIS

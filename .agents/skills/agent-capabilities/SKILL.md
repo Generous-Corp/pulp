@@ -180,6 +180,13 @@ What the layout does not change: a capability row still lives in a shared
 still commits the installed `counts`, so two branches adding capabilities can
 still meet there.
 
+## Pitched feedback delay review
+
+`pulp/signal/pitched_feedback_delay.hpp` is reviewed infrastructure. The
+configured maximum delay bounds the echo time. Power-of-two ring padding
+only supports index wrapping. After formatting an edit to this header,
+refresh its registry fingerprint and regenerate its surface record.
+
 ## Convolver lifecycle review
 
 `pulp/signal/convolver.hpp` is reviewed infrastructure. Its synchronous IR
@@ -1242,6 +1249,8 @@ digest in the registry row and in
 `docs/status/agent-capability-surface/headers/<include>.json`, then run
 `--check`. Both files are mapped to this skill, so the edit also needs a
 SKILL.md touch or a `Skill-Update:` trailer.
+
+When a public audio header changes its lifetime or callback contract, refresh the mapped surface ledger and registry together, then add a regression test for the callback boundary before running the manifest check.
 
 ### Adding a function to an existing capability header costs NO contract bump
 
