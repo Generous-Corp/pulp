@@ -4843,8 +4843,9 @@ Ubuntu). The dedicated `x11-editor-gate.yml` workflow requires the target on
 x64 and ARM64 with the Vellum SDK that `pulp.lock` pins for each. If the
 lock pins none for one of them, that leg fails at configure, on main too. The check
 is not required. On a pull request it passes without building when the change cannot
-reach the suite; otherwise it fails unless every case ran and passed. Each push
-to main runs the whole suite, and a red run opens the
+reach the suite; otherwise it fails unless every case ran and passed. Main runs
+the whole suite; pushes arriving during a run are coalesced into the newest
+pending run. A red run opens the
 `off-gate red: x11-plugin-editor` issue, which the next green run closes. To run the
 suite on an Ubuntu machine, install the same packages, use the gate's configure
 line, build `pulp-test-editor-formats-x11`, and run

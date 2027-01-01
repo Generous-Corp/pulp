@@ -7,10 +7,11 @@ name: X11 editor gate
 #
 # Not a required check: Pulp requires no Linux check. On a pull request the job
 # decides inside whether the diff can reach the cases and passes in seconds when
-# it cannot. Every push to main runs all cases, and a red one opens or updates
+# it cannot. Main runs all cases; pushes during a run are coalesced into the
+# newest pending run. A red run opens or updates
 # the `off-gate red: x11-plugin-editor` issue (PARKED/linux), which the next
-# green one closes. A merge group is not tested: the push that follows it tests
-# the same commit. To make this check required, add the merge_group trigger.
+# green one closes. Merge groups are not tested. To make this check required,
+# add the merge_group trigger.
 on:
   pull_request:
   push:

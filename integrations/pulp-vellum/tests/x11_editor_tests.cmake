@@ -8,7 +8,7 @@ endif()
 find_program(PULP_XVFB_RUN xvfb-run)
 find_library(PULP_X11_XTEST_LIBRARY Xtst)
 find_path(PULP_X11_XTEST_INCLUDE_DIR X11/extensions/XTest.h)
-if(NOT PULP_X11_XTEST_LIBRARY OR NOT PULP_X11_XTEST_INCLUDE_DIR)
+if(NOT PULP_XVFB_RUN OR NOT PULP_X11_XTEST_LIBRARY OR NOT PULP_X11_XTEST_INCLUDE_DIR)
     return()
 endif()
 # The VST3 adapter also names Pulp's own view; this mode answers with none.
@@ -20,10 +20,8 @@ target_include_directories(pulp-test-editor-formats-x11 PRIVATE
 target_link_libraries(pulp-test-editor-formats-x11 PRIVATE
     pulp::format-clap-core clap pulp-vellum-scripted Catch2::Catch2WithMain
     "${PULP_X11_XTEST_LIBRARY}" X11)
-if(PULP_XVFB_RUN)
-    set_property(TARGET pulp-test-editor-formats-x11 PROPERTY
-        CROSSCOMPILING_EMULATOR "${PULP_XVFB_RUN};-a")
-endif()
+set_property(TARGET pulp-test-editor-formats-x11 PROPERTY CROSSCOMPILING_EMULATOR
+    "${PULP_XVFB_RUN};-a;${CMAKE_COMMAND};-E;env;PULP_X11_TEST_ALLOW_INPUT=1")
 include("${PULP_ROOT_DIR}/tools/cmake/PulpTestTimeout.cmake")
 pulp_scaled_test_timeout(_pulp_formats_x11_timeout 180)
 include(Catch)

@@ -2,12 +2,14 @@
 """Selftest for x11_editor_cases.py: a case that did not run is never a pass."""
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import x11_editor_cases as gate  # noqa: E402
@@ -44,6 +46,74 @@ class Results(unittest.TestCase):
         self.assertEqual(gate.missing_cases({f"{gate.TARGET}_NOT_BUILT"}), list(gate.CASES))
         self.assertEqual(gate.missing_cases(set(gate.CASES)), [])
 
+    def test_runner_requires_fresh_complete_successful_ctest_output(self) -> None:
+        for outcome in ("pass", "unregistered", "missing", "stale", "skipped", "failed", "exit"):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                stale = root / "x11-editor.junit.xml"
+                if outcome == "stale":
+                    stale.write_text(report(dict.fromkeys(gate.CASES, "run")), encoding="utf-8")
+                def ctest(args, **kwargs):
+                    if "--show-only=json-v1" in args:
+                        names = [] if outcome == "unregistered" else gate.CASES
+                        import json
+                        return subprocess.CompletedProcess(args, 0, json.dumps({"tests": [{"name": n} for n in names]}))
+                    statuses = dict.fromkeys(gate.CASES, "run")
+                    if outcome in ("skipped", "failed"):
+                        statuses[gate.CASES[0]] = "notrun" if outcome == "skipped" else "fail"
+                    if outcome not in ("missing", "stale"):
+                        Path(args[args.index("--output-junit") + 1]).write_text(report(statuses), encoding="utf-8")
+                    return subprocess.CompletedProcess(args, 1 if outcome == "exit" else 0)
+                with mock.patch.object(gate.subprocess, "run", side_effect=ctest):
+                    self.assertEqual(gate.run(root), 0 if outcome == "pass" else 1)
+
+    def test_report_symlink_never_changes_its_destination(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            victim = root / "victim"
+            victim.write_text("keep", encoding="utf-8")
+            build = root / "build"
+            build.mkdir()
+            try:
+                (build / "x11-editor.junit.xml").symlink_to(victim)
+            except OSError as exc:
+                self.skipTest(f"cannot create a symlink: {exc}")
+            def ctest(args, **kwargs):
+                if "--show-only=json-v1" in args:
+                    import json
+                    return subprocess.CompletedProcess(args, 0, json.dumps({"tests": [{"name": n} for n in gate.CASES]}))
+                Path(args[args.index("--output-junit") + 1]).write_text(report(dict.fromkeys(gate.CASES, "run")), encoding="utf-8")
+                return subprocess.CompletedProcess(args, 0)
+            with mock.patch.object(gate.subprocess, "run", side_effect=ctest):
+                gate.run(build)
+            self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
+
+    def test_changed_paths_preserve_quoted_unicode_and_rename_sides(self) -> None:
+        names = ["unicode-é"]
+        if os.name != "nt":
+            names.append('a "quote" é')
+        for filename in names:
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                def git(*args):
+                    return subprocess.run(["git", "-C", tmp, *args], check=True, capture_output=True)
+                git("init", "-q")
+                git("config", "user.email", "test@example.invalid")
+                git("config", "user.name", "Test")
+                git("config", "core.quotePath", "true")
+                (root / "core").mkdir()
+                (root / "core" / filename).write_text("same", encoding="utf-8")
+                git("add", ".")
+                git("commit", "-qm", "base")
+                git("branch", "base")
+                (root / "core" / filename).rename(root / "outside")
+                git("add", "-A")
+                git("commit", "-qm", "rename")
+                with mock.patch.object(gate, "REPO", root):
+                    paths = gate.changed_paths("base")
+                self.assertEqual(set(paths), {f"core/{filename}", "outside"})
+                self.assertTrue(gate.is_relevant(paths))
+
 
 class Contract(unittest.TestCase):
     def test_the_names_are_those_of_the_source(self) -> None:
@@ -72,6 +142,10 @@ foreach(dep IN ITEMS pulp-vellum-scripted Catch2::Catch2WithMain pulp::format-cl
 endforeach()
 set(PULP_X11_XTEST_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(PULP_X11_XTEST_LIBRARY Xtst)
+set(PULP_XVFB_RUN "${CMAKE_COMMAND}")
+if(MISSING STREQUAL "PULP_XVFB_RUN")
+    set(PULP_XVFB_RUN OFF)
+endif()
 if(MISSING MATCHES "^PULP_X11_")
     set(${MISSING} OFF)
 endif()
@@ -79,6 +153,10 @@ include("${MODULE}")
 if(TARGET pulp-test-editor-formats-x11)
     if(MISSING)
         message(FATAL_ERROR "Registered despite missing ${MISSING}")
+    endif()
+    get_property(emulator TARGET pulp-test-editor-formats-x11 PROPERTY CROSSCOMPILING_EMULATOR)
+    if(NOT emulator STREQUAL "${PULP_XVFB_RUN};-a;${CMAKE_COMMAND};-E;env;PULP_X11_TEST_ALLOW_INPUT=1")
+        message(FATAL_ERROR "Editor tests are not isolated: ${emulator}")
     endif()
     set_property(TARGET pulp-test-editor-formats-x11 PROPERTY LINKER_LANGUAGE CXX)
 elseif(NOT MISSING)
@@ -90,7 +168,7 @@ endif()
             (root / "CMakeLists.txt").write_text(fixture, encoding="utf-8")
             (root / "Catch.cmake").write_text("function(catch_discover_tests)\nendfunction()\n", encoding="utf-8")
             for i, missing in enumerate(("", "vst3-sdk", "pulp::format-clap-core", "PULP_X11_XTEST_LIBRARY",
-                                         "PULP_X11_XTEST_INCLUDE_DIR")):
+                                         "PULP_X11_XTEST_INCLUDE_DIR", "PULP_XVFB_RUN")):
                 with self.subTest(missing=missing):
                     result = subprocess.run(
                         ["cmake", "-S", tmp, "-B", str(root / str(i)), f"-DMODULE={gate.REPO / module}",

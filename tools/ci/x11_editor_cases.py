@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -76,13 +78,15 @@ def run(build_dir: Path) -> int:
     if absent:
         print(f"::error title=x11-editor::{TARGET} is not built, or lacks: " + "; ".join(absent))
         return 1
-    report = (build_dir / "x11-editor.junit.xml").resolve()
-    report.unlink(missing_ok=True)
-    select = "|".join(f"^{re.escape(case)}$" for case in CASES)
-    ctest = subprocess.run(
-        ["ctest", "--test-dir", str(build_dir), "-C", "Release", "--output-on-failure",
-         "--no-tests=error", "-R", select, "--output-junit", str(report)], check=False)
-    bad = problems(report.read_text(encoding="utf-8")) if report.is_file() else ["ctest wrote no report"]
+    # A private directory makes the output both fresh and immune to an existing
+    # report symlink in the build directory.
+    with tempfile.TemporaryDirectory(prefix="x11-editor-", dir=build_dir.resolve()) as tmp:
+        report = Path(tmp) / "report.xml"
+        select = "|".join(f"^{re.escape(case)}$" for case in CASES)
+        ctest = subprocess.run(
+            ["ctest", "--test-dir", str(build_dir), "-C", "Release", "--output-on-failure",
+             "--no-tests=error", "-R", select, "--output-junit", str(report)], check=False)
+        bad = problems(report.read_text(encoding="utf-8")) if report.is_file() else ["ctest wrote no report"]
     if ctest.returncode != 0:
         bad.append(f"ctest exited {ctest.returncode}")
     for line in bad:
@@ -93,9 +97,9 @@ def run(build_dir: Path) -> int:
 
 
 def changed_paths(base: str) -> list[str]:
-    diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", f"{base}...HEAD"], cwd=REPO,
-                          capture_output=True, text=True, encoding="utf-8", check=True)
-    return diff.stdout.splitlines()
+    diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...HEAD"], cwd=REPO,
+                          capture_output=True, check=True)
+    return [os.fsdecode(path) for path in diff.stdout.split(b"\0") if path]
 
 
 def main(argv: list[str] | None = None) -> int:

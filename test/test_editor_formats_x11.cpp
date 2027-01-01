@@ -10,7 +10,7 @@
 // timer fires, blue is constant. A click on the page sets Gain to 1.
 //
 // Needs an X server. Without one the cases fail, because a skip would hide the
-// whole route. ctest runs them under xvfb-run where that is installed. Only a
+// whole route. ctest runs them under xvfb-run. Only a
 // Linux build with Vellum's UI has this test.
 
 #include <catch2/catch_test_macros.hpp>
@@ -212,6 +212,10 @@ bool is_colour(const Rgb& pixel, int r, int g) {
 class HostWindow {
   public:
     HostWindow() {
+        // Direct execution must opt in before it can send input to a desktop.
+        const char* allow_input = std::getenv("PULP_X11_TEST_ALLOW_INPUT");
+        REQUIRE(allow_input != nullptr);
+        REQUIRE(std::strcmp(allow_input, "1") == 0);
         g_x_errors = 0;
         display_ = XOpenDisplay(nullptr);
         REQUIRE(display_ != nullptr); // no X server: a failure, never a skip
