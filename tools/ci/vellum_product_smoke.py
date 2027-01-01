@@ -35,10 +35,8 @@ STFT_STAGES = ("prepare", "forward", "magnitude", "oracle")
 STFT_COMPLETED_CODES = (
     "stft_forward_completed", "stft_magnitude_finite_nonzero", "cpu_fft_oracle_match",
 )
-STFT_DISABLED_CODES = (
-    "stft_window_mismatch", "stft_forward_failed",
-    "stft_magnitude_invalid", "cpu_fft_oracle_mismatch",
-)
+# GPU audio does no work on a software renderer, and says so for every stage.
+STFT_REFUSED_CODE = "stft_software_adapter_refused"
 GPU_TESTS = (
     "GpuConvolver matches direct convolution",
     "GpuStft analyze magnitude matches CPU windowed FFT",
@@ -293,6 +291,25 @@ def check_gpu_probe(report: dict, returncode: int, *, disabled: bool = False) ->
         # The producer also emits this receipt after device or pipeline setup fails.
         raise ValueError("GPU audio STFT initialization failed; adapter absence is unconfirmed")
 
+    if (software and not disabled and returncode == 2 and verdict == "unverified" and
+            all(step["code"] == STFT_REFUSED_CODE and step["verdict"] == "unverified" and
+                step["work_completed"] is False for step in passes)):
+        return f"SKIP (UNMEASURED): GPU audio refuses the software adapter ({name or 'unnamed'})"
+
+    # The forced-off control returns before adapter selection or numeric work.
+    # It must prove this specific refusal on every stage, even after a hardware pass.
+    if disabled:
+        if (returncode != 2 or verdict != "unavailable" or
+                adapter["status"] != "unavailable" or adapter["class"] != "unknown" or
+                type(report["numeric_sample_count"]) is not int or report["numeric_sample_count"] != 0 or
+                report.get("artifacts") != [] or
+                any(step["code"] != "stft_forced_unavailable" or step["verdict"] != "unavailable" or
+                    step["work_completed"] is not False or
+                    any(step.get(key) is not None for key in ("expected", "observed", "absolute_error"))
+                    for step in passes)):
+            raise ValueError("provider-disabled probe did not refuse STFT work")
+        return "Provider-disabled STFT rejected as expected (0/4 stages executed)"
+
     sample_count = report["numeric_sample_count"]
     oracle = passes[-1]
     expected, observed, error = (oracle[key] for key in ("expected", "observed", "absolute_error"))
@@ -300,14 +317,6 @@ def check_gpu_probe(report: dict, returncode: int, *, disabled: bool = False) ->
             any(type(value) not in (int, float) for value in (expected, observed, error)) or
             expected != 0 or not 0 <= observed <= sys.float_info.max or observed != error):
         raise ValueError("GPU audio STFT has incomplete or inconsistent numeric evidence")
-
-    if disabled:
-        if (not hardware or returncode != 1 or verdict != "fail" or observed != 0 or
-                any(step["code"] != code or step["verdict"] != "fail" or
-                    step["work_completed"] is not False
-                    for step, code in zip(passes, STFT_DISABLED_CODES))):
-            raise ValueError("provider-disabled probe did not refuse STFT work")
-        return "Provider-disabled STFT rejected as expected (0/4 stages executed)"
 
     prepare, *completed = passes
     failure = "GPU audio STFT failed or did not prove hardware work"
@@ -492,7 +501,8 @@ def run_gpu_probe(cli: Path, destination: Path, *, disabled: bool = False) -> st
         )
     report = load_json(receipt)
     verdict = check_gpu_probe(report, run.returncode, disabled=disabled)
-    if not disabled:
+    # A refused adapter did no work, so there are no numbers to check.
+    if not disabled and report["passes"][0]["code"] != STFT_REFUSED_CODE:
         check_stft_oracle(report, payload)
     return verdict
 
