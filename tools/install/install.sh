@@ -240,11 +240,12 @@ refuse_release() {
 # The native engine shipped separately from v0.78.0, the MCP server from
 # v0.102.0. The launcher gained --version in v1.310.0. An untagged local
 # archive must satisfy the current layout.
+RELEASE_VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$'
 release_layout() {
-    printf '%s\n' "$1" | awk -F. '
+    printf '%s\n' "$1" | RELEASE_VERSION_PATTERN="$RELEASE_VERSION_PATTERN" awk -F. '
         NR > 1 { exit 1 }
         /^latest$/ { next }
-        !/^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$/ { exit 1 }
+        $0 !~ ENVIRON["RELEASE_VERSION_PATTERN"] { exit 1 }
         $1 == 0 && $2 < 78 { print "single"; next }
         $1 == 0 && $2 < 102 { print "dual"; next }
         $1 == 0 || ($1 == 1 && $2 < 310) { print "companions" }'
@@ -253,25 +254,25 @@ release_layout() {
 # Bound each version check, including a stalled executable. Give probes no
 # access to the installer stream. Read the native version before project info.
 probe_release() (
-    cd "$TMP_DIR/verify" || exit 1
+    cd "${3:-$VERIFY_DIR}" || exit 1
     unset PULP_USE_CPP PULP_RS_CPP_BINARY PULP_RS_CLI_VERSION PULP_UPGRADE_INSTALL_TARBALL_DIR
     export PULP_UPDATE_CHECK_DISABLED=1 PULP_NO_UPDATE_CHECK=1 PULP_HOME="$TMP_DIR/probe-home"
     ulimit -f 16
-    "$1" "$2" </dev/null >../version.out 2>../version.err &
+    "$1" "$2" </dev/null >"$TMP_DIR/version.out" 2>"$TMP_DIR/version.err" &
     pid=$!
     tries=0
     while kill -0 "$pid" 2>/dev/null; do
         if [ "$tries" -ge 300 ]; then
             kill -KILL "$pid" 2>/dev/null || :
             wait "$pid" 2>/dev/null || :
-            echo "Version check timed out after 30 seconds" >../version.err
+            echo "Version check timed out after 30 seconds" >"$TMP_DIR/version.err"
             exit 1
         fi
         sleep 0.1
         tries=$((tries + 1))
     done
     wait "$pid" || exit 1
-    sed -n '1p' ../version.out
+    sed -n '1p' "$TMP_DIR/version.out"
 )
 
 # Loader failures often identify the missing shared library. Keep the
@@ -288,61 +289,10 @@ if [ "$VERSION" = latest ] && [ -z "${PULP_INSTALL_ARCHIVE:-}" ]; then
     [ -n "$EXPECTED_VERSION" ] || refuse_release "Cannot determine the requested release"
 fi
 LAYOUT=$(release_layout "$EXPECTED_VERSION") || refuse_release "Invalid Pulp release tag"
-mkdir "$TMP_DIR/verify"
-tar xzf "$TMP_DIR/pulp.tar.gz" -C "$TMP_DIR/verify"
-for tool in pulp pulp-cpp pulp-mcp; do
-    entry="$TMP_DIR/verify/$tool"
-    # Optional in an old release does not mean unchecked when present.
-    case "$LAYOUT:$tool" in
-        single:pulp-cpp|single:pulp-mcp|dual:pulp-mcp)
-            if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi ;;
-    esac
-    if [ -L "$entry" ] || [ ! -f "$entry" ] || [ ! -s "$entry" ] || [ ! -x "$entry" ]; then
-        refuse_release "Missing or unusable $tool"
-    fi
-done
-if [ -z "$LAYOUT" ]; then
-    LAUNCHER=$(probe_release ./pulp --version) || probe_failed "pulp --version"
-    printf '%s\n' "$LAUNCHER" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' ||
-        refuse_release "Invalid pulp version"
-    if [ "$EXPECTED_VERSION" != latest ] && [ "$LAUNCHER" != "$EXPECTED_VERSION" ]; then
-        refuse_release "Expected pulp $EXPECTED_VERSION, received $LAUNCHER"
-    fi
-    EXPECTED_VERSION=$LAUNCHER
-fi
-if [ -f "$TMP_DIR/verify/pulp-cpp" ]; then
-    CPP=$(probe_release ./pulp-cpp version) || probe_failed "pulp-cpp version"
-    [ "$CPP" = "Pulp SDK version: $EXPECTED_VERSION" ] ||
-        refuse_release "pulp-cpp does not match pulp $EXPECTED_VERSION"
-fi
-if [ -f "$TMP_DIR/verify/pulp-mcp" ]; then
-    MCP=$(probe_release ./pulp-mcp --version) || probe_failed "pulp-mcp --version"
-    [ "$MCP" = "pulp-mcp $EXPECTED_VERSION" ] ||
-        refuse_release "pulp-mcp does not match pulp $EXPECTED_VERSION"
-fi
-
 mkdir -p "$INSTALL_DIR"
-
-echo "Extracting to $INSTALL_DIR..."
-CONTROL_BROKER_STAGE=""
-CONTROL_PAYLOAD_HAS_COMPANIONS=0
-if [ -f "$TMP_DIR/verify/pulp-control-broker" ]; then
-    mkdir "$TMP_DIR/control-broker-stage"
-    CONTROL_BROKER_STAGE="$TMP_DIR/control-broker-stage/pulp-control-broker"
-    mv "$TMP_DIR/verify/pulp-control-broker" "$CONTROL_BROKER_STAGE"
-    if [ -f "$TMP_DIR/verify/pulp-control-standalone-host" ] &&
-       [ -f "$TMP_DIR/verify/pulp-control-standalone-host.inspector-capabilities.json" ] &&
-       [ -f "$TMP_DIR/verify/libwgpu_native.dylib" ]; then
-        CONTROL_PAYLOAD_HAS_COMPANIONS=1
-        CONTROL_STANDALONE_HOST_STAGE="$TMP_DIR/control-broker-stage/pulp-control-standalone-host"
-        CONTROL_STANDALONE_MANIFEST_STAGE="$CONTROL_STANDALONE_HOST_STAGE.inspector-capabilities.json"
-        CONTROL_STANDALONE_RUNTIME_STAGE="$TMP_DIR/control-broker-stage/libwgpu_native.dylib"
-        mv "$TMP_DIR/verify/pulp-control-standalone-host" "$CONTROL_STANDALONE_HOST_STAGE"
-        mv "$TMP_DIR/verify/pulp-control-standalone-host.inspector-capabilities.json" "$CONTROL_STANDALONE_MANIFEST_STAGE"
-        # The CLI also needs the runtime when optional activation fails.
-        cp -p "$TMP_DIR/verify/libwgpu_native.dylib" "$CONTROL_STANDALONE_RUNTIME_STAGE"
-    fi
-fi
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Keep the originals on the same volume. A missing staged file records
 # a completed rename even when a signal arrives before the next command.
@@ -355,6 +305,36 @@ retire_stage() {
 member_id() {
     if [ "$gnu_stat" = 1 ]; then stat -c '%d:%i:%s' "$1"; else stat -f '%d:%i:%z' "$1"; fi
 }
+
+unstarted_stage() (
+    cd "$stage" || exit 1
+    [ ! -e state ] && [ ! -L state ] || exit 1
+    extras=$(find . ! -name . -prune ! -name pid ! -name old ! -name new ! -name undo ! -name verify \
+        ! -name list ! -name ordered ! -name files ! -name dirs ! -name undo-dirs ! -name retiring -print) || exit 1
+    [ -z "$extras" ] || exit 1
+    invalid=$(find . \( -path ./verify -o -path ./old -o -path ./new -o -path ./undo \) ! -type d -print -o \
+        -path ./verify -prune -o ! -type d ! -type f -print) || exit 1
+    [ -z "$invalid" ] || exit 1
+    if [ ! -e files ] && [ ! -e dirs ] && [ ! -e undo-dirs ] &&
+       { [ -d verify ] || { [ ! -e list ] && [ ! -e ordered ]; }; }; then
+        for dir in old new undo; do
+            [ ! -d "$dir" ] || { entries=$(find "$dir" ! -path "$dir" -print) && [ -z "$entries" ]; } || exit 1
+        done
+        exit 0
+    fi
+    # Every rename consumes an incoming file. A new live directory also
+    # means the swap may have begun, even with all incoming files present.
+    entries=$(cd new && find . ! -name . -print) || exit 1
+    inventory=$(printf '%s\n' "$entries" | LC_ALL=C sort) || exit 1
+    [ -f ordered ] && [ -s ordered ] && [ "$inventory" = "$(cat ordered)" ] || exit 1
+    for record in dirs undo-dirs; do
+        [ -e "$record" ] || continue
+        [ -f "$record" ] || exit 1
+        while IFS= read -r member; do
+            [ -n "$member" ] && [ ! -e "$INSTALL_DIR/$member" ] && [ ! -L "$INSTALL_DIR/$member" ] || exit 1
+        done < "$record"
+    done
+)
 
 finish_install() {
     trap '' HUP INT TERM
@@ -415,13 +395,14 @@ if [ -e "$stage" ] || [ -L "$stage" ]; then
         echo "Pulp installer $owner is running. Wait before retrying." >&2
         exit 1
     fi
-    if { [ -e "$stage/state" ] || [ -L "$stage/state" ] || [ -e "$stage/old" ]; } &&
+    if ! unstarted_stage &&
        ! { [ -f "$stage/state" ] && [ ! -L "$stage/state" ] && [ "$(cat "$stage/state")" = committed ] &&
            [ -f "$stage/files" ] && [ ! -L "$stage/files" ] &&
            awk '!/^[RA][0-9]+:[0-9]+:[0-9]+ .+/ {exit 1} END {if (!NR) exit 1}' "$stage/files"; }; then
         echo "Interrupted installation. Stop all Pulp updates. Read $stage/files." >&2
         echo "For moved entries (absent from new/) still matching the recorded device:inode:size, restore R files from $stage/old and delete A files from $INSTALL_DIR." >&2
         echo "Keep $stage if the plan or state is unclear. Preserve changed files and undo/. Remove only empty new directories listed in undo-dirs." >&2
+        echo "After recovery, move .pulp-install aside before retrying." >&2
         exit 1
     fi
     # A killed installer may have published committed just before its sync.
@@ -443,18 +424,72 @@ echo "pulp-v1 $$" > "$stage/pid"
 gnu_stat=0
 if stat -c '%i' "$stage" >/dev/null 2>&1; then gnu_stat=1; fi
 trap 'finish_install $?' EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-mkdir "$stage/old" "$stage/new" "$stage/undo"
+VERIFY_DIR="$stage/verify"
+mkdir "$VERIFY_DIR"
+tar xzf "$TMP_DIR/pulp.tar.gz" -C "$VERIFY_DIR"
+for tool in pulp pulp-cpp pulp-mcp; do
+    entry="$VERIFY_DIR/$tool"
+    # Optional in an old release does not mean unchecked when present.
+    case "$LAYOUT:$tool" in
+        single:pulp-cpp|single:pulp-mcp|dual:pulp-mcp)
+            if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi ;;
+    esac
+    if [ -L "$entry" ] || [ ! -f "$entry" ] || [ ! -s "$entry" ] || [ ! -x "$entry" ]; then
+        refuse_release "Missing or unusable $tool"
+    fi
+done
+if [ -z "$LAYOUT" ]; then
+    LAUNCHER=$(probe_release ./pulp --version) || probe_failed "pulp --version"
+    printf '%s\n' "$LAUNCHER" | grep -Eq "$RELEASE_VERSION_PATTERN" ||
+        refuse_release "Invalid pulp version"
+    if [ "$EXPECTED_VERSION" != latest ] && [ "$LAUNCHER" != "$EXPECTED_VERSION" ]; then
+        refuse_release "Expected pulp $EXPECTED_VERSION, received $LAUNCHER"
+    fi
+    EXPECTED_VERSION=$LAUNCHER
+fi
+if [ -f "$VERIFY_DIR/pulp-cpp" ]; then
+    CPP=$(probe_release ./pulp-cpp version) || probe_failed "pulp-cpp version"
+    [ "$CPP" = "Pulp SDK version: $EXPECTED_VERSION" ] ||
+        refuse_release "pulp-cpp does not match pulp $EXPECTED_VERSION"
+fi
+HAS_MCP=0
+if [ -f "$VERIFY_DIR/pulp-mcp" ]; then
+    MCP=$(probe_release ./pulp-mcp --version) || probe_failed "pulp-mcp --version"
+    [ "$MCP" = "pulp-mcp $EXPECTED_VERSION" ] ||
+        refuse_release "pulp-mcp does not match pulp $EXPECTED_VERSION"
+    HAS_MCP=1
+fi
+
+echo "Extracting to $INSTALL_DIR..."
+CONTROL_BROKER_STAGE=""
+CONTROL_PAYLOAD_HAS_COMPANIONS=0
+if [ -f "$VERIFY_DIR/pulp-control-broker" ]; then
+    mkdir "$TMP_DIR/control-broker-stage"
+    CONTROL_BROKER_STAGE="$TMP_DIR/control-broker-stage/pulp-control-broker"
+    mv "$VERIFY_DIR/pulp-control-broker" "$CONTROL_BROKER_STAGE"
+    if [ -f "$VERIFY_DIR/pulp-control-standalone-host" ] &&
+       [ -f "$VERIFY_DIR/pulp-control-standalone-host.inspector-capabilities.json" ] &&
+       [ -f "$VERIFY_DIR/libwgpu_native.dylib" ]; then
+        CONTROL_PAYLOAD_HAS_COMPANIONS=1
+        CONTROL_STANDALONE_HOST_STAGE="$TMP_DIR/control-broker-stage/pulp-control-standalone-host"
+        CONTROL_STANDALONE_MANIFEST_STAGE="$CONTROL_STANDALONE_HOST_STAGE.inspector-capabilities.json"
+        CONTROL_STANDALONE_RUNTIME_STAGE="$TMP_DIR/control-broker-stage/libwgpu_native.dylib"
+        mv "$VERIFY_DIR/pulp-control-standalone-host" "$CONTROL_STANDALONE_HOST_STAGE"
+        mv "$VERIFY_DIR/pulp-control-standalone-host.inspector-capabilities.json" "$CONTROL_STANDALONE_MANIFEST_STAGE"
+        # The CLI also needs the runtime when optional activation fails.
+        cp -p "$VERIFY_DIR/libwgpu_native.dylib" "$CONTROL_STANDALONE_RUNTIME_STAGE"
+    fi
+fi
+
 # Reject links, special files and ambiguous line-delimited paths before
 # following any member into a live directory.
-invalid=$(cd "$TMP_DIR/verify" && find . \( -name '*
+invalid=$(cd "$VERIFY_DIR" && find . \( -name '*
 *' -o \( ! -type d ! -type f \) \) -print)
 [ -z "$invalid" ] || refuse_release "Unsupported archive path $invalid"
-cp -pR "$TMP_DIR/verify/." "$stage/new/"
-(cd "$stage/new" && find . ! -name . -print) > "$stage/list"
+mkdir "$stage/old" "$stage/undo"
+(cd "$VERIFY_DIR" && find . ! -name . -print) > "$stage/list"
 LC_ALL=C sort "$stage/list" > "$stage/ordered"
+mv "$VERIFY_DIR" "$stage/new"
 : > "$stage/files"
 : > "$stage/dirs"
 while IFS= read -r entry; do
@@ -565,7 +600,7 @@ fi
 # Verify only after service reconciliation. Running the newly installed CLI
 # earlier would enter the bounded legacy-upgrade recovery path while the fresh
 # installer's broker is still deliberately staged outside the install root.
-INSTALLED_VERSION=$(probe_release "$INSTALL_DIR/pulp" --version) || INSTALLED_VERSION=unknown
+INSTALLED_VERSION=$(probe_release "$INSTALL_DIR/pulp" --version "$INSTALL_DIR") || INSTALLED_VERSION=unknown
 echo "Installed: pulp $INSTALLED_VERSION"
 
 # ── SDK ──────────────────────────────────────────────────────────────────────
@@ -591,6 +626,15 @@ sdk_files_match() {
     grep -Eq '^[[:space:]]*add_library\(Pulp::' "$SDK_CMAKE/PulpTargets.cmake"
 }
 
+sdk_cache_absent() {
+    [ ! -L "$SDK_CACHE" ] || return 1
+    [ -e "$SDK_CACHE" ] || return 0
+    [ -d "$SDK_CACHE" ] && [ -r "$SDK_CACHE" ] && [ -x "$SDK_CACHE" ] || return 1
+    for entry in "$SDK_CACHE"/* "$SDK_CACHE"/.[!.]* "$SDK_CACHE"/..?*; do
+        if [ -e "$entry" ] || [ -L "$entry" ]; then return 1; fi
+    done
+}
+
 SDK_VERIFIED=0
 if [ "${PULP_SKIP_SDK_INSTALL:-0}" != "1" ]; then
     echo ""
@@ -600,7 +644,7 @@ if [ "${PULP_SKIP_SDK_INSTALL:-0}" != "1" ]; then
     SDK_CMAKE="$SDK_CACHE/lib/cmake/Pulp"
     # A retry in an incomplete directory can return the same bad marker or
     # overwrite the user's files. Preserve that directory for inspection.
-    if { [ ! -e "$SDK_CACHE" ] || sdk_files_match; } && (
+    if { sdk_cache_absent || sdk_files_match; } && (
         unset PULP_USE_CPP PULP_RS_CPP_BINARY PULP_RS_CLI_VERSION PULP_UPGRADE_INSTALL_TARBALL_DIR
         "$INSTALL_DIR/pulp" sdk install --version "$SDK_TARGET" </dev/null >"$SDK_LOG" 2>&1 &&
         "$INSTALL_DIR/pulp" sdk status </dev/null >"$TMP_DIR/sdk-status" 2>>"$SDK_LOG" &&
@@ -613,7 +657,7 @@ if [ "${PULP_SKIP_SDK_INSTALL:-0}" != "1" ]; then
         printf 'Check the project SDK pin with %s doctor --versions.\n' "$PULP_COMMAND"
     else
         echo "Warning: CLI installed, but the downloaded SDK v$SDK_TARGET could not be confirmed."
-        if [ -e "$SDK_CACHE" ] && ! sdk_files_match; then
+        if ! sdk_cache_absent && ! sdk_files_match; then
             echo "Incomplete or mismatched SDK cache at $SDK_CACHE."
             echo "Move only this version directory aside before retrying. Keep other versions and project pins."
         fi
@@ -645,7 +689,7 @@ if [ -n "$winner" ] && ! [ "$winner" -ef "$INSTALL_DIR/pulp" ]; then
 fi
 
 has_server=0
-if [ -x "$TMP_DIR/verify/pulp-mcp" ] && [ -x "$INSTALL_DIR/pulp-mcp" ]; then
+if [ "$HAS_MCP" = 1 ] && [ -x "$INSTALL_DIR/pulp-mcp" ]; then
     has_server=1
 fi
 keep_server=0

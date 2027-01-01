@@ -50,6 +50,10 @@ class ReleaseInstall(unittest.TestCase):
         self.traps.mkdir()
         self.stage = self.dest / ".pulp-install"
         self.executable(self.traps / "sync", "#!/bin/sh\nexit 0\n")
+        self.executable(self.traps / "mktemp", '''#!/bin/sh
+if [ "$#" = 1 ] && [ "$1" = -d ]; then set -- -d "$TMPDIR/tmp.XXXXXXXX"; fi
+exec /usr/bin/mktemp "$@"
+''')
         for cmd in ("curl", "launchctl", "security", "sudo", "open"):
             self.executable(self.traps / cmd, '#!/bin/sh\necho "$0" >> "$HOME/unexpected"\nexit 88\n')
 
@@ -72,7 +76,8 @@ class ReleaseInstall(unittest.TestCase):
                    PULP_NO_MODIFY_PATH=str(int(not modify)), PULP_SKIP_SDK_INSTALL=str(int(state == "skip")),
                    PULP_VERSION=version, PULP_AUDIO_DEVICE="null", STATE=state, SHELL="/bin/sh")
         env.update(overrides or {})
-        p = subprocess.run(["sh", INSTALLER, *args], stdin=subprocess.DEVNULL, env=env, cwd=self.home,
+        shell = os.environ.get("PULP_INSTALL_TEST_SHELL", "/bin/sh")
+        p = subprocess.run([shell, INSTALLER, *args], stdin=subprocess.DEVNULL, env=env, cwd=self.home,
                            capture_output=True, text=True, encoding="utf-8", timeout=25)
         self.assertFalse((self.home / "unexpected").exists())
         self.assertEqual((self.home / ".zshrc").read_text(encoding="utf-8"), "# untouched\n")
@@ -440,8 +445,38 @@ cat state >> "$HOME/order"
         self.assertNotEqual(retry.returncode, 0)
         self.assertIn("restore R", retry.stderr)
         self.assertIn("delete A", retry.stderr)
+        self.assertIn("move .pulp-install aside", retry.stderr.splitlines()[-1])
+        doc = INSTALLER.parents[2] / "docs/reference/cli.md"
+        self.assertIn("move `.pulp-install` aside", doc.read_text(encoding="utf-8"))
         self.assertEqual(self.identities(), before)
         self.assertEqual((self.stage / "old/pulp").read_bytes(), self.before[0][2])
+
+    def test_killed_before_swap_allows_retry(self):
+        for command, argument, delegate in (("mkdir", str(self.stage / "old"), '/bin/mkdir "$1"'),
+                                            ("sort", "-r", '/usr/bin/sort "$@"')):
+            with self.subTest(command=command):
+                shim = self.traps / command
+                self.executable(shim, f'''#!/bin/sh
+if [ "$1" = {shlex.quote(argument)} ]; then
+    {delegate} || exit 72
+    kill -KILL "$PPID"
+    exit 0
+fi
+PATH=/usr/bin:/bin
+exec {command} "$@"
+''')
+                before = self.identities()
+                killed = self.install()
+                shim.unlink()
+                self.assertEqual(killed.returncode, -9, killed.stderr)
+                self.assertTrue((self.stage / "old").is_dir())
+                self.assertFalse((self.stage / "state").exists())
+                self.assertEqual(self.identities(), before)
+                retried = self.install()
+                if self.stage.exists():
+                    self.stage.rename(self.home / f"saved-{command}")
+                self.assertEqual(retried.returncode, 0, retried.stderr)
+                self.assertEqual(sorted(f.name for f in self.dest.iterdir()), list(TOOLS))
 
     def test_originals_survive_incomplete_recovery_records(self):
         self.fault_at_move("pulp-cpp", "crash")
@@ -458,6 +493,20 @@ cat state >> "$HOME/order"
             self.assertIn(str(self.stage), p.stderr)
             self.assertEqual(self.identities(), before)
             self.assertEqual((self.stage / "old/pulp").read_bytes(), self.before[0][2])
+
+    def test_missing_state_after_directory_creation_requires_recovery(self):
+        (self.payload / "runtime").mkdir()
+        self.executable(self.traps / "mkdir", r'''#!/bin/sh
+/bin/mkdir "$@" || exit 72
+if [ "$1" = "$PULP_INSTALL_DIR/runtime" ]; then kill -KILL "$PPID"; fi
+''')
+        self.assertEqual(self.install().returncode, -9)
+        (self.stage / "state").unlink()
+        p = self.install()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("Interrupted installation", p.stderr)
+        self.assertTrue((self.dest / "runtime").is_dir())
+        self.assertEqual(self.identities(), self.before)
 
     def test_orphaned_cleanup_gives_a_safe_retry(self):
         self.fault_at_move("pulp-mcp", "committed")
@@ -572,6 +621,18 @@ exit 75
         self.assertEqual(self.identities(), self.before)
         self.assertNotIn("installed successfully", p.stdout)
 
+    def test_prerelease_pin_must_match_exactly(self):
+        version = "1.320.0-rc1"
+        for name, source in zip(TOOLS, (LAUNCHER, CPP, SERVER)):
+            self.executable(self.payload / name, source.replace(VERSION, version))
+        good = self.install(version=version)
+        self.assertEqual(good.returncode, 0, good.stderr)
+        before = self.identities()
+        bad = self.install(version="1.320.0-rc2")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn(f"Expected pulp 1.320.0-rc2, received {version}", bad.stderr)
+        self.assertEqual(self.identities(), before)
+
     def test_bad_pin_cannot_select_a_legacy_layout(self):
         for tool in TOOLS[1:]:
             (self.payload / tool).unlink()
@@ -606,6 +667,23 @@ exit 127
         self.assertEqual(p.returncode, 0, p.stderr)
         for name in TOOLS:
             self.assertEqual((self.dest / name).read_bytes(), (self.payload / name).read_bytes())
+
+    def test_probes_do_not_execute_in_tmpdir(self):
+        noexec = self.home / "noexec"
+        noexec.mkdir()
+        check = 'case "$PWD/" in "$TMPDIR/"*) echo "Permission denied" >&2; exit 126 ;; esac\n'
+        for name, source in zip(TOOLS, (LAUNCHER, CPP, SERVER)):
+            self.executable(self.payload / name, source.replace("#!/bin/sh\n", "#!/bin/sh\n" + check))
+        p = self.install(overrides={"TMPDIR": str(noexec)})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(sorted(f.name for f in self.dest.iterdir()), list(TOOLS))
+        self.executable(self.payload / "pulp-cpp", "#!/bin/sh\nexit 127\n")
+        before = self.identities()
+        bad = self.install(overrides={"TMPDIR": str(noexec)})
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertEqual(self.identities(), before)
+        self.assertEqual(sorted(f.name for f in self.dest.iterdir()), list(TOOLS))
+        self.assertEqual(list(noexec.iterdir()), [])
 
     def test_no_launcher_to_fall_back_to(self):
         (self.payload / "pulp-mcp").unlink()
@@ -667,6 +745,23 @@ exit 127
                                    if line.startswith("Retry with: "))
                     self.assertEqual(shlex.split(command),
                                      [str(self.dest / "pulp"), "sdk", "install", "--version", VERSION])
+
+    def test_empty_sdk_cache_allows_install(self):
+        sdk = self.home / ".pulp" / "sdk" / VERSION
+        sdk.mkdir(parents=True)
+        p = self.install(state="failed")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        requests = self.home / "requests"
+        self.assertIn(f"sdk install --version {VERSION}", requests.read_text(encoding="utf-8"))
+        self.assertNotIn("Move only this version directory", p.stdout)
+        hidden = sdk / ".keep"
+        hidden.write_bytes(b"user data")
+        requests.unlink()
+        p = self.install(state="failed")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("sdk install", requests.read_text(encoding="utf-8"))
+        self.assertIn("Move only this version directory", p.stdout)
+        self.assertEqual(hidden.read_bytes(), b"user data")
 
     def test_single_tool_pin(self):
         (self.payload / "pulp-mcp").unlink()

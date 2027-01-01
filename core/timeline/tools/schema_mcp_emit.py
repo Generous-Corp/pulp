@@ -207,14 +207,16 @@ def generate(manifest: dict) -> str:
         {
             "name": "pulp_timeline_command_apply",
             "description": (
-                "Apply an ordered list of typed timeline commands to a project source or "
-                "open session. "
+                "Apply an ordered list of typed timeline commands. Pass exactly one of "
+                "project or session_id. Retry and revision controls require session_id. "
                 "The command vocabulary is the API; each command is a manifest-derived envelope."
             ),
             "inputSchema": _input_schema(
                 {
-                    "project": _project_property(),
-                    "session_id": _session_property(),
+                    "project": _project_property()
+                    | {"description": _project_property()["description"] + " Omit session_id."},
+                    "session_id": _session_property()
+                    | {"description": _session_property()["description"] + " Omit project."},
                     "writer_profile": _writer_profile_property(),
                     "idempotency_key": _idempotency_key_property(),
                     "expected_revision": _expected_revision_property(),
@@ -294,7 +296,9 @@ def generate(manifest: dict) -> str:
             "description": (
                 "Export a timeline project to a new atomic artifact. DAWproject output is a "
                 "standard .dawproject ZIP; SMF output is an artifact directory. "
-                "Loss must be accepted by exact concept id; there is no blanket override."
+                "To plan, set plan_only to true and omit output and accept_losses. "
+                "To publish, supply output and leave plan_only unset or set it to false. "
+                "Accept any losses by exact concept id."
             ),
             "inputSchema": _input_schema(
                 {
@@ -303,44 +307,26 @@ def generate(manifest: dict) -> str:
                     "output": {
                         "type": "string",
                         "description": (
-                            "New destination path; use a .dawproject file for DAWproject or a "
-                            "directory for SMF. It must not exist."
+                            "Required for publishing. Use a .dawproject file for DAWproject or a "
+                            "directory for SMF. The path must be new. Omit when planning."
                         ),
                     },
                     "accept_losses": {
                         "type": "array",
                         "uniqueItems": True,
                         "items": {"type": "string", "enum": loss_concepts},
-                        "description": "Exact interchange concepts explicitly accepted as loss.",
+                        "description": "Exact concepts accepted as loss when publishing. Omit when planning.",
                     },
                     "plan_only": {
                         "type": "boolean",
                         "description": (
-                            "Return the canonical loss manifest and required consent without "
-                            "writing or publishing artifacts."
+                            "Set to true to return the loss manifest and required consent. "
+                            "Omit output and accept_losses when true."
                         ),
                     },
                 },
                 ["format", "project"],
-            )
-            | {
-                "oneOf": [
-                    {
-                        "properties": {"plan_only": {"const": True}},
-                        "required": ["plan_only"],
-                        "not": {
-                            "anyOf": [
-                                {"required": ["output"]},
-                                {"required": ["accept_losses"]},
-                            ]
-                        },
-                    },
-                    {
-                        "properties": {"plan_only": {"const": False}},
-                        "required": ["output"],
-                    },
-                ]
-            },
+            ),
             "x-pulp-operation": "project.export",
             "x-pulp-loss-concepts": loss_concepts,
         },
@@ -366,11 +352,6 @@ def generate(manifest: dict) -> str:
             ),
             "x-pulp-operation": "project.import",
         },
-    ]
-
-    tools[1]["inputSchema"]["oneOf"] = [
-        {"required": ["project"], "not": {"required": ["session_id"]}},
-        {"required": ["session_id"], "not": {"required": ["project"]}},
     ]
 
     document = {

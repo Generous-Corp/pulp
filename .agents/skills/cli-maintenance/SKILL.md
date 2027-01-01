@@ -300,6 +300,13 @@ for a validated completed measurement: recipe runtime exceptions, invalid
 internal results, and artifact-publication failures are typed `unverified`
 results with exit 2 when `--json` is requested.
 
+For STFT, distinguish software adapter refusal from a forced policy before
+interpreting exit 2. A refused software renderer such as Windows WARP reports
+`stft_software_adapter_refused` and `unverified` on all four stages. Forced
+policy returns `stft_forced_software` or `stft_forced_unavailable` with
+`unavailable` before adapter selection. Check that no stage completed work.
+Neither case measures GPU performance.
+
 The Rust front delegates to its matched `pulp-cpp` sibling. The
 `pulp_gpu_probe` MCP tool must spawn that sibling with an argv API rather than a
 shell string, preserve typed exit 0/1/2 evidence, bind a requested negative
@@ -1600,6 +1607,9 @@ directory is replaced. The broker is optional, so `install.sh` reports a
 failed activation as a warning and exits 0. Never "fix" a missing runtime
 with a symlink to `~/.pulp/lib`: that directory is an old SDK install prefix holding an unrelated wgpu build,
 and the broker transaction refuses a symlink at the runtime path.
+
+The shell installer runs version probes on the destination volume so a
+non-executable temporary directory can still hold the download.
 
 Test Windows installer recovery with `test/test_installer_checksums.ps1`
 under Windows PowerShell 5.1 and PowerShell 7. Keep the staged file ID and

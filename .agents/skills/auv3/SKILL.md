@@ -2058,3 +2058,15 @@ parameters alone. `fullState` is `nil` when Pulp's bytes cannot be written, and
 a view controller calls `WindowAttempt::opened()` only once its editor exists.
 `test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
 "When a save or a load fails" in `docs/guides/formats.md`.
+
+## Track name
+
+`setContextName:` is the only track fact AU v3 has. A set off the main thread is
+queued to the main queue; this file uses manual retain/release, so the block
+retains the unit and it outlives the host's release until the block has run.
+
+## No host name
+
+AU v3 leaves `Processor::host_name()` empty: its
+`runtime_context().host_reported_name` is the wrapper's identifier, not a name
+the host gave.

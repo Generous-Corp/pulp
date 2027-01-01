@@ -23,8 +23,9 @@
 
 namespace pulp::format::reload {
 
-/// Bump when the fingerprint layout/semantics change.
-inline constexpr uint32_t kBuildFingerprintSchema = 2;
+/// Also bump when Processor's virtual interface changes: an older logic image
+/// must be rejected before the shell calls a method at its new vtable slot.
+inline constexpr uint32_t kBuildFingerprintSchema = 3;
 
 struct BuildFingerprint {
     uint32_t schema_version = 0;

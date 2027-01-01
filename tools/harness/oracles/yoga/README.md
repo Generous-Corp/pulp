@@ -4,7 +4,7 @@ The yoga oracle is a static reference table sourced from Yoga upstream
 (`facebook/yoga`, MIT) and `tools/import-design/catalogs/yoga.tsv`. We choose
 "static reference" over "shell out to the live Yoga library" because:
 
-1. Pulp already vendors `yogacore` via FetchContent; we know the pin (`v3.2.1`)
+1. Pulp already vendors `yogacore` via FetchContent; we know the pin (`v3.2.2`)
    and the property surface is stable across minor releases.
 2. A static oracle keeps the harness portable — no extra build dependency at
    verifier-runtime.
@@ -17,7 +17,7 @@ Schema:
 
 ```json
 {
-  "version": "v3.2.1",
+  "version": "v3.2.2",
   "source": "tools/import-design/catalogs/yoga.tsv + Yoga upstream docs",
   "properties": {
     "<camelCase property name>": {

@@ -4632,3 +4632,13 @@ through a window, so every VST3 or CLAP path that opens an editor calls
 `window_probing()` first, then `window_opened()` once the editor exists or
 `window_probe_cancel()` when it could not be made: VST3 `createView()` and both
 CLAP `gui_create()` functions. A new path must do the same.
+
+## Host track name and colour
+
+An editor subscribes with `Processor::subscribe_host_track_info()`, which does
+not replay the current value, and then reads `host_track_info()`. Every
+field is optional. Under AU v2 and AAX the callback may arrive off the main
+thread; unsubscribing waits for it, so it must not wait for the UI thread.
+
+`Processor::host_name()` and `subscribe_host_name()` work the same way; the
+name is empty until the host says, and under AU v2 it can arrive late.

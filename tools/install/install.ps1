@@ -309,13 +309,19 @@ function Install-PulpFiles($Source, $Destination) {
                 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Old))
                 [IO.File]::Copy($Item.FullName, $New)
             }
+            $Id = $Hash = $PriorId = $PriorHash = $null
+            if (!$Item.PSIsContainer) {
+                $Id = Get-PulpFileId $New
+                $Hash = (Get-FileHash -LiteralPath $New -Algorithm SHA256).Hash
+                if ($Previous) {
+                    $PriorId = Get-PulpFileId $Live
+                    $PriorHash = (Get-FileHash -LiteralPath $Live -Algorithm SHA256).Hash
+                }
+            }
             $Plan += [pscustomobject]@{
                 Path = $Live; Staged = $New; Backup = $Old; Undo = "$Stage\undo\$Name"
                 Directory = $Item.PSIsContainer; Exists = [bool]$Previous
-                PriorId = if ($Previous -and !$Item.PSIsContainer) { Get-PulpFileId $Live }
-                PriorSHA256 = if ($Previous -and !$Item.PSIsContainer) { (Get-FileHash -LiteralPath $Live -Algorithm SHA256).Hash }
-                FileId = if (!$Item.PSIsContainer) { Get-PulpFileId $New }
-                SHA256 = if (!$Item.PSIsContainer) { (Get-FileHash -LiteralPath $New -Algorithm SHA256).Hash }
+                FileId = $Id; SHA256 = $Hash; PriorId = $PriorId; PriorSHA256 = $PriorHash
             }
         }
         ConvertTo-Json -InputObject $Plan | Set-Content -LiteralPath "$Stage\plan.json" -Encoding UTF8

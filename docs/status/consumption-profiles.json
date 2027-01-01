@@ -415,6 +415,7 @@
       "pulp/format/host_quirks/reaper.hpp",
       "pulp/format/host_quirks/studio_one.hpp",
       "pulp/format/host_quirks/wavelab.hpp",
+      "pulp/format/host_track_info.hpp",
       "pulp/format/host_type.hpp",
       "pulp/format/host_version.hpp",
       "pulp/format/ios_audio_session.h",
