@@ -81,19 +81,21 @@ accepts a `Processor` living in your source tree. If the DSP you want to
 measure has not been built into a bundle yet, the CLI cannot reach it, and you
 want the in-process path described further down instead.
 
-`pulp audio validate` is the measuring end, and it has four verbs:
+`pulp audio validate` has five measurement verbs and a passive `list` verb:
 
 ```bash
 pulp audio validate summarize <file.wav> [--json]
+pulp audio validate gate      <file.wav> [--json]
 pulp audio validate doctor    <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
 pulp audio validate compare   <reference.wav> <candidate.wav> [--mode null|spectral] [--tolerance <dbfs>] [--json]
 pulp audio validate assert    <dir-or-assertions.json>
 ```
 
 The exit codes are the part that makes this scriptable, and they distinguish
-three states rather than two: **0** means the check ran and passed, **1** means
-it ran and failed (or errored), and **2** means it could not measure. That third
-code is the one worth wiring into a script, because "I could not measure this"
+three measurement states rather than two: **0** means the check ran and passed,
+**1** means it ran and failed, and **2** means it could not measure. Invalid
+syntax may also exit 1 before measurement; inspect the report or diagnostic.
+That third code is the one worth wiring into a script, because "I could not measure this"
 and "this is fine" are the two outcomes that otherwise look identical.
 
 **Choose the comparison that can detect your fault.** For a click, timing

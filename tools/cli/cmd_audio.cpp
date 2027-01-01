@@ -49,7 +49,7 @@ static void print_audio_usage() {
                  "--channel 0 [--json <path>]\n";
     std::cout << "  pulp audio scope --input-wav <path> --window 2048 --trigger rising-zero "
                  "--channel 0 [--json <path>] [--png <path>]\n";
-    std::cout << "  pulp audio validate <verb> ...   (list|summarize|doctor|compare|assert)\n";
+    std::cout << "  pulp audio validate <verb> ...   (list|summarize|gate|doctor|compare|assert)\n";
     std::cout << "  pulp audio validate list --json\n";
     std::cout << "      Lists offline checks, MCP support and optional Audio Quality Lab status.\n";
     std::cout

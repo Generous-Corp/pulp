@@ -2472,6 +2472,7 @@ pulp audio waveform <file> --png <out.png> [--start s --end s --channel n --widt
 pulp audio validate list [--json]
 pulp audio validate doctor capture.wav --loudness --lra-max 15 --json
 pulp audio validate summarize <file.wav> [--json] [--absolute-paths]
+pulp audio validate gate <file.wav> [--json]
 pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
 pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase <hz,...> [--channel <n>] [--group-delay-expect <samples> [--group-delay-tolerance <samples>]] [--json]
 pulp audio validate doctor <file.wav> --aliasing --fundamental <hz> [--harmonics <n>]
@@ -2529,6 +2530,19 @@ the requested threshold, and exit 2 means the input or measurement was
 unavailable. The command registry in
 [`docs/status/cli-commands.yaml`](../status/cli-commands.yaml) carries the
 machine-readable option and MCP mapping.
+
+`audio validate gate` is CLI-only. Its `pulp.audio.render-gate.v1` report
+binds the offline WAV snapshot by SHA-256, not an inspected plug-in run.
+It checks WAV format, audio data and outer chunks, not descriptive metadata
+contents or bytes beyond the declared RIFF end.
+Pass exits 0, measured failure 1, and unavailable input or facts 2; syntax errors exit 1.
+Digital zero has a measured negative-infinity dB reading without a numeric field;
+`facts.availability` explains it. The last 100 ms may be up to 3 dB louder than
+the 100 ms before them; silence padding after a signal counts as no growth.
+`mono_collapse` fails stereo files with identical channels, intended or not.
+Missing or incomplete WAVs keep typed unavailable facts; a digest means all bytes were read.
+The launcher checks the engine version first. An explicit JSON override adds
+`release_pair`; only `doctor` and `compare` get the launcher's extra verdict checks.
 
 **`pulp audio formats --json`** prints one object with a `readers` array and a
 `writers` array, one entry per registered handler in registration order:
