@@ -1,0 +1,74 @@
+// Public W3 facade. It translates the internal HostAdapter's numeric metadata
+// and WAM transport vocabulary into the stable, backend-neutral page API.
+
+import { disposeAdapterOnce } from "./disposable-adapter.js";
+
+function mapParameter(p) {
+  return {
+    id: String(p.id),
+    name: p.name ?? p.label ?? String(p.id),
+    min: Number(p.min ?? p.minValue ?? 0),
+    max: Number(p.max ?? p.maxValue ?? 1),
+    default: Number(p.default ?? p.defaultValue ?? 0),
+    unit: p.unit ?? "",
+    ...(p.steps == null && p.step > 0 ? { steps: Number(p.step) } : {}),
+  };
+}
+
+function rejectUnsupportedTimestamp(adapter, atTime) {
+  const hasTimedSetter = typeof adapter.setParameter === "function";
+  if (atTime !== undefined &&
+      (!hasTimedSetter || adapter.supportsParameterScheduling === false)) {
+    throw new RangeError("parameter atTime is not supported by this adapter");
+  }
+}
+
+function rejectUnsupportedTransport(adapter) {
+  if (typeof adapter.setTransport !== "function" || adapter.supportsTransport === false) {
+    throw new RangeError("transport is not supported by this adapter");
+  }
+}
+
+/**
+ * @param {import("./adapters/adapter.d.ts").HostAdapter} adapter
+ * @param {BaseAudioContext} context
+ * @returns {Promise<import("./pulp-web-plugin.d.ts").PulpWebPlugin>}
+ */
+export async function createPulpWebPlugin(adapter, context = {}) {
+  const raw = await adapter.getParameterInfo();
+  const info = raw.map(mapParameter);
+  const byId = new Map(info.map((p) => [p.id, p]));
+  let dead = false;
+  const ensureLive = () => { if (dead) throw new Error("PulpWebPlugin has been destroyed"); };
+  return {
+    get parameters() { return info.slice(); },
+    setParameter(id, value, atTime) {
+      ensureLive();
+      const p = byId.get(String(id));
+      if (!p) throw new RangeError(`unknown parameter: ${id}`);
+      rejectUnsupportedTimestamp(adapter, atTime);
+      if (typeof adapter.setParameter === "function") adapter.setParameter(Number(id), value, atTime);
+      else adapter.setParameterValue(Number(id), value);
+    },
+    setTransport(t) {
+      ensureLive();
+      rejectUnsupportedTransport(adapter);
+      adapter.setTransport(t);
+    },
+    get latencySeconds() { return Number(adapter.latencySeconds) || 0; },
+    get channels() { return adapter.channels || { inputs: 0, outputs: 0 }; },
+    sendMidi(bytes, atTime) {
+      ensureLive();
+      if (typeof adapter.sendMidi !== "function" ||
+          (atTime !== undefined && adapter.supportsMidiScheduling !== true)) {
+        throw new RangeError("MIDI atTime or MIDI input is not supported by this adapter");
+      }
+      adapter.sendMidi(bytes, atTime);
+    },
+    getState() { ensureLive(); return adapter.getState(); },
+    async setState(bytes) { ensureLive(); await adapter.setState(bytes); },
+    destroy() { if (!dead) { dead = true; disposeAdapterOnce(adapter); } },
+  };
+}
+
+export default createPulpWebPlugin;

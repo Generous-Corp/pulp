@@ -482,6 +482,11 @@ jobs:
       - name: web-player unit tests (incl. gpu-ring byte-identity + inertness)
         run: npm --prefix packages/pulp-web-player test
 
+      - name: web-player consumer types and runtime imports
+        run: |
+          npm exec --yes --package=typescript@5.9.3 -- tsc --strict --noEmit --target ES2022 --module NodeNext --moduleResolution NodeNext packages/pulp-web-player/test/fixtures/web-consumer.ts
+          node packages/pulp-web-player/test/web-package-exports.test.mjs
+
       - name: WAM browser glue byte parity
         run: python3 tools/web/sync_glue.py
 

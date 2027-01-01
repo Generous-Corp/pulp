@@ -65,6 +65,26 @@ export interface HostAdapter {
   getParameterInfo(): Promise<ParameterInfo[]>;
   /** Set a parameter by id. Fire-and-forget. */
   setParameterValue(id: number, value: number): void;
+  /**
+   * True only when this adapter preserves `atTime` as a scheduled event. When
+   * false, or when no timestamp-aware `setParameter` method exists, the public
+   * facade rejects explicit timestamps before any port write; omitted timestamps
+   * remain the immediate path.
+   */
+  supportsParameterScheduling?: boolean;
+  /**
+   * Optional timestamp-aware seam. `atTime` is AudioContext time in seconds;
+   * the facade passes it through unchanged when `supportsParameterScheduling`
+   * is true. An adapter that does not implement timestamp scheduling must set
+   * that capability to false; the facade also refuses when this method is absent.
+   */
+  setParameter?: (id: number, value: number, atTime?: number) => void;
+  /** False when transport cannot reach the plug-in process context. */
+  supportsTransport?: boolean;
+  /** True only when sendMidi preserves an explicit AudioContext timestamp. */
+  supportsMidiScheduling?: boolean;
+  /** Transport updates require this method and a supported backend. */
+  setTransport?: (t: { playing: boolean; bpm: number; ppq: number; timeSig: readonly [number, number] }) => void;
   /** Read a parameter by id. */
   getParameterValue(id: number): Promise<number>;
 

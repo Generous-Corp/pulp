@@ -45,6 +45,7 @@ export { createWamAdapter };
 // processorUrl = the wclap-processor.js worklet); a WebCLAP page needs COOP/COEP
 // (crossOriginIsolated) because the module imports a shared WebAssembly.Memory.
 export { createWclapAdapter } from "./adapters/wclap.js";
+export { createPulpWebPlugin } from "./pulp-web-plugin.js";
 
 // The host-facing plugin-state container ("PLST"), for consumers that need to
 // read or replace a plugin's OWN opaque blob without disturbing its parameters —
