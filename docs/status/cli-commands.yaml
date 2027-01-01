@@ -899,7 +899,7 @@ commands:
         description: Show what --fix would do without doing it
       - name: --versions
         kind: flag
-        description: Report CLI, SDK and plugin versions and advisory mismatches. If the Unix installer reports another program on PATH, run this check with the quoted launcher path. After a Windows CLI installation, restart MCP and check the installed tools separately from the project SDK pin.
+        description: Report CLI, SDK and plugin versions and advisory mismatches. Use the installer’s quoted launcher path if the shell selects another command. On Windows check Get-Command pulp -All and the client’s PULP_MCP_BINARY before restarting MCP. Check the project SDK pin separately.
       - name: --validators
         kind: flag
         description: Discover auval / pluginval / clap-validator across well-known paths, verify each candidate's code signature is intact (catches the "ripped out of .app bundle" signature drift that causes amfid to SIGKILL pluginval mid-run), and report ✓/✗/⚠. Exit 0 only when every validator is Healthy.

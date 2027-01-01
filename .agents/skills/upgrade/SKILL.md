@@ -16,6 +16,12 @@ requires:
 
 ## Windows installer recovery
 
+Check `Get-Command pulp -All` after an install. A script, alias, function
+or another launcher can take precedence. Use the quoted PowerShell command
+printed by the installer. Keep the leading `&`. Check the client's
+`PULP_MCP_BINARY` separately. Set `PULP_NO_MODIFY_PATH=1` before running
+the installer to leave PATH and both MCP settings alone.
+
 Close running tools. For `install.ps1`, choose a local NTFS directory that
 allows `fsutil file queryFileID`. A refused release needs the complete
 archive and working dependencies. If recovery stops, keep `.pulp-install`.

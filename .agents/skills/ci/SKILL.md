@@ -6232,10 +6232,11 @@ background one.
 **`windows-installer.yml` also runs on a pull request.** It runs
 `test/test_installer_checksums.ps1` in Windows PowerShell 5.1 and PowerShell 7
 when `install.ps1` or that test changes, then once more in 5.1 as an ordinary
-user: the runner's own account is an administrator, which hides missing rights. Do
-not run `install.ps1` with `pwsh` on a Mac or Linux machine instead. PowerShell
-there hands `pulp.exe` to the desktop to open, so the script refuses to run off
-Windows.
+user. The runner's own account is an administrator, which hides missing rights.
+The command selection cases leave the user registry alone. They check the
+printed launcher, the current shell and the choice of MCP server.
+Use Windows for this test. On macOS and Linux, PowerShell hands `pulp.exe`
+to the desktop to open, so the script refuses to run there.
 
 **The one PR-time exception: `Windows CLI compile (MSVC)`.** The 24 h latency is
 not harmless for the CLI, because `release-cli.yml` compiles it with MSVC on every

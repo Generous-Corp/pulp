@@ -12,6 +12,10 @@
 # fsutil file queryFileID can identify each staged file. If recovery stops,
 # keep .pulp-install and follow the instructions before retrying.
 #
+# Set PULP_INSTALL_DIR to choose a directory. PULP_NO_MODIFY_PATH=1
+# leaves PATH and PULP_MCP_BINARY alone. If another command takes
+# precedence, use the printed PowerShell command for this installation.
+#
 # Scope:
 #   Installs Pulp CLI artifacts only. It does not install Shipyard or the
 #   GitHub CLI (`gh`); those are optional source-checkout contributor tools.
@@ -28,9 +32,15 @@ if ($env:OS -ne "Windows_NT") {
 
 $Repo = "Generous-Corp/pulp"
 $InstallDir = if ($env:PULP_INSTALL_DIR) { $env:PULP_INSTALL_DIR } else { "$env:USERPROFILE\.pulp\bin" }
-$InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
-$Version = if ($env:PULP_VERSION) { $env:PULP_VERSION } else { "latest" }
 $NoModifyPath = $env:PULP_NO_MODIFY_PATH -eq "1"
+if ($InstallDir -match '[\p{Cc}\p{Zl}\p{Zp}]') {
+    throw "Choose a PULP_INSTALL_DIR without control characters or line breaks."
+}
+$InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
+if (!$NoModifyPath -and $InstallDir.Contains(';')) {
+    throw "A semicolon separates PATH entries. Choose another directory or set PULP_NO_MODIFY_PATH=1."
+}
+$Version = if ($env:PULP_VERSION) { $env:PULP_VERSION } else { "latest" }
 
 # ── Platform detection ───────────────────────────────────────────────────────
 
@@ -392,6 +402,35 @@ function Install-PulpFiles($Source, $Destination) {
     }
 }
 
+# Keep the order and spelling of an existing entry. Quoted directories,
+# trailing separators and wildcard characters in names are literal.
+function Add-PulpPathEntry([string]$SearchPath, [string]$Directory) {
+    $Wanted = $Directory.Replace('/', '\').TrimEnd('\')
+    foreach ($Entry in ($SearchPath -split ';')) {
+        $PathName = $Entry.Trim().Trim('"').Replace('/', '\').TrimEnd('\')
+        # C: refers to that drive's current directory, unlike C:\.
+        if ($Entry.Trim().Trim('"') -match '^[A-Za-z]:$') { continue }
+        if ([StringComparer]::OrdinalIgnoreCase.Equals($PathName, $Wanted)) { return $SearchPath }
+    }
+    if (!$SearchPath) { return $Directory }
+    return "$Directory;$SearchPath"
+}
+
+function Test-PulpManagedSelection($Selection, $Managed) {
+    return (!$Selection -or ($Managed -and [StringComparer]::OrdinalIgnoreCase.Equals($Selection, $Managed)))
+}
+
+function Set-PulpProcessMcp($PulpMcpExe, $ManagedMcp) {
+    if (Test-PulpManagedSelection $env:PULP_MCP_BINARY $ManagedMcp) {
+        $env:PULP_MCP_BINARY = $PulpMcpExe
+    }
+}
+
+function ConvertTo-PulpLiteral([string]$Text) {
+    # Use the parser's rules for straight and typographic apostrophes.
+    return "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text) + "'"
+}
+
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "pulp-install-$(Get-Random)"
 New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
 
@@ -448,24 +487,24 @@ try {
                 "ManagedPulpMcpBinary",
                 $null,
                 [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-            $ShouldManageMcp = (-not $CurrentUserMcp) -or
-                ($ManagedMcp -and ($CurrentUserMcp -eq $ManagedMcp))
+            $ShouldManageMcp = Test-PulpManagedSelection $CurrentUserMcp $ManagedMcp
             if ($ShouldManageMcp) {
                 [Environment]::SetEnvironmentVariable("PULP_MCP_BINARY", $PulpMcpExe, "User")
                 $PulpRegistryKey.SetValue(
                     "ManagedPulpMcpBinary",
                     $PulpMcpExe,
                     [Microsoft.Win32.RegistryValueKind]::String)
-                $env:PULP_MCP_BINARY = $PulpMcpExe
-                Write-Host "Configured PULP_MCP_BINARY for the Claude Code plugin" -ForegroundColor Green
+                Set-PulpProcessMcp $PulpMcpExe $ManagedMcp
+                Write-Host "Configured the user PULP_MCP_BINARY setting." -ForegroundColor Green
             } else {
                 Write-Host "Preserved user-managed PULP_MCP_BINARY=$CurrentUserMcp"
             }
         } finally {
             $PulpRegistryKey.Dispose()
         }
-    } elseif ($HasServer -and $NoModifyPath) {
-        Write-Host "Set PULP_MCP_BINARY=$PulpMcpExe before starting Claude Code"
+    } elseif ($HasServer -and !$env:PULP_MCP_BINARY) {
+        Write-Host "To select this server in this shell before starting the client, run"
+        Write-Host ('  $env:PULP_MCP_BINARY = ' + (ConvertTo-PulpLiteral $PulpMcpExe))
     }
 } finally {
     Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue
@@ -475,13 +514,37 @@ try {
 
 if (-not $NoModifyPath) {
     $CurrentPath = [Environment]::GetEnvironmentVariable("PATH", "User")
-    if ($CurrentPath -notlike "*$InstallDir*") {
-        [Environment]::SetEnvironmentVariable("PATH", "$InstallDir;$CurrentPath", "User")
-        $env:PATH = "$InstallDir;$env:PATH"
+    $UserPath = Add-PulpPathEntry $CurrentPath $InstallDir
+    if ($UserPath -cne $CurrentPath) {
+        [Environment]::SetEnvironmentVariable("PATH", $UserPath, "User")
         Write-Host "Added $InstallDir to user PATH" -ForegroundColor Green
     }
+    $env:PATH = Add-PulpPathEntry $env:PATH $InstallDir
 } else {
     Write-Host "Skipped user environment changes (PULP_NO_MODIFY_PATH=1)"
+}
+
+# Resolve bare pulp in this shell only. A PATH winner, alias or function
+# is not part of the checked release. Never run it to obtain a version.
+$PulpCommand = "& " + (ConvertTo-PulpLiteral $PulpExe)
+$Bare = & {
+    $PSModuleAutoLoadingPreference = 'None'
+    Get-Command -Name pulp -ErrorAction SilentlyContinue
+}
+if (!$Bare) {
+    Write-Host "This shell cannot resolve pulp."
+} elseif ($Bare.CommandType -in @('Application', 'ExternalScript')) {
+    if (![StringComparer]::OrdinalIgnoreCase.Equals($Bare.Path, $PulpExe)) {
+        $Selected = $Bare.Path -replace '[\p{Cc}\p{Zl}\p{Zp}]', ' '
+        Write-Host "Warning: PATH selects $Selected ($($Bare.CommandType), version unknown)." -ForegroundColor Yellow
+    }
+} else {
+    Write-Host "Warning: bare pulp resolves to a PowerShell $($Bare.CommandType)." -ForegroundColor Yellow
+}
+Write-Host "Run: $PulpCommand --help"
+if ($HasServer -and $env:PULP_MCP_BINARY -and $env:PULP_MCP_BINARY -ne $PulpMcpExe) {
+    $Selected = $env:PULP_MCP_BINARY -replace '[\p{Cc}\p{Zl}\p{Zp}]', ' '
+    Write-Host "PULP_MCP_BINARY selects $Selected. Installed server: $PulpMcpExe. Check the client before restarting MCP."
 }
 
 # ── Done ─────────────────────────────────────────────────────────────────────
@@ -489,15 +552,18 @@ if (-not $NoModifyPath) {
 Write-Host ""
 Write-Host "Pulp CLI installed successfully!" -ForegroundColor Green
 Write-Host "This installed Pulp only; it did not install Shipyard or GitHub CLI (gh)."
-Write-Host "The Windows installer installs the CLI only. Run pulp sdk status to check SDKs."
+Write-Host "This installer leaves SDKs alone. Check them with the command below."
 Write-Host ""
 Write-Host "Get started:"
-Write-Host "  pulp create MyPlugin        # create your first plugin"
-Write-Host "  pulp doctor              # check your environment"
+Write-Host "  $PulpCommand create MyPlugin   # create your first plugin"
+Write-Host "  $PulpCommand doctor            # check your environment"
+Write-Host "  $PulpCommand sdk status        # see installed SDK versions"
 Write-Host ""
 Write-Host "Or clone the framework:"
 Write-Host "  git clone https://github.com/$Repo.git"
 Write-Host "  cd pulp; powershell -ExecutionPolicy Bypass -File .\setup.ps1"
 Write-Host "  See docs/guides/local-ci.md for optional source-checkout PR/CI tooling"
 Write-Host ""
-Write-Host "You may need to restart your terminal for PATH changes to take effect."
+if (!$NoModifyPath) {
+    Write-Host "In a new terminal, check which command runs with Get-Command pulp -All."
+}
