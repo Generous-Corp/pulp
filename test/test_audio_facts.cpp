@@ -39,8 +39,8 @@ pulp::audio::AudioFacts facts_for(const char* name) {
 }
 
 bool has_finding(const pulp::audio::GateVerdict& verdict, std::string_view code) {
-    return !verdict.pass && std::any_of(verdict.findings.begin(), verdict.findings.end(),
-                                        [&](const auto& row) { return row.code == code; });
+    return std::any_of(verdict.findings.begin(), verdict.findings.end(),
+                       [&](const auto& row) { return row.code == code; });
 }
 
 } // namespace
@@ -64,7 +64,9 @@ TEST_CASE("render gate refuses the four bad fixtures and passes clean sine", "[a
                                      {"rising_tail.wav", "tail_grows"},
                                      {"click_track.wav", "clipped"}}) {
         INFO(name);
-        CHECK(has_finding(pulp::audio::check(facts_for(name)), code));
+        const auto verdict = pulp::audio::check(facts_for(name));
+        CHECK_FALSE(verdict.pass);
+        CHECK(has_finding(verdict, code));
     }
 }
 
@@ -100,21 +102,18 @@ TEST_CASE("decoded fixtures exercise each intended negative control", "[audio][f
     const auto non_finite = facts_for("non_finite.wav");
     CHECK(non_finite.has_non_finite);
     const auto non_finite_verdict = pulp::audio::check(non_finite);
-    CHECK(std::any_of(non_finite_verdict.findings.begin(), non_finite_verdict.findings.end(),
-                      [](const auto& finding) { return finding.code == "non_finite"; }));
+    CHECK(has_finding(non_finite_verdict, "non_finite"));
 
     const auto rising_tail = facts_for("rising_tail.wav");
     REQUIRE(std::isfinite(rising_tail.tail_growth_db));
     CHECK(rising_tail.tail_growth_db > 0.0);
     const auto rising_tail_verdict = pulp::audio::check(rising_tail);
-    CHECK(std::any_of(rising_tail_verdict.findings.begin(), rising_tail_verdict.findings.end(),
-                      [](const auto& finding) { return finding.code == "tail_grows"; }));
+    CHECK(has_finding(rising_tail_verdict, "tail_grows"));
 
     const auto clipped = facts_for("click_track.wav");
     CHECK(clipped.clipped_fraction > 0.0);
     const auto clipped_verdict = pulp::audio::check(clipped);
-    CHECK(std::any_of(clipped_verdict.findings.begin(), clipped_verdict.findings.end(),
-                      [](const auto& finding) { return finding.code == "clipped"; }));
+    CHECK(has_finding(clipped_verdict, "clipped"));
 }
 
 TEST_CASE("facts retain the largest per-channel DC offset", "[audio][facts]") {
@@ -160,15 +159,13 @@ TEST_CASE("gate refuses facts whose required measurements are unavailable", "[au
         pulp::audio::analyze({channels.data(), channels.size(), samples.size()}, 7000.0);
     const auto verdict = pulp::audio::check(facts);
     REQUIRE_FALSE(verdict.pass);
-    CHECK(std::any_of(verdict.findings.begin(), verdict.findings.end(),
-                      [](const auto& finding) { return finding.code == "unavailable"; }));
+    CHECK(has_finding(verdict, "unavailable"));
 }
 
 TEST_CASE("an empty facts snapshot is unavailable", "[audio][gate][negative]") {
     const auto verdict = pulp::audio::check(pulp::audio::AudioFacts{});
     REQUIRE_FALSE(verdict.pass);
-    CHECK(std::any_of(verdict.findings.begin(), verdict.findings.end(),
-                      [](const auto& finding) { return finding.code == "unavailable"; }));
+    CHECK(has_finding(verdict, "unavailable"));
 }
 
 TEST_CASE("gate refuses non-finite public rule ceilings", "[audio][gate][negative]") {
@@ -176,8 +173,7 @@ TEST_CASE("gate refuses non-finite public rule ceilings", "[audio][gate][negativ
     const auto refuses = [&](const pulp::audio::GateRules& rules) {
         const auto verdict = pulp::audio::check(clean, rules);
         CHECK_FALSE(verdict.pass);
-        CHECK(std::any_of(verdict.findings.begin(), verdict.findings.end(),
-                          [](const auto& finding) { return finding.code == "unavailable"; }));
+        CHECK(has_finding(verdict, "unavailable"));
     };
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
@@ -210,8 +206,7 @@ TEST_CASE("tail growth refuses a non-zero tail with a silent prior window",
     CHECK(std::isnan(facts.tail_growth_db));
     const auto verdict = pulp::audio::check(facts);
     REQUIRE_FALSE(verdict.pass);
-    CHECK(std::any_of(verdict.findings.begin(), verdict.findings.end(),
-                      [](const auto& finding) { return finding.code == "unavailable"; }));
+    CHECK(has_finding(verdict, "unavailable"));
 }
 
 TEST_CASE("required gate facts reject both infinities", "[audio][gate][negative]") {
@@ -260,8 +255,7 @@ TEST_CASE("a finite signal falling to silence has measured tail decay",
     CHECK(facts.tail_growth_db < 0.0);
     const auto verdict = pulp::audio::check(facts);
     CHECK(verdict.pass);
-    CHECK_FALSE(std::any_of(verdict.findings.begin(), verdict.findings.end(),
-                            [](const auto& finding) { return finding.code == "unavailable"; }));
+    CHECK_FALSE(has_finding(verdict, "unavailable"));
 }
 
 TEST_CASE("tail growth distinguishes zero over zero from equal nonzero windows",
@@ -289,16 +283,14 @@ TEST_CASE("correlation is unavailable for zero variance and detects identical va
     const auto split_facts = pulp::audio::analyze({split, 2, frames}, 48000.0);
     CHECK_FALSE(std::isfinite(split_facts.stereo_correlation));
     const auto split_verdict = pulp::audio::check(split_facts);
-    CHECK_FALSE(std::any_of(split_verdict.findings.begin(), split_verdict.findings.end(),
-                            [](const auto& finding) { return finding.code == "mono_collapse"; }));
+    CHECK_FALSE(has_finding(split_verdict, "mono_collapse"));
 
     const float* identical[] = {varying.data(), varying.data()};
     const auto identical_facts = pulp::audio::analyze({identical, 2, frames}, 48000.0);
     REQUIRE(std::isfinite(identical_facts.stereo_correlation));
     CHECK(identical_facts.stereo_correlation > 0.9999);
     const auto identical_verdict = pulp::audio::check(identical_facts);
-    CHECK(std::any_of(identical_verdict.findings.begin(), identical_verdict.findings.end(),
-                      [](const auto& finding) { return finding.code == "mono_collapse"; }));
+    CHECK(has_finding(identical_verdict, "mono_collapse"));
 }
 
 TEST_CASE("silent audio leaves crest unavailable", "[audio][facts][negative]") {
