@@ -273,7 +273,6 @@ int cmd_build(const std::vector<std::string>& args) {
 
         std::string configure_cmd = "cmake -B " + build_dir.string() + " -S " + project_root.string();
         configure_cmd += configure_default_flags(build_dir, !standalone_mode, examples);
-        append_windows_visual_studio_generator_args(configure_cmd);
 
         // Standalone projects need CMAKE_PREFIX_PATH to find the SDK
         if (standalone_mode) {

@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/tape_machine_components.hpp",
-  "fingerprint": "sha256:f3f68cd5c426ca5752265ab3d64abbb7fa580003ceec7377be6efbdafc38fd89",
+  "fingerprint": "sha256:124473981fdd4bc990c6474cc5d1fc28a3d6edfa0d9ea79c933279d806d0d64e",
   "include": "pulp/signal/tape_machine_components.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Tape processing components with prepared recursive state; finite audio history is preserved at the EQ input boundary."
 }

@@ -1,4 +1,16 @@
 {
  "name": "pulp-test-cli-shell-quote",
+ "record": {
+  "data": "none",
+  "inputs": [],
+  "kind": "compiled",
+  "runtime_targets": [],
+  "sources": [],
+  "spawning_sources": [
+   "test/test_cli_shell_quote.cpp"
+  ],
+  "spawns": "undeclared",
+  "undeclared_sources": []
+ },
  "scanned": true
 }

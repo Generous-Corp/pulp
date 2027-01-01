@@ -231,6 +231,20 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         'rationale': 'Offline mono FFT stretch and pitch primitive; allocating buffer transforms with finite phase history and exact bypass, not an installed agent capability.',
     },
     {
+        "include": "pulp/signal/tape_machine_components.hpp",
+        "fingerprint": "sha256:124473981fdd4bc990c6474cc5d1fc28a3d6edfa0d9ea79c933279d806d0d64e",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Tape processing components with prepared recursive state; finite audio history is preserved at the EQ input boundary.",
+    },
+    {
+        'include': 'pulp/signal/osc/wt_lofi.hpp',
+        'fingerprint': 'sha256:537c3b59e2d7cd5acc4c828150581aecf0c3bedafd47883a7b834bc7158ff3eb',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Low-level wavetable playback with caller-supplied tables and prepared reconstruction storage; no separate installed agent capability binding.',
+    },
+    {
         'include': 'pulp/signal/pitched_feedback_delay.hpp',
         'fingerprint': 'sha256:466619552673703a8ecb665c58b8efaaedc57f0920b4c093604ebe1ae9b15219',
         'disposition': 'infrastructure',
@@ -891,7 +905,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             ),
         }
         for include, fingerprint in [
-            ("pulp/signal/character_delay/vintage.hpp", "sha256:b7a48feafacc26cd0329f97b7d898fbb8921dbb7e779498dc1eabd178ed2ab32"),
+            ("pulp/signal/character_delay/vintage.hpp", "sha256:68cc8e4e7563f6f63ffcf7f53da2f22d33b072c83670839cf5cb7e9970845d47"),
         ]
     ],
     *[

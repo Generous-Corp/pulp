@@ -2,6 +2,38 @@
 
 #include <numbers>
 
+TEST_CASE("Tape EQ preserves finite history around nonfinite audio",
+          "[signal][tape-machine][finite-history]") {
+    for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        for (auto curve : kAllCurves) {
+            for (bool inverse : {false, true}) {
+                for (double bad : {std::numeric_limits<double>::quiet_NaN(),
+                                   std::numeric_limits<double>::infinity(),
+                                   -std::numeric_limits<double>::infinity()}) {
+                    CAPTURE(rate, curve, inverse, bad);
+                    TapeEqSection actual, reference;
+                    const auto constants = tape::eq_time_constants(curve, 15.0);
+                    actual.set(constants, rate, inverse);
+                    reference.set(constants, rate, inverse);
+                    for (int i = 0; i < 1024; ++i) {
+                        const double x = 0.1 * std::sin(i * 0.13);
+                        actual.process(x);
+                        reference.process(x);
+                    }
+                    CHECK(actual.process(bad) == reference.process(0.0));
+                    bool same = true;
+                    for (int i = 0; i < 4096; ++i) {
+                        const double x = 0.1 * std::sin(i * 0.17);
+                        const double y = actual.process(x);
+                        same &= std::isfinite(y) && y == reference.process(x);
+                    }
+                    CHECK(same);
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("Tape machine: the NAB record network matches the analytic prototype",
           "[signal][tape-machine][eq]") {
     // R1. The prototype is evaluated from the SHIPPED time constants, so this

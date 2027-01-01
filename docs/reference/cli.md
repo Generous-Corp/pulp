@@ -142,7 +142,7 @@ In a Pulp source checkout `pulp build` is **focused by default**: it builds only
 
 In a source checkout each `pulp build` is also recorded in Shipyard's metrics store (`shipyard metrics watch --project pulp`) as `local-build/focused` or `local-build/all`, with its wall time, granted `-j`, where that grant came from, and the focused target count, through the same `tools/ci/record_build_metric.sh` recorder the governed build wrapper uses. It is silent when `shipyard` is not installed, adds a few tens of milliseconds, never changes the build's exit status, and `PULP_BUILD_METRICS=0` turns it off.
 
-A fresh configure pins the generator and build type: `-G Ninja` when `ninja` is on `PATH` (outside Windows, which keeps Visual Studio), and `-DCMAKE_BUILD_TYPE=Release` unless `PULP_BUILD_TYPE` names another type (`PULP_BUILD_TYPE=Debug pulp build` for a debuggable tree). An existing build dir that is slower than those defaults is migrated: when its cache has a Makefiles generator (and `ninja` is available), an empty or `Debug` build type that `PULP_BUILD_TYPE` did not ask for, or examples ON without `--examples`, `pulp build`, `pulp dev`, and `pulp loop` move `CMakeCache.txt` and `CMakeFiles` into `build/.pulp-pre-migration/`, print one `Reconfiguring … (was: …)` line, and configure fresh. Xcode and Visual Studio build dirs are left alone, and `PULP_KEEP_BUILD_CONFIG=1` keeps any build dir as it is. In the Pulp source checkout a fresh configure also sets `-DPULP_BUILD_EXAMPLES=OFF`, because the example plug-ins and apps are roughly half of an incremental rebuild; pass `--examples` to turn them on. `pulp dev` and `pulp loop` accept the same `--examples` flag for their first configure, and `pulp design` turns examples on because the design tool lives under `examples/`.
+A fresh configure pins the generator and build type: `-G Ninja` when `ninja` is on `PATH` (except on Windows, where CMake chooses the generator), and `-DCMAKE_BUILD_TYPE=Release` unless `PULP_BUILD_TYPE` names another type (`PULP_BUILD_TYPE=Debug pulp build` for a debuggable tree). An existing build dir that is slower than those defaults is migrated: when its cache has a Makefiles generator (and `ninja` is available), an empty or `Debug` build type that `PULP_BUILD_TYPE` did not ask for, or examples ON without `--examples`, `pulp build`, `pulp dev`, and `pulp loop` move `CMakeCache.txt` and `CMakeFiles` into `build/.pulp-pre-migration/`, print one `Reconfiguring … (was: …)` line, and configure fresh. Xcode and Visual Studio build dirs are left alone, and `PULP_KEEP_BUILD_CONFIG=1` keeps any build dir as it is. In the Pulp source checkout a fresh configure also sets `-DPULP_BUILD_EXAMPLES=OFF`, because the example plug-ins and apps are roughly half of an incremental rebuild; pass `--examples` to turn them on. `pulp dev` and `pulp loop` accept the same `--examples` flag for their first configure, and `pulp design` turns examples on because the design tool lives under `examples/`.
 
 **Warm-seeding a new worktree.** A fresh worktree normally pays a full configure plus every compile and link before its first useful build, even when a sibling worktree a few commits away already holds all of that. On macOS/APFS, `pulp build --seed-build` (or `PULP_SEED_BUILD=1`) runs `tools/scripts/seed_build_dir.py` before the first configure: it clones the donor's Ninja build dir in one `clonefile` call (shared blocks, no data copied), rewrites every text file that names the donor's source or build path, re-emits `.ninja_deps` and rehashes `.ninja_log` so unchanged edges stay clean, deletes any binary that embeds the donor path (a `-D` define carrying the source dir, a build-tree rpath), and gives unchanged clean sources the donor's mtimes. The first build then compiles and links only what differs from the donor; the receipt is `build/.pulp-seed-receipt.json` (`dirty_edges` is Ninja's own plan; `cmake_rerun_pending` names any CMake input that differs from the donor, in which case CMake re-runs first and the count is a lower bound). `--seed-build` picks the eligible sibling worktree (Ninja, built, same build type and `--examples` setting, same volume, not mid-build) closest to `HEAD`; `--seed-build=<worktree>` names one. Every unsupported case (another platform, cross-volume, no warm Ninja donor, build type mismatch, build dir already present) falls back to a plain configure and says so. The donor is only read.
 
@@ -178,7 +178,7 @@ For a cold or dependency-pin-stale build of the Pulp source checkout (not a stan
 
 When developing a dependency itself, use CMake's explicit `FETCHCONTENT_SOURCE_DIR_<UPPERCASE_NAME>` override to point that dependency at a writable checkout; an explicit source override takes precedence over the shared-cache default. Skia/Dawn development keeps using its specialized build options and cache selection. The automatic bootstrap optimizes the common pinned-dependency path without turning shared cached sources into the only supported workflow.
 
-On Windows, `pulp build` also selects a Visual Studio generator automatically when no active MSVC shell is detected on `PATH`.
+On Windows, `pulp create` and `pulp build` let CMake choose the generator for a new build directory. You can set `CMAKE_GENERATOR` before configuring to select a specific version of Visual Studio.
 
 ### test
 
@@ -665,6 +665,8 @@ Checks are platform-gated — only relevant checks run on each OS:
 - **macOS**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, AudioUnitSDK, optional AAX SDK/validator, build state
 - **Linux**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, ALSA dev headers, X11 and fontconfig dev headers, build state
 - **Windows**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, optional AAX SDK/validator, build state
+
+On Windows, `pulp doctor` checks for `cl.exe` on `PATH`. If it cannot get a compiler version, it uses `vswhere.exe` to look for Visual Studio or Build Tools with the x64 or ARM64 C++ tools installed. The compiler check fails if neither lookup succeeds.
 
 Mode-specific checks:
 - **SDK mode**: verifies `pulp.toml`, the installed SDK path or cache, optional checkout hints, and build configuration for the external project
@@ -4343,6 +4345,36 @@ needed. Field paths longer than 256 bytes are replaced with an omission message.
 pulp music rules check path/to/rules.json
 pulp music rules check path/to/rules.json --json
 ```
+
+Render one synthesized drum hit to a mono 32-bit float WAV:
+
+```text
+pulp music drum hit (--voice <id-or-alias> | --engine <id-or-alias>) [--tone T] [--decay D] [--snap S] [--noise N] [--pitch-drop P] [--velocity V] [--seconds S] [--sample-rate Hz] -o <out.wav> [--json]
+```
+
+```bash
+pulp music drum hit --voice kick --tone 0.4 -o kick.wav
+```
+
+Choose exactly one selector. Both accept an exact engine ID or an alias:
+`kick` = `kick.oscillator`, `tom` = `tom.generic`, `cymbal` = `cymbal.comb`,
+`membrane` = `membrane.modal`, `string` = `string.karplus-strong`, and
+`zap` = `zap.cz`. The output path is required and cannot be empty. The five
+named controls and `--velocity` accept finite values from 0 to 1. An engine
+rejects unsupported controls before writing. See the
+[per-engine control table](percussion-synthesis.md#render-a-named-drum-hit-from-the-cli).
+Use `pulp music drum hit --help` or `pulp music drum hit -h` to print usage.
+The default duration is one second. Set `--seconds` to a value greater than
+0 and at most 30. The default sample rate is 48,000 Hz. Set `--sample-rate`
+to a value from 8,000 to 192,000 Hz.
+The default velocity is 0.85 for `kick.oscillator` and 1 for other engines.
+An explicit `--velocity` always takes precedence.
+
+On success, exit 0 writes the WAV and prints a summary, or a JSON object with
+`engine`, `velocity`, `sample_rate`, `frames`, and `output` when `--json` is set.
+An output write failure returns exit 1. Invalid or duplicate options, a
+missing or empty selector/output, an unknown or unavailable engine, and an
+unsupported control/engine pairing return exit 2 with a diagnostic on stderr.
 
 ## Global Flags
 
