@@ -66,6 +66,7 @@ impl CommandRunner for SystemCommandRunner {
 }
 
 pub(super) trait FileSystem {
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf>;
     fn is_file(&self, path: &Path) -> bool;
     fn is_symlink(&self, path: &Path) -> io::Result<bool>;
     fn read(&self, path: &Path) -> io::Result<Vec<u8>>;
@@ -80,6 +81,10 @@ pub(super) trait FileSystem {
 pub(super) struct SystemFileSystem;
 
 impl FileSystem for SystemFileSystem {
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        fs::canonicalize(path)
+    }
+
     fn is_file(&self, path: &Path) -> bool {
         path.is_file()
     }

@@ -143,6 +143,9 @@ if(NOT WIN32)
     target_link_libraries(pulp-host PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
+set_property(SOURCE src/plugin_slot_clap.cpp src/plugin_slot_vst3.cpp APPEND PROPERTY
+    INCLUDE_DIRECTORIES "${PULP_ROOT_DIR}/core/format/src")
+
 # CLAP plugin loader + scanner (requires CLAP SDK)
 if(PULP_HAS_CLAP)
     target_sources(pulp-host PRIVATE

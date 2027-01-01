@@ -433,11 +433,21 @@ impl InstallPlan {
     ///
     /// Propagates [`current_executable_path`] failures.
     pub fn from_version(version: &str) -> Result<Self> {
+        Ok(Self::for_launcher(version, Self::resolve_launcher()?))
+    }
+
+    pub(crate) fn resolve_launcher() -> Result<PathBuf> {
+        // A writer must never fall back to the unresolved launcher alias.
+        current_executable_path()?
+            .canonicalize()
+            .map_err(|e| CliError::Other(format!("could not resolve installation: {e}")))
+    }
+
+    pub(crate) fn for_launcher(version: &str, self_path: PathBuf) -> Self {
         let (asset, url) = upgrade_url_for(version, current_platform(), current_arch());
-        let self_path = current_executable_path()?;
         let cpp_path = sibling_cpp_path(&self_path);
         let mcp_path = sibling_mcp_path(&self_path);
-        Ok(Self {
+        Self {
             version: version.to_owned(),
             url,
             asset,
@@ -445,7 +455,7 @@ impl InstallPlan {
             cpp_path,
             mcp_path,
             is_zip: cfg!(target_os = "windows"),
-        })
+        }
     }
 }
 
@@ -725,7 +735,11 @@ pub fn looks_like_build_artifact(p: &Path) -> bool {
 /// [`CliError::Other`] when `plan.self_path` is under `target/` and
 /// `PULP_UPGRADE_INSTALL_LIVE=1` is not set.
 pub fn check_build_artifact_guard(plan: &InstallPlan) -> Result<()> {
-    if looks_like_build_artifact(&plan.self_path)
+    check_launcher_path(&plan.self_path)
+}
+
+pub(crate) fn check_launcher_path(path: &Path) -> Result<()> {
+    if looks_like_build_artifact(path)
         && std::env::var("PULP_UPGRADE_INSTALL_LIVE").ok().as_deref() != Some("1")
     {
         return Err(CliError::Other(format!(
@@ -733,7 +747,7 @@ pub fn check_build_artifact_guard(plan: &InstallPlan) -> Result<()> {
              Set PULP_UPGRADE_INSTALL_LIVE=1 to override (or \
              PULP_UPGRADE_INSTALL_DRY_RUN=1 to skip the install path \
              entirely).",
-            plan.self_path.display()
+            path.display()
         )));
     }
     Ok(())
@@ -850,11 +864,64 @@ fn rollback_install_published(published: &mut Vec<PublishedInstallPath>) -> bool
     rollback_failed
 }
 
+// Reserve one installation, including rollback. Never retire another
+// process's reservation or guess whether an interrupted swap committed.
+#[derive(Debug)]
+struct UpgradeReservation(PathBuf);
+
+impl Drop for UpgradeReservation {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+fn reserve_installation(root: &Path) -> Result<UpgradeReservation> {
+    let lock = root.join(".pulp-upgrade.lock");
+    fs::create_dir(&lock).map_err(|error| CliError::Other(format!(
+        "Cannot reserve {}: {error}. Wait for any active upgrade. If it stopped, preserve the transaction backups, inspect the installed tools, then remove only the empty lock directory and retry.",
+        lock.display()
+    )))?;
+    Ok(UpgradeReservation(lock))
+}
+
+// Check parents from the install root down. Never follow a link into an
+// unrelated tree when publishing a nested payload.
+fn check_destination(root: &Path, dst: &Path, directory: bool) -> Result<()> {
+    let unsafe_entry = |path: &Path| {
+        CliError::Other(format!(
+            "Unsafe tool destination {}. No tools were replaced. \
+             Move the conflicting entry aside and retry.",
+            path.display()
+        ))
+    };
+    let relative = dst.strip_prefix(root).map_err(|_| unsafe_entry(dst))?;
+    if relative.as_os_str().is_empty() {
+        return Err(unsafe_entry(dst));
+    }
+    let mut path = root.to_path_buf();
+    for component in relative.components() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(unsafe_entry(dst));
+        };
+        path.push(name);
+        let want_dir = path != dst || directory;
+        let runtime = !want_dir && path == root.join(shared_runtime_basename());
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Ok(m) if (want_dir && m.is_dir()) || (!want_dir && m.is_file()) => continue,
+            // Rename the old runtime link into backup without following it.
+            Ok(m) if runtime && m.is_symlink() => continue,
+            _ => return Err(unsafe_entry(&path)),
+        }
+    }
+    Ok(())
+}
+
 fn install_extracted_with_observer<F>(
     plan: &InstallPlan,
     archive: &ExtractedArchive,
     mut observe_published: F,
-) -> Result<InstallReport>
+) -> Result<(InstallReport, UpgradeReservation)>
 where
     F: FnMut(&Path) -> Result<()>,
 {
@@ -865,6 +932,13 @@ where
             plan.self_path.display()
         ))
     })?;
+    if !fs::symlink_metadata(install_dir).is_ok_and(|m| m.is_dir()) {
+        return Err(CliError::Other(format!(
+            "Unsafe installation directory {}",
+            install_dir.display()
+        )));
+    }
+    let reservation = reserve_installation(install_dir)?;
     let transaction = create_unique_install_transaction(install_dir)?;
     let staged_root = transaction.join("payloads");
     let backup_root = transaction.join("backups");
@@ -944,6 +1018,27 @@ where
                 install_dir.join(import_design_basename()),
             ));
         }
+        for (staged, destination) in &payloads {
+            let kind =
+                fs::symlink_metadata(staged).map_err(|e| CliError::io(staged.as_path(), e))?;
+            check_destination(install_dir, destination, kind.is_dir())?;
+        }
+        if cfg!(target_os = "macos") && archive.new_control_broker.is_some() {
+            check_destination(
+                install_dir,
+                &install_dir.join(control_broker_basename()),
+                false,
+            )?;
+            if let (Some(host), Some(manifest), Some(runtime)) = (
+                &archive.new_control_standalone_host,
+                &archive.new_control_standalone_manifest,
+                &archive.new_control_standalone_runtime,
+            ) {
+                for (_, name, _, _) in control_companions(host, manifest, runtime) {
+                    check_destination(install_dir, &install_dir.join(name), false)?;
+                }
+            }
+        }
         Ok((
             payloads,
             cpp_was_present,
@@ -997,13 +1092,14 @@ where
     }
     remove_install_path_best_effort(&transaction);
 
-    Ok(InstallReport {
+    let report = InstallReport {
         pulp_replaced: true,
         cpp_replaced: cpp_included && cpp_was_present,
         cpp_created: cpp_included && !cpp_was_present,
         mcp_replaced: mcp_included && mcp_was_present,
         mcp_created: mcp_included && !mcp_was_present,
-    })
+    };
+    Ok((report, reservation))
 }
 
 /// Apply the planned replacement as one transaction: all optional siblings,
@@ -1018,7 +1114,18 @@ where
 /// [`CliError::Other`] for a build-artifact guard refusal or any staging,
 /// publication, or rollback filesystem failure.
 pub fn install_extracted(plan: &InstallPlan, archive: &ExtractedArchive) -> Result<InstallReport> {
-    install_extracted_with_observer(plan, archive, |_| Ok(()))
+    install_extracted_with_observer(plan, archive, |_| Ok(())).map(|(report, _)| report)
+}
+
+// The broker also publishes the shared runtime. Retain the same reservation
+// through its separate transaction, including any rollback.
+pub(crate) fn install_with_broker(
+    plan: &InstallPlan,
+    archive: &ExtractedArchive,
+    broker: impl FnOnce() -> ControlBrokerInstall,
+) -> Result<(InstallReport, ControlBrokerInstall)> {
+    let (report, _reservation) = install_extracted_with_observer(plan, archive, |_| Ok(()))?;
+    Ok((report, broker()))
 }
 
 /// Result of reconciling the optional Darwin control-broker payload.
@@ -1085,11 +1192,21 @@ fn recover_legacy_control_broker_once_with_installer(
     {
         return Ok(LegacyControlBrokerRecovery::NotNeeded);
     }
-    let canonical_bin = home.join(".pulp").join("bin");
-    if plan.self_path.parent() != Some(canonical_bin.as_path()) {
+    let Some(bin) = plan.self_path.parent() else {
+        return Ok(LegacyControlBrokerRecovery::NotNeeded);
+    };
+    if !bin.ends_with("bin")
+        || !bin.parent().is_some_and(|root| {
+            crate::control_broker_service::is_default_root(
+                root,
+                home,
+                home.canonicalize().ok().as_deref(),
+            )
+        })
+    {
         return Ok(LegacyControlBrokerRecovery::NotNeeded);
     }
-    if canonical_bin.join(control_broker_basename()).is_file() {
+    if bin.join(control_broker_basename()).is_file() {
         return Ok(LegacyControlBrokerRecovery::NotNeeded);
     }
 
@@ -1255,6 +1372,33 @@ fn install_control_broker_path_with_optional_companions(
     )
 }
 
+fn control_companions<'a>(
+    host: &'a Path,
+    manifest: &'a Path,
+    runtime: &'a Path,
+) -> [(&'a Path, &'static str, &'static str, u32); 3] {
+    [
+        (
+            host,
+            control_standalone_host_basename(),
+            "Standalone host",
+            0o700,
+        ),
+        (
+            manifest,
+            control_standalone_manifest_basename(),
+            "Standalone capability manifest",
+            0o600,
+        ),
+        (
+            runtime,
+            control_standalone_runtime_basename(),
+            "Standalone runtime library",
+            0o700,
+        ),
+    ]
+}
+
 fn install_control_broker_path_with_version_probe(
     plan: &InstallPlan,
     src: &Path,
@@ -1271,26 +1415,9 @@ fn install_control_broker_path_with_version_probe(
     let companion_paths = companions
         .map(|(host_src, manifest_src, runtime_src)| {
             let mut paths = Vec::new();
-            for (source, basename, label, mode) in [
-                (
-                    host_src,
-                    control_standalone_host_basename(),
-                    "Standalone host",
-                    0o700,
-                ),
-                (
-                    manifest_src,
-                    control_standalone_manifest_basename(),
-                    "Standalone capability manifest",
-                    0o600,
-                ),
-                (
-                    runtime_src,
-                    control_standalone_runtime_basename(),
-                    "Standalone runtime library",
-                    0o700,
-                ),
-            ] {
+            for (source, basename, label, mode) in
+                control_companions(host_src, manifest_src, runtime_src)
+            {
                 let destination = install_dir.join(basename);
                 validate_regular_install_file(source, label)?;
                 validate_nonsymlink_destination(&destination, label)?;

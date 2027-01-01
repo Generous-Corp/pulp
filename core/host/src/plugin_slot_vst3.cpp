@@ -10,6 +10,7 @@
 // feedback through IComponentHandler, latency and restart requests, state
 // serialization, and an embedded IPlugView editor.
 
+#include "normalized_midi7.hpp"
 #include <pulp/host/plugin_slot.hpp>
 #include <pulp/runtime/log.hpp>
 
@@ -687,21 +688,20 @@ class Vst3Slot final : public detail::RequestDrivenSlot {
                 out.message = choc::midi::ShortMessage(status, d1, d2);
                 midi_out.add(out);
             };
-            auto to7 = [](float v, int floor) {
-                return (uint8_t)std::clamp((int)std::lround(v * 127.0f), floor, 127);
-            };
             switch (e.type) {
             case Vst::Event::kNoteOnEvent:
                 emit((uint8_t)(0x90 | (e.noteOn.channel & 0x0F)), (uint8_t)(e.noteOn.pitch & 0x7F),
-                     to7(e.noteOn.velocity, 1));
+                     format::detail::normalized_to_midi7(e.noteOn.velocity, 1));
                 break;
             case Vst::Event::kNoteOffEvent:
                 emit((uint8_t)(0x80 | (e.noteOff.channel & 0x0F)),
-                     (uint8_t)(e.noteOff.pitch & 0x7F), to7(e.noteOff.velocity, 0));
+                     (uint8_t)(e.noteOff.pitch & 0x7F),
+                     format::detail::normalized_to_midi7(e.noteOff.velocity));
                 break;
             case Vst::Event::kPolyPressureEvent:
                 emit((uint8_t)(0xA0 | (e.polyPressure.channel & 0x0F)),
-                     (uint8_t)(e.polyPressure.pitch & 0x7F), to7(e.polyPressure.pressure, 0));
+                     (uint8_t)(e.polyPressure.pitch & 0x7F),
+                     format::detail::normalized_to_midi7(e.polyPressure.pressure));
                 break;
             case Vst::Event::kLegacyMIDICCOutEvent: {
                 const auto& cc = e.midiCCOut;

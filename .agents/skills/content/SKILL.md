@@ -43,6 +43,10 @@ kind `sample-banks`, and `exports.sampleBanks`. Bank manifests use
 and their lowercase SHA-256 hashes are verified before decode. Preserve future
 edit, analysis, and playback metadata under namespaced `extensions` keys.
 
+A failed release check can mean a tool is missing or cannot load its runtime.
+Keep the sample and project pin unchanged. Use the complete archive for this
+platform and verify the installed tools before rerunning the measurement.
+
 On Windows, close Pulp tools before replacing them with `install.ps1`.
 If recovery stops, keep `.pulp-install`. Leave the verified content pack
 untouched and check the CLI files before retrying the measurement.
