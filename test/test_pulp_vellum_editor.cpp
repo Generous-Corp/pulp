@@ -3103,6 +3103,35 @@ TEST_CASE("Vellum AutoUi opens large enough to fit every parameter",
     }
 }
 
+TEST_CASE("Vellum AutoUi takes any size where the host fixes the area",
+          "[pulp-vellum][auto-ui][fit]") {
+    using pulp::vellum::detail::auto_ui::generated_editor_size;
+    constexpr auto desktop = generated_editor_size({320, 302}, false);
+    STATIC_REQUIRE(desktop.max_width == 640);
+    STATIC_REQUIRE(desktop.max_height == 604);
+    STATIC_REQUIRE(desktop.aspect_ratio > 1.0);
+
+    // An iPad gives the editor far more than twice its design size.
+    constexpr auto ios = generated_editor_size({320, 302}, true);
+    STATIC_REQUIRE(ios.preferred_width == 320);
+    STATIC_REQUIRE(ios.preferred_height == 302);
+    std::uint32_t width = 1000;
+    std::uint32_t height = 1068;
+    REQUIRE(pulp::format::detail::constrain_to_hints(ios, width, height));
+    CHECK(width == 1000);
+    CHECK(height == 1068);
+
+    // A declared maximum is the processor's own size, whatever else is default.
+    using pulp::vellum::detail::auto_ui::keeps_default_size;
+    STATIC_REQUIRE(keeps_default_size({}));
+    constexpr pulp::format::ViewSize wide{.max_width = 480};
+    constexpr pulp::format::ViewSize high{.max_height = 480};
+    STATIC_REQUIRE_FALSE(keeps_default_size(wide));
+    STATIC_REQUIRE_FALSE(keeps_default_size(high));
+    constexpr pulp::format::ViewSize designed{.design_width = 800, .design_height = 600};
+    STATIC_REQUIRE_FALSE(keeps_default_size(designed));
+}
+
 TEST_CASE("Vellum AutoUi shows registered groups as sections and keeps the rest in Other",
           "[pulp-vellum][auto-ui][groups]") {
     using namespace ::vellum::view;

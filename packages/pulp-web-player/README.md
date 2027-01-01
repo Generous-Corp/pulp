@@ -7,7 +7,7 @@ a real package so any plugin author can mount a token-faithful demo of their own
 plugin with one call.
 
 > Status: **published on npm** — `@danielraffel/web-player`; the next corrected
-> package version is `0.2.2`. Still
+> package version is `0.2.3`. Still
 > `0.x`, so minor versions may break. Releases go out via `scripts/publish.sh`; see
 > "Publishing" below.
 

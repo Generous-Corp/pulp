@@ -402,7 +402,10 @@ error. Things that are easy to get wrong:
   build rpaths into the SDK: it loads on the build machine and nowhere else,
   and only the AU's post-build relocatable check notices.
   `_pulp_stage_ui_package_runtime()` copies them and sets an `@loader_path`-only
-  rpath, and it must run before the module's own post-build checks.
+  rpath, and it must run before the module's own post-build checks. Files the
+  editor reads go in `PULP_EDITOR_RUNTIME_DATA`: on Windows, `icudtl.dat` and
+  Vellum's fonts. A module without `icudtl.dat` loads and then stops the host
+  process at the first text it shapes.
 - Vellum's SDK defines `vellum::view::PluginViewHost::create()`, its factory
   registry and the macOS GPU host (Skia on Dawn into the view's
   `CAMetalLayer`). Pulp defines none of them: a second definition in a
@@ -940,6 +943,16 @@ and view tree remain process-live so their teardown cannot touch the freed
 store. Keep this exception scoped to that AU v2 ownership wrapper; ordinary
 ViewBridge adapters still use the owner-observer close path.
 
+### An Audio Unit editor counts as opened only when it did open
+
+The Audio Unit view factories and view controllers hold a
+`plugin_state_io::WindowAttempt` around the editor's construction and call
+`opened()` after the bridge or contract session opened. An attempt that ends
+without `opened()` leaves the instance's `StateKeeper` as it was. Do not call it
+on a failure path or before `ViewBridge::open()` returned: once a window has
+opened, the user may have changed something, and the keeper no longer writes a
+refused state back unchanged.
+
 ### Release open parameter gestures on editor teardown
 
 An editor closed **mid-drag** (the user closes the plugin window without
@@ -1344,6 +1357,12 @@ build — and `_pendingRoot`/`_viewHostPending` gate the one-shot creation. Don'
 move `notify_attached()` back inline; it reintroduces the first-paint clip.
 Rationale + the view-config/first-paint root cause are in
 `.agents/skills/auv3/SKILL.md → "Logic OOP first-paint clip"`. The same controller also calls `set_design_viewport_top_align(true)` so the AU design anchors to the TOP of a taller host pane (REAPER FX-chain) like CLAP/VST3 instead of centering between bands — see the auv3 SKILL.
+
+**With a UI package the iOS controller has no ViewBridge.** The build defines
+`PULP_AUV3_VIEW_EDITOR=0`, which compiles `_bridge`, `_viewHost` and everything
+that uses them out of `au_view_controller_ios.mm`; only the contract view is left.
+Put new ViewBridge code in that file inside the guard, or the extension links
+Pulp's view layer beside the package's.
 
 **iOS editor sizing differs from macOS — it FILLS the pane.**
 `au_view_controller_ios.mm` deliberately does NOT pin a design viewport: it
@@ -2660,7 +2679,8 @@ construct, so the slot can only return null or do nothing. Gotchas:
   `view_processor.hpp` does not pull in `ui_components.hpp`.
 - **Public pulp-vellum headers carry weight tests** (`header-weight` label,
   `test/support/PulpHeaderWeight.cmake`): each preprocesses on its own within
-  a line budget and fails if it pulls in a header it keeps out.
+  a line budget and fails if it pulls in a header it keeps out. They need a
+  compiler with GCC's `-E -H`, so an MSVC build does not register them.
 - **All of pulp-format-core builds at macro 0 under the poison**
   (`pulp-test-format-core-ui-free-all`, built with the tests), and so does every
   public format-core header on its own (`pulp-test-format-core-ui-free-headers`,

@@ -7,6 +7,7 @@ description: The measurement surface for ALL Pulp DSP and audio-pipeline work �
 
 | Agent question | First command | Limit |
 |---|---|---|
+| Which native engine did I install? | Run `pulp-cpp version` by absolute path beside the selected launcher. | The first line identifies its compiled SDK. This probe leaves pending upgrades alone. |
 | How do I excite a plug-in? | `pulp audio render --help` → `--input-signal stepped-levels:1000,-36,-6,-36` (MCP `input_signal`) | Use equal frame counts per level. For pink noise always supply a seed. |
 | What is the programme loudness? | `pulp audio validate doctor capture.wav --loudness --json` or `pulp_audio_validate` with `{"operation":"loudness","file":"capture.wav"}` | Integrated LUFS needs at least 400 ms and four rounded 100 ms hops of real audio. LRA needs at least 3 s and thirty rounded hops. Zero padding completes a final partial hop for measurement and never grants eligibility. Add `--lra-max 15` or MCP `lra_max: 15` to fail a complete measurement above 15 LU. |
 | Does the filter delay different frequencies? | `pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json` (MCP `pulp_audio_validate`, operation `phase`) | Use aligned impulse captures. Check `availability` for phase and delay separately. Add `--group-delay-expect 7` to test seven samples of lag. |
@@ -1485,6 +1486,15 @@ true. Through the CLI a refusal is exit 2, distinct from a failed check.
 
 Every one of those paths previously returned a confident number that passed a
 gate. If a refusal surprises you, the input is usually wrong — not the tool.
+
+## A comparison must refuse non-finite samples
+
+A NaN difference never compares greater than anything, so a "largest difference"
+loop skips it: an output full of NaN used to pass `assert_null_near` as silence.
+`compare_null` now fails on the first NaN or infinite sample on either side, also
+when both sides hold the same one, and reports its channel and frame. The peak is
+then infinite, so do not write it into JSON; report the reading as unavailable.
+Give any new peak or worst-case loop the same check, with a NaN test.
 
 ## Comparing two FFT implementations
 

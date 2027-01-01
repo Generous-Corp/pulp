@@ -155,7 +155,7 @@ Web formats build to `.wasm`/`.js` and are not installed to native plug-in folde
 
 `--trace` configures with `-DPULP_TRACING=ON` into `build-trace/`, so the binaries emit Perfetto traces that `pulp trace start` / `pulp trace stop` capture. It uses a **separate build tree** on purpose: `PULP_TRACING` reaches every translation unit, so toggling it inside one build directory would force a full rebuild in each direction. The cost is disk, not build time — the first traced build is a cold build, and after that the two trees rebuild independently.
 
-For a standalone project the resolved SDK must itself carry Perfetto; an ordinary release SDK cannot be traced no matter what the project configures. Install one with `pulp sdk install --local --profile trace` (see [`pulp sdk install`](#pulp-sdk)). `pulp status` reports whether tracing is available in this project.
+For a standalone project the resolved SDK must itself carry Perfetto; an ordinary release SDK cannot be traced no matter what the project configures. Install one with `pulp sdk install --local --profile trace` (see [`pulp sdk install`](#sdk)). `pulp status` reports whether tracing is available in this project.
 
 A traced build must not ship: it links Perfetto and carries a retained sentinel that `pulp ship` rejects. `--trace` therefore refuses `--install` unless you also pass `--allow-tracing`, and cannot be combined with `--format wam|wclap`.
 
@@ -1778,8 +1778,7 @@ validation path for signed bake/load and scalar-oracle output.
 **Status**: experimental
 
 Static metadata and offline artifact audit for Development Inspector. The
-legacy server, raw client, discovery, and standalone authority were deleted in
-Phase 3. The shipped command has no live session route.
+command reads a product path and emits a report. It has no live session route.
 
 ```bash
 pulp control profiles --json
@@ -2424,6 +2423,45 @@ pulp audio compare <reference.wav> <candidate.wav> [--profile tonal-balance|adde
 pulp audio plugin-inspect --plugin <bundle> [--format clap|vst3|au|auv3|lv2]
 pulp audio render --plugin <bundle> --out <file.wav> (--duration-ms <n> | --duration-frames <n>) [options]
 ```
+
+#### Offline DSP measurement
+
+Use `pulp audio render` and `pulp audio validate` for reproducible, headless
+plugin measurements. These commands do not open an audio device or produce
+sound. Start with a deterministic stimulus, render the plug-in, then run the
+analysis that answers the question you are testing.
+
+```bash
+# Feed a plug-in stepped levels with an explicit, reproducible signal
+pulp audio render --plugin ./build/MyPlugin.vst3 \
+  --input-signal stepped-levels:1000,-36,-6,-36 --out levels.wav \
+  --duration-frames 48000 --wav-format float32
+
+# Render a plug-in offline
+pulp audio render --plugin ./build/MyPlugin.vst3 --input levels.wav \
+  --out wet.wav --json render.json
+
+# Measure transfer phase and group delay
+pulp audio validate doctor wet.wav --reference levels.wav \
+  --phase 750,6000 --json
+
+# Measure latency, aliasing, sidebands, or loudness
+pulp audio validate doctor wet.wav --reference levels.wav --latency --json
+pulp audio validate doctor wet.wav --aliasing --fundamental 1000 --json
+pulp audio validate doctor wet.wav --sidebands --carrier 1000 --modulation 7 --json
+pulp audio validate doctor wet.wav --loudness --json
+
+# Compare whole-record spectra rather than sample alignment
+pulp audio validate compare reference.wav candidate.wav --mode spectral --json
+```
+
+`audio validate doctor` and `audio validate compare` return JSON with an
+`available` result and a reason whenever a reading cannot be measured. Exit 0
+means the requested measurement passed, exit 1 means it completed and failed
+the requested threshold, and exit 2 means the input or measurement was
+unavailable. The command registry in
+[`docs/status/cli-commands.yaml`](../status/cli-commands.yaml) carries the
+machine-readable option and MCP mapping.
 
 **`pulp audio formats --json`** prints one object with a `readers` array and a
 `writers` array, one entry per registered handler in registration order:
@@ -3836,6 +3874,13 @@ pulp version check            # Verify version consistency
 pulp version check --with-bump-check  # Also run the PR version-bump gate report
 ```
 
+To identify a native engine without consuming a pending upgrade, run
+`pulp-cpp version` from the intended installation by absolute path. The first
+line gives the SDK version compiled into that executable. A project version
+on a later line describes the project in the current directory. The plain
+native query skips update checks, completion notices and old binary cleanup.
+Explicit `version check` and `version bump` retain their usual behavior.
+
 The Rust user-facing CLI also supports `--json` on the default `version` view. The JSON object reports the running CLI version, Claude plugin version, plugin minimum CLI version, and discovered plugin manifest path using the same semver-compatible field shape as `pulp doctor --versions --json`.
 
 The `bump` subcommand updates `CMakeLists.txt project(VERSION)` and adds a CHANGELOG.md entry. The SDK version constant is derived from CMake via `configure_file`, so a rebuild picks up the change automatically. Use `--plugin` to bump the `pulp_add_plugin(... VERSION ...)` line instead.
@@ -4134,6 +4179,22 @@ pulp audit --licenses     # verify license compatibility
 ```
 
 These flags are handled natively; without them, `pulp audit` delegates to the Python audit script as before.
+
+### music
+
+**Status**: experimental
+
+Validate a deterministic, data-only music rule file. The checker refuses unknown
+fields, missing required fields, invalid ranges, and chord/bar mismatches.
+It accepts one file and an optional `--json`; unsupported arguments return exit
+code 2. Inputs must be regular files of at most 1 MiB; larger inputs return
+`file_too_large` with exit code 1. JSON findings are capped at 64 entries, including an omission notice when
+needed. Field paths longer than 256 bytes are replaced with an omission message.
+
+```bash
+pulp music rules check path/to/rules.json
+pulp music rules check path/to/rules.json --json
+```
 
 ## Global Flags
 

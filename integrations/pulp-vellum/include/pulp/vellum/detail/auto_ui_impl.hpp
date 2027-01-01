@@ -13,6 +13,10 @@
 #include <vellum/view/ui_components.hpp>
 #include <vellum/view/widgets.hpp>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -518,10 +522,31 @@ inline ::pulp::vellum::AutoUi::SizeHint preferred_size(const format::ParamPort& 
 
 // The processor kept the SDK's default size: Processor::editor_size()'s
 // 400 x 300 with no bounds, no aspect and no design size.
-inline bool keeps_default_size(const format::ViewSize& size) {
-    return size.min_width == 0 && size.min_height == 0 && size.aspect_ratio <= 0.0 &&
-           size.preferred_width == 400 && size.preferred_height == 300;
+constexpr bool keeps_default_size(const format::ViewSize& size) {
+    return size.min_width == 0 && size.min_height == 0 && size.max_width == 0 &&
+           size.max_height == 0 && size.aspect_ratio <= 0.0 && size.design_width == 0 &&
+           size.design_height == 0 && size.preferred_width == 400 && size.preferred_height == 300;
 }
+
+// The generated editor's size at a design size of `fit`. A desktop host takes its
+// window back to the maximum and the aspect. An iOS host fixes the area, and a
+// smaller editor would leave the rest of it black; the layout follows any size.
+constexpr format::ViewSize generated_editor_size(::pulp::vellum::AutoUi::SizeHint fit,
+                                                 bool host_fixes_area) {
+    format::ViewSize size = format::view_size_from_design(fit.width, fit.height);
+    if (host_fixes_area) {
+        size.max_width = 0;
+        size.max_height = 0;
+        size.aspect_ratio = 0.0;
+    }
+    return size;
+}
+
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS
+inline constexpr bool kHostFixesArea = true;
+#else
+inline constexpr bool kHostFixesArea = false;
+#endif
 
 class AutoUiEditorRoot final : public View {
   public:
@@ -529,7 +554,7 @@ class AutoUiEditorRoot final : public View {
         const auto& port = env.context.params();
         if (keeps_default_size(size_)) {
             const auto fit = auto_ui::preferred_size(port);
-            size_ = format::view_size_from_design(fit.width, fit.height);
+            size_ = generated_editor_size(fit, kHostFixesArea);
         }
         set_theme(Theme::dark());
         flex().direction = FlexDirection::column;

@@ -143,6 +143,11 @@ updated to the directories.
   `pulp/signal/modal_bank.hpp` is infrastructure. Check that retunes preserve
   active resonator state and that reactivated modes start silent before
   refreshing its fingerprint.
+- **Freeze-loop capture supports the beat-repeat kernel.**
+  In `pulp/signal/freeze_loop_sampler.hpp`, the effective baked crossfade
+  must fit the selected loop. Keep the short-loop seam regression when
+  changing capture math. Refresh the registry fingerprint and surface record
+  while keeping the existing `signal.beat-repeat-kernel` capability key.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by
@@ -175,6 +180,13 @@ What the layout does not change: a capability row still lives in a shared
 `agent_capability_catalog_*.py` module, and `docs/status/agent-capabilities.json`
 still commits the installed `counts`, so two branches adding capabilities can
 still meet there.
+
+## Pitched feedback delay review
+
+`pulp/signal/pitched_feedback_delay.hpp` is reviewed infrastructure. The
+configured maximum delay bounds the echo time. Power-of-two ring padding
+only supports index wrapping. After formatting an edit to this header,
+refresh its registry fingerprint and regenerate its surface record.
 
 ## Convolver lifecycle review
 
@@ -1238,6 +1250,8 @@ digest in the registry row and in
 `docs/status/agent-capability-surface/headers/<include>.json`, then run
 `--check`. Both files are mapped to this skill, so the edit also needs a
 SKILL.md touch or a `Skill-Update:` trailer.
+
+When a public audio header changes its lifetime or callback contract, refresh the mapped surface ledger and registry together, then add a regression test for the callback boundary before running the manifest check.
 
 ### Adding a function to an existing capability header costs NO contract bump
 

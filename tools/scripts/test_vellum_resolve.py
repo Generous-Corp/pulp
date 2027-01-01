@@ -100,7 +100,7 @@ class Fetcher(vellum_release.Fetcher):
 # Fixture construction.
 # ---------------------------------------------------------------------------
 
-def sdk_archive(tag: str) -> bytes:
+def sdk_archive(tag: str, platform: str | None = None) -> bytes:
     version = tag.removeprefix("v")
     files = {
         "sdk/lib/cmake/Vellum/VellumConfig.cmake":
@@ -110,6 +110,9 @@ def sdk_archive(tag: str) -> bytes:
             f'set(PACKAGE_VERSION "{version}")\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n',
         "sdk/share/doc/Vellum/NOTICE.md": f"Vellum {version} notice\n",
     }
+    if platform:
+        files["sdk/mirror/share/provenance/platform/record.json"] = json.dumps(
+            {"schema": "vellum.framework-platform-closure.v1", "platform": platform})
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
         for name, text in files.items():
@@ -292,6 +295,29 @@ class VellumResolveTests(ResolveCase):
         self.assertConfigured(second)
         self.assertIn(f"vellum={PINNED}", second.fixture_line())
         self.assertEqual(second.calls, [])
+
+    @needs_darwin_arm64
+    def test_without_home_the_user_profile_holds_the_staging(self) -> None:
+        # PowerShell and cmd set USERPROFILE and no HOME.
+        profile = self.base / "a profile"
+        result = self.configure("-DPULP_UI=vellum", env={
+            "HOME": "", "USERPROFILE": str(profile), "PULP_VELLUM_SDK_ROOT": "", "PULP_VELLUM_SDK_CACHE": ""})
+        self.assertConfigured(result)
+        staged = f"{profile}/.local/share/pulp/vellum/{PINNED}/share/pulp/vellum-sdk/1.0.0/sdk"
+        self.assertIn(staged, result.fixture_line())
+        self.assertTrue((profile / ".cache/pulp/vellum-sdk").is_dir())
+
+    @needs_darwin_arm64
+    def test_without_any_home_configure_stops(self) -> None:
+        # Never a directory in the root of the drive.
+        for variable, other in (("PULP_VELLUM_SDK_ROOT", "PULP_VELLUM_SDK_CACHE"),
+                                ("PULP_VELLUM_SDK_CACHE", "PULP_VELLUM_SDK_ROOT")):
+            with self.subTest(missing=variable):
+                result = self.configure("-DPULP_UI=vellum", env={
+                    "HOME": "", "USERPROFILE": "", variable: "", other: str(self.base / "set")})
+                self.assertRefused(result, "neither HOME nor USERPROFILE is set",
+                                   f"set {variable} to a directory")
+                self.assertEqual(result.calls, [])
 
     @needs_darwin_arm64
     def test_a_staging_without_a_manifest_is_staged_again(self) -> None:
@@ -533,13 +559,13 @@ class VellumResolveTests(ResolveCase):
         self.assertEqual(result.fixture_line(), "vellum=none")
         self.assertEqual(result.calls, [])
 
-    def pin_platform(self, platform: str) -> tuple[str, Path]:
-        """Pin a distinct SDK archive for <platform> and publish it; its digest and served file."""
+    def pin_platform(self, platform: str, recorded: str | None = None) -> tuple[str, Path]:
+        """Pin a distinct SDK archive for <platform>, whose own record names <recorded>, and publish it."""
         lock = json.loads(self.lock.read_text(encoding="utf-8"))
         name = f"vellum-sdk-{PINNED.removeprefix('v')}-{platform}.tar.gz"
         directory = self.fixture / "releases" / PINNED
         archive = directory / name
-        archive.write_bytes(sdk_archive(PINNED) + platform.encode())
+        archive.write_bytes(sdk_archive(PINNED, recorded or platform) + platform.encode())
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         lock["vellum"]["sdk"][platform] = {
             "url": f"{CANONICAL}{PINNED}/{name}", "digest": digest,
@@ -582,6 +608,23 @@ class VellumResolveTests(ResolveCase):
                     f"download {CANONICAL}{PINNED}/vellum-sdk-{PINNED.removeprefix('v')}-{platform}.tar.gz"])
                 recorded = self.staged(platform) / "pulp-sdk-digest.txt"
                 self.assertEqual(recorded.read_text(encoding="utf-8").strip(), digests[platform])
+
+    @needs_darwin
+    def test_a_phone_archive_pinned_under_another_platform_is_refused(self) -> None:
+        simulator = ["-DPULP_UI=vellum", "-DCMAKE_SYSTEM_NAME=iOS", "-DCMAKE_OSX_ARCHITECTURES=arm64",
+                     "-DCMAKE_OSX_SYSROOT=iphonesimulator"]
+        digest, archive = self.pin_platform("ios-simulator-arm64", recorded="ios-device-arm64")
+        mismatch = "record 'ios-device-arm64', expected 'ios-simulator-arm64'"
+        result = self.configure(*simulator)
+        self.assertNotEqual(result.code, 0, result.output)
+        self.assertIn(mismatch, " ".join(result.output.split()))
+        self.assertFalse(self.staged("ios-simulator-arm64").exists())
+        # The same tree, already staged by a Pulp that did not look at the record.
+        bundle_vellum_sdk._publish(archive, digest, PINNED, self.sdk_root / "ios-simulator-arm64" / PINNED,
+                                   ROOT / "integrations", "darwin-arm64")
+        result = self.configure(*simulator)
+        self.assertNotEqual(result.code, 0, result.output)
+        self.assertIn(mismatch, " ".join(result.output.split()))
 
     @needs_darwin
     def test_universal_does_not_depend_on_architecture_order(self) -> None:

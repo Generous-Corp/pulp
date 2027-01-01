@@ -1676,6 +1676,9 @@ def base_verdict(branch: dict[str, Any], base: dict[str, Any] | None,
     cannot be named, when both runs failed with the same output (checkout
     paths and timings aside). A timeout, a suite the base cannot run, or a
     differing unnamed failure is not provably pre-existing, so it keeps failing.
+    A timeout the base does not share names no cause: the base's files were
+    written moments before its run and are still in memory, so a slow disk
+    looks the same as a slow branch.
     """
     if base is None:
         return False, "the suite does not exist on the base"
@@ -1685,6 +1688,10 @@ def base_verdict(branch: dict[str, Any], base: dict[str, Any] | None,
     if branch_timeout and base_seconds >= cap * 0.8:
         return False, (f"load timeout: the base also used {base_seconds:.2f}s of its "
                        f"{cap:g}s cap")
+    if branch_timeout and base["returncode"] == 0:
+        return False, (f"unexplained timeout: over its {cap:g}s cap here, {base_seconds:.2f}s on the base, "
+                       "whose freshly written files were likely still in memory; a slow disk or a busy host "
+                       "can cause this as well as the branch")
     if base["returncode"] == 0:
         return False, "passes on the base"
     if branch["returncode"] is None or base["returncode"] is None:
@@ -1933,6 +1940,13 @@ def entry_from_registration(test: dict[str, Any], repo: pathlib.Path, build: str
 # --------------------------------------------------------------------------
 
 
+def _time_limit_scale(text: str) -> float:
+    value = float(text)
+    if not 1.0 <= value <= 10.0:
+        raise argparse.ArgumentTypeError("must be between 1 and 10")
+    return value
+
+
 def _run_and_report(args: argparse.Namespace, parser: argparse.ArgumentParser,
                     entries: list[dict[str, Any]], start: float) -> int:
     if getattr(args, "no_compile", False):
@@ -1941,6 +1955,11 @@ def _run_and_report(args: argparse.Namespace, parser: argparse.ArgumentParser,
                   "refuses); CI runs it", flush=True)
         if not entries:
             return 0
+    scale = getattr(args, "time_limit_scale", 1.0)
+    if scale != 1.0:
+        # The base rerun takes the same entries, so both sides get the same limits.
+        entries = [{**e, "timeout": float(e.get("timeout") or DEFAULT_TIMEOUT) * scale}
+                   for e in entries]
     results = run(entries, jobs=args.jobs)
     failed = [r for r in results if r["returncode"] != 0]
     # A step CI marks continue-on-error reports here too, and cannot fail the run.
@@ -1964,6 +1983,9 @@ def _run_and_report(args: argparse.Namespace, parser: argparse.ArgumentParser,
                       flush=True)
             elif why.startswith("load timeout:"):
                 print(f"source-selftests: LOAD TIMEOUT: {res['name']} ({why})",
+                      flush=True)
+            elif why.startswith("unexplained timeout:"):
+                print(f"source-selftests: TIMEOUT, CAUSE NOT KNOWN: {res['name']} ({why})",
                       flush=True)
             else:
                 print(f"source-selftests: CAUSED BY THIS BRANCH: {res['name']} ({why})",
@@ -2060,6 +2082,14 @@ def main(argv: list[str] | None = None) -> int:
         help="with --ctest-python, leave out the tests carrying a label the required macos gate "
         "excludes (validation, slow, performance, bench, quality-lab, gpu-proof): load-sensitive "
         "timing tests that must not decide a gate-host run",
+    )
+    p_run.add_argument(
+        "--time-limit-scale",
+        type=_time_limit_scale,
+        default=1.0,
+        metavar="N",
+        help="multiply every suite's time limit by N (at least 1). The limits are sized for a CI "
+        "runner; a gate host runs the suites at nice 19 beside VMs",
     )
     p_run.add_argument(
         "--no-compile",

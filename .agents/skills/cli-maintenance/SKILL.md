@@ -17,6 +17,11 @@ to the consuming repository. A docs-only CLI reference update still runs the
 CLI maintenance skill-sync check, so update this note when that boundary or its
 navigation changes.
 
+For offline audio work, keep the `audio` section's measurement examples
+headless and discoverable. The reference page should point agents to
+`pulp audio render`, `pulp audio validate doctor`, and `pulp audio validate
+compare`, including the JSON availability/reason and exit-code contract.
+
 ## Project design import delegation
 
 `pulp import-design --project` forwards to `vellum import` before resolving
@@ -36,6 +41,10 @@ Vellum build and look for the real staged project import in verbose CTest
 output as well as the stub arguments and exit codes.
 
 ## Silent validation
+
+Keep plain `pulp-cpp version` ahead of update hooks. A measurement or
+installation can probe a binary while an upgrade is pending. The shellout
+test uses `version check` as the positive control for marker consumption.
 
 Keep `--input-signal` and MCP `input_signal` in sync. Validate time and
 frequency fields after resolving duration and rate so flag order is immaterial.

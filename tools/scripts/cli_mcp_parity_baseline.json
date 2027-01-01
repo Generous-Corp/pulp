@@ -36,6 +36,7 @@
     "loop": "Watch loop; same reasoning as dev",
     "licenses": "Bundle notice inspection is a file-oriented release check; agents shell out with an explicit bundle path and no RPC state is needed",
     "macos": "Per-PR macOS-runner retargeting; agents call via Bash",
+    "music": "Pulp-owned deterministic music rule validation; the source-only slice is invoked directly from the checkout and has no RPC-shaped operation yet",
     "overflow": "macOS overflow routing; agents call via Bash",
     "pr": "Routes to `shipyard pr`; agents call shipyard directly",
     "project": "Per-project SDK pin; agents call via Bash",

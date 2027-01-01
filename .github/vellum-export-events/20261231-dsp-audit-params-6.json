@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "20261231-dsp-audit-params-6",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-31T11:23:26Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/state/src/state_tree_sync.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "StateTree sync now preserves valid child indexes beyond the signed byte range. The framework transfer predates this codec change. A downstream port must coordinate the wire format between senders and receivers.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum@6d8365ae54ebdebe21ca4879375b0fe048b5dfce",
+  "covers_commits": [
+    "649d9ae50f6e6e130b5ca3a08d87652f82fe7e8f",
+    "88e66ef0b2ad3d2855779b1fa54b28312d611514"
+  ]
+}

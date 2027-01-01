@@ -887,7 +887,7 @@ Each routed workflow resolves its runner with `windows_runner_selector.py
 | Workflow | Job | Lane by default on | Hosted when |
 |---|---|---|---|
 | `cross-platform-check.yml` | Windows build + test | the nightly, a dispatch | opted in |
-| `cross-platform-check.yml` | X11 diagnosis (two refs, manual) | a dispatch that names a ref, hosted `ubuntu-24.04`; never on a schedule or a fork | never routed to the fleet |
+| `cross-platform-check.yml` | X11 diagnosis (two refs, manual) | a dispatch that names two refs, from an unprotected topic branch (`main`, `release/*` and protected branches are refused, because the job runs the named refs' code and could write that branch's Actions cache); hosted `ubuntu-24.04`; never on a schedule or a fork | never routed to the fleet |
 | `software-gpu-proof.yml` | Windows WARP proof | the nightly, a dispatch | opted in |
 | `control-shipping-native.yml` | `windows-x64` leg | the nightly, a dispatch | opted in (the only way a pull request runs it; otherwise deferred) |
 | `coverage.yml` | Coverage report (Windows, Clang) | a schedule while the lane is idle, a dispatch | opted in (the only way a pull request runs it) |
@@ -1234,6 +1234,11 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   240-minute cutoff is unchanged, and
   `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
   budget reaches it. When the suite outgrows two shards, add a shard.
+- **The compiler cache travels from night to night.** The first shard of the
+  scheduled run on `main` uploads its ccache directory as `nightly-ccache`,
+  kept three days, and the next night's shards start from it
+  (`tools/ci/nightly_ccache.py`). The budget above still fits a cold build,
+  because the cache may be missing.
 - **Other tiers call it.** The workflow is also `workflow_call`-able. Its
   `result` output is the report job's verdict (a called workflow whose jobs
   all skipped still reports success, so read `result`). The `report_issue`
@@ -2489,7 +2494,8 @@ failure in one run.
 Knobs, each of which prints NOT CHECKED when it skips something:
 `PULP_GATES_SKIP_PREFLIGHT=1`, `PULP_GATES_GATE_HOST_PYTHON=0` (refuse the Python
 lanes on a gate host), `PULP_GATES_GATE_HOST_CAP_S` (per-lane wall-time cap,
-default 600).
+default 600). On a gate host each suite also gets three times its registered time
+limit, because it runs at nice 19 beside VMs; CI keeps the registered limit.
 
 ## Host resource governance
 
@@ -7431,7 +7437,9 @@ Intel safety net for this profile. It runs GitHub-hosted `ubuntu-latest` and
 `windows-latest`, files or updates one deduped issue per broken platform, and
 auto-closes the tracker when the platform recovers. Do not add a duplicate
 nightly Intel workflow unless this one is deliberately retired. Its Linux
-ARM64 leg runs on Mondays only until it first passes.
+ARM64 leg runs on Mondays only until it first passes. A leg that a run leaves
+out on purpose does not touch its tracker. Windows counts as broken when the job
+that looks up its runner fails, although GitHub reports Windows as skipped then.
 
 After the Windows Release build succeeds, the workflow runs
 `cmake-pulp-windows-std-exceptions` separately from the main CTest suite.

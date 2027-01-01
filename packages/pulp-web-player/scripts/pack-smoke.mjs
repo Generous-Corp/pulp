@@ -66,7 +66,8 @@ async function main() {
 
   // 1. npm pack the package into the scratch dir.
   const packOut = run("npm", ["pack", "--json", "--pack-destination", OUT], PKG_DIR);
-  const tarball = join(OUT, JSON.parse(packOut)[0].filename);
+  // npm 12 prints an object keyed by package name; earlier versions print an array.
+  const tarball = join(OUT, Object.values(JSON.parse(packOut))[0].filename);
   console.log(`==> tarball : ${tarball}`);
 
   // 2. Fresh consumer, install the tarball ONLY.

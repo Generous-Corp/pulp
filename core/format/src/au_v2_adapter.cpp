@@ -94,11 +94,13 @@ PulpAUEffect::PulpAUEffect(AudioComponentInstance ci, ProcessorFactory factory)
             // notification, wired once through the shared AU v2 bridge.
             wire_host_parameter_bridge(store_, GetComponentInstance(),
                                                ui_push_listener_);
+            state_keeper_.start();
             state_dirty_.start(*processor_, [this] {
                 // A PresentPreset notice during a gesture can end the host's
                 // automation write, so take() waits a while for it to close.
                 if (!state_dirty_.take(store_.open_gesture_count() != 0))
                     return;
+                state_keeper_.change_reported(true);
                 // Apple documents no "state changed" notice. ClassInfo is the saved
                 // state; some hosts act only on PresentPreset.
                 PropertyChanged(kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0);
@@ -670,6 +672,7 @@ OSStatus PulpAUEffect::GetProperty(AudioUnitPropertyID inID, AudioUnitScope inSc
         ctx->store = &store_;
         ctx->owner_alive = owner_alive_.capture();
         ctx->contract_sessions = &contract_sessions_;
+        ctx->state_keeper = &state_keeper_;
         return noErr;
     }
     if (inID == kAudioUnitProperty_CocoaUI && g_cocoa_view_info_filler) {
@@ -847,7 +850,15 @@ OSStatus PulpAUEffect::Initialize()
     // without heap allocation. Capacity-limited: add()/add_sysex_copy() drop
     // past the reserved bound instead of growing the underlying vectors
     // (matches the VST3/CLAP adapters).
-    midi_in_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
+    // Room for a full block and for every release a skipped block left behind.
+    midi_in_.reserve(kMaxEventsPerBlock + SkippedReleases::kMaxEvents, kMaxSysexPerBlock,
+                     kMaxSysexPayloadBytes);
+    skipped_releases_.clear();
+    // MIDI queued in an earlier render session must not sound in this one.
+    while (midi_in_queue_.try_pop()) {
+    }
+    while (sysex_in_queue_.try_pop()) {
+    }
     midi_out_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
     midi_in_.set_realtime_capacity_limit(true);
     midi_out_.set_realtime_capacity_limit(true);
@@ -1038,6 +1049,8 @@ OSStatus PulpAUEffect::HandleMIDIEvent(UInt8 inStatus, UInt8 inChannel,
                                        UInt8 inData1, UInt8 inData2,
                                        UInt32 inStartFrame)
 {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     auto ev = decode_midi_event(static_cast<uint8_t>(inStatus),
                                 static_cast<uint8_t>(inChannel),
                                 static_cast<uint8_t>(inData1),
@@ -1049,6 +1062,8 @@ OSStatus PulpAUEffect::HandleMIDIEvent(UInt8 inStatus, UInt8 inChannel,
 
 OSStatus PulpAUEffect::HandleSysEx(const UInt8* inData, UInt32 inLength)
 {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     if (!inData || inLength == 0) return noErr;
     // Lock-free, bounded copy. AU v2 SysEx carries no per-event sample offset at
     // this SDK layer; it is delivered at block start. A SysEx that does not fit
@@ -1235,6 +1250,7 @@ OSStatus PulpAUEffect::ProcessBufferLists(AudioUnitRenderActionFlags& ioActionFl
     // here; aufx-typed effects simply find the queues empty. add_sysex_copy
     // (not add_sysex(vector)) copies into the buffer's pre-reserved realtime
     // payload pool instead of allocating a fresh heap vector per message.
+    skipped_releases_.hand_over(midi_in);
     while (auto ev = midi_in_queue_.try_pop())
         midi_in.add(*ev);
     while (auto sx = sysex_in_queue_.try_pop())
@@ -1246,8 +1262,8 @@ OSStatus PulpAUEffect::ProcessBufferLists(AudioUnitRenderActionFlags& ioActionFl
         GetSampleRate(), static_cast<int>(inFramesToProcess),
         offline_render_.offline());
 
-    apply_host_callbacks_to_process_context(
-        ctx, *this, playhead_prev_, processor_->runtime_context().host.type, slice_frame_offset_);
+    apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_, bar_start_check_,
+                                            slice_frame_offset_);
     block_timing_.publish(ctx, has_render_time_ ? &render_time_ : nullptr, slice_frame_offset_);
 
     // A normal AU render has no scheduled events, while ProcessScheduledSlice
@@ -1330,9 +1346,11 @@ OSStatus PulpAUEffect::ProcessBufferLists(AudioUnitRenderActionFlags& ioActionFl
     // read plugin state a restore is halfway through rewriting.
     auto render_lock = state_restore_gate_.lock_for_render();
     if (!render_lock) {
+        skipped_releases_.keep(midi_in);
         passthrough_block(output_view, input_view);
         return noErr;
     }
+    state_keeper_.rendering();
     {
         pulp::runtime::ScopedNoAlloc no_alloc_guard;
         if (panic_state_)
@@ -1466,15 +1484,20 @@ OSStatus PulpAUEffect::SaveState(CFPropertyListRef* outData)
     auto result = AUEffectBase::SaveState(outData);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
-    return save_pulp_state(store_, *processor_, outData);
+    return save_pulp_state(store_, *processor_, state_keeper_, outData);
 }
 
 OSStatus PulpAUEffect::RestoreState(CFPropertyListRef plist)
 {
+    // Asked first: the base class already writes to the instance.
+    std::optional<plugin_state_io::StateKeeper::Loading> loading;
+    if (processor_)
+        loading.emplace(state_keeper_, store_, *processor_);
     auto result = AUEffectBase::RestoreState(plist);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
-    result = restore_pulp_state(store_, *processor_, state_restore_gate_, plist);
+    result = restore_pulp_state(store_, *processor_, state_restore_gate_, state_keeper_, *loading,
+                                plist);
     if (result != noErr) return result;
 
     // Mirror the restored values into the AU's own parameter storage so a host

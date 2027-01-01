@@ -36,6 +36,99 @@ fs::path control_runtime_directory_for(const fs::path& runtime_root) {
 
 } // namespace
 
+TEST_CASE("native version probes preserve a pending upgrade for the next command",
+          "[cli][shellout][version][passive]") {
+    if (!binary_exists()) {
+        SKIP("pulp not built");
+    }
+
+    const auto home = unique_temp_dir("pulp-passive-version");
+    fs::create_directories(home);
+    ScopedEnvVar pulp_home("PULP_HOME");
+    pulp_home.set(home.string());
+    ScopedEnvVar updates("PULP_UPDATE_CHECK_DISABLED");
+    updates.set("1");
+    // Read the version from the compiled CLI itself. This keeps the test
+    // independent of undeclared checkout files and out-of-tree working dirs.
+    const auto version_probe = exec(pulp_binary().string(), {"version"}, 30000);
+    REQUIRE_FALSE(version_probe.timed_out);
+    REQUIRE(version_probe.exit_code == 0);
+    constexpr std::string_view sdk_prefix = "Pulp SDK version: ";
+    const auto sdk_start = version_probe.stdout_output.find(sdk_prefix);
+    REQUIRE(sdk_start != std::string::npos);
+    const auto sdk_value_start = sdk_start + sdk_prefix.size();
+    const auto sdk_end = version_probe.stdout_output.find_first_of("\r\n", sdk_value_start);
+    REQUIRE(sdk_end != std::string::npos);
+    const auto sdk = version_probe.stdout_output.substr(sdk_value_start, sdk_end - sdk_value_start);
+    const auto marker = home / "pending-upgrade";
+    const auto pending = "{\"version\":\"" + sdk + "\",\"staged_at\":1,\"binary\":\"\"}\n";
+    const auto binary = home / pulp_binary().filename();
+    const auto tombstone = fs::path(binary.string() + ".pulp.old");
+    REQUIRE(fs::copy_file(pulp_binary(), binary));
+    write_text(marker, pending);
+    write_text(tombstone, "old binary");
+    {
+        ScopedCurrentPath cwd(home);
+        const auto probe = exec(binary.string(), {"version"}, 30000);
+        REQUIRE_FALSE(probe.timed_out);
+        REQUIRE(probe.exit_code == 0);
+        CHECK(probe.stdout_output.find("Pulp SDK version: " + sdk) != std::string::npos);
+        CHECK(probe.stderr_output.empty());
+        CHECK(read_file(marker) == pending);
+        CHECK(read_file(tombstone) == "old binary");
+
+        // Outside a project this explicit command must still process both files.
+        const auto check = exec(binary.string(), {"version", "check"}, 30000);
+        REQUIRE_FALSE(check.timed_out);
+        CHECK(check.exit_code == 1);
+        CHECK(check.stderr_output.find("not in a Pulp project directory") != std::string::npos);
+        CHECK(check.stderr_output.find("upgraded to v" + sdk) != std::string::npos);
+        CHECK_FALSE(fs::exists(marker));
+        CHECK_FALSE(fs::exists(tombstone));
+    }
+    fs::remove_all(home);
+}
+
+// PULP_DEBUG=1 must emit timestamped phase markers to stderr so
+// future "pulp hung at 0% CPU" reports pin themselves. Unset by default
+// it must stay silent so scripts that parse stderr aren't affected.
+TEST_CASE("PULP_DEBUG=1 surfaces phase markers to stderr (#682)", "[cli][shellout][issue-682]") {
+    if (!binary_exists()) {
+        SKIP("pulp not built");
+    }
+
+    // Disable the update-check network path so the test stays offline
+    // and deterministic. This tests the instrumentation hook, not
+    // the network dependency.
+    ScopedEnvVar update_disabled("PULP_UPDATE_CHECK_DISABLED");
+    update_disabled.set("1");
+
+    SECTION("unset: stderr stays free of phase markers") {
+        pulp_unsetenv("PULP_DEBUG");
+        auto r = run_pulp({"doctor", "--versions"});
+        REQUIRE(r.exit_code == 0);
+        REQUIRE(r.stderr_output.find("[pulp-debug") == std::string::npos);
+    }
+
+    SECTION("PULP_DEBUG=1: emits markers on stderr, not stdout") {
+        pulp_setenv("PULP_DEBUG", "1", 1);
+        auto r = run_pulp({"doctor", "--versions"});
+        REQUIRE(r.exit_code == 0);
+        REQUIRE(r.stderr_output.find("[pulp-debug") != std::string::npos);
+        REQUIRE(r.stderr_output.find("update-banner") != std::string::npos);
+        REQUIRE(r.stdout_output.find("[pulp-debug") == std::string::npos);
+        pulp_unsetenv("PULP_DEBUG");
+    }
+
+    SECTION("PULP_DEBUG=0: treated as off, no markers") {
+        pulp_setenv("PULP_DEBUG", "0", 1);
+        auto r = run_pulp({"doctor", "--versions"});
+        REQUIRE(r.exit_code == 0);
+        REQUIRE(r.stderr_output.find("[pulp-debug") == std::string::npos);
+        pulp_unsetenv("PULP_DEBUG");
+    }
+}
+
 TEST_CASE("status and doctor observe an absent control broker without side effects",
           "[cli][shellout][doctor][control][observational]") {
     if (!binary_exists()) {

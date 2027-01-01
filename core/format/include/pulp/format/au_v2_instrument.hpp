@@ -306,10 +306,13 @@ private:
     state::ListenerToken ui_push_listener_;
     ParameterDisplayNamePublisher parameter_display_names_;
     detail::StateDirtyWatch state_dirty_;
+    // Keeps saved work from being replaced by less than it was.
+    plugin_state_io::StateKeeper state_keeper_;
 
     // Lock-free MIDI note input (single producer = host MIDI/render thread via
     // HandleNoteOn/Off; single consumer = Render). No audio-thread mutex.
     runtime::SpscQueue<midi::MidiEvent, 1024> midi_in_queue_;
+    SkippedReleases skipped_releases_;  // render thread, and Initialize()
 
     // MusicDeviceSysEx has no frame offset at the AU v2 callback boundary.
     // Keep the bounded copy shape identical to the other AU v2 adapters so a
@@ -342,6 +345,7 @@ private:
     // `ProcessContext`. Default-constructed so the first Render() call
     // after Initialize() reports no changes.
     detail::PlayheadSnapshot playhead_prev_{};
+    detail::HostBarStartCheck bar_start_check_{};  // render thread
     // Neutral timing facts for each Render(): the render's mSampleTime, the
     // host transport, and a discontinuity after Initialize(), Reset() or a
     // skipped block without a sample counter.
