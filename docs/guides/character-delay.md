@@ -162,6 +162,13 @@ diffusion, ducking, and freeze use internal smoothing. Modulation controls and
 loop-tone coefficients update directly; diffusion tank tap positions glide for
 5 ms after a character/diffusion amount update.
 
+After `set_sample_rate()` or `reset()`, supply the initial stereo times before
+processing the first sample. Both read heads start at those settings even if
+the host supplies them in the first audio callback. An empty buffer leaves
+this opportunity open. Once the engine processes a sample, including silence,
+further changes glide at the selected character's rate. Tape wow and flutter
+still move the echo around that starting time.
+
 | Method | Range and behavior |
 |---|---|
 | `set_time_ms(SampleType left_ms)` | Sets left-channel delay time in milliseconds, clamped to `[1, 2000]`. Time changes slew continuously and produce pitch motion rather than a crossfade jump. |
