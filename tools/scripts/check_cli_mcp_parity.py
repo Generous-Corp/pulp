@@ -139,7 +139,7 @@ def extract_cli_commands(cli_cpp: Path) -> set[str]:
     if not cli_cpp.exists():
         return set()
 
-    content = cli_cpp.read_text()
+    content = cli_cpp.read_text(encoding="utf-8")
     names: set[str] = set()
 
     def add_table(table_name: str) -> None:
@@ -183,13 +183,13 @@ def extract_mcp_tools(mcp_cpp: Path) -> set[str]:
     """
     if not mcp_cpp.exists():
         return set()
-    content = mcp_cpp.read_text()
+    content = mcp_cpp.read_text(encoding="utf-8")
     tools = set(re.findall(r'"name"\s*:\s*"(pulp_\w+)"', content))
 
     repo = mcp_cpp.parent.parent.parent
     timeline_artifact = repo / "core" / "timeline" / "schema" / "timeline_mcp_tools.json"
     if timeline_artifact.exists():
-        document = json.loads(timeline_artifact.read_text())
+        document = json.loads(timeline_artifact.read_text(encoding="utf-8"))
         generated_tools = document.get("tools", [])
         tools.update(
             tool["name"]
@@ -222,7 +222,7 @@ def check_offline_abilities(repo: Path) -> list[str]:
         if not path.is_relative_to(repo.resolve()) or not path.is_file():
             errors.append(f"{ability}: {field} source missing or outside repo: {relative}")
             return ""
-        return path.read_text()
+        return path.read_text(encoding="utf-8")
 
     inventory_path = repo / "docs" / "status" / "cli-commands.yaml"
     inventory_text = source_text("docs/status/cli-commands.yaml", "CLI inventory", "all")
@@ -269,7 +269,7 @@ def check_offline_abilities(repo: Path) -> list[str]:
     mcp_source = source_text("tools/mcp/pulp_mcp.cpp", "MCP registration", "all")
     for relative in sorted(expected & actual):
         try:
-            ability = json.loads((ability_root / relative).read_text())
+            ability = json.loads((ability_root / relative).read_text(encoding="utf-8"))
             command = ability["command"]
             example = ability["example"]
             help_row = ability["help"]
@@ -380,7 +380,7 @@ def load_baseline(path: Path) -> Baseline:
     """
     if not path.exists():
         return Baseline()
-    raw = json.loads(path.read_text())
+    raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"baseline must be a JSON object: {path}")
     cli_only = raw.get("cli_only", {}) or {}
