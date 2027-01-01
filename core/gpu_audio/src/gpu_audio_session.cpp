@@ -16,15 +16,12 @@
 #include <string>
 #include <tuple>
 
-#if defined(__APPLE__) || defined(__linux__)
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#endif
 
 namespace pulp::gpu_audio {
-#if defined(__APPLE__) || defined(__linux__)
 #if PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS
 void session_write_probe(bool joining);
 #endif
@@ -158,8 +155,7 @@ constexpr auto refused = std::array{"none",
 struct Sample {
     GpuAudioStatus s;
     GpuAudioUnavailableReason unavailable;
-    uint64_t gpu;
-    uint64_t late;
+    uint64_t gpu, late;
     std::array<uint64_t, 4> arrivals;
     auto state() const {
         return std::tie(s.selected_engine, s.provider_state, s.provider, s.recovery_reason, s.epoch,
@@ -174,7 +170,7 @@ struct Sample {
 struct History {
     Sample saved{}, last{};
     Clock::time_point written{};
-    bool first = true;
+    bool first = true, in_fault = false;
     double worst_us = 0;
     uint64_t worst_delivery = 0, worst_reacquire = 0;
 
@@ -232,7 +228,6 @@ struct History {
         written = tick;
         return out.str();
     }
-    bool in_fault = false;
 };
 } // namespace
 
@@ -309,13 +304,6 @@ bool GpuAudioSession::start(const GpuAudioTransport& transport,
         return false;
     }
 }
-#else
-struct GpuAudioSession::Writer {};
-bool GpuAudioSession::start(const GpuAudioTransport&, const GpuAudioSessionInfo&) noexcept {
-    return false;
-}
-#endif
-
 GpuAudioSession::GpuAudioSession() noexcept = default;
 GpuAudioSession::~GpuAudioSession() = default;
 void GpuAudioSession::stop() noexcept {

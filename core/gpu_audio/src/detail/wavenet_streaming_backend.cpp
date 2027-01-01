@@ -3,9 +3,7 @@
 #include "a2_running_facts.hpp"
 #include "a2_streaming_backend.hpp"
 #include "callback_deadline.hpp"
-#if PULP_GPU_AUDIO_SESSIONS
-#include "realtime_gpu_audio_path.hpp"
-#endif
+#include "session_arrivals.hpp"
 
 #include <algorithm>
 #include <chrono>

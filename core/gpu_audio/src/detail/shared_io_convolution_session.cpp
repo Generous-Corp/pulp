@@ -1,8 +1,6 @@
 #include "shared_io_convolution_session.hpp"
 
-#if PULP_GPU_AUDIO_SESSIONS
-#include "realtime_gpu_audio_path.hpp"
-#endif
+#include "session_arrivals.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstring>

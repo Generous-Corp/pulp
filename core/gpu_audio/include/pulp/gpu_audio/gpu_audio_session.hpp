@@ -30,7 +30,6 @@ class GpuAudioSession {
     GpuAudioSession() noexcept;
     ~GpuAudioSession();
     /// Copies labels before returning. True means the worker started.
-    /// Storage is best effort. Unsupported platforms return false.
     bool start(const GpuAudioTransport&, const GpuAudioSessionInfo&) noexcept;
     void stop() noexcept;
 

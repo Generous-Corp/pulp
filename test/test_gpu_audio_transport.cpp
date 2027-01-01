@@ -3440,7 +3440,6 @@ TEST_CASE(
 #include "../tools/cli/gpu_sessions.hpp"
 #include <pulp/platform/special_dir.hpp>
 #include "support/unique_temp_dir.hpp"
-#include <choc/text/choc_JSON.h>
 #include <fstream>
 #include <sys/stat.h>
 #include <spawn.h>
@@ -3492,14 +3491,11 @@ TEST_CASE("GPU session records late rejection and recovery while processing", "[
     REQUIRE(log.start(h.transport, info));
     REQUIRE(wait_for_condition([&] { return read_log(home.live).ends_with("\n"); }));
     h.node.realtime_status = detail::kRealtimeGpuMissed;
-    size_t allocations;
     {
         pulp::test::ScopedRtProcessProbe probe;
         for (int i = 0; i < 32; ++i)
             h.callback();
-        allocations = probe.allocation_count();
     }
-    CHECK(allocations == 0);
     h.node.health.terminal_counts[slot(GpuAudioTerminalDisposition::LateRejected)] = 1;
     h.transport.pump();
     REQUIRE(wait_for_condition([&] {

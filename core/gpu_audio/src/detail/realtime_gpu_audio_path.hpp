@@ -5,11 +5,11 @@
 #include <pulp/gpu_audio/gpu_audio_node.hpp>
 #include <pulp/gpu_audio/gpu_audio_status.hpp>
 
+#include "session_arrivals.hpp"
 #include "shared_io_completion_notifier.hpp"
 #include "shared_io_provider_identity.hpp"
 
 #include <array>
-#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -20,17 +20,6 @@ struct GpuAudioCallbackTiming;
 
 namespace pulp::gpu_audio::detail {
 
-#if PULP_GPU_AUDIO_SESSIONS
-// Only the worker servicing this transport can attribute a completed result to it.
-struct SessionArrivals {
-    std::array<std::atomic<std::uint64_t>, 4> bins{};
-    std::atomic<std::uint64_t> next_callback{0};
-    inline static thread_local SessionArrivals* active = nullptr;
-    void count(std::uint64_t due, std::uint64_t next) noexcept {
-        ++bins[next > due ? 0 : due == next ? 1 : due - next == 1 ? 2 : 3];
-    }
-};
-#endif
 inline constexpr std::uint8_t kRealtimeGpuInactive = 0;
 inline constexpr std::uint8_t kRealtimeGpuPriming = 1;
 inline constexpr std::uint8_t kRealtimeGpuReady = 2;
