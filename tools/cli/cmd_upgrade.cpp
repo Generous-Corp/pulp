@@ -67,7 +67,7 @@ int refuse_native_install(const std::string& target) {
     std::cerr << "curl -fsSL https://www.generouscorp.com/pulp/install.sh | sh -s -- --dir="
               << quoted;
     if (!target.empty())
-        std::cerr << " --version " << target;
+        std::cerr << " --version=" << target;
     std::cerr << "\n";
 #endif
     return 2;

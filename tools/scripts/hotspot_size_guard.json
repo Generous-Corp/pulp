@@ -387,7 +387,7 @@
     },
     {
       "path": "tools/cli/cli_common.cpp",
-      "max_loc": 1135,
+      "max_loc": 1090,
       "note": "Shared CLI helpers. Validator execution lives in cli_doctor_helpers.cpp."
     },
     {

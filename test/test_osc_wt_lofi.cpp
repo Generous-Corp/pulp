@@ -129,6 +129,47 @@ double max_abs_step(const std::vector<double>& x, int begin, int end) {
 
 } // namespace
 
+TEST_CASE("OSC-WT lo-fi preparation enables default reconstruction", "[signal][osc][wt][lofi]") {
+    for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        CAPTURE(rate);
+        LofiWtOscillator defaults;
+        defaults.prepare(rate);
+        REQUIRE(defaults.set_tables({sine_table(kTableLength)}, LofiWtOscillator::kFullPrecision));
+        auto explicit_filter =
+            make_lofi({sine_table(kTableLength)}, LofiWtOscillator::kFullPrecision, true);
+        explicit_filter.prepare(rate);
+        const auto expected = render(explicit_filter, 55.0, 65536);
+        const auto actual = render(defaults, 55.0, 65536);
+        CHECK((actual == expected));
+        // Keep the frequency normalized across rates so the same image folds.
+        const double folded = fold_frequency(511.0 * 55.0, kSampleRate);
+        CHECK(tone_db(actual, folded, 55.0) < -77.0);
+        CHECK((render(defaults, 55.0, 65536) == actual));
+
+        // Preparing a new rate retains phase and populated FIR history.
+        defaults.prepare(rate == 192000.0 ? 44100.0 : 192000.0);
+        bool same = true;
+        for (int i = 0; i < 2048; ++i)
+            same &= defaults.next(0.003) == explicit_filter.next(0.003);
+        CHECK(same);
+    }
+}
+
+TEST_CASE("OSC-WT lo-fi preparation preserves explicit raw settings", "[signal][osc][wt][lofi]") {
+    for (bool disable_reconstruction : {false, true}) {
+        LofiWtOscillator osc;
+        if (disable_reconstruction)
+            osc.set_reconstruction(false);
+        else
+            osc.set_oversample_factor(1);
+        osc.prepare(kSampleRate);
+        const auto table = sine_table(kTableLength);
+        REQUIRE(osc.set_tables({table}, LofiWtOscillator::kFullPrecision));
+        for (std::size_t i = 0; i < 2 * kTableLength; ++i)
+            CHECK(osc.next(1.0 / kTableLength) == table[i % kTableLength]);
+    }
+}
+
 // ── The signature: the n·L·f0 image ladder matches the analytic ZOH model ───
 
 TEST_CASE("OSC-WT lo-fi image ladder matches the analytic variable-clock model",
