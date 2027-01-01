@@ -1489,6 +1489,12 @@ OSStatus PulpAUEffect::SaveState(CFPropertyListRef* outData)
 
 OSStatus PulpAUEffect::RestoreState(CFPropertyListRef plist)
 {
+    // Saved parameter data must fit its declared counts.
+    if (const auto fits = check_saved_parameter_data(plist, store_, processor_.get(),
+                                                     state_restore_gate_, state_keeper_);
+        fits != noErr)
+        return fits;
+
     // Asked first: the base class already writes to the instance.
     std::optional<plugin_state_io::StateKeeper::Loading> loading;
     if (processor_)

@@ -1923,6 +1923,11 @@ could have changed something in only once the view factory calls
 `test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
 "When a save or a load fails" in `docs/guides/formats.md`.
 
+## Saved parameter data must fit its declared counts
+
+Every adapter's `RestoreState` calls `check_saved_parameter_data()` before the
+base class; a new adapter must too.
+
 ## The host downbeat describes the render's first frame
 
 `outCurrentMeasureDownBeat` becomes `bar_start_beats`. The out-param starts as
