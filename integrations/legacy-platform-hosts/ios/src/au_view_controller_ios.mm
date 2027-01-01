@@ -12,14 +12,21 @@
 #import <CoreAudioKit/CoreAudioKit.h>
 
 #include <pulp/format/detail/editor_environment.hpp>
-#include <pulp/format/editor_idle_pump.hpp>
-#include <pulp/format/gpu_host_select.hpp>
 #include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/processor.hpp>
-#include <pulp/format/view_bridge.hpp>
 #include <pulp/runtime/log.hpp>
+
+// 0 when a UI package supplies the editor: no Pulp view layer is linked then.
+#ifndef PULP_AUV3_VIEW_EDITOR
+#define PULP_AUV3_VIEW_EDITOR 1
+#endif
+#if PULP_AUV3_VIEW_EDITOR
+#include <pulp/format/editor_idle_pump.hpp>
+#include <pulp/format/gpu_host_select.hpp>
+#include <pulp/format/view_bridge.hpp>
 #include <pulp/view/plugin_view_host.hpp>
 #include <pulp/view/view.hpp>
+#endif
 
 #import "au_audio_unit.h"
 #import "au_v3_contract_view.h"
@@ -50,6 +57,7 @@
     // the contract view fills the controller's view, in place of the
     // ViewBridge editor. Retained here under manual reference counting.
     PULP_AUV3_CONTRACT_VIEW_CLASS* _contractView;
+#if PULP_AUV3_VIEW_EDITOR
     std::unique_ptr<pulp::format::ViewBridge> _bridge;
     std::unique_ptr<pulp::view::View> _fallbackView;
     std::unique_ptr<pulp::view::PluginViewHost> _viewHost;
@@ -57,6 +65,7 @@
     // session. Declared AFTER _viewHost so reverse-order destruction drops it
     // before the host it observes; the teardown paths reset it explicitly too.
     pulp::view::PluginViewHost::GpuSurfaceSubscription _gpuSurfaceBinding;
+#endif
 }
 
 - (void)viewDidLoad {
@@ -157,10 +166,12 @@
         _resizeProcessor = nullptr;
     }
     [self closeContractEditor];
+#if PULP_AUV3_VIEW_EDITOR
     _gpuSurfaceBinding.reset();
     _viewHost.reset();
     _fallbackView.reset();
     _bridge.reset();
+#endif
 
     pulp::format::Processor *processor = nullptr;
     pulp::state::StateStore *store = nullptr;
@@ -177,6 +188,10 @@
         return;
     }
 
+#if !PULP_AUV3_VIEW_EDITOR
+    pulp::runtime::log_error("AU iOS: no contract editor factory was provided");
+    return;
+#else
     pulp::view::View *root = nullptr;
     uint32_t w = 400, h = 300;
     if (processor && store) {
@@ -287,6 +302,7 @@
     // frame the host shows is the editor (ViewBridge::prepare_first_frame()).
     if (_bridge && _viewHost)
         _bridge->prepare_first_frame(*_viewHost);
+#endif
 }
 
 // Open the processor's contract editor into a view that fills this view. The
@@ -341,12 +357,14 @@
 }
 
 - (void)resizeEditorToViewBounds {
+#if PULP_AUV3_VIEW_EDITOR
     if (!_viewHost) return;
     CGSize size = self.view.bounds.size;
     const uint32_t w = std::max(1u, static_cast<uint32_t>(size.width));
     const uint32_t h = std::max(1u, static_cast<uint32_t>(size.height));
     _viewHost->set_size(w, h);
     if (_bridge) _bridge->resize(w, h);
+#endif
 }
 
 - (void)viewDidLayoutSubviews {
@@ -360,8 +378,10 @@
     [super viewDidDisappear:animated];
     // UIKit sends appearance callbacks on the main thread, where the host
     // renders. A trim from any other thread would race a frame, so skip it.
+#if PULP_AUV3_VIEW_EDITOR
     if (_viewHost && [NSThread isMainThread])
         _viewHost->release_gpu_caches();
+#endif
 }
 
 - (void)viewWillTransitionToSize:(CGSize)size
@@ -370,11 +390,13 @@
     // viewDidLayoutSubviews is still the authority on the final bounds; this
     // hook just lets the host see a sized editor during the rotation / split-
     // view transition rather than after it lands.
+#if PULP_AUV3_VIEW_EDITOR
     if (!_viewHost) return;
     const uint32_t w = std::max(1u, static_cast<uint32_t>(size.width));
     const uint32_t h = std::max(1u, static_cast<uint32_t>(size.height));
     _viewHost->set_size(w, h);
     if (_bridge) _bridge->resize(w, h);
+#endif
 }
 
 - (void)dealloc {
@@ -424,8 +446,10 @@
       }
       // Before the host publishes its surface teardown, and before the
       // scripted session the observer writes into can go away.
+#if PULP_AUV3_VIEW_EDITOR
       self->_gpuSurfaceBinding.reset();
       self->_viewHost.reset();
+#endif
     };
     if ([NSThread isMainThread]) {
         teardownMainThreadState();

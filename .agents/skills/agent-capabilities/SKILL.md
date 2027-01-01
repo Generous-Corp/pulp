@@ -1239,6 +1239,8 @@ digest in the registry row and in
 `--check`. Both files are mapped to this skill, so the edit also needs a
 SKILL.md touch or a `Skill-Update:` trailer.
 
+When a public audio header changes its lifetime or callback contract, refresh the mapped surface ledger and registry together, then add a regression test for the callback boundary before running the manifest check.
+
 ### Adding a function to an existing capability header costs NO contract bump
 
 A binding's identity is `(role, kind, include, qualified_name, target,

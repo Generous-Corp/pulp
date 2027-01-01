@@ -19,7 +19,7 @@
 #                                      # an update is never installed without the
 #                                      # user choosing Install
 #       [KEEP_XPC_SERVICES]            # keep Installer/Downloader.xpc (sandboxed apps)
-#       [VERSION 2.10.0 SHA256 <hash>] # override the pinned distribution
+#       [VERSION 2.11.2 SHA256 <hash>] # override the pinned distribution
 #       [DIST_DIR <dir>])              # use an already-extracted distribution
 #
 # Offline and pre-supplied distributions: DIST_DIR, or the cache variable
@@ -70,9 +70,9 @@
 # framework) with the Developer ID identity and the hardened runtime before
 # sealing the app.
 
-set(PULP_SPARKLE_DEFAULT_VERSION "2.10.0")
+set(PULP_SPARKLE_DEFAULT_VERSION "2.11.2")
 set(PULP_SPARKLE_DEFAULT_SHA256
-    "c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c")
+    "5bf1bedbee125ed4de7fa2499969976ba5bd8e2a5bd0c2e3a6ad8757178ac528")
 set(PULP_SPARKLE_DIST_DIR "" CACHE PATH
     "Extracted Sparkle distribution to use instead of downloading one")
 set(PULP_SPARKLE_ARCHIVE "" CACHE FILEPATH

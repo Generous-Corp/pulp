@@ -1676,6 +1676,9 @@ def base_verdict(branch: dict[str, Any], base: dict[str, Any] | None,
     cannot be named, when both runs failed with the same output (checkout
     paths and timings aside). A timeout, a suite the base cannot run, or a
     differing unnamed failure is not provably pre-existing, so it keeps failing.
+    A timeout the base does not share names no cause: the base's files were
+    written moments before its run and are still in memory, so a slow disk
+    looks the same as a slow branch.
     """
     if base is None:
         return False, "the suite does not exist on the base"
@@ -1685,6 +1688,10 @@ def base_verdict(branch: dict[str, Any], base: dict[str, Any] | None,
     if branch_timeout and base_seconds >= cap * 0.8:
         return False, (f"load timeout: the base also used {base_seconds:.2f}s of its "
                        f"{cap:g}s cap")
+    if branch_timeout and base["returncode"] == 0:
+        return False, (f"unexplained timeout: over its {cap:g}s cap here, {base_seconds:.2f}s on the base, "
+                       "whose freshly written files were likely still in memory; a slow disk or a busy host "
+                       "can cause this as well as the branch")
     if base["returncode"] == 0:
         return False, "passes on the base"
     if branch["returncode"] is None or base["returncode"] is None:
@@ -1964,6 +1971,9 @@ def _run_and_report(args: argparse.Namespace, parser: argparse.ArgumentParser,
                       flush=True)
             elif why.startswith("load timeout:"):
                 print(f"source-selftests: LOAD TIMEOUT: {res['name']} ({why})",
+                      flush=True)
+            elif why.startswith("unexplained timeout:"):
+                print(f"source-selftests: TIMEOUT, CAUSE NOT KNOWN: {res['name']} ({why})",
                       flush=True)
             else:
                 print(f"source-selftests: CAUSED BY THIS BRANCH: {res['name']} ({why})",

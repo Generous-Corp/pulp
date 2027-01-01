@@ -172,6 +172,12 @@ package (see the `auv3` skill, "iOS AUv3 extension"). A Vellum package needs a
 Vellum SDK built for iOS; with only the macOS SDK configure fails with
 "no iOS slice" rather than producing an editorless extension.
 
+Build `<target>_HostApp_Embed` to get an app with the extension in it;
+`<target>_HostApp` alone makes an app without a `PlugIns` folder. The host app
+template drops a Vellum editor when the app goes to the background and asks for a
+new one when it is active again, so code must not keep the old view controller.
+Playback goes on, and any other editor stays open.
+
 ### Required Info.plist keys (extension)
 
 ```xml

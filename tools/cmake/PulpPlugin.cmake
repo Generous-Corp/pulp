@@ -220,15 +220,10 @@ function(pulp_add_plugin target)
                 "pulp_add_plugin(${target}): UI_ENGINE vellum cannot be combined with UI or NO_EDITOR")
         endif()
         # A macOS AUv3 carries the Vellum editor in its framework. An iOS AUv3
-        # needs a Vellum SDK with an iOS slice and a flat extension bundle that
-        # can carry its runtime libraries, so it stays refused.
+        # uses the same contract editor in its flat extension bundle, with the
+        # selected Vellum SDK's iOS slice supplying the view and runtime.
         if(IOS OR PULP_IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
-            if("AUv3" IN_LIST PLUGIN_FORMATS)
-                message(FATAL_ERROR
-                    "pulp_add_plugin(${target} UI_ENGINE vellum): an iOS AUv3 cannot "
-                    "carry a Vellum editor yet; AUv3 with UI_ENGINE vellum is macOS only.")
-            endif()
-            set(_pulp_vellum_engine_formats VST3 CLAP AU Standalone)
+            set(_pulp_vellum_engine_formats VST3 CLAP AU AUv3 Standalone)
         else()
             set(_pulp_vellum_engine_formats VST3 CLAP AU AUv3 Standalone)
         endif()

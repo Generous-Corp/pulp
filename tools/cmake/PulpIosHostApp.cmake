@@ -180,6 +180,12 @@ function(pulp_add_ios_host_app target)
     set(PLUGIN_AU_VERSION_INT       "${_au_version_int}")
     set(PLUGIN_AU_PLUGIN_NAME       "${_au_plugin_name}")
     set(PLUGIN_DEPLOYMENT_TARGET    "${HOST_DEPLOYMENT_TARGET}")
+    # ContentView.swift closes a Vellum editor while the app is in the background.
+    get_target_property(_au_uses_vellum ${HOST_AUV3_EXTENSION} PULP_AUV3_USES_VELLUM)
+    set(PLUGIN_RELEASES_EDITOR_PLIST "<false/>")
+    if(_au_uses_vellum)
+        set(PLUGIN_RELEASES_EDITOR_PLIST "<true/>")
+    endif()
 
     set(_host_plist_template "${_PULP_IOS_AUV3_TEMPLATE_DIR}/HostApp/Info.plist.in")
     set(_host_entitlements_template "${_PULP_IOS_AUV3_TEMPLATE_DIR}/HostApp/Entitlements.plist.in")

@@ -53,7 +53,7 @@ on a real PR. Do them in order.
    m5s `dev-overflow`), `gates.sh` compiles nothing and runs no diff-coverage.
    The build-free Python lanes (source-only selftests, workflow-lint, pr-fast,
    ctest-registered Python, and the sync job's fixture tests) still run there, at
-   `nice -n 19` and background QoS (`taskpolicy -b`), at most two suites at a time
+   `nice -n 19` (no `taskpolicy` clamp: that throttles disk reads too), at most two suites at a time
    (one when `PULP_BUILD_JOBS=1`), each lane under a wall-time cap
    (`PULP_GATES_GATE_HOST_CAP_S`, default 600 s, via `run_capped.py`; the cap holds
    if the wrapper is killed, and a descendant that ignores TERM is SIGKILLed).
@@ -2862,7 +2862,7 @@ an awaited Spectr build ran background-throttled). Read a host's knobs with
 `tartci governor show`; `tartci governor explain` says what each class would get
 now, which is the first thing to run when a build reports a small `-j`.
 A denied `background` build runs leaseless at the host's `TARTCI_AGENT_FLOOR_QOS`.
-`taskpolicy -b` also throttles disk reads: on a busy host a build under it can
+`taskpolicy -b` and `-c utility` also throttle disk reads: on a busy host a build under it can
 stand still for minutes without an error, so check `ps -o pri` (4 = background)
 before looking for a hang.
 
@@ -10573,6 +10573,13 @@ What it does:
   `COMMIT` and `SHA256SUMS`. The runner is a shared virtual Mac, so these timings
   follow its load; a quiet Mac can rerun them from the archive without a build.
   Take the archive only from a `schedule` run on `main`.
+- The build uses the compiler cache of the last scheduled run on `main`, which
+  the first shard uploads as `nightly-ccache` (kept three days)
+  (`tools/ci/nightly_ccache.py`). Each shard's summary shows the hits, the
+  misses and the build's minutes. A manual run reads that cache and leaves
+  none; a tier that calls this workflow builds cold. When there is no usable
+  cache, the step warns and the build is only slower, so keep the build budget
+  sized for a cold build.
 - On a **failed** run, opens or updates a single de-duplicated
   tracking issue and auto-closes it on the next green run — the same
   watchdog pattern as `auto-release-watchdog.yml` and
