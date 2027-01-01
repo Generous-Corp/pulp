@@ -877,14 +877,14 @@ commands:
 
   - name: upgrade
     status: usable
-    summary: Use --check-only for discovery on older CLIs or with PULP_USE_CPP. The Rust launcher accepts --no-color. Install with `pulp upgrade --install` or pin the release with `--install --to X.Y.Z`. Positional versions are rejected. Current releases require the launcher, native engine and MCP server. A missing tool or mismatched version stops the upgrade before replacement. SDK installation and project pins are separate.
+    summary: The Rust launcher handles upgrade even with PULP_USE_CPP and accepts --no-color. For older CLIs use --check-only. Install with `pulp upgrade --install` or pin the release with `--install --to X.Y.Z`. Positional versions are rejected. Current releases require the launcher, native engine and MCP server. A missing tool or mismatched version stops the upgrade before replacement. SDK installation and project pins are separate.
     args:
       - name: --install
         kind: flag
-        description: Verify incoming tools, reserve the resolved installation, then replace the tools. Run one updater at a time. Omit --to to request the latest release.
+        description: The Rust launcher verifies the tools and reserves the installation before replacing them. Run one updater at a time. A direct pulp-cpp upgrade --install refuses with exit 2 and leaves files untouched.
       - name: --check-only
         kind: flag
-        description: Use a fresh cache when available. A stale or missing cache can trigger a network query.
+        description: The Rust launcher can refresh a stale or missing cache. The native engine only reads local data and leaves pending upgrades untouched.
       - name: --notes
         kind: flag
         description: Show the requested hop. Use pulp-cpp upgrade --notes for the embedded migration entries.
