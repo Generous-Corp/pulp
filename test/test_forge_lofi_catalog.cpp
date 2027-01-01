@@ -1155,7 +1155,8 @@ TEST_CASE("Forge lo-fi: non-finite input cannot poison recursive state",
         std::vector<std::vector<float>> finite(static_cast<std::size_t>(inputs),
                                                std::vector<float>(kFrames));
         const auto silence = run_block_multi(*subject.result.processor, finite, outputs);
-        const auto reference_silence = run_block_multi(*reference.result.processor, finite, outputs);
+        const auto reference_silence =
+            run_block_multi(*reference.result.processor, finite, outputs);
         CHECK((silence == reference_silence));
         for (const auto& channel : silence)
             CHECK(std::all_of(channel.begin(), channel.end(),
@@ -1227,7 +1228,7 @@ TEST_CASE("Forge lo-fi: delay feedback overflow stays out of delay history",
         const int source_port = outputs == 2 ? 1 - overflow_port : overflow_port;
         const float loud = std::numeric_limits<float>::max();
         std::vector<std::vector<float>> input(static_cast<std::size_t>(inputs),
-                                               std::vector<float>(kFrames));
+                                              std::vector<float>(kFrames));
         input[static_cast<std::size_t>(source_port)][0] = loud;
         input[static_cast<std::size_t>(overflow_port)][echo_frame] = loud;
         const auto output = run_block_multi(*fixture.result.processor, input, outputs);
@@ -1239,9 +1240,8 @@ TEST_CASE("Forge lo-fi: delay feedback overflow stays out of delay history",
             std::fill(channel.begin(), channel.end(), 0.0f);
         const auto tail = run_block_multi(*fixture.result.processor, input, outputs);
         for (const auto& channel : tail)
-            CHECK(std::all_of(channel.begin(), channel.end(), [](float sample) {
-                return std::isfinite(sample);
-            }));
+            CHECK(std::all_of(channel.begin(), channel.end(),
+                              [](float sample) { return std::isfinite(sample); }));
     };
 
     check_delay(lofi::make_delay_node(), lofi::kDelayTimeMs, lofi::kDelayFeedback, 0);
