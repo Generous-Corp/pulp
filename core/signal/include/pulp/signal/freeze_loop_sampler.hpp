@@ -178,8 +178,9 @@ template <typename SampleType = float> class FreezeLoopSamplerT {
             play_pos_ = 0;
             return;
         }
-        const int xf = std::min(crossfade_, std::max(0, avail - 1));
-        int len = std::clamp(loop_samples, 1, std::max(1, avail - xf));
+        const int available_fade = std::min(crossfade_, std::max(0, avail - 1));
+        const int len = std::clamp(loop_samples, 1, std::max(1, avail - available_fade));
+        const int xf = std::min(available_fade, len);
         loop_len_ = len;
         // The slice is the `len + xf` most-recent samples; index 0 is the
         // oldest of that window.

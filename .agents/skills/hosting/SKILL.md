@@ -3900,3 +3900,7 @@ LV2 sends `time:Position` only on a change, so `transport_needs_send` must count
 a moved bar start as one, and also a change between a host, counted and omitted
 `time:barBeat`; otherwise the plug-in keeps an old bar line. `bar_beat_source()`
 is the one place that decides which of the three a context gets.
+
+## Audit note
+
+Feedback history in `SignalGraph` is part of the audio-thread state. When a graph retains samples for a feedback edge, sanitize non-finite source samples before copying them into the retained history so a later finite block can recover.

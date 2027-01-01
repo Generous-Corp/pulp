@@ -53,7 +53,7 @@ on a real PR. Do them in order.
    m5s `dev-overflow`), `gates.sh` compiles nothing and runs no diff-coverage.
    The build-free Python lanes (source-only selftests, workflow-lint, pr-fast,
    ctest-registered Python, and the sync job's fixture tests) still run there, at
-   `nice -n 19` and background QoS (`taskpolicy -b`), at most two suites at a time
+   `nice -n 19` (no `taskpolicy` clamp: that throttles disk reads too), at most two suites at a time
    (one when `PULP_BUILD_JOBS=1`), each lane under a wall-time cap
    (`PULP_GATES_GATE_HOST_CAP_S`, default 600 s, via `run_capped.py`; the cap holds
    if the wrapper is killed, and a descendant that ignores TERM is SIGKILLed).
@@ -2876,7 +2876,7 @@ an awaited Spectr build ran background-throttled). Read a host's knobs with
 `tartci governor show`; `tartci governor explain` says what each class would get
 now, which is the first thing to run when a build reports a small `-j`.
 A denied `background` build runs leaseless at the host's `TARTCI_AGENT_FLOOR_QOS`.
-`taskpolicy -b` also throttles disk reads: on a busy host a build under it can
+`taskpolicy -b` and `-c utility` also throttle disk reads: on a busy host a build under it can
 stand still for minutes without an error, so check `ps -o pri` (4 = background)
 before looking for a hang.
 

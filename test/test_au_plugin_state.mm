@@ -6,6 +6,7 @@
 #include "support/state_keeper_au_host.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <pulp/audio/async_block_worker.hpp>
 #include <pulp/format/au_factory_presets.hpp>
@@ -859,6 +860,12 @@ struct ScopedFactoryRegistration {
     pulp::format::ProcessorFactory previous;
 };
 
+// A check with no history, for cases that look at one block.
+pulp::format::detail::HostBarStartCheck& fresh_bar_start() {
+    static pulp::format::detail::HostBarStartCheck check;
+    return check = {};
+}
+
 struct AUv2TransportCallbackState {
     double beat = 0.0;
     double tempo = 120.0;
@@ -1565,7 +1572,7 @@ TEST_CASE("AU v2 host callbacks mark transport jumps for processor reset",
     pulp::format::detail::PlayheadSnapshot previous;
     auto first = pulp::format::au::make_render_process_context(48000.0, kFrames);
     pulp::format::au::apply_host_callbacks_to_process_context(first, effect, previous,
-                                                              pulp::format::HostType::Unknown);
+                                                              fresh_bar_start());
     REQUIRE_FALSE(first.transport_jump);
     REQUIRE_FALSE(first.should_reset_dsp_state());
     REQUIRE(first.position_samples == 0);
@@ -1585,7 +1592,7 @@ TEST_CASE("AU v2 host callbacks mark transport jumps for processor reset",
     auto continuous =
         pulp::format::au::make_render_process_context(48000.0, kFrames);
     pulp::format::au::apply_host_callbacks_to_process_context(continuous, effect, previous,
-                                                              pulp::format::HostType::Unknown);
+                                                              fresh_bar_start());
     REQUIRE_FALSE(continuous.transport_jump);
     REQUIRE_FALSE(continuous.should_reset_dsp_state());
     REQUIRE(continuous.position_samples == kFrames);
@@ -1594,7 +1601,7 @@ TEST_CASE("AU v2 host callbacks mark transport jumps for processor reset",
     transport.beat = 64.0;
     auto jumped = pulp::format::au::make_render_process_context(48000.0, kFrames);
     pulp::format::au::apply_host_callbacks_to_process_context(jumped, effect, previous,
-                                                              pulp::format::HostType::Unknown);
+                                                              fresh_bar_start());
     REQUIRE(jumped.transport_jump);
     REQUIRE(jumped.should_reset_dsp_state());
     REQUIRE(jumped.position_samples == 4096);
@@ -1626,14 +1633,14 @@ TEST_CASE("AU v2 host callbacks distinguish an ordinary cycle wrap from a seek",
     auto before_wrap =
         pulp::format::au::make_render_process_context(48000.0, kFrames);
     pulp::format::au::apply_host_callbacks_to_process_context(before_wrap, effect, previous,
-                                                              pulp::format::HostType::Unknown);
+                                                              fresh_bar_start());
 
     transport.beat = 4.01;
     transport.sample_position = 96240.0;
     auto wrapped =
         pulp::format::au::make_render_process_context(48000.0, kFrames);
     pulp::format::au::apply_host_callbacks_to_process_context(wrapped, effect, previous,
-                                                              pulp::format::HostType::Unknown);
+                                                              fresh_bar_start());
     REQUIRE(wrapped.transport_jump);
     REQUIRE(wrapped.ordinary_loop_wrap);
     REQUIRE(wrapped.should_reset_dsp_state());
@@ -1644,7 +1651,7 @@ TEST_CASE("AU v2 host callbacks distinguish an ordinary cycle wrap from a seek",
     transport.sample_position = 144000.0;
     auto seek = pulp::format::au::make_render_process_context(48000.0, kFrames);
     pulp::format::au::apply_host_callbacks_to_process_context(seek, effect, previous,
-                                                              pulp::format::HostType::Unknown);
+                                                              fresh_bar_start());
     REQUIRE(seek.transport_jump);
     REQUIRE_FALSE(seek.ordinary_loop_wrap);
     REQUIRE(seek.should_reset_stream_history());
@@ -1676,8 +1683,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
         transport.tempo = tempo;
         pulp::format::detail::PlayheadSnapshot previous;
         auto ctx = pulp::format::au::make_render_process_context(48000.0, kFrames);
-        pulp::format::au::apply_host_callbacks_to_process_context(
-            ctx, effect, previous, pulp::format::HostType::Unknown, kSliceOffset);
+        pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous,
+                                                                  fresh_bar_start(), kSliceOffset);
         REQUIRE_FALSE(ctx.has_transport(TransportField::Tempo));
         REQUIRE(ctx.has_transport(TransportField::BeatPosition));
         REQUIRE(ctx.position_beats == 2.0);
@@ -1691,8 +1698,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
         transport.beat = beat;
         pulp::format::detail::PlayheadSnapshot previous;
         auto ctx = pulp::format::au::make_render_process_context(48000.0, kFrames);
-        pulp::format::au::apply_host_callbacks_to_process_context(
-            ctx, effect, previous, pulp::format::HostType::Unknown, kSliceOffset);
+        pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous,
+                                                                  fresh_bar_start(), kSliceOffset);
         REQUIRE_FALSE(ctx.has_transport(TransportField::BeatPosition));
         REQUIRE_FALSE(ctx.has_transport(TransportField::Bar));
         REQUIRE(std::isfinite(ctx.position_beats));
@@ -1707,7 +1714,7 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
         pulp::format::detail::PlayheadSnapshot overflow_previous;
         auto overflow = pulp::format::au::make_render_process_context(48000.0, kFrames);
         pulp::format::au::apply_host_callbacks_to_process_context(
-            overflow, effect, overflow_previous, pulp::format::HostType::Unknown, kSliceOffset);
+            overflow, effect, overflow_previous, fresh_bar_start(), kSliceOffset);
         REQUIRE(std::isfinite(overflow.position_beats));
         REQUIRE_FALSE(overflow.has_transport(TransportField::BeatPosition));
         REQUIRE_FALSE(overflow.has_transport(TransportField::Bar));
@@ -1718,7 +1725,7 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
         pulp::format::detail::PlayheadSnapshot ordinary_previous;
         auto ordinary = pulp::format::au::make_render_process_context(48000.0, kFrames);
         pulp::format::au::apply_host_callbacks_to_process_context(
-            ordinary, effect, ordinary_previous, pulp::format::HostType::Unknown, kSliceOffset);
+            ordinary, effect, ordinary_previous, fresh_bar_start(), kSliceOffset);
         REQUIRE(ordinary.has_transport(TransportField::BeatPosition));
     }
 
@@ -1728,8 +1735,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
     transport.tempo = 120.0;
     pulp::format::detail::PlayheadSnapshot previous_extreme;
     auto extreme = pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(
-        extreme, effect, previous_extreme, pulp::format::HostType::Unknown, kSliceOffset);
+    pulp::format::au::apply_host_callbacks_to_process_context(extreme, effect, previous_extreme,
+                                                              fresh_bar_start(), kSliceOffset);
     REQUIRE(extreme.has_transport(TransportField::BeatPosition));
     REQUIRE_FALSE(extreme.has_transport(TransportField::Bar));
     REQUIRE(extreme.bar == 0);
@@ -1738,8 +1745,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
     transport.beat = 2.0;
     pulp::format::detail::PlayheadSnapshot previous;
     auto ctx = pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(
-        ctx, effect, previous, pulp::format::HostType::Unknown, kSliceOffset);
+    pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous,
+                                                              fresh_bar_start(), kSliceOffset);
     REQUIRE(ctx.has_transport(TransportField::Tempo));
     REQUIRE(ctx.position_beats == 2.0 + 32.0 * 120.0 / (60.0 * 48000.0));
 }
@@ -1758,12 +1765,11 @@ TEST_CASE("AU v2 host callbacks publish the bar start the host reports",
     REQUIRE(effect.DispatchSetProperty(kAudioUnitProperty_HostCallbacks, kAudioUnitScope_Global, 0,
                                        &callbacks, sizeof(callbacks)) == noErr);
     using pulp::format::TransportField;
-    auto host = pulp::format::HostType::Unknown;
     const auto render = [&](UInt32 slice_offset) {
         pulp::format::detail::PlayheadSnapshot previous;
         auto ctx = pulp::format::au::make_render_process_context(48000.0, 64);
-        pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous, host,
-                                                                  slice_offset);
+        pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous,
+                                                                  fresh_bar_start(), slice_offset);
         return ctx;
     };
 
@@ -1796,35 +1802,24 @@ TEST_CASE("AU v2 host callbacks publish the bar start the host reports",
         REQUIRE_FALSE(render(0).has_transport(TransportField::BarStart));
     }
     // Values REAPER 7.86 sends an AU. It counts each bar as its numerator in
-    // quarter notes, and the error stays after the meter changes back.
-    struct Sent {
-        float numerator;
-        UInt32 denominator;
-        double beat, downbeat;
-    };
-    host = pulp::format::HostType::Reaper;
-    for (const auto& sent : {Sent{2, 2, 21.0, 18.0},  // true line 20, yet inside the bar
-                             Sent{7, 8, 20.0, 23.0},  // true line 19.5
-                             Sent{5, 8, 33.75, 49.0}, // true line 32.5
-                             Sent{4, 4, 41.0, 64.0},  // true line 40
-                             Sent{4, 4, 5.0, 4.0}}) { // right, but not provably
-        CAPTURE(sent.numerator, sent.denominator, sent.beat);
-        transport.time_sig_numerator = sent.numerator;
-        transport.time_sig_denominator = sent.denominator;
-        transport.beat = sent.beat;
-        transport.measure_downbeat = sent.downbeat;
-        const auto unknown = render(0);
-        REQUIRE_FALSE(unknown.has_transport(TransportField::BarStart));
-        REQUIRE(unknown.bar_start_beats == 0.0);
-    }
+    // quarter notes, and the error stays after the meter changes back. One
+    // block alone is refused only when the value cannot start this bar.
+    transport.time_sig_numerator = 4.0f;
+    transport.beat = 41.0;
+    transport.measure_downbeat = 64.0; // true line 40
+    REQUIRE_FALSE(render(0).has_transport(TransportField::BarStart));
+    // In eighths the first bars come out ahead of the playhead by whole bars.
+    transport.time_sig_numerator = 7.0f;
+    transport.time_sig_denominator = 8;
+    transport.beat = 4.0;
+    transport.measure_downbeat = 7.0;
+    REQUIRE(render(0).bar_start_beats == 3.5);
     // The same fields from a host that counts correctly.
-    host = pulp::format::HostType::LogicPro;
     transport.time_sig_numerator = 7.0f;
     transport.time_sig_denominator = 8;
     transport.beat = 20.0;
     transport.measure_downbeat = 19.5;
     REQUIRE(render(0).bar_start_beats == 19.5);
-    host = pulp::format::HostType::Unknown;
     transport.time_sig_numerator = 3.0f;
     transport.time_sig_denominator = 4;
 
@@ -1846,6 +1841,152 @@ TEST_CASE("AU v2 host callbacks publish the bar start the host reports",
     REQUIRE(crossed.position_beats > 7.0);
     REQUIRE_FALSE(crossed.has_transport(TransportField::BarStart));
     REQUIRE(crossed.bar_start_beats == 0.0);
+}
+
+namespace {
+struct SongBar {
+    double at; // quarter notes
+    int numerator, denominator;
+};
+
+// Plays a song through the AU v2 host callbacks the way a host does, and says
+// for each block what the plug-in was told and what is true.
+struct BarStartSong {
+    explicit BarStartSong(const std::vector<std::array<int, 3>>& meters) { // count, n, d
+        double at = 0.0;
+        for (const auto& [count, n, d] : meters)
+            for (int i = 0; i < count; ++i) {
+                bars.push_back({at, n, d});
+                at += 4.0 * n / d;
+            }
+        end = at;
+        callbacks.hostUserData = &transport;
+        callbacks.beatAndTempoProc = auv2_test_beat_and_tempo;
+        callbacks.musicalTimeLocationProc = auv2_test_musical_time;
+        callbacks.transportStateProc = auv2_test_transport_state;
+        REQUIRE(effect.DispatchSetProperty(kAudioUnitProperty_HostCallbacks, kAudioUnitScope_Global,
+                                           0, &callbacks, sizeof(callbacks)) == noErr);
+    }
+
+    struct Heard {
+        double right = 0.0, wrong = 0.0, unknown = 0.0; // quarter notes played
+        double longest_wrong = 0.0;
+        bool came_back = false; // known again after it was dropped
+    };
+
+    // `counts_quarters` is what REAPER 7.86 does. `slices` splits each render.
+    Heard play(double from, double to, bool counts_quarters, int slices = 1) {
+        using pulp::format::TransportField;
+        Heard heard;
+        double wrong_run = 0.0;
+        bool dropped = false;
+        const int frames = 480 / slices;
+        const double beats = 480.0 * transport.tempo / (60.0 * 48000.0);
+        transport.is_playing = true;
+        for (double beat = from; beat < to - 1.0e-9; beat += beats) {
+            std::size_t bar = 0;
+            double numerators = 0.0;
+            while (bar + 1 < bars.size() && bars[bar + 1].at <= beat + 1.0e-9)
+                numerators += bars[bar++].numerator;
+            transport.beat = beat;
+            transport.time_sig_numerator = static_cast<Float32>(bars[bar].numerator);
+            transport.time_sig_denominator = static_cast<UInt32>(bars[bar].denominator);
+            transport.measure_downbeat = counts_quarters ? numerators : bars[bar].at;
+            for (int slice = 0; slice < slices; ++slice) {
+                auto ctx = pulp::format::au::make_render_process_context(48000.0, frames);
+                pulp::format::au::apply_host_callbacks_to_process_context(
+                    ctx, effect, previous, check, static_cast<UInt32>(slice * frames));
+                if (slice > 0)
+                    continue;
+                if (!ctx.has_transport(TransportField::BarStart)) {
+                    heard.unknown += beats;
+                    dropped = true;
+                    wrong_run = 0.0;
+                    continue;
+                }
+                heard.came_back = heard.came_back || dropped;
+                if (std::abs(ctx.bar_start_beats - bars[bar].at) < 1.0e-6) {
+                    heard.right += beats;
+                    wrong_run = 0.0;
+                } else {
+                    heard.wrong += beats;
+                    wrong_run += beats;
+                    heard.longest_wrong = std::max(heard.longest_wrong, wrong_run);
+                }
+            }
+        }
+        return heard;
+    }
+
+    void stop() {
+        transport.is_playing = false;
+        auto ctx = pulp::format::au::make_render_process_context(48000.0, 480);
+        pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous, check);
+    }
+
+    std::vector<SongBar> bars;
+    double end = 0.0;
+    AUv2TransportCallbackState transport;
+    HostCallbackInfo callbacks{};
+    ScopedFactoryRegistration registration{create_effect_processor};
+    pulp::format::au::PulpAUEffect effect{nullptr};
+    pulp::format::detail::PlayheadSnapshot previous;
+    pulp::format::detail::HostBarStartCheck check;
+};
+} // namespace
+
+TEST_CASE("AU v2 never withholds a correct bar start while the song plays",
+          "[au][auv2][transport][bar-start]") {
+    const int slices = GENERATE(1, 3);
+    CAPTURE(slices);
+    BarStartSong song({{2, 4, 4}, {3, 7, 8}, {1, 2, 2}, {4, 3, 4}, {2, 5, 8}, {2, 4, 4}});
+    for (const double from : {0.0, 9.0, 20.123}) {
+        CAPTURE(from);
+        const auto heard = song.play(from, song.end, false, slices);
+        CHECK(heard.unknown == 0.0);
+        CHECK(heard.wrong == 0.0);
+        song.stop();
+    }
+    // A loop across a meter change: the wrap is a jump, not a contradiction.
+    for (int pass = 0; pass < 3; ++pass) {
+        const auto heard = song.play(6.0, 13.5, false, slices);
+        CHECK(heard.unknown == 0.0);
+        CHECK(heard.wrong == 0.0);
+    }
+}
+
+TEST_CASE("AU v2 drops a bar start that contradicts itself", "[au][auv2][transport][bar-start]") {
+    const int slices = GENERATE(1, 3);
+    CAPTURE(slices);
+
+    SECTION("right until the meter that breaks the count") {
+        BarStartSong song({{4, 4, 4}, {2, 7, 8}, {4, 4, 4}});
+        const auto heard = song.play(0.0, song.end, true, slices);
+        CHECK(heard.right >= 16.0);
+        CHECK(heard.longest_wrong <= 4.0 + 0.1);
+        CHECK(heard.unknown > 0.0);
+        CHECK_FALSE(heard.came_back);
+    }
+    SECTION("wrong from the start, then none until the next start") {
+        // After one 7/8 bar the value is 3.5 quarter notes ahead in 4/4.
+        BarStartSong song({{1, 7, 8}, {12, 4, 4}});
+        const auto heard = song.play(4.5, song.end, true, slices);
+        CHECK(heard.longest_wrong <= 4.0);
+        CHECK(heard.unknown > 30.0);
+        CHECK_FALSE(heard.came_back);
+        // Stopping alone does not bring it back. A start does, and the value
+        // is used again until it contradicts itself again.
+        song.stop();
+        const auto again = song.play(7.0, 7.3, true, slices);
+        CHECK(again.wrong > 0.0);
+    }
+    SECTION("one meter in eighths all through is moved back to the right line") {
+        BarStartSong song({{10, 7, 8}});
+        const auto heard = song.play(0.0, song.end, true, slices);
+        CHECK(heard.wrong == 0.0);
+        CHECK(heard.right > 3.4);
+        CHECK_FALSE(heard.came_back);
+    }
 }
 
 TEST_CASE("AU v3 publishes the bar start the musical context reports",
@@ -5969,10 +6110,12 @@ TEST_CASE("AU v2 adapter publishes the runtime context before the first callback
     CHECK(g_au_runtime_seen.context.host_reported_name == pulp::format::detected_host_identifier());
 }
 
-TEST_CASE("AU v2 effect gives its processor no bar start in REAPER",
+TEST_CASE("AU v2 effect follows the bar start from render to render in any host",
           "[au][auv2][transport][bar-start][runtime-context]") {
     ScopedFactoryRegistration registration(create_effect_processor);
-    // The bar start as the processor sees it, for a host with this bundle id.
+    // What the processor sees in three renders, for a host with this bundle id.
+    // The second bar start contradicts the first: it lies before the block that
+    // came ahead of it.
     const auto rendered = [](const char* bundle_id) {
         ScopedAUHostEnv env(bundle_id);
         pulp::format::reset_host_detection_for_test();
@@ -5983,8 +6126,6 @@ TEST_CASE("AU v2 effect gives its processor no bar start in REAPER",
         AUv2TransportCallbackState transport;
         transport.time_sig_numerator = 2.0f;
         transport.time_sig_denominator = 2;
-        transport.beat = 21.0;
-        transport.measure_downbeat = 18.0;
         HostCallbackInfo callbacks{};
         callbacks.hostUserData = &transport;
         callbacks.beatAndTempoProc = auv2_test_beat_and_tempo;
@@ -6010,20 +6151,28 @@ TEST_CASE("AU v2 effect gives its processor no bar start in REAPER",
             input.list.mBuffers[channel] = {1, kFrames * sizeof(float), samples[channel]};
             output.list.mBuffers[channel] = {1, kFrames * sizeof(float), samples[2 + channel]};
         }
-        AudioUnitRenderActionFlags flags = 0;
-        REQUIRE(effect.ProcessBufferLists(flags, input.list, output.list, kFrames) == noErr);
-        const auto context = g_last_effect_processor->last_context;
+        std::array<pulp::format::ProcessContext, 3> seen;
+        for (std::size_t i = 0; i < seen.size(); ++i) {
+            transport.beat = 21.0 + static_cast<double>(i * kFrames) * 120.0 / (60.0 * 48000.0);
+            transport.measure_downbeat = i == 0 ? 18.0 : 20.0;
+            AudioUnitRenderActionFlags flags = 0;
+            REQUIRE(effect.ProcessBufferLists(flags, input.list, output.list, kFrames) == noErr);
+            seen[i] = g_last_effect_processor->last_context;
+        }
         effect.DoCleanup();
-        return context;
+        return seen;
     };
 
     using pulp::format::TransportField;
-    const auto logic = rendered("com.apple.logic10");
-    CHECK(logic.has_transport(TransportField::BarStart));
-    CHECK(logic.bar_start_beats == 18.0);
-    const auto reaper = rendered("com.cockos.reaper");
-    CHECK(reaper.has_transport(TransportField::BeatPosition));
-    CHECK_FALSE(reaper.has_transport(TransportField::BarStart));
+    for (const char* host : {"com.apple.logic10", "com.cockos.reaper"}) {
+        CAPTURE(host);
+        const auto seen = rendered(host);
+        CHECK(seen[0].has_transport(TransportField::BarStart));
+        CHECK(seen[0].bar_start_beats == 18.0);
+        CHECK_FALSE(seen[1].has_transport(TransportField::BarStart));
+        CHECK(seen[2].has_transport(TransportField::BeatPosition));
+        CHECK_FALSE(seen[2].has_transport(TransportField::BarStart));
+    }
     pulp::format::reset_host_detection_for_test();
 }
 

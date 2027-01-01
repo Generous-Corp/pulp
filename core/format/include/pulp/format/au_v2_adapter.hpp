@@ -561,6 +561,7 @@ private:
     // `ProcessContext`. Default-constructed so the first process() call
     // after init reports no changes.
     detail::PlayheadSnapshot playhead_prev_{};
+    detail::HostBarStartCheck bar_start_check_{}; // render thread
     // Neutral timing facts for each Processor call. `render_time_` is the
     // time stamp of the render on the stack (valid only while
     // `has_render_time_`), so each scheduled-parameter slice publishes the
@@ -589,6 +590,7 @@ private:
     // blocking the render (lossy, like the RT parameter notify path). aufx
     // effects never receive MIDI, so the queues stay empty.
     runtime::SpscQueue<midi::MidiEvent, 1024> midi_in_queue_;
+    SkippedReleases skipped_releases_; // render thread, and Initialize()
     struct SysexChunk {
         std::array<uint8_t, kMaxSysexPayloadBytes> bytes{};
         uint16_t length = 0;
