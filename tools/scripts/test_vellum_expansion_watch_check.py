@@ -307,6 +307,90 @@ class Tests(unittest.TestCase):
         self.assertEqual(report["status"], "fail")
         self.assertIn("affected=['render-assets-and-backends']", report["errors"][0])
 
+    WORKFLOW = """\
+jobs:
+  build:
+    steps:
+      - uses: owner/first@{a} # v1.0.0
+      - name: Publish
+        uses: owner/second/save@{a} # v2.0.0
+        with:
+          files: out
+      - uses: owner/tagged@v1
+      - uses: owner/repo/.github/workflows/build.yml@{a}
+"""
+
+    def workflow_report(
+        self, change, *families: str, path: str = ".github/workflows/release-cli.yml",
+        mode: int = 0o644,
+    ) -> dict:
+        """The verdict on `change(text)` of a watched workflow, with an event
+        for `families` if there are any."""
+        temporary, repo = self.git_repo()
+        del temporary
+        workflow = repo / path
+        workflow.parent.mkdir(parents=True)
+        before = self.WORKFLOW.format(a="a" * 40)
+        workflow.write_text(before, encoding="utf-8")
+        base = self.commit(repo, "add the workflow")
+        after = change(before)
+        self.assertNotEqual(after, before)
+        workflow.write_text(after, encoding="utf-8")
+        workflow.chmod(mode)
+        if families:
+            write_json(repo / watch.EVENT_ROOT / "20260811-render-watch-change.json", event(*families))
+        return self.active_verify(repo, base, self.commit(repo, "change the workflow"))
+
+    @staticmethod
+    def move_pins(text: str) -> str:
+        """The first two actions at new commits, one with its new version."""
+        old = "a" * 40
+        return text.replace(f"first@{old} # v1.0.0", f"first@{'b' * 40} # v1.1.0").replace(
+            f"save@{old}", f"save@{'c' * 40}")
+
+    def test_moved_action_pins_need_no_event(self) -> None:
+        report = self.workflow_report(self.move_pins)
+        self.assertEqual((report["status"], report["affected_families"]), ("pass", []), report["errors"])
+        family = "design-output-and-packaging"
+        report = self.workflow_report(self.move_pins, family)
+        self.assertEqual((report["status"], report["affected_families"]), ("pass", [family]), report["errors"])
+        report = self.workflow_report(self.move_pins, "design-ir-contract")
+        self.assertEqual(report["status"], "fail")
+
+    def test_any_other_workflow_change_beside_moved_pins_needs_an_event(self) -> None:
+        old, new = "a" * 40, "b" * 40
+        first = f"      - uses: owner/first@{new} # v1.1.0\n"
+        cases = {
+            "another action": lambda t: t.replace("owner/first@", "owner/other@"),
+            "another path in the action": lambda t: t.replace("second/save@", "second/restore@"),
+            "a tag instead of a commit": lambda t: t.replace(f"first@{new}", "first@v2"),
+            "a commit instead of a tag": lambda t: t.replace("tagged@v1", f"tagged@{new}"),
+            "a short commit": lambda t: t.replace(f"first@{new}", f"first@{new[:12]}"),
+            "a reusable workflow": lambda t: t.replace(f"build.yml@{old}", f"build.yml@{new}"),
+            "another indent": lambda t: t.replace(first, "  " + first),
+            "a comment that is no version": lambda t: t.replace("# v1.1.0", "# v1.1.0 and more"),
+            "a new step": lambda t: t + first,
+            "a removed step": lambda t: t.replace(first, ""),
+            "a file cut short": lambda t: t[:t.rindex("\n")],
+            "a last step removed": lambda t: t[:t.rindex("\n      - uses")],
+            "steps in another order": lambda t: t.replace(first, "").replace(
+                "      - uses: owner/tagged@v1\n", "      - uses: owner/tagged@v1\n" + first),
+            "an input": lambda t: t.replace("files: out", "files: other"),
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                moved = self.move_pins(self.WORKFLOW.format(a=old))
+                self.assertNotEqual(change(moved), moved)
+                report = self.workflow_report(lambda t: change(self.move_pins(t)))
+                self.assertEqual(report["status"], "fail")
+                self.assertIn("affected=['design-output-and-packaging']", report["errors"][0])
+
+    def test_moved_pins_outside_a_workflow_or_with_a_new_mode_need_an_event(self) -> None:
+        report = self.workflow_report(self.move_pins, path="tools/design/action.yml")
+        self.assertEqual(report["status"], "fail")
+        report = self.workflow_report(self.move_pins, mode=0o755)
+        self.assertEqual(report["status"], "fail")
+
     def test_event_must_cover_exact_affected_families(self) -> None:
         temporary, repo = self.git_repo()
         del temporary

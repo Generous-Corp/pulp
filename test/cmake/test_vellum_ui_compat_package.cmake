@@ -5,14 +5,16 @@
 # UI, fully or partly.
 #
 # Each scenario fabricates an installed Pulp prefix whose PulpConfig.cmake is
-# spliced from the real template: the Vellum find block and the compatibility
-# block are copied verbatim from tools/cmake/PulpConfig.cmake.in with their
-# @VAR@ values substituted, and the module is copied to where the install rules
-# put it. A consumer then runs find_package(Pulp CONFIG REQUIRED).
+# spliced from the real template: the Vellum find block, the compatibility
+# block and the includes of the modules they call are copied verbatim from
+# tools/cmake/PulpConfig.cmake.in with their @VAR@ values substituted, and those
+# modules are copied to where the install rules put them. A consumer then runs
+# find_package(Pulp CONFIG REQUIRED).
 #
 #   wiring        the template includes the module after the Skia attach and
-#                 before the PULP_HAS_* facts, and the module is installed by
-#                 the unconditional install(FILES) that ships PulpConfig.cmake.
+#                 before the PULP_HAS_* facts, and the module and the ones it
+#                 needs are installed by the unconditional install(FILES) that
+#                 ships PulpConfig.cmake.
 #   shape         stand-in Vellum targets: the six names are defined with the
 #                 expected link sets, C++20 and lower-case aliases.
 #   pulp-ui       an SDK that exports its own UI defines nothing.
@@ -88,19 +90,36 @@ set(_compat_head "set(PULP_SDK_UI_FROM_VELLUM \"@PULP_SDK_UI_FROM_VELLUM@\")")
 _template_block("${_find_head}" _find_block)
 _template_block("${_compat_head}" _compat_block)
 
+# The config includes these at its top level before the compatibility block,
+# which calls the C runtime check of the second; that one registers a library
+# with the first. Each scenario loads them from the template's own lines.
+set(_staging_include "include(\"\${CMAKE_CURRENT_LIST_DIR}/PulpRuntimeStaging.cmake\")")
+set(_editor_include "include(\"\${CMAKE_CURRENT_LIST_DIR}/PulpVellumEditorPackage.cmake\")")
+set(_editor_module "${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake")
+set(_staging_module "${PULP_SOURCE_DIR}/tools/cmake/PulpRuntimeStaging.cmake")
+foreach(_line _staging_include _editor_include)
+    string(FIND "${_config}" "\n${${_line}}\n" ${_line}_at)
+endforeach()
+string(FIND "${_config}" "\n${_compat_head}" _compat_block_at)
+if(_staging_include_at LESS 0 OR NOT _staging_include_at LESS _editor_include_at
+   OR NOT _editor_include_at LESS _compat_block_at)
+    message(FATAL_ERROR "PulpConfig.cmake.in must include PulpRuntimeStaging.cmake and then "
+        "PulpVellumEditorPackage.cmake, unconditionally, before the block at '${_compat_head}'")
+endif()
+
 set(_names "view;canvas;render;view-native;design-import;view-audio;view-tooling")
 
-# Writes <prefix>/lib/cmake/Pulp/{PulpConfig,PulpVellumUiCompat}.cmake.
+# Writes <prefix>/lib/cmake/Pulp/PulpConfig.cmake and the modules it includes.
 # `bridge`, `ui` and `version` substitute @PULP_SDK_HAS_VELLUM_BRIDGE@,
 # @PULP_SDK_UI_FROM_VELLUM@ and @PULP_SDK_VELLUM_VERSION@; `prelude` stands in
-# for PulpTargets.cmake and runs between the Vellum find and the compatibility
-# block.
+# for PulpTargets.cmake and runs between the Vellum find and the editor
+# package module.
 function(_write_prefix prefix bridge ui version prelude)
     set(_dir "${prefix}/lib/cmake/Pulp")
     file(REMOVE_RECURSE "${prefix}")
     file(MAKE_DIRECTORY "${_dir}")
-    file(COPY "${_module}" DESTINATION "${_dir}")
-    set(_body "${_find_block}\n${prelude}\n${_compat_block}")
+    file(COPY "${_module}" "${_editor_module}" "${_staging_module}" DESTINATION "${_dir}")
+    set(_body "${_find_block}\n${_staging_include}\n${prelude}\n${_editor_include}\n${_compat_block}")
     string(REPLACE "@PULP_SDK_HAS_VELLUM_BRIDGE@" "${bridge}" _body "${_body}")
     string(REPLACE "@PULP_SDK_UI_FROM_VELLUM@" "${ui}" _body "${_body}")
     string(REPLACE "@PULP_SDK_VELLUM_VERSION@" "${version}" _body "${_body}")
@@ -258,9 +277,9 @@ if(SCENARIO STREQUAL "wiring")
         message(FATAL_ERROR "wiring: the Vellum find must use HINTS so the staged copy wins:\n${_find_block}")
     endif()
 
-    # The module rides in the install(FILES) that ships PulpConfig.cmake, and
+    # The modules ride in the install(FILES) that ships PulpConfig.cmake, and
     # that command is unconditional: every SDK that installs the config
-    # installs the module, on every platform.
+    # installs them, on every platform.
     file(READ "${PULP_SOURCE_DIR}/tools/cmake/PulpInstallRules.cmake" _rules)
     set(_config_install_head "\ninstall(FILES\n    \"\${CMAKE_BINARY_DIR}/PulpConfig.cmake\"\n")
     string(FIND "${_rules}" "${_config_install_head}" _install_at)
@@ -271,10 +290,14 @@ if(SCENARIO STREQUAL "wiring")
     string(FIND "${_install}" "\n)" _install_end)
     string(SUBSTRING "${_install}" 0 ${_install_end} _install)
     string(REGEX REPLACE "#[^\n]*" "" _install "${_install}")
-    string(FIND "${_install}" "\"\${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiCompat.cmake\"" _module_at)
-    if(_module_at LESS 0)
-        message(FATAL_ERROR "wiring: PulpVellumUiCompat.cmake is not installed by the install(FILES) that ships PulpConfig.cmake")
-    endif()
+    foreach(_installed "integrations/pulp-vellum/cmake/PulpVellumUiCompat.cmake"
+            "integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake"
+            "tools/cmake/PulpRuntimeStaging.cmake")
+        string(FIND "${_install}" "\"\${CMAKE_CURRENT_SOURCE_DIR}/${_installed}\"" _module_at)
+        if(_module_at LESS 0)
+            message(FATAL_ERROR "wiring: ${_installed} is not installed by the install(FILES) that ships PulpConfig.cmake")
+        endif()
+    endforeach()
     string(SUBSTRING "${_rules}" 0 ${_install_at} _before)
     string(REGEX REPLACE "#[^\n]*" "" _before "${_before}")
     string(REGEX MATCHALL "\n[ \t]*(if|foreach|while|function|macro|block)[ \t]*\\(" _opens "${_before}")

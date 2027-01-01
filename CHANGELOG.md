@@ -9,6 +9,48 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13340"></a>
+## [1.334.0] - 2026-12-31
+
+- release/version bump ([#14627](https://github.com/Generous-Corp/pulp/pull/14627))
+- music/mu3 rules pr latest ([#14602](https://github.com/Generous-Corp/pulp/pull/14602))
+- lane/pulp win host plugin libs ([#14623](https://github.com/Generous-Corp/pulp/pull/14623))
+- lane/pulp phone sdk lock pr ([#14622](https://github.com/Generous-Corp/pulp/pull/14622))
+- lane/pulp setup lock readonly ([#14621](https://github.com/Generous-Corp/pulp/pull/14621))
+- lane/pulp foreign lease problem ([#14620](https://github.com/Generous-Corp/pulp/pull/14620))
+- lane/pulp platform tracker fix ([#14619](https://github.com/Generous-Corp/pulp/pull/14619))
+- controls/problem registry pr ([#14597](https://github.com/Generous-Corp/pulp/pull/14597))
+- lane/pulp watch action pins ([#14616](https://github.com/Generous-Corp/pulp/pull/14616))
+- lane/pulp win vellum sdk part1 ([#14611](https://github.com/Generous-Corp/pulp/pull/14611))
+- fix/host type own name 20261229 ([#14613](https://github.com/Generous-Corp/pulp/pull/14613))
+- lane/pulp win vellum configure ([#14608](https://github.com/Generous-Corp/pulp/pull/14608))
+- space/s1 s2 pr ([#14596](https://github.com/Generous-Corp/pulp/pull/14596))
+
+<a id="v13330"></a>
+## [1.333.0] - 2026-12-31
+
+- release/version bump ([#14612](https://github.com/Generous-Corp/pulp/pull/14612))
+- lane/pulp win smoke vs ([#14609](https://github.com/Generous-Corp/pulp/pull/14609))
+- bot/vellum pin v0.2.16 ([#14592](https://github.com/Generous-Corp/pulp/pull/14592))
+- lane/pulp ruleset read pr ([#14605](https://github.com/Generous-Corp/pulp/pull/14605))
+- fix/https client responses ([#14603](https://github.com/Generous-Corp/pulp/pull/14603))
+- lane/dsp audit sampler 6 ([#14600](https://github.com/Generous-Corp/pulp/pull/14600))
+- lane/pulp tempo sampler lock observer ([#14599](https://github.com/Generous-Corp/pulp/pull/14599))
+- docs/cli reference audio audit 20261231 ([#14601](https://github.com/Generous-Corp/pulp/pull/14601))
+- web/w1 size budget ([#14595](https://github.com/Generous-Corp/pulp/pull/14595))
+- engines/dettato manifest pr ([#14594](https://github.com/Generous-Corp/pulp/pull/14594))
+- fix/state never overwritten 20261229 ([#14535](https://github.com/Generous-Corp/pulp/pull/14535))
+- fix/null test nonfinite ([#14591](https://github.com/Generous-Corp/pulp/pull/14591))
+
+<a id="v13320"></a>
+## [1.332.0] - 2026-12-31
+
+- release/version bump ([#14590](https://github.com/Generous-Corp/pulp/pull/14590))
+- codex/pqc sparkle profile 20261231 ([#14589](https://github.com/Generous-Corp/pulp/pull/14589))
+- lane/pulp state keeper shared ([#14540](https://github.com/Generous-Corp/pulp/pull/14540))
+- lane/pulp browser capture restart ([#14587](https://github.com/Generous-Corp/pulp/pull/14587))
+- lane/pulp anon reads lane ([#14579](https://github.com/Generous-Corp/pulp/pull/14579))
+
 <a id="v13310"></a>
 ## [1.331.0] - 2026-12-30
 
@@ -15505,6 +15547,9 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.334.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.334.0
+[1.333.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.333.0
+[1.332.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.332.0
 [1.331.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.331.0
 [1.330.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.330.0
 [1.329.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.329.0

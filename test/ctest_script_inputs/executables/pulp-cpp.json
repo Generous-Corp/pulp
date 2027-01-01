@@ -68,6 +68,7 @@
    "tools/cli/cmd_macos.cpp",
    "tools/cli/cmd_minos.cpp",
    "tools/cli/cmd_misc.cpp",
+   "tools/cli/cmd_music.cpp",
    "tools/cli/cmd_overflow.cpp",
    "tools/cli/cmd_pr.cpp",
    "tools/cli/cmd_project.cpp",

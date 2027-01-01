@@ -348,6 +348,9 @@ factory lifetime, parameter metadata, automation, MIDI, and state patterns.
 VST3 / AU / LV2 also have real loaders, so treat CLAP as a reference for
 its ABI shape rather than as the only implemented backend. Patterns to mirror:
 
+- On Windows `dl_shim.hpp` also looks for a plug-in's own DLLs beside the
+  plug-in, which a plain `LoadLibrary` does not; a plug-in with a Vellum UI
+  brings several.
 - `dlopen(RTLD_LAZY | RTLD_LOCAL)`; on macOS resolve
   `<bundle>.clap/Contents/MacOS/<name>` before `dlopen`.
 - `dlsym("clap_entry")`; call `entry->init(path)` exactly once before
@@ -3897,3 +3900,7 @@ LV2 sends `time:Position` only on a change, so `transport_needs_send` must count
 a moved bar start as one, and also a change between a host, counted and omitted
 `time:barBeat`; otherwise the plug-in keeps an old bar line. `bar_beat_source()`
 is the one place that decides which of the three a context gets.
+
+## Audit note
+
+Feedback history in `SignalGraph` is part of the audio-thread state. When a graph retains samples for a feedback edge, sanitize non-finite source samples before copying them into the retained history so a later finite block can recover.

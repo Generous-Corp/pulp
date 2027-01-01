@@ -250,6 +250,8 @@ bool render_silent_block(SignalGraph& graph) {
 NodeLiveSwapPolicy allowing_policy() {
     NodeLiveSwapPolicy p;
     p.allow_live_instance_swap = true;
+    // These tests isolate replacement transactions from fade rendering.
+    p.fade_ms = 0;
     return p;
 }
 
