@@ -764,6 +764,12 @@ TEST_CASE("graph comparison and migration refuse incomplete text", "[host][json-
     graph.add_gain_node(kLong);
     const auto before = host::GraphSerializer::to_saved_document(graph);
     const auto legacy = host::GraphSerializerTestAccess::legacy_v6_saved_document(graph);
+    REQUIRE_FALSE(legacy.empty());
+    fail_each_request(
+        [] {}, [&] { return host::GraphSerializerTestAccess::legacy_v6_saved_document(graph); },
+        [&](const std::string& got, bool failed) {
+            CHECK((got == legacy || (failed && got.empty())));
+        });
     const auto migrated = host::GraphSerializer::migrate_saved_document(legacy);
     REQUIRE(migrated.ok());
     REQUIRE(migrated.migrated);
