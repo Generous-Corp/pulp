@@ -86,6 +86,8 @@ TEST_CASE("tail growth allows steady ripple and silence after a signal", "[audio
         return pulp::audio::analyze({channels, 1, samples.size()}, 48000.0);
     };
     CHECK(facts(tone).tail_growth_db > 0.0);
+    for (const auto end : {4802, 9599})
+        CHECK(std::isnan(facts({tone.begin(), tone.begin() + end}).tail_growth_db));
     CHECK(pulp::audio::check(facts(tone)).pass);
     for (std::size_t end = 9600; end <= noise.size(); end += 4800) {
         const std::vector<float> part(noise.begin(), noise.begin() + end);

@@ -177,15 +177,15 @@ AudioFacts analyze(BufferView<const float> audio, double sample_rate,
     if (frames > 1 && sample_rate > 0.0 && options.tail_window_seconds > 0.0) {
         const auto window = std::max<std::size_t>(
             1, static_cast<std::size_t>(std::llround(sample_rate * options.tail_window_seconds)));
-        const auto tail_start = frames > window ? frames - window : 0;
-        const auto prior_end = tail_start;
-        const auto prior_start = prior_end > window ? prior_end - window : 0;
-        if (prior_end > prior_start && tail_start < frames) {
+        if (window <=
+            frames / 2) { // A partial prior window would measure its phase, not its level.
+            const auto tail_start = frames - window;
+            const auto prior_start = tail_start - window;
             long double prior_sq = 0.0, tail_sq = 0.0;
             std::size_t prior_count = 0, tail_count = 0;
             for (std::size_t ch = 0; ch < channels; ++ch) {
                 const auto samples = audio.channel(ch);
-                for (std::size_t i = prior_start; i < prior_end; ++i) {
+                for (std::size_t i = prior_start; i < tail_start; ++i) {
                     if (std::isfinite(samples[i])) {
                         prior_sq += static_cast<long double>(samples[i]) * samples[i];
                         ++prior_count;
