@@ -1134,8 +1134,9 @@ TEST_CASE("Forge lo-fi: dynamics nodes keep output finite and bounded at extreme
 TEST_CASE("Forge lo-fi: non-finite input cannot poison recursive state",
           "[host][baked][forge][forge-lofi]") {
     using pulp::state::ParamID;
-    auto check_recovery = [](const CustomNodeType& type, int input_port, ParamID delay_time = 0) {
-        CAPTURE(type.type_id, input_port);
+    auto check_recovery = [](const CustomNodeType& type, int input_port, ParamID delay_time = 0,
+                             int recovery_blocks = 1) {
+        CAPTURE(type.default_name, type.type_id, input_port);
         const int inputs = type.num_input_ports;
         const int outputs = type.num_output_ports;
         BakedFixture reference(type, inputs, outputs);
@@ -1144,8 +1145,8 @@ TEST_CASE("Forge lo-fi: non-finite input cannot poison recursive state",
             auto set_delay = [&](BakedFixture& fixture) {
                 auto injector = fixture.baked().claim_param_injection(fixture.custom_node);
                 REQUIRE(injector.valid());
-                // The tap reads the first block during the recovery block.
-                REQUIRE(injector.inject(immediate(delay_time, 4.0f)) == InjectStatus::Ok);
+                // The tap must read a primed sample when the faulty block starts.
+                REQUIRE(injector.inject(immediate(delay_time, 2.0f)) == InjectStatus::Ok);
             };
             set_delay(reference);
             set_delay(subject);
@@ -1153,28 +1154,100 @@ TEST_CASE("Forge lo-fi: non-finite input cannot poison recursive state",
 
         std::vector<std::vector<float>> finite(static_cast<std::size_t>(inputs),
                                                std::vector<float>(kFrames));
+        const auto silence = run_block_multi(*subject.result.processor, finite, outputs);
+        const auto reference_silence = run_block_multi(*reference.result.processor, finite, outputs);
+        CHECK((silence == reference_silence));
+        for (const auto& channel : silence)
+            CHECK(std::all_of(channel.begin(), channel.end(),
+                              [](float sample) { return sample == 0.0f; }));
+
         finite.front().assign(kFrames, 0.25f);
+        for (int block = 0; block < recovery_blocks; ++block) {
+            run_block_multi(*reference.result.processor, finite, outputs);
+            run_block_multi(*subject.result.processor, finite, outputs);
+        }
+
+        const auto port = static_cast<std::size_t>(input_port);
         auto zero_substituted = finite;
-        zero_substituted[static_cast<std::size_t>(input_port)][0] = 0.0f;
+        std::fill_n(zero_substituted[port].begin(), 3, 0.0f);
         auto non_finite = zero_substituted;
-        non_finite[static_cast<std::size_t>(input_port)][0] =
-            std::numeric_limits<float>::quiet_NaN();
-        run_block_multi(*reference.result.processor, zero_substituted, outputs);
-        run_block_multi(*subject.result.processor, non_finite, outputs);
-        const auto expected = run_block_multi(*reference.result.processor, finite, outputs);
-        const auto actual = run_block_multi(*subject.result.processor, finite, outputs);
-        REQUIRE(peak(expected.front()) > 0.0f);
-        CHECK(actual == expected);
+        non_finite[port][0] = std::numeric_limits<float>::quiet_NaN();
+        non_finite[port][1] = std::numeric_limits<float>::infinity();
+        non_finite[port][2] = -std::numeric_limits<float>::infinity();
+
+        const auto expected_fault_block =
+            run_block_multi(*reference.result.processor, zero_substituted, outputs);
+        const auto actual_fault_block =
+            run_block_multi(*subject.result.processor, non_finite, outputs);
+        CHECK((actual_fault_block == expected_fault_block));
+
+        // A new edge keeps the highpass and bandpass controls audible.
+        std::fill_n(finite.front().begin(), kFrames / 2, -0.25f);
+        for (int block = 0; block < recovery_blocks; ++block) {
+            CAPTURE(block);
+            const auto expected = run_block_multi(*reference.result.processor, finite, outputs);
+            const auto actual = run_block_multi(*subject.result.processor, finite, outputs);
+            REQUIRE(peak(expected.front()) > 0.0f);
+            CHECK((actual == expected));
+        }
     };
 
     check_recovery(lofi::make_delay_node(), 0, lofi::kDelayTimeMs);
-    check_recovery(lofi::make_filter_node(), 0);
+    using Mode = pulp::signal::Svf::Mode;
+    for (const auto mode : {Mode::lowpass, Mode::highpass, Mode::bandpass, Mode::notch})
+        check_recovery(lofi::make_filter_node(mode), 0);
     check_recovery(lofi::make_gate_node(), 0);
     check_recovery(lofi::make_ping_pong_node(), 0, lofi::kPingPongTimeMs);
     check_recovery(lofi::make_ping_pong_node(), 1, lofi::kPingPongTimeMs);
     check_recovery(lofi::make_filter_cv_node(), 0);
     check_recovery(lofi::make_filter_cv_node(), 1);
     check_recovery(lofi::make_delay_cv_node(), 0, lofi::kDelayCvBaseMs);
+    check_recovery(lofi::make_delay_cv_node(), 1, lofi::kDelayCvBaseMs);
+    // The longest reverb tap spans 1842 samples at 48 kHz.
+    check_recovery(lofi::make_reverb_node(), 0, 0, 16);
+    check_recovery(lofi::make_phaser_node(), 0);
+}
+
+TEST_CASE("Forge lo-fi: delay feedback overflow stays out of delay history",
+          "[host][baked][forge][forge-lofi]") {
+    using pulp::state::ParamID;
+    auto check_delay = [](const CustomNodeType& type, ParamID delay_time, ParamID feedback,
+                          int overflow_port) {
+        CAPTURE(type.default_name, overflow_port);
+        const int inputs = type.num_input_ports;
+        const int outputs = type.num_output_ports;
+        BakedFixture fixture(type, inputs, outputs);
+        auto injector = fixture.baked().claim_param_injection(fixture.custom_node);
+        REQUIRE(injector.valid());
+        REQUIRE(injector.inject(immediate(delay_time, 1.0f)) == InjectStatus::Ok);
+        REQUIRE(injector.inject(immediate(feedback, 0.95f)) == InjectStatus::Ok);
+
+        // The 48-sample tap reads before writing, so the first echo arrives at frame 49.
+        constexpr int echo_frame = 49;
+        const int source_port = outputs == 2 ? 1 - overflow_port : overflow_port;
+        const float loud = std::numeric_limits<float>::max();
+        std::vector<std::vector<float>> input(static_cast<std::size_t>(inputs),
+                                               std::vector<float>(kFrames));
+        input[static_cast<std::size_t>(source_port)][0] = loud;
+        input[static_cast<std::size_t>(overflow_port)][echo_frame] = loud;
+        const auto output = run_block_multi(*fixture.result.processor, input, outputs);
+        const auto source = static_cast<std::size_t>(source_port);
+        CHECK(output[source][0] > 0.0f);
+        CHECK(output[source][2 * echo_frame] == 0.0f);
+
+        for (auto& channel : input)
+            std::fill(channel.begin(), channel.end(), 0.0f);
+        const auto tail = run_block_multi(*fixture.result.processor, input, outputs);
+        for (const auto& channel : tail)
+            CHECK(std::all_of(channel.begin(), channel.end(), [](float sample) {
+                return std::isfinite(sample);
+            }));
+    };
+
+    check_delay(lofi::make_delay_node(), lofi::kDelayTimeMs, lofi::kDelayFeedback, 0);
+    check_delay(lofi::make_delay_cv_node(), lofi::kDelayCvBaseMs, lofi::kDelayCvFeedback, 0);
+    check_delay(lofi::make_ping_pong_node(), lofi::kPingPongTimeMs, lofi::kPingPongFeedback, 0);
+    check_delay(lofi::make_ping_pong_node(), lofi::kPingPongTimeMs, lofi::kPingPongFeedback, 1);
 }
 
 // ── Width: stereo ports and the live amount parameter reach shared M/S math ─

@@ -50,7 +50,7 @@ CustomNodeType make_delay_node() {
 
             const float dry = finite_sample(i[static_cast<std::size_t>(k)]);
             const float wet = s->line.read(delay_samples);
-            s->line.push(dry + fb * wet);               // recirculate
+            s->line.push(finite_sample(dry + fb * wet));
             o[static_cast<std::size_t>(k)] = dry + wet; // dry + echo
         }
     };
@@ -360,8 +360,9 @@ CustomNodeType make_ping_pong_node() {
             const float wet_l = s->line_l.read(delay_samples);
             const float wet_r = s->line_r.read(delay_samples);
 
-            s->line_l.push(dry_l + fb * wet_r); // right tap feeds the left line
-            s->line_r.push(dry_r + fb * wet_l); // and vice versa — the bounce
+            // Each tap feeds the opposite line.
+            s->line_l.push(finite_sample(dry_l + fb * wet_r));
+            s->line_r.push(finite_sample(dry_r + fb * wet_l));
 
             const float same = 0.5f + 0.5f * width;
             const float cross = 0.5f - 0.5f * width;
@@ -416,8 +417,8 @@ CustomNodeType make_reverb_node() {
                 s->reverb.set_damping(damping);
             }
             const float mix = std::clamp(params.value_at(kReverbMix, off), 0.0f, 1.0f);
-            const float dry = i[static_cast<std::size_t>(k)];
-            const auto st = s->reverb.process(i[static_cast<std::size_t>(k)]);
+            const float dry = finite_sample(i[static_cast<std::size_t>(k)]);
+            const auto st = s->reverb.process(dry);
             const float wet = 0.5f * (st.left + st.right) * kReverbWetNormalization;
             o[static_cast<std::size_t>(k)] = dry * (1.0f - mix) + wet * mix;
         }
@@ -769,14 +770,14 @@ CustomNodeType make_delay_cv_node() {
             const float depth_ms = params.value_at(kDelayCvDepthMs, off);
             float fb = std::clamp(params.value_at(kDelayCvFeedback, off), 0.0f, 0.95f);
             const float mix = std::clamp(params.value_at(kDelayCvMix, off), 0.0f, 1.0f);
-            const float c = std::clamp(cv[static_cast<std::size_t>(k)], 0.0f, 1.0f);
+            const float c = std::clamp(finite_sample(cv[static_cast<std::size_t>(k)]), 0.0f, 1.0f);
 
             float delay_samples = (base_ms + c * depth_ms) * sr_per_ms;
             delay_samples = std::clamp(delay_samples, 1.0f, max_d);
 
             const float dry = finite_sample(sig[static_cast<std::size_t>(k)]);
             const float wet = s->line.read(delay_samples);
-            s->line.push(dry + fb * wet);
+            s->line.push(finite_sample(dry + fb * wet));
             o[static_cast<std::size_t>(k)] = dry * (1.0f - mix) + wet * mix;
         }
     };

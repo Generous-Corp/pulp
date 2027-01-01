@@ -1737,11 +1737,11 @@ registry header. Use the family header that owns the DSP you are exposing:
   `forge_space_catalog.hpp`, `forge_synthesis_catalog.hpp`, and
   `forge_sequencing_catalog.hpp` for the remaining Round-2 families.
 
-The recursive lo-fi wrappers treat non-finite signal samples as silence before
-they enter the delay, filter, or gate state. Filter CV also falls back to zero
-modulation. Checking only the output leaves recursive state contaminated.
-Exercise recovery with finite input and render past the prepared delay tap
-before judging delay and ping-pong output.
+Delay, Ping Pong, Filter, Gate, Reverb, Phaser, Filter CV and Delay CV treat
+non-finite signal samples as silence. Filter CV and Delay CV use zero
+modulation for non-finite CV samples. Delay, Delay CV and Ping Pong also
+replace non-finite feedback sums with silence before writing delay history.
+Check recovery past the prepared delay taps.
 
 The space catalog's GPU convolution route is an opt-in host realization, not a
 replacement for the CPU node.  Enable it with
