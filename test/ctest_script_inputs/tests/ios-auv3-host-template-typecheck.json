@@ -1,0 +1,11 @@
+{
+ "name": "ios-auv3-host-template-typecheck",
+ "record": {
+  "entry": "tools/scripts/test_ios_auv3_vellum_lifecycle.py",
+  "inputs": [
+   "templates/ios-auv3/HostApp/ContentView.swift",
+   "tools/scripts/test_ios_auv3_vellum_lifecycle.py"
+  ],
+  "kind": "python"
+ }
+}

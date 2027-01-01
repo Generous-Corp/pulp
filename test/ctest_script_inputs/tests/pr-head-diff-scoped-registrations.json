@@ -19,6 +19,7 @@
    "test/png_rgba_decode_apple.cpp",
    "test/support",
    "test/vellum-suite-lane/manifest.json",
+   "tools/audio_validation_catalog.inc",
    "tools/ci",
    "tools/ci/build_dir_lock.py",
    "tools/ci/changed_surface_lane_reds.json",

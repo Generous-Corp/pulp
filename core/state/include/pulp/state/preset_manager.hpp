@@ -241,7 +241,10 @@ public:
         cache_valid_ = false;
     }
 
-private:
+  private:
+    bool write_preset(const std::string& name, const std::string& folder,
+                      const PresetMetadata& metadata);
+
     StateStore& store_;
     std::string manufacturer_;
     std::string plugin_name_;

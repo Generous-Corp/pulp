@@ -178,6 +178,14 @@ template drops a Vellum editor when the app goes to the background and asks for 
 new one when it is active again, so code must not keep the old view controller.
 Playback goes on, and any other editor stays open.
 
+`tools/scripts/test_ios_auv3_vellum_simulator.py` proves the editor in a
+simulator. `simctl` has no tap or drag command, so touches come from the UI test
+in `test/ios/auv3_vellum_ui`. It finds the editor by the identifier
+`auv3-editor-mounted` and reads `parameter-value-<address>` in the host app;
+renaming either breaks the proof. The script then compiles a copy of the view
+that hides the editor and one that ignores touches, and passes only if each fails
+for that reason. It never changes the checkout.
+
 ### Required Info.plist keys (extension)
 
 ```xml
@@ -1252,3 +1260,10 @@ If you need to change the mapping, change it in `window_host.hpp` beside the
 forward transform it inverts, and let `pulp-test-design-viewport-inverse`
 (round-trip: the point paint places at X is the point input recovers from a
 touch at X) tell you whether the pair still agree.
+
+## iOS permission strings
+
+`pulp_add_ios_auv3(... PERMISSIONS ...)` writes usage sentences only; iOS asks
+the user from those. `pulp_add_ios_host_app` copies the extension's sentences.
+The iOS templates still add app groups, inter-app audio and background audio
+to every build.

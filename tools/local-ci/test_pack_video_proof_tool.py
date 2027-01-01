@@ -152,5 +152,27 @@ class PackVideoProofToolTests(unittest.TestCase):
         self.assertFalse(checks["excluded_paths_absent"]["ok"])
 
 
+class LockfileOverrideTests(unittest.TestCase):
+    """npm keeps `overrides` in package.json only, so compare the resolved versions."""
+
+    def test_locked_ws_is_not_below_the_override(self) -> None:
+        tool_dir = Path(__file__).resolve().parent
+        manifest = json.loads((tool_dir / "package.json").read_text(encoding="utf-8"))
+        lock = json.loads((tool_dir / "package-lock.json").read_text(encoding="utf-8"))
+
+        def version_tuple(text: str) -> tuple[int, ...]:
+            return tuple(int(part) for part in text.split("."))
+
+        floor = version_tuple(manifest["overrides"]["ws"])
+        locked = {
+            path: entry["version"]
+            for path, entry in lock["packages"].items()
+            if path.endswith("node_modules/ws")
+        }
+        self.assertTrue(locked, "no ws entry in package-lock.json")
+        for path, version in locked.items():
+            self.assertGreaterEqual(version_tuple(version), floor, f"{path} is {version}")
+
+
 if __name__ == "__main__":
     unittest.main()

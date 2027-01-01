@@ -25,7 +25,7 @@ request waits for approval" in docs/guides/local-ci.md). The rule:
 - Only `pull_request` events can take `contract`.
 - `synchronize` takes `contract`: a new head is unapproved, and the payload
   still lists the label the previous head earned.
-- `macos-ci` counts only when TRUSTED_ACTOR applied it. On `labeled` that is
+- `macos-ci` counts only when APPROVER_LOGIN applied it. On `labeled` that is
   the event's sender. On any other action it is the actor of the label's
   latest `labeled` event on the issue timeline; a timeline that cannot be read
   counts as untrusted.
@@ -45,7 +45,7 @@ import sys
 from typing import Callable, Optional
 
 LABEL = "macos-ci"
-TRUSTED_ACTOR = "shipyard-local[bot]"
+APPROVER_LOGIN = "shipyard-local[bot]"
 MERGE_QUEUE_MODE = "merge-queue"
 
 # Returns the login that most recently applied LABEL, or None when it cannot
@@ -107,17 +107,17 @@ def decide(
     if action == "synchronize":
         return "contract", "a new head needs approval before the full lane"
     if action == "labeled" and label_name == LABEL:
-        if sender == TRUSTED_ACTOR:
-            return "full", f"{LABEL} applied by {TRUSTED_ACTOR}"
-        return "contract", f"{LABEL} applied by {sender or 'an unknown actor'}, not {TRUSTED_ACTOR}"
+        if sender == APPROVER_LOGIN:
+            return "full", f"{LABEL} applied by {APPROVER_LOGIN}"
+        return "contract", f"{LABEL} applied by {sender or 'an unknown actor'}, not {APPROVER_LOGIN}"
     if LABEL not in labels:
         return "contract", f"the head does not carry {LABEL}"
     actor = label_actor()
     if actor is None:
         return "contract", f"could not read who applied {LABEL}"
-    if actor == TRUSTED_ACTOR:
-        return "full", f"{LABEL} applied by {TRUSTED_ACTOR}"
-    return "contract", f"{LABEL} applied by {actor}, not {TRUSTED_ACTOR}"
+    if actor == APPROVER_LOGIN:
+        return "full", f"{LABEL} applied by {APPROVER_LOGIN}"
+    return "contract", f"{LABEL} applied by {actor}, not {APPROVER_LOGIN}"
 
 
 def gh_label_actor(repo: str, number: str) -> Optional[str]:

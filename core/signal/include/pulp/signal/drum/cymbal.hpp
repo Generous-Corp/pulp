@@ -284,7 +284,8 @@ private:
             const double pushed =
                 base * (1.0 + inharmonicity_ * 0.01 * static_cast<double>(c * c));
             const double f = std::min(tune_hz_ * pushed, 0.45 * sample_rate());
-            delay_samples_[index] = std::max(sample_rate() / f, 2.0);
+            // The read precedes push and already adds one sample to the loop.
+            delay_samples_[index] = std::max(sample_rate() / f, 2.0) - 1.0;
 
             // A comb's feedback reaching -60 dB after `decay_ms` means losing
             // that much per round trip, and the trip rate is the comb's own

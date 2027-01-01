@@ -1,6 +1,7 @@
 #include <pulp/audio/sample_bank.hpp>
 
 #include <pulp/runtime/crypto.hpp>
+#include <pulp/runtime/json_text.hpp>
 #include <pulp/runtime/safe_relative_path.hpp>
 
 #include <choc/text/choc_JSON.h>
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <new>
 #include <optional>
 #include <system_error>
 #include <unordered_set>
@@ -25,7 +27,7 @@ using Value = choc::value::ValueView;
 using namespace std::string_view_literals;
 
 struct Parser {
-    SampleBankParseResult result;
+    SampleBankParseResult result{.manifest = {.schema = {}}};
 
     bool fail(SampleBankStatus status, std::string path) {
         result.status = status;
@@ -151,6 +153,8 @@ bool valid_extensions_json(std::string_view json) {
             }
         }
         return true;
+    } catch (const std::bad_alloc&) {
+        throw;
     } catch (...) {
         return false;
     }
@@ -158,7 +162,7 @@ bool valid_extensions_json(std::string_view json) {
 
 std::string canonical_extensions_json(std::string_view json) {
     const auto owned = choc::json::parse(json);
-    return choc::json::toString(Value(owned), false);
+    return runtime::json_text(Value(owned), false);
 }
 
 SampleBankStatus validate_manifest(const SampleBankManifest& manifest, std::string& field_path) {
@@ -378,8 +382,11 @@ const char* sample_bank_status_name(SampleBankStatus status) noexcept {
 }
 
 SampleBankStatus validate_sample_bank_manifest(const SampleBankManifest& manifest,
-                                               std::string& field_path) {
+                                               std::string& field_path) try {
     return validate_manifest(manifest, field_path);
+} catch (const std::bad_alloc&) {
+    field_path = "$";
+    return SampleBankStatus::resource_limit_exceeded;
 }
 
 SampleBankParseResult parse_sample_bank_json(std::string_view json) {
@@ -409,8 +416,7 @@ SampleBankParseResult parse_sample_bank_json(std::string_view json) {
                 parser.fail(SampleBankStatus::wrong_type, "$.extensions");
                 return std::move(parser.result);
             }
-            parser.result.manifest.extensions_json =
-                choc::json::toString(root["extensions"], false);
+            parser.result.manifest.extensions_json = runtime::json_text(root["extensions"], false);
         }
         if (!root["samples"].isArray()) {
             parser.fail(SampleBankStatus::wrong_type, "$.samples");
@@ -443,7 +449,7 @@ SampleBankParseResult parse_sample_bank_json(std::string_view json) {
                     parser.fail(SampleBankStatus::wrong_type, base + ".extensions");
                     return std::move(parser.result);
                 }
-                sample.extensions_json = choc::json::toString(value["extensions"], false);
+                sample.extensions_json = runtime::json_text(value["extensions"], false);
             }
         }
         if (!root["zones"].isArray()) {
@@ -556,9 +562,13 @@ SampleBankParseResult parse_sample_bank_json(std::string_view json) {
                     parser.fail(SampleBankStatus::wrong_type, base + ".extensions");
                     return std::move(parser.result);
                 }
-                bank_zone.extensions_json = choc::json::toString(value["extensions"], false);
+                bank_zone.extensions_json = runtime::json_text(value["extensions"], false);
             }
         }
+        parser.result.status = validate_manifest(parser.result.manifest, parser.result.field_path);
+    } catch (const std::bad_alloc&) {
+        parser.fail(SampleBankStatus::resource_limit_exceeded, "$");
+        return std::move(parser.result);
     } catch (const std::exception& error) {
         const auto message = std::string_view(error.what());
         parser.fail(message.find("already contains a member") != message.npos
@@ -570,11 +580,10 @@ SampleBankParseResult parse_sample_bank_json(std::string_view json) {
         parser.fail(SampleBankStatus::invalid_json, "$");
         return std::move(parser.result);
     }
-    parser.result.status = validate_manifest(parser.result.manifest, parser.result.field_path);
     return std::move(parser.result);
 }
 
-SampleBankWriteResult write_sample_bank_json(const SampleBankManifest& manifest) {
+SampleBankWriteResult write_sample_bank_json(const SampleBankManifest& manifest) try {
     SampleBankWriteResult result;
     result.status = validate_sample_bank_manifest(manifest, result.field_path);
     if (result.status != SampleBankStatus::ok)
@@ -640,6 +649,10 @@ SampleBankWriteResult write_sample_bank_json(const SampleBankManifest& manifest)
     }
     out += "]}";
     return result;
+} catch (const std::bad_alloc&) {
+    SampleBankWriteResult out_of_memory;
+    out_of_memory.status = SampleBankStatus::resource_limit_exceeded;
+    return out_of_memory;
 }
 
 SampleBankContentValidationResult validate_sample_bank_content(

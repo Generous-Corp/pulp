@@ -798,6 +798,13 @@ directly—the shared helpers contain exceptions.
 
 ## Gotchas
 
+- **Every AU claims `sandboxSafe` unless it declares otherwise.** A plug-in
+  that needs network or unrestricted files states `PERMISSIONS` on
+  `pulp_add_plugin()`, which writes `resourceUsage` in place of `sandboxSafe`
+  (Apple's header says not to state both). This mapping is provisional until
+  measured in a host. AU v2 has no key for a microphone or a listening socket.
+  See [Permissions](../../../docs/reference/cmake.md#permissions).
+
 ### The host's timeline sample position is a double — round it, never truncate
 
 `CallHostTransportState` reports `outCurrentSampleInTimeLine` as a `Float64`, and some hosts send a value a hair below the true sample: REAPER reports `13823.9999` for sample `13824`. A `static_cast<int64_t>` truncates it, so `position_samples` steps back one sample and then jumps two on the next block. Convert through `pulp::format::detail::host_sample_position()` (`detail/host_sample_position.hpp`). It returns the nearest sample (`std::round`, independent of the rounding mode), or `nullopt` for a non-finite or out-of-range value; leave `TransportField::SamplePosition` unset in that case.
@@ -1610,6 +1617,11 @@ that MIDI to `SkippedReleases::keep()`. The next block that runs gets the
 note-offs, pedal up, all notes off and all sound off first, at frame 0. Skipped
 note-ons, other controllers and SysEx are dropped.
 
+MIDI sent while the unit is not initialized is refused with
+`kAudioUnitErr_Uninitialized`, and `Initialize()` empties the inbound queues, so
+nothing from outside a render session sounds later. Keep the check in every
+`Handle*` override: overriding them skips the SDK's own.
+
 If you add a new AU v2 class, give it a gate and pass it to
 `restore_pulp_state()`; the parameter is not optional.
 
@@ -1930,3 +1942,17 @@ a wrong value can show for up to about a bar. The check names no host; a correct
 host must never lose its value, and the tests hold it to that. Each adapter owns
 one check and passes it to `apply_host_callbacks_to_process_context`. AU v3 does
 not use it; REAPER's AU v3 was not measured.
+
+## Track name
+
+`AUBase` stores `kAudioUnitProperty_ContextName` itself and never calls
+`SetProperty` for it; `PropertyChanged` is the hook, on all three adapter bases.
+Removing the property calls no virtual, so the last name stays.
+
+## Host identifier
+
+`kAudioUnitProperty_AUHostIdentifier` is not handled by `AUBase`: each adapter
+takes it in `SetProperty` and describes it in `GetPropertyInfo`, then publishes
+it as `Processor::host_name()`. Do not seed that from
+`runtime_context().host_reported_name`, which is the process's identifier and in
+Logic names the AU hosting process.

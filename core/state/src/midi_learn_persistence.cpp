@@ -1,6 +1,6 @@
 #include <pulp/state/midi_learn_persistence.hpp>
 
-#include <choc/text/choc_JSON.h>
+#include <pulp/runtime/json_text.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -306,7 +306,7 @@ std::string midi_mappings_to_json(std::span<const MidiMapping> mappings) {
         list.addArrayElement(e);
     }
     root.addMember("mappings", list);
-    return choc::json::toString(root, true);
+    return runtime::json_text(root, true);
 }
 
 MidiMapParseResult midi_mappings_from_json(std::string_view text) {

@@ -887,7 +887,7 @@ Each routed workflow resolves its runner with `windows_runner_selector.py
 | Workflow | Job | Lane by default on | Hosted when |
 |---|---|---|---|
 | `cross-platform-check.yml` | Windows build + test | the nightly, a dispatch | opted in |
-| `cross-platform-check.yml` | X11 diagnosis (two refs, manual) | a dispatch that names a ref, hosted `ubuntu-24.04`; never on a schedule or a fork | never routed to the fleet |
+| `cross-platform-check.yml` | X11 diagnosis (two refs, manual) | a dispatch that names two refs, from an unprotected topic branch (`main`, `release/*` and protected branches are refused, because the job runs the named refs' code and could write that branch's Actions cache); hosted `ubuntu-24.04`; never on a schedule or a fork | never routed to the fleet |
 | `software-gpu-proof.yml` | Windows WARP proof | the nightly, a dispatch | opted in |
 | `control-shipping-native.yml` | `windows-x64` leg | the nightly, a dispatch | opted in (the only way a pull request runs it; otherwise deferred) |
 | `coverage.yml` | Coverage report (Windows, Clang) | a schedule while the lane is idle, a dispatch | opted in (the only way a pull request runs it) |
@@ -2494,7 +2494,8 @@ failure in one run.
 Knobs, each of which prints NOT CHECKED when it skips something:
 `PULP_GATES_SKIP_PREFLIGHT=1`, `PULP_GATES_GATE_HOST_PYTHON=0` (refuse the Python
 lanes on a gate host), `PULP_GATES_GATE_HOST_CAP_S` (per-lane wall-time cap,
-default 600).
+default 600). On a gate host each suite also gets three times its registered time
+limit, because it runs at nice 19 beside VMs; CI keeps the registered limit.
 
 ## Host resource governance
 
@@ -4831,6 +4832,25 @@ or its own message), and the fix is to add it to `PULP_PR_FAST_NEEDS_BUILD`.
   always runs the full lane. A hand-applied label no longer forces anything.
   Re-running a contract-lane run does not help either, because a re-run
   replays the original event.
+
+### What the hosted Linux job needs for X11 editors
+
+The Linux job of `build.yml` has no display and no GPU. It installs `xvfb` for a
+virtual X server and Mesa's software Vulkan driver (`mesa-vulkan-drivers`,
+`libvulkan1`), which the scripted editors of `pulp-test-editor-formats-x11` draw
+on. Linux builds with Vellum's UI add this test when both CLAP and VST3
+are available and the Xtst library and headers are installed (`libxtst-dev` on
+Ubuntu). The dedicated `x11-editor-gate.yml` workflow requires the target on
+x64 and ARM64 with the Vellum SDK that `pulp.lock` pins for each. If the
+lock pins none for one of them, that leg fails at configure, on main too. The check
+is not required. On a pull request it passes without building when the change cannot
+reach the suite; otherwise it fails unless every case ran and passed. Main runs
+the whole suite; pushes arriving during a run are coalesced into the newest
+pending run. A red run opens the
+`off-gate red: x11-plugin-editor` issue, which the next green run closes. To run the
+suite on an Ubuntu machine, install the same packages, use the gate's configure
+line, build `pulp-test-editor-formats-x11`, and run
+`python3 tools/ci/x11_editor_cases.py run --build-dir <dir>`.
 
 ### The full-lane dispatch tests the merge ref (`pr_number`)
 
@@ -9762,6 +9782,8 @@ changed-surface families check.
 ## Off-gate lane failure reporting
 
 Checks that run nightly, postsubmit or by dispatch call `offgate-report.yml` from a last `if: always()` job. It keeps one open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<level>`, and `PARKED/<platform>` for Linux or Windows lanes), comments on every further red run, and closes it on the next green run. Only main writes: a fork pull request or a branch dispatch reports nothing. The job holds `issues: write`, `contents: read` and `actions: read` (to quote the failing log), every write is best effort, and it is never a required check. `tools/ci/offgate-lanes.json` lists each lane's severity, `area` label and expected cadence (a lane with `"job": null` is read by the heartbeat from its newest completed run instead of a report job), and `offgate-heartbeat.yml` opens the same lane issue when a lane has not run on main within its `max_hours`, which catches a disabled schedule or a workflow GitHub refused to start.
+
+`dependency-drift` (`deps-drift-check.yml`, daily) is the one lane here whose job also keeps its own tracking issue, for the dependencies themselves; the lane issue only says that job failed or stopped. It reports from scheduled runs only.
 
 `release-configure` (its daily run) and `windows-cli-compile` (pushes to main) report this way too. Neither is a required check, so the lane issue is how a red result there is noticed.
 
