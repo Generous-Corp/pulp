@@ -22,7 +22,7 @@ Entries are sorted alphabetically (case-insensitive) by name.
 | CHOC | pulp-webview-dnd-poc2 (fork of f0f5cdf5a938 + upstream JSON EOF fix 9181665) | ISC | JS engine abstraction, MIDI utilities, audio helpers, WebView drag-and-drop | multiple | 2026-03-24 |
 | CLAP | 1.2.10 | MIT | CLAP plugin format headers | pulp-format | 2026-03-24 |
 | command-group | 5.0.1 | Apache-2.0 | Cross-platform process-tree containment and termination for bounded Rust CLI trace analysis (Unix process groups; Windows Job Objects) | pulp-rs | 2026-08-30 |
-| cpp-httplib | vendored-snapshot | MIT | HTTP client (GET/POST/download) | pulp-runtime | 2026-04-07 |
+| cpp-httplib | 0.41.0 (vendored, with local changes) | MIT | HTTP client (GET/POST/download) | pulp-runtime | 2026-04-07 |
 | css-tree | 3.2.1 | MIT | CSS value parsing and lexer validation for JSX source-contract extraction; npm-installed for import tooling, not bundled into the C++ runtime | import tooling | 2026-05-27 |
 | Dawn | chrome/m161 deps (bundled in Skia toolchain) | BSD-3-Clause | WebGPU implementation used by the GPU render path (via pre-built Skia toolchain) | pulp-render | 2026-11-01 |
 | DRACO | 1.5.9 | Apache-2.0 | Optional glTF mesh decompression; fetched via FetchContent only when `PULP_ENABLE_DRACO=ON` (default OFF) | pulp-render | 2026-04-21 |
@@ -40,7 +40,7 @@ Entries are sorted alphabetically (case-insensitive) by name.
 | Lucide | 0.x (Ink & Signal reference set) | ISC | Line-style icon SVGs under `assets/design-system/ink-signal/icons/`. Generic glyphs (chevrons, check, clock, copy, eye, …) are Lucide-derived; the audio glyphs (compressor, delay, distortion, eq, filter, fader, envelope, reverb, …) are original Pulp work. Design-system reference assets only — not compiled into or shipped in plugin/app binaries. | design-system | 2026-06-13 |
 | LV2 | 1.18.10 | ISC | LV2 plugin format headers | pulp-format | 2026-03-30 |
 | Material Design Icons | bundled-with-mkdocs-material | Apache-2.0 | Icon set bundled inside mkdocs-material and redistributed as SVG assets in the generated docs site | docs | 2026-04-22 |
-| Mbed TLS | 3.6.2 | Apache-2.0 | Cryptographic primitives (SHA-256, RSA, AES) | pulp-runtime | 2026-04-21 |
+| Mbed TLS | 3.6.8 | Apache-2.0 | Cryptographic primitives (SHA-256, RSA, AES) | pulp-runtime | 2026-04-21 |
 | miniz | 3.1.2 | MIT | ZIP/GZIP compression | pulp-runtime | 2026-04-07 |
 | mkdocs | transitive | BSD-2-Clause | Static site generator (transitive via mkdocs-material); theme assets (search JS, sitemap) redistributed in the generated docs site | docs | 2026-04-22 |
 | mkdocs-awesome-pages-plugin | >=2.9,<3 | MIT | MkDocs plugin for nav ordering; build-time only | docs | 2026-04-22 |

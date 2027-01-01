@@ -575,6 +575,43 @@ TEST_CASE("MCP CLI resolvers use the build directory PULP_BUILD_DIR names",
           project.path / "build" / "tools" / "cli" / "pulp-cpp");
 }
 
+TEST_CASE("MCP source audio resolver honors named builds and executable fallback",
+          "[mcp][shell][audio]") {
+    TempDir project;
+    const auto build = project.path / "named-build";
+    const auto cpp = build / "tools" / "cli" / "pulp-cpp";
+    const auto rust = build / "pulp";
+    std::filesystem::create_directories(cpp.parent_path());
+    std::ofstream(cpp) << "non-executable";
+    std::ofstream(rust) << "launcher";
+#if !defined(_WIN32)
+    std::filesystem::permissions(rust, std::filesystem::perms::owner_exec,
+                                 std::filesystem::perm_options::add);
+#endif
+    const ScopedEnvVar build_dir("PULP_BUILD_DIR", "named-build");
+#if defined(_WIN32)
+    // Windows has no executable bit, so any regular file is a candidate.
+    REQUIRE(source_build_cli_path(project.path) == cpp);
+#else
+    REQUIRE(source_build_cli_path(project.path) == rust);
+#endif
+
+    std::filesystem::permissions(cpp, std::filesystem::perms::owner_exec,
+                                 std::filesystem::perm_options::add);
+    REQUIRE(source_build_cli_path(project.path) == cpp);
+
+    std::filesystem::remove(cpp);
+    std::filesystem::remove(rust);
+    const auto release_cpp = build / "tools" / "cli" / "Release" / "pulp-cpp";
+    std::filesystem::create_directories(release_cpp.parent_path());
+    std::ofstream(release_cpp) << "release";
+#if !defined(_WIN32)
+    std::filesystem::permissions(release_cpp, std::filesystem::perms::owner_exec,
+                                 std::filesystem::perm_options::add);
+#endif
+    REQUIRE(source_build_cli_path(project.path) == release_cpp);
+}
+
 TEST_CASE("MCP GPU doctor resolver selects deterministic installed and build peers",
           "[mcp][shell][gpu-doctor]") {
     TempDir install;
@@ -3983,6 +4020,34 @@ TEST_CASE("pulp_inspect_pending_requests returns a project's unconsumed queue",
     fs::remove_all(dir, ec);
 }
 
+TEST_CASE("MCP audio validation discovery is passive and actionable",
+          "[mcp][tools][audio][discovery]") {
+    const auto response =
+        handle_request(tool_call("72", "pulp_audio_validate", R"({"operation":"list"})"));
+    const auto doc = choc::json::parse(response);
+    const auto report = doc["result"]["structuredContent"];
+    REQUIRE(report["schema"].getString() == "pulp.audio.validate-discovery.v1");
+    REQUIRE(report["operations"].size() == 10);
+    for (const auto row : report["operations"]) {
+        CHECK(row["available"].getBool() == report["available"].getBool());
+        CHECK_FALSE(row["next_step"].getString().empty());
+    }
+    for (const auto& [args, reason] :
+         {std::pair{R"({"operation":"list","file":"foo"})",
+                    "For discovery pass only operation=list"},
+          std::pair{R"({"operation":"list","channel":0})",
+                    "For discovery pass only operation=list"},
+          std::pair{R"({"operation":"loudness"})", "Pass operation and file as strings"}}) {
+        const auto refusal =
+            choc::json::parse(handle_request(tool_call("73", "pulp_audio_validate", args)));
+        const auto result = refusal["result"];
+        CHECK(result["structuredContent"]["exit_code"].get<int>() == 2);
+        CHECK(result["structuredContent"]["reason"].getString() == reason);
+        CHECK(result["isError"].getBool());
+    }
+    CHECK_FALSE(doc["result"]["isError"].getWithDefault<bool>(false));
+}
+
 TEST_CASE("MCP phase keeps measured failures distinct from missing evidence",
           "[mcp][tools][audio][phase-doctor]") {
     const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
@@ -4054,8 +4119,8 @@ TEST_CASE("MCP phase keeps measured failures distinct from missing evidence",
 TEST_CASE("MCP latency keeps clean, faulted and unmeasurable evidence distinct",
           "[mcp][tools][audio][latency-doctor]") {
     const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
-    require_contains(tools,
-                     R"("enum":["phase","latency","aliasing","sidebands","loudness","compare"])");
+    require_contains(
+        tools, R"("enum":["list","phase","latency","aliasing","sidebands","loudness","compare"])");
     require_contains(tools, "reported_samples");
 
     CliProjectRoot project(built_cli());
@@ -4127,9 +4192,9 @@ TEST_CASE("MCP latency keeps clean, faulted and unmeasurable evidence distinct",
 TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
           "[mcp][tools][audio][aliasing][sidebands]") {
     const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
-    require_contains(tools, R"("required":["operation","file"])");
-    require_contains(tools,
-                     R"("enum":["phase","latency","aliasing","sidebands","loudness","compare"])");
+    require_contains(tools, "For every other operation, file is required.");
+    require_contains(
+        tools, R"("enum":["list","phase","latency","aliasing","sidebands","loudness","compare"])");
     require_contains(tools, "fixed 20 Hz to 20 kHz band");
     require_contains(tools, "sample rate >=40 kHz");
 
@@ -4259,9 +4324,16 @@ TEST_CASE("MCP advertises comparison on the shared validator", "[mcp][tools][aud
         ++count;
         const auto schema = tool["inputSchema"];
         const auto required = schema["required"];
-        REQUIRE(required.size() == 2);
+        REQUIRE(required.size() == 1);
         CHECK(contains(required, "operation"));
-        CHECK(contains(required, "file"));
+        for (const auto* keyword : {"oneOf", "anyOf", "allOf", "not", "if", "then", "else"}) {
+            CAPTURE(keyword);
+            CHECK_FALSE(schema.hasObjectMember(keyword));
+        }
+        const auto description = tool["description"].getString();
+        CHECK(description.find("For list, pass only operation.") != std::string_view::npos);
+        CHECK(description.find("For every other operation, file is required.") !=
+              std::string_view::npos);
         const auto props = schema["properties"];
         CHECK(contains(props["operation"]["enum"], "phase"));
         CHECK(contains(props["operation"]["enum"], "compare"));
@@ -4374,8 +4446,8 @@ TEST_CASE("MCP loudness uses one operation route and preserves CLI evidence",
           "[mcp][tools][audio][loudness-doctor]") {
     const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
     require_contains(tools, R"("name":"pulp_audio_validate")");
-    require_contains(tools,
-                     R"("enum":["phase","latency","aliasing","sidebands","loudness","compare"])");
+    require_contains(
+        tools, R"("enum":["list","phase","latency","aliasing","sidebands","loudness","compare"])");
     require_contains(tools, "integrated_lufs_max");
 
     CliProjectRoot project(built_cli());
@@ -4498,6 +4570,7 @@ TEST_CASE("MCP audio handlers use the matched installed sibling outside a source
 
     TempDir folder;
     ScopedCurrentPath cwd(folder.path);
+    const ScopedEnvVar no_named_build("PULP_BUILD_DIR", "");
     // This must exercise the production empty-project-root fallback. The
     // staged path supplies only the MCP launch identity, not a pre-resolved CLI.
     REQUIRE(find_project_root().empty());
