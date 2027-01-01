@@ -1719,6 +1719,20 @@ the server: the Linux plug-in host builds GPU surfaces regardless of
 `Options::use_gpu`, and they make X round trips on resize and paint, so such a
 case sets `PULP_TEST_X11_HOST_CPU_ONLY=1` and stays unattached.
 
+`pulp-test-editor-formats-x11` never skips: with no display it fails, with or
+without a variable. Linux builds with Vellum's UI add it when CLAP, VST3
+and the Xtst development files are available. The dedicated `x11-editor-gate.yml`
+workflow requires the target on x64 and ARM64. A green Linux job of `build.yml` says
+nothing about it. It is not a required check: read its run on main (lane
+`x11-plugin-editor` in `tools/ci/offgate-lanes.json`), where a red run opens a
+PARKED/linux issue. The gate names each case in `tools/ci/x11_editor_cases.py` and
+fails when one is missing, skipped or disabled, so a new or renamed `TEST_CASE`
+in `test/test_editor_formats_x11.cpp` has to be added there. Its editors draw on
+Mesa's software Vulkan driver (`mesa-vulkan-drivers`, `libvulkan1`); without it
+every case fails at the first picture.
+A test that opens a real window must not use `EditorEnvironment`, which sets
+`DISPLAY` to a placeholder.
+
 ## A stacked bump group takes the fast path only under a live ALLGREEN ruleset
 
 A merge group that carries one earlier queue entry ahead of the bump may take the bump fast path only when the ALLGREEN ruleset is live, the earlier entry's head has its own independent build merge-group run, and the verifier loaded from protected main reproduces the cumulative tree. Stacked entries never use the allowlist fallback and never supply their own verifier code. Every `classify` exit leaves a `bump-fast-path` notice, and `bump_fastpath_report.py` counts stacked refusals separately.
