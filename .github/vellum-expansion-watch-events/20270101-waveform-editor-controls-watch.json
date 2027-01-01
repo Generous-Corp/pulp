@@ -10,7 +10,7 @@
   ],
   "rationale": "Pulp-owned waveform editor gains optional navigation, progressive file reading, and focused tests. The existing default look and public behavior stay compatible; no design-import, Chromium, rendering, or packaging authority moves.",
   "tests": [
-    "ctest --test-dir build -R pulp-test-waveform-editor",
+    "build/test/pulp-test-group-app-view '[waveform_editor]'",
     "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
     "vellum-expansion-watch"
   ],

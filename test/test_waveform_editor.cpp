@@ -1135,3 +1135,99 @@ TEST_CASE("WaveformSnapResolver rejects implicit boundary snaps from out-of-rang
     REQUIRE(valid.source == WaveformSnapSource::candidate);
     REQUIRE(valid.sample == 960);
 }
+
+#include <pulp/view/screenshot.hpp>
+#include <cstdlib>
+#include <fstream>
+
+TEST_CASE("WaveformEditor captures default and optional detail pictures",
+          "[view][waveform_editor][render]") {
+    const char* proof_dir = std::getenv("PULP_WAVEFORM_PROOF_DIR");
+    if (!proof_dir) return;
+
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 960, 240});
+    auto data = make_sine(96000, 80.0f, 48000.0f);
+    editor.set_audio_data(data.data(), static_cast<int>(data.size()), 48000.0f);
+
+    const auto save_picture = [&](const char* name) {
+        auto png = render_to_png(editor, 960, 240, 1.0f);
+        REQUIRE_FALSE(png.empty());
+        const auto path = std::filesystem::path(proof_dir) / name;
+        std::ofstream out(path, std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(png.data()),
+                  static_cast<std::streamsize>(png.size()));
+        REQUIRE(out.good());
+    };
+
+    save_picture("waveform-default.png");
+    editor.set_time_ruler_visible(true);
+    editor.set_loudness_body_visible(true);
+    editor.add_marker(24000, "Cue");
+    editor.set_markers_visible(true);
+    save_picture("waveform-detail.png");
+    editor.set_sample_detail_enabled(true);
+    editor.set_visible_range(24000, 120);
+    save_picture("waveform-samples.png");
+}
+
+#include <chrono>
+
+TEST_CASE("WaveformEditor measures first and full picture for an hour file",
+          "[view][waveform_editor][render]") {
+    const char* file = std::getenv("PULP_WAVEFORM_HOUR_FILE");
+    const char* proof_dir = std::getenv("PULP_WAVEFORM_PROOF_DIR");
+    if (!file || !proof_dir) return;
+
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 960, 240});
+    WaveformFileLoader loader(editor);
+    REQUIRE(loader.open(file));
+    REQUIRE(editor.total_samples() == 44100 * 3600);
+    REQUIRE(loader.pump() == WaveformLoadState::loading);
+    REQUIRE(editor.loaded_samples() > 0);
+
+    const auto save_picture = [&](const std::string& name) {
+        auto png = render_to_png(editor, 960, 240, 1.0f);
+        REQUIRE_FALSE(png.empty());
+        const auto path = std::filesystem::path(proof_dir) / name;
+        std::ofstream out(path, std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(png.data()),
+                  static_cast<std::streamsize>(png.size()));
+        REQUIRE(out.good());
+    };
+    save_picture("hour-first.png");
+    const auto first = Clock::now();
+    while (editor.load_state() == WaveformLoadState::loading) loader.pump();
+    REQUIRE(editor.load_state() == WaveformLoadState::complete);
+    REQUIRE(loader.frames_read() == 44100u * 3600u);
+    save_picture("hour-full.png");
+    const auto full = Clock::now();
+
+    std::ofstream metrics(std::filesystem::path(proof_dir) / "hour-timing.txt");
+    REQUIRE(metrics.good());
+    metrics << "first_picture_ms="
+            << std::chrono::duration_cast<std::chrono::milliseconds>(first - start).count()
+            << "\nfull_picture_ms="
+            << std::chrono::duration_cast<std::chrono::milliseconds>(full - start).count()
+            << "\nframes=" << loader.frames_read() << "\n";
+    REQUIRE(metrics.good());
+
+    editor.set_time_ruler_visible(true);
+    editor.set_loudness_body_visible(true);
+    editor.set_sample_detail_enabled(true);
+    const int total = editor.total_samples();
+    for (int i = 0; i < 24; ++i) {
+        const double fraction = static_cast<double>(i) / 23.0;
+        const int length = std::max(128, static_cast<int>(
+            std::round(static_cast<double>(total) * std::pow(128.0 / total, fraction))));
+        const int start_sample = std::max(0, total / 2 - length / 2);
+        editor.set_visible_range(start_sample, length);
+        save_picture("hour-frame-" + std::string(i < 10 ? "0" : "") +
+                     std::to_string(i) + ".png");
+    }
+}
