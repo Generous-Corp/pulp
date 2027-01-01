@@ -3112,6 +3112,7 @@ the previous files. Stop all installers before manual recovery. Keep
 `.pulp-install`, including `old`, `undo` and the recovery plan in `files`
 and `undo-dirs`. Preserve other writers’ files. If the state
 or plan is unclear, keep the saved copies and install in a new directory.
+After restoring the files, move `.pulp-install` aside before retrying.
 For a stale cleanup marker, use the printed command to remove only the
 empty marker after confirming no updater is running. Then retry.
 A later SDK or optional broker failure leaves the CLI installed.
