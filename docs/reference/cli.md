@@ -168,7 +168,7 @@ The `--watch` flag enters a file-watching loop after the initial build. It polls
 On macOS, `--install` runs the strict validator gate before copying AU, VST3, and CLAP bundles into the user's plug-in folders. `--skip-validation` is only accepted together with `--install` and is intended for adapter debugging; `--install` cannot be combined with `--watch`.
 
 For standalone projects (detected via `pulp.toml`), automatically sets `CMAKE_PREFIX_PATH` to the hinted local SDK when available, otherwise to the cached SDK release.
-Before configure/build, `pulp build` also compares the active project's pinned `sdk_version` / `cli_min_version` against the running CLI. If the project is ahead, it fails fast and points at `pulp upgrade`; use `--allow-unsupported-sdk` only as an explicit unsupported escape hatch.
+Before configure/build, `pulp build` also compares the active project's pinned `sdk_version` / `cli_min_version` against the running CLI. If the project is ahead, it fails fast and points at `pulp upgrade --install --to X.Y.Z` with the Rust launcher. Use `--allow-unsupported-sdk` only as an explicit unsupported escape hatch.
 
 Inside a Pulp source checkout (`project(Pulp VERSION …)`), `pulp` always runs the CLI that matches the checkout. When the running CLI's version differs from the checkout's at all, the command is re-run through the checkout's `build/pulp`; when that does not exist yet, `build`, `dev`, `loop`, `run`, and `test` first build it (the checkout's own `setup.sh --deps-only` and a Release, examples-OFF configure for a fresh tree, then the `pulp-rust-cli` and `pulp-cli` targets through `tools/ci/governed-build.sh`) and re-run through it, refusing only when that build fails. Other commands run with a one-line note. In an SDK project (`pulp.toml`), those five commands refuse when the pinned `sdk_version` or `cli_min_version` is newer than the CLI. `--allow-unsupported-sdk` or `PULP_ALLOW_STALE_CLI=1` bypasses the guard once. The repository's SessionStart hook (`hooks/scripts/check-pulp-cli.sh --session-start`) also keeps an installer-managed `~/.pulp/bin/pulp` at the latest release: at most every 6 hours it resolves the latest tag and, when the CLI is behind, runs that release's `install.sh` pinned to it in the background, logging one line to `~/.pulp/state/cli-autoupdate.log` (opt out with `PULP_AUTO_UPDATE_CLI=0`).
 
@@ -3312,7 +3312,7 @@ Flags:
 
 In an SDK project on macOS, `pulp dev` links plug-in modules against one development-only shared Pulp runtime (`-DPULP_DEV_SHARED_UI=ON`), so a one-file edit relinks a module of about a megabyte instead of the full static image, and it reconfigures an existing build dir to match. `--no-dev-shared` or `PULP_DEV_SHARED_UI=0` keeps static links. The Pulp source checkout keeps static links unless `PULP_DEV_SHARED_UI=1` asks, because its own tests inspect example and fixture modules as they ship. The ship commands refuse dev-shared artifacts; `pulp build` switches the dir back. See [Fast plug-in relinks](../guides/build.md#fast-plug-in-relinks-pulp_dev_shared_ui).
 
-`pulp dev` runs the same active-project compatibility preflight as `pulp build`. If the project pins an SDK or `cli_min_version` newer than the installed CLI, the command stops before SDK resolution/build and points at `pulp upgrade`.
+`pulp dev` runs the same active-project compatibility preflight as `pulp build`. If the project pins an SDK or `cli_min_version` newer than the installed CLI, the command stops before SDK resolution/build and points at `pulp upgrade --install --to X.Y.Z` with the Rust launcher.
 
 ### loop
 
@@ -3559,16 +3559,30 @@ release, add `--install`. Use the absolute path to the launcher you intend to
 repair when more than one Pulp installation is present. If the launcher
 is missing or cannot start, rerun the installer.
 
-If `PULP_USE_CPP` is nonempty or you have an older native CLI, use
-`pulp upgrade --check-only` and stop before changing files. It may return
-cached text. On older native versions even `upgrade --json` can install.
-The following commands assume the shipped Rust launcher, confirmed with
-`pulp upgrade --help` showing the explicit install flag and no rollback
-override.
+**Check an installed engine offline.** With the current `pulp-cpp`, run
+`pulp-cpp upgrade --check-only --json`. It reports the installed version,
+the cached release and its source. An empty cache gives `source=empty`.
+With `PULP_UPDATE_CHECK_DISABLED=1` the source is `disabled` and `latest`
+is empty. The command leaves pending upgrades and backups untouched.
+The same applies to `upgrade --json` on this engine.
 
+**Which tool handles the command?** The current Rust launcher handles every
+`pulp upgrade` invocation, even with `PULP_USE_CPP=1`. If you have an older
+or unidentified CLI, use `pulp upgrade --check-only` and stop. Older engines
+can interpret `--json` alone as a request to install.
+
+A direct `pulp-cpp upgrade --install` exits 2 without changing files or
+starting another tool. Use the intended Rust launcher if it works. Otherwise
+use the printed installer command for the engine’s directory. If the engine
+cannot identify that directory, replace the placeholder with the absolute
+path before running the command. With updates disabled it reports the setting
+instead.
+
+**Install a CLI release.** Check that `pulp upgrade --help` describes
+`--install` and `.pulp-upgrade.lock` before choosing a release.
 The Rust launcher accepts `--no-color` before or after `upgrade`. Supply an
 explicit release as `--install --to X.Y.Z`. A positional version or an empty
-`--to` returns exit 2 without invoking the native installer.
+`--to` returns exit 2 before installation.
 
 ```bash
 pulp upgrade                                      # refresh the latest release, no install
@@ -3607,7 +3621,7 @@ reported version even after a zero exit.
 
 Before anything is extracted, the archive is checked against the release's `SHA256SUMS` asset (the manifest every release publishes beside its archives). A digest mismatch, a manifest with no entry for the archive, or a missing manifest on a release at or above the floor in `tools/scripts/release_product_matrix.json` (`checksum_manifest_floor`) refuses the upgrade and prints the expected and observed digests. Older releases without a manifest still install, with a `WARNING:` line saying the archive was not verified. A successful check prints `Verified SHA-256: <digest>`.
 
-A stale or missing cache can trigger one release lookup with `--check-only`.
+The Rust launcher can make a release lookup with `--check-only` if the cache is stale or missing.
 Use `--install --to X.Y.Z` to install a release you already reviewed.
 For migration entries, use the verified target release’s native engine.
 An old engine can only see the notes embedded when it was built. Before
@@ -4392,7 +4406,7 @@ Color output is auto-detected based on TTY. Non-TTY environments (pipes, CI) get
 - Most `ship` subcommands are platform-specific: macOS signing/notarization uses
   `codesign`, `pkgbuild`, and `notarytool`; Windows signing uses `signtool`;
   Android packaging/signing uses Gradle and Android SDK build tools.
-- `pulp upgrade` requires internet access and `curl` (macOS/Linux) or PowerShell (Windows).
+- The Rust launcher needs network access to refresh releases or download an upgrade. A current `pulp-cpp upgrade --check-only` works offline.
 
 ## bench
 

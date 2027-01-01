@@ -55,8 +55,10 @@ To check a verified sample offline, run `pulp audio validate doctor sample.wav -
 On exit 2, read `reason` and check `availability` for each value. A short sample can have
 integrated loudness even when its loudness range is unavailable. If the reason
 names a version mismatch, run `pulp doctor --versions --json`. With the installed
-Rust launcher and no rollback override, run `pulp upgrade --install --to X.Y.Z`
+Rust launcher, run `pulp upgrade --install --to X.Y.Z`
 for the intended release. Restart MCP and retry the same sample.
+For an offline check, a current `pulp-cpp upgrade --check-only --json`
+reports cached data. An empty cache tells you nothing about newer releases.
 
 Sampler Heritage profile JSON is not a content pack: validate, canonicalize,
 inspect, and render it with `pulp audio heritage ...`. Use `pulp content` only

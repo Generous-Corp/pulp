@@ -3071,6 +3071,12 @@ remain separate break-glass variables for explicit operator routing.
 
 ## `pulp upgrade --check-only`
 
+Route native checks before the update hook. A current `pulp-cpp` reads only
+local data even with `--json` alone. Keep the launcher’s `.pulp-upgrade.lock`
+name in install help. The engine must never probe nearby tools. Quote its
+own install directory in repair instructions. Test both binaries and forced
+rollback in `test/test_audio_release_pair.py`.
+
 The sandbox E2E harness runs this command with
 `PULP_UPDATE_CHECK_DISABLED=1` and expects a non-silent, network-free result.
 If the update cache is empty in that mode, print the installed CLI version
@@ -3078,22 +3084,12 @@ and an explicit disabled/not-queried latest-version line instead of probing
 GitHub Releases. Otherwise PR sandbox lanes can fail spuriously when GitHub
 release fetches are blocked or rate-limited.
 
-## Historical C++ upgrade path and PATH
+## Installer paths
 
-After a successful self-update, `cmd_upgrade.cpp` calls
-`upgrade_install::ensure_dir_on_path(install_dir, ...)` to append the CLI's own
-directory to the user's shell profile (`.zshrc` / `.bash_profile` / `.bashrc` /
-fish `config.fish` / `.profile`) when it isn't already on `$PATH`. This closes a
-real gap: the curl `install.sh` adds PATH, but a user who first got `pulp` via a
-source / SDK-prefix install (`cmake --install --prefix ~/pulp-sdk` → the binary
-lands at `~/pulp-sdk/bin/pulp`) could `pulp upgrade` successfully yet still hit
-"command not found" in a fresh shell. The helper is pure on its inputs (env
-passed in, not read from globals) so it is unit-tested in
-`test_cli_upgrade_install.cpp` without mutating the process environment. It
-honors `PULP_NO_MODIFY_PATH=1` (same opt-out as `install.sh`) and is idempotent
-(skips when the profile already references the dir). If you change the
-profile-selection logic, keep it in sync with `tools/install/install.sh`'s PATH
-block so the two install surfaces agree.
+Keep profile edits in the installers. The engine has no install path.
+A direct `pulp-cpp upgrade --install` must leave the CLI, SDK, PATH,
+MCP selection, cache, pending marker and backups untouched. Test both
+a paired engine and one renamed to `pulp` in an isolated directory.
 
 ## `pulp run --headless / screenshot / live audio flags`
 
@@ -3314,8 +3310,9 @@ macOS so cross-platform scripts do not need OS conditionals. Keep this flag in
 
 The shipped Rust launcher checks for updates by default. Parse `upgrade` in
 Rust even with repeated `--no-color`. Reject positional versions and an empty
-`--to` with exit 2. Keep the original arguments for checkout reruns and
-explicit `PULP_USE_CPP` rollback. Test upgrade routing with a private
+`--to` with exit 2. Keep `upgrade` in Rust even with `PULP_USE_CPP`. A legacy
+engine can treat a query as an install. Preserve the original arguments for
+other commands under rollback. Test upgrade routing with a private
 `PULP_HOME`, a delegate that records its arguments and
 `PULP_UPDATE_CHECK_DISABLED=1` to prevent installation. For the Cargo
 build guard, use a copied launcher inside a literal `target` directory,
@@ -3328,11 +3325,9 @@ reserve the directory, then publish all payloads. Retain that reservation
 through the optional broker transaction. Keep the parent input readable
 to test that probes receive no input.
 
-The older C++ path lives in `tools/cli/cmd_upgrade.cpp` and
-calls `pulp::cli::pulp_upgrade_url_for()` from
-`tools/cli/upgrade_url.hpp`. The URL/asset-name convention is **pinned
-by the release workflow** (`.github/workflows/release-cli.yml`) and guarded
-by `test/test_cli_upgrade_url.cpp` — both need to agree.
+The release workflow (`.github/workflows/release-cli.yml`) defines asset
+names. Keep `tools/cli/upgrade_url.hpp` and `test/test_cli_upgrade_url.cpp`
+aligned with the published assets.
 
 Convention (don't drift):
 
@@ -3351,11 +3346,7 @@ Gotchas:
   in the filename because that shape makes every upgrade URL miss the
   uploaded asset.
 - **Use `x64`, not `x86_64`.** The release workflow uploads under `x64`.
-- **Install sibling payloads before replacing `pulp`.** Phase 8+
-  archives contain Rust `pulp`, `pulp-cpp`, and the runtime library.
-  Pre-cutover C++ CLIs still run `cmd_upgrade.cpp` during that hop, so
-  the helper in `upgrade_install.hpp` must copy `pulp-cpp` and other
-  top-level payload files next to the current binary before self-replace.
+- Keep the launcher, engine and MCP server together when upgrading.
 - **If you change `upgrade_url.hpp`, update the regression test in the
   same PR.** Both live at HEAD; drift between them is the whole reason
   the header exists.
@@ -3363,8 +3354,8 @@ Gotchas:
 ## Release floors reach C++ through a generated header
 
 `tools/scripts/release_product_matrix.json` is the single home of release
-floors such as `checksum_manifest_floor`. C++ consumers (`cmd_upgrade.cpp`,
-`cli_sdk.cpp`) never spell the number: `tools/cmake/PulpReleaseMatrix.cmake`
+floors such as `checksum_manifest_floor`. The SDK installer in `cli_sdk.cpp`
+uses the generated value. `tools/cmake/PulpReleaseMatrix.cmake`
 reads it and `release_floors_gen.h.in` is configured into
 `${CMAKE_BINARY_DIR}/tools/cli/release_floors_gen.h`, next to
 `pulp_version_gen.h`. Any target that compiles one of those sources outside
