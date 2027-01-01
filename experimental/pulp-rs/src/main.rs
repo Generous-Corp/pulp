@@ -292,7 +292,7 @@ struct UpgradeArgs {
     /// Emit JSON output where applicable.
     #[arg(long)]
     json: bool,
-    /// Install the selected CLI release. Omit --to to request the latest release.
+    /// Verify the release, reserve the resolved installation, then replace the CLI tools. Run one updater at a time.
     #[arg(long)]
     install: bool,
     /// Override the installed-version probe.
