@@ -766,8 +766,7 @@ TEST_CASE("AU v2 MIDI processor keeps the note-offs of a block skipped by a rest
 
 // A note or SysEx sent between render sessions must not sound in the next one.
 TEST_CASE("AU v2 MIDI processor: MIDI from outside a render session never sounds later",
-          "[au][au-v2][midi-processor][uninitialized]")
-{
+          "[au][au-v2][midi-processor][uninitialized]") {
     ScopedFactoryRegistration registration;
     LiveMidiProcessor live;
     send_unrendered_midi(live.unit);
