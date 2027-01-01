@@ -423,7 +423,7 @@ TEST_CASE("audio validate gate hashes the complete WAV snapshot and refuses a pa
     CHECK(bad.stderr_output.empty());
     const auto bad_report = choc::json::parse(bad.stdout_output);
     CHECK(bad_report["schema"].getString() == "pulp.audio.render-gate.v1");
-    CHECK(bad_report["exit_code"].getInt() == 2);
+    CHECK(bad_report["exit_code"].get<int>() == 2);
     CHECK_FALSE(bad_report["available"].getBool());
     CHECK(bad_report["reason"].getString().find("decode complete WAV") != std::string_view::npos);
 
