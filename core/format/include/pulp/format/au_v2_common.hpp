@@ -992,6 +992,23 @@ struct Decoded {
 
 } // namespace compact_state
 
+/// True when saved parameter data fits its declared counts: any number of
+/// `scope, element, count` headers, each followed by `count` eight-byte
+/// `id, value` pairs (all big-endian), with nothing left over. Empty data holds
+/// none.
+/// The AU v3 base class lays `data` out differently; refusing it here is
+/// intended.
+[[nodiscard]] bool saved_parameter_data_fits(const std::uint8_t* bytes, std::size_t size) noexcept;
+
+/// Every Pulp `RestoreState` calls this first.
+/// Returns `noErr` to go on, which includes a dictionary with no parameter data.
+/// Otherwise nothing has been restored, @p keeper holds the Pulp state bytes of
+/// a new instance so that the next save writes them back, and the caller returns
+/// the error.
+[[nodiscard]] OSStatus check_saved_parameter_data(CFPropertyListRef plist, state::StateStore& store,
+                                                  Processor* processor, StateRestoreGate& gate,
+                                                  plugin_state_io::StateKeeper& keeper);
+
 /// Restore order: `AUBase::RestoreState` runs first, then this function applies
 /// the compact blob. When the processor opted into
 /// `class_info_owns_plugin_state()` the blob holds parameters only and the owning
