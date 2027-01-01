@@ -18,6 +18,7 @@
 #include <pulp/view/value_channel_set.hpp>
 
 #include <chrono>
+#include <atomic>
 #include <filesystem>
 #include <thread>
 
@@ -273,6 +274,44 @@ TEST_CASE("ReloadableShell hands the host's facts to its logic", "[reload][shell
     REQUIRE(shell.editor_reload_generation() > before);
     CHECK(shell.logic_reads() == "MainStage|Bass");
 
+    shell.release();
+    std::error_code ec;
+    fs::remove(watched, ec);
+}
+
+TEST_CASE("ReloadableShell serializes host facts with the initial logic handoff",
+          "[reload][shell][host-track]") {
+    struct Probe : pulp::format::reload::ReloadableShellCore {
+        using ReloadableShellCore::ReloadableShellCore;
+        std::string logic_reads() const {
+            const auto bytes =
+                with_active_logic([](format::Processor& p) { return p.serialize_plugin_state(); });
+            return {bytes.begin(), bytes.end()};
+        }
+    };
+    const fs::path watched = fs::path(RELOAD_WATCH_DIR) / "pulp_shell_handoff.dylib";
+    install(RELOAD_LOGIC_UNITY, watched, /*tick=*/0);
+    Probe shell(watched.string());
+    state::StateStore store;
+    shell.define_parameters(store);
+    shell.set_state_store(&store);
+    std::atomic<bool> start{false};
+    std::thread delivery([&] {
+        while (!start.load(std::memory_order_acquire))
+            std::this_thread::yield();
+        for (int i = 0; i < 500; ++i) {
+            format::HostTrackInfo info;
+            info.name = std::to_string(i);
+            shell.set_host_track_info(std::move(info));
+        }
+    });
+    format::PrepareContext ctx;
+    ctx.sample_rate = 48000.0;
+    ctx.max_buffer_size = 64;
+    start.store(true, std::memory_order_release);
+    shell.prepare(ctx);
+    delivery.join();
+    CHECK(shell.logic_reads() == "|499");
     shell.release();
     std::error_code ec;
     fs::remove(watched, ec);

@@ -564,10 +564,10 @@ struct PulpWeakUnit {
 // The only track fact AU v3 has. Apple names no thread for the setter, so a
 // call off the main thread is moved there.
 - (void)setContextName:(NSString*)contextName {
+    const std::uint64_t serial = ++_contextNameSerial;
     [super setContextName:contextName];
     // Manual retain/release: the block retains both while it is queued.
     NSString* name = [[contextName copy] autorelease];
-    const std::uint64_t serial = ++_contextNameSerial;
     void (^publish)(void) = ^{
       if (self->_bridge.processor && self->_contextNameSerial == serial) {
           self->_bridge.processor->set_host_track_info(

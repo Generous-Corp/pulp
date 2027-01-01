@@ -241,6 +241,9 @@ class ReloadableShellCore : public Processor {
         stop_watcher();
         prepare_ctx_ = context;
         if (initial_) {
+            // Host fact callbacks may arrive on another control thread. Keep
+            // their access to initial_ serialized through its ownership move.
+            std::lock_guard<std::recursive_mutex> facts_lock(host_facts_mutex_);
             initial_->set_state_store(&state());
             share_host_facts();
             initial_->prepare(context);

@@ -6,6 +6,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -403,6 +404,67 @@ TEST_CASE("AUv3 contextName reaches the processor", "[au][auv3][host-track]") {
         dispatch_async(dispatch_get_main_queue(), ^{
           drained = true;
         });
+        for (int i = 0; i < 200 && !drained; ++i)
+            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        REQUIRE(drained);
+        CHECK(processor->host_track_info().name == "New");
+        [unit release];
+    }
+}
+
+TEST_CASE("AUv3 concurrent context setters publish the latest call",
+          "[au][auv3][host-track]") {
+    static pulp::format::Processor* processor = nullptr;
+    ScopedFactoryRegistration factory([]() -> std::unique_ptr<pulp::format::Processor> {
+        auto made = create_multibus();
+        processor = made.get();
+        return made;
+    });
+    @autoreleasepool {
+        PulpAudioUnit* unit = make_unit('TstB');
+        Method setter = class_getInstanceMethod([AUAudioUnit class], @selector(setContextName:));
+        REQUIRE(setter != nullptr);
+        const IMP original = method_getImplementation(setter);
+        dispatch_semaphore_t entered = dispatch_semaphore_create(0);
+        dispatch_semaphore_t resume = dispatch_semaphore_create(0);
+        dispatch_semaphore_t second_done = dispatch_semaphore_create(0);
+        // Stall the earlier call inside the superclass setter. Its later return
+        // must not give it a newer publication ticket than the second call.
+        IMP delayed = imp_implementationWithBlock(^(id self, NSString* name) {
+          if ([name isEqualToString:@"Old"]) {
+              dispatch_semaphore_signal(entered);
+              dispatch_semaphore_wait(resume, DISPATCH_TIME_FOREVER);
+          }
+          ((void (*)(id, SEL, NSString*))original)(self, @selector(setContextName:), name);
+        });
+        method_setImplementation(setter, delayed);
+        dispatch_group_t group = dispatch_group_create();
+        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+          @autoreleasepool { unit.contextName = @"Old"; }
+        });
+        const bool overlapped = dispatch_semaphore_wait(
+            entered, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0;
+        if (overlapped) {
+            dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+              @autoreleasepool { unit.contextName = @"New"; }
+              dispatch_semaphore_signal(second_done);
+            });
+        }
+        // The first call can resume only after the second call has returned.
+        const bool second_returned = overlapped && dispatch_semaphore_wait(
+            second_done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0;
+        dispatch_semaphore_signal(resume);
+        dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+        method_setImplementation(setter, original);
+        imp_removeBlock(delayed);
+        dispatch_release(group);
+        dispatch_release(entered);
+        dispatch_release(resume);
+        dispatch_release(second_done);
+        REQUIRE(overlapped);
+        REQUIRE(second_returned);
+        __block bool drained = false;
+        dispatch_async(dispatch_get_main_queue(), ^{ drained = true; });
         for (int i = 0; i < 200 && !drained; ++i)
             [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         REQUIRE(drained);
