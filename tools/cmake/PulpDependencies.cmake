@@ -511,11 +511,11 @@ if(PULP_TEXT_SHAPING AND NOT PULP_ENABLE_GPU)
 endif()
 
 # SDL3 — cross-platform windowing, input, GPU context (zlib license)
-pulp_register_fetchcontent_source(SDL3 DIR sdl3 REF release-3.4.18)
+pulp_register_fetchcontent_source(SDL3 DIR sdl3 REF release-3.4.22)
 FetchContent_Declare(
     SDL3
     GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-    GIT_TAG release-3.4.18
+    GIT_TAG release-3.4.22
     GIT_SHALLOW TRUE
 )
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
