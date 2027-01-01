@@ -55,12 +55,20 @@ public:
 
     /// Time-stretch @p input by @p factor (> 0). Output is exactly
     /// round(input.size() * factor) frames long and keeps the same pitch.
-    /// factor == 1 is ~identity. @p factor is clamped to a sane maximum
+    /// factor == 1 returns the input unchanged, with nonfinite samples replaced
+    /// by zero as on the transformed paths. @p factor is clamped to a sane maximum
     /// (kMaxStretch) so an absurd value can't request a multi-gigabyte buffer.
     std::vector<SampleType> time_stretch(const std::vector<SampleType>& input,
                                          double factor) const {
         const int N = fft_size_;
-        if (input.empty() || factor <= 0.0 || N <= 1) return input;
+        if (input.empty() || factor <= 0.0 || N <= 1 || factor == 1.0)
+            return finite_copy(input);
+        // Keep the FFT loop unchanged for finite signals. Only a faulty buffer
+        // needs a sanitized copy before any phase history is accumulated.
+        if (std::any_of(input.begin(), input.end(),
+                        [](SampleType sample) { return !std::isfinite(sample); })) {
+            return time_stretch(finite_copy(input), factor);
+        }
         // Guard against an absurd factor allocating gigabytes — a 100x stretch is
         // already far past any musical use. Clamp rather than throw bad_alloc.
         factor = std::min(factor, kMaxStretch());
@@ -148,7 +156,8 @@ public:
     /// minimum the phase vocoder can process).
     std::vector<SampleType> pitch_shift(const std::vector<SampleType>& input,
                                         double semitones) const {
-        if (input.empty() || semitones == 0.0) return input;
+        if (input.size() < static_cast<std::size_t>(fft_size_) || semitones == 0.0)
+            return finite_copy(input);
         const double ratio = std::pow(2.0, semitones / 12.0);
         // Stretch by ratio (same pitch, longer), then resample back to the
         // original length (speeds up by ratio), shifting pitch by ratio.
@@ -157,6 +166,13 @@ public:
     }
 
 private:
+    static std::vector<SampleType> finite_copy(const std::vector<SampleType>& input) {
+        auto output = input;
+        for (auto& sample : output)
+            if (!std::isfinite(sample)) sample = SampleType{0};
+        return output;
+    }
+
     static constexpr double kPi() { return 3.14159265358979323846; }
     static constexpr double kTwoPi() { return 2.0 * kPi(); }
     // Upper bound on the stretch factor — caps output allocation at 100x the
