@@ -95,7 +95,7 @@ endif()
                     result = subprocess.run(
                         ["cmake", "-S", tmp, "-B", str(root / str(i)), f"-DMODULE={gate.REPO / module}",
                          f"-DPULP_ROOT_DIR={gate.REPO}", f"-DMISSING={missing}"],
-                        capture_output=True, text=True, timeout=30)
+                        capture_output=True, text=True, encoding="utf-8", timeout=30)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_paths(self) -> None:
