@@ -7241,6 +7241,100 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-test_ios_auv3_vellum_judge"
+paths = ["tools/scripts/test_ios_auv3_vellum_judge.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "ios-auv3-vellum-proof-judge",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
+name = "script-readers-test_ios_auv3_vellum_lifecycle"
+paths = ["tools/scripts/test_ios_auv3_vellum_lifecycle.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "ios-auv3-host-template-typecheck",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-test_legacy_platform_hosts_guard"
 paths = ["tools/scripts/test_legacy_platform_hosts_guard.py"]
 tests = [
@@ -12923,6 +13017,7 @@ tests = [
   "inspector-protocol-registry-complete",
   "inspector-truth-check-selftest",
   "install-shipyard-queue-repair",
+  "ios-auv3-host-template-typecheck",
   "ios-gate-digest-selftest",
   "legacy-platform-hosts-guard",
   "local-diff-cover-selftest",
@@ -13301,6 +13396,8 @@ paths = [
   "tools/scripts/test_install_shipyard_queue_repair.py",
   "tools/scripts/test_install_shipyard_token_check.py",
   "tools/scripts/test_integrations_boundary_check.py",
+  "tools/scripts/test_ios_auv3_vellum_judge.py",
+  "tools/scripts/test_ios_auv3_vellum_lifecycle.py",
   "tools/scripts/test_ios_gate_skip_contract.py",
   "tools/scripts/test_iwyu_annotate_extra.py",
   "tools/scripts/test_jsfx_subset.py",
@@ -13999,6 +14096,8 @@ paths = [
   "tools/scripts/test_install_shipyard_queue_repair.py",
   "tools/scripts/test_install_shipyard_token_check.py",
   "tools/scripts/test_integrations_boundary_check.py",
+  "tools/scripts/test_ios_auv3_vellum_judge.py",
+  "tools/scripts/test_ios_auv3_vellum_lifecycle.py",
   "tools/scripts/test_ios_gate_skip_contract.py",
   "tools/scripts/test_iwyu_annotate_extra.py",
   "tools/scripts/test_jsfx_subset.py",

@@ -8,6 +8,7 @@
 # Build artifacts
 /build/
 /build-*/
+/ios-auv3-proof*/
 
 # Live-build marker written by tools/ci/governed-build.sh for the life of a
 # governed build, and read by tools/scripts/live_build_check.py. Untracked on

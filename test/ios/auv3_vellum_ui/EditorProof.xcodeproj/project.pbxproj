@@ -1,0 +1,55 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	objectVersion = 56;
+	objects = {
+		A00000000000000000000001 = {isa = PBXBuildFile; fileRef = A00000000000000000000002; };
+		A00000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorProof.swift; sourceTree = "<group>"; };
+		A00000000000000000000003 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = EditorProof.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000004 = {isa = PBXGroup; children = (A00000000000000000000002, A00000000000000000000005, ); sourceTree = "<group>"; };
+		A00000000000000000000005 = {isa = PBXGroup; children = (A00000000000000000000003, ); name = Products; sourceTree = "<group>"; };
+		A00000000000000000000006 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, ); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000007 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000008;
+			buildPhases = (A00000000000000000000006, );
+			buildRules = ();
+			dependencies = ();
+			name = EditorProof;
+			productName = EditorProof;
+			productReference = A00000000000000000000003;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		A00000000000000000000008 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000009, ); defaultConfigurationName = Debug; };
+		A00000000000000000000009 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pulp.examples.sinesynth.proof;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A0000000000000000000000A = {isa = XCConfigurationList; buildConfigurations = (A0000000000000000000000B, ); defaultConfigurationName = Debug; };
+		A0000000000000000000000B = {isa = XCBuildConfiguration; buildSettings = {ONLY_ACTIVE_ARCH = YES; }; name = Debug; };
+		A0000000000000000000000C = {
+			isa = PBXProject;
+			buildConfigurationList = A0000000000000000000000A;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			knownRegions = (en, Base, );
+			mainGroup = A00000000000000000000004;
+			productRefGroup = A00000000000000000000005;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (A00000000000000000000007, );
+		};
+	};
+	rootObject = A0000000000000000000000C;
+}

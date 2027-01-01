@@ -2478,7 +2478,9 @@ jobs:
         with:
           # xvfb: the X11 plug-in host tests run under xvfb-run (see
           # test/cmake/script_canvas_render_tests.cmake) rather than skipping.
-          extra-packages: ccache xvfb
+          # Mesa: the scripted editors in those windows draw on its software
+          # Vulkan driver.
+          extra-packages: ccache xvfb mesa-vulkan-drivers libvulkan1
 
       # ── Namespace cache ─────────────────────────────────────────────────
       # Namespace cache volumes persist across runs on the same workspace,
