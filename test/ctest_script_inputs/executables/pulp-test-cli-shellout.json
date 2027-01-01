@@ -24,8 +24,11 @@
    "test/test_cli_shellout.cpp",
    "test/test_cli_shellout_helpers.hpp"
   ],
-  "spawns": "declared",
-  "undeclared_sources": []
+  "spawns": "undeclared",
+  "undeclared_sources": [],
+  "unmatched_programs": [
+   "pulp-mcp"
+  ]
  },
  "scanned": true
 }
