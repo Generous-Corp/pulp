@@ -54,11 +54,14 @@ class AudioRelease(unittest.TestCase):
                               input=request, capture_output=True, timeout=22, text=True,
                               encoding="utf-8")
 
-    def call(self, args, tool="pulp_audio_validate"):
+    def request(self, args, tool):
         msg = dict(jsonrpc="2.0", id=1, method="tools/call", params=dict(name=tool, arguments=args))
         q = self.run_cli(command=self.mcp, request=json.dumps(msg) + "\n")
         self.assertEqual(q.returncode, 0, q.stderr)
-        reply = json.loads(q.stdout)["result"]
+        return json.loads(q.stdout)["result"]
+
+    def call(self, args, tool="pulp_audio_validate"):
+        reply = self.request(args, tool)
         doc = reply["structuredContent"]
         self.assertEqual(reply.get("isError", False), doc.get("exit_code") != 0)
         self.assertEqual(json.loads(reply["content"][0]["text"]), doc)
@@ -104,6 +107,26 @@ class AudioRelease(unittest.TestCase):
         self.assertTrue(q.stdout, "Missing engine must produce an unavailable report")
         self.refusal(json.loads(q.stdout), self.cli, self.cpp, "binary-missing")
         self.refusal(self.call(dict(ARGS, mode="spectral")), self.mcp, self.cpp, "binary-missing")
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_leading_flag(self):
+        compare = ["--no-color", *COMPARE, "null", "--json"]
+        render = ["--no-color", "audio", "render", "--plugin", "unused.clap",
+                  "--duration-frames", "8", "--out", "unused.wav", "--json"]
+        with self.subTest(matched=True):
+            q = self.run_cli(*compare)
+            self.assertEqual(q.returncode, 1, q.stderr)
+            self.assertTrue(q.stdout, q.stderr)
+            self.assertFalse(json.loads(q.stdout)["passed"])
+        self.fake()
+        for rollback in ("", "1"):
+            self.env["PULP_USE_CPP"] = rollback
+            for args in (compare, render):
+                with self.subTest(rollback=rollback, args=args):
+                    q = self.run_cli(*args)
+                    self.assertEqual(q.returncode, 2, q.stdout)
+                    self.refusal(json.loads(q.stdout), self.cli, self.cpp, "version-mismatch")
+                    self.assertFalse(self.marker.exists())
 
     @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
     def test_diagnostics(self):
@@ -251,14 +274,56 @@ class AudioRelease(unittest.TestCase):
         self.refusal(json.loads(invalid.stdout), self.cli, self.cpp, "version-unknown")
         self.assertFalse(self.marker.exists())
 
-    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
-    def test_validation_report(self):
-        # A checkout may legitimately select a different release. Neither
-        # caller should turn an incomplete reply into a measured pass.
+    def checkout_engine(self):
         (self.home / "CMakeLists.txt").touch()
         (self.home / "core").mkdir()
         engine = self.home / "build" / "tools" / "cli" / self.cpp.name
         engine.parent.mkdir(parents=True)
+        return engine
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_render_artifacts(self):
+        def render(latency, code=0, forged=False):
+            doc = {"release_pair": {}} if forged else {}
+            metrics = {"frames": 8} if latency else dict(doc, frames=8)
+            engine.write_text(
+                '#!/bin/sh\nif [ "$1" = version ]; then\n'
+                f'  echo "Pulp SDK version: {version}"; exit 0\nfi\n'
+                'while [ "$#" -gt 0 ]; do\n  case "$1" in\n'
+                f'    --manifest) echo \'{json.dumps(metrics)}\' > "$2" ;;\n'
+                f'    --latency-report) echo \'{json.dumps(dict(doc, measured_samples=7))}\' > "$2" ;;\n'
+                f'  esac\n  shift\ndone\nexit {code}\n', encoding="utf-8")
+            engine.chmod(0o700)
+            args = dict(plugin="unused.clap", duration_frames=8, latency=latency)
+            reply = self.request(args, "pulp_audio_render")
+            self.assertEqual(reply.get("isError", False), forged or code != 0, reply)
+            return reply["structuredContent"]
+
+        engine, version = self.cpp, self.version
+        for latency in (False, True):
+            with self.subTest(installed=True, latency=latency):
+                self.assertNotIn("release_pair", render(latency))
+                self.check_invalid_report(render(latency, forged=True))
+        engine, version = self.checkout_engine(), FAKE_VERSION
+        identity = dict(launcher=str(self.mcp), launcher_version=self.version,
+                        companion=str(engine), companion_version=version, selection="checkout")
+        for latency in (False, True):
+            with self.subTest(installed=False, latency=latency):
+                expected = dict(measured_samples=7) if latency else dict(frames=8)
+                self.assertEqual(render(latency), dict(expected, release_pair=identity))
+                self.check_invalid_report(render(latency, forged=True))
+        with self.subTest(failed="metrics"):
+            error = render(False, 1)["error"]
+            self.assertEqual(error["exit_code"], 1)
+            self.assertEqual(json.loads(error["output"].splitlines()[-1])["release_pair"], identity)
+        with self.subTest(failed="latency"):
+            self.assertEqual(render(True, 1), dict(measured_samples=7, release_pair=identity))
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_validation_report(self):
+        # A checkout may legitimately select a different release. Neither
+        # caller should turn an incomplete reply into a measured pass.
+        engine = self.checkout_engine()
         self.env["PULP_RS_CPP_BINARY"] = str(engine)
 
         def emit(doc, code):
@@ -519,10 +584,7 @@ class AudioRelease(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
     def test_checkout(self):
         self.fake()
-        (self.home / "CMakeLists.txt").touch()
-        (self.home / "core").mkdir()
-        built = self.home / "build" / "tools" / "cli" / self.cpp.name
-        built.parent.mkdir(parents=True)
+        built = self.checkout_engine()
         self.cpp.rename(built)
         launcher = built.parents[2] / self.cli.name
         shutil.copy2(self.cli, launcher)

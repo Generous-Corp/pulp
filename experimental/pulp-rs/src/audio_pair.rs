@@ -392,15 +392,15 @@ pub(crate) fn warning() -> Option<String> {
 }
 
 pub(crate) fn check(args: &[String], path: Option<&Path>) -> Option<i32> {
-    if args.first()?.as_str() != "audio" {
+    // Classify without global flags, but pass the original argv to the engine.
+    let mut words = args
+        .iter()
+        .map(String::as_str)
+        .filter(|s| *s != "--no-color");
+    if words.next()? != "audio" {
         return None;
     }
-    let words: Vec<_> = args
-        .iter()
-        .skip(1)
-        .map(String::as_str)
-        .filter(|s| *s != "--no-color")
-        .collect();
+    let words: Vec<_> = words.collect();
     let measure = match words.as_slice() {
         ["validate", "list", ..] => return None,
         ["validate", _, "--help" | "-h"]

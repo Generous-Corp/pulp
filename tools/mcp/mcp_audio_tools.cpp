@@ -577,8 +577,6 @@ std::optional<std::string> check_audio_release(const fs::path& cli, std::string&
 // Only the caller can supply the release selection. Do not merge a second
 // identity into an engine-controlled JSON object.
 bool add_audio_release(std::string& report, const std::string& identity) {
-    if (identity.empty())
-        return true;
     try {
         const auto parsed = choc::json::parse(report);
         if (!parsed.isObject() || parsed.hasObjectMember("release_pair"))
@@ -586,6 +584,8 @@ bool add_audio_release(std::string& report, const std::string& identity) {
     } catch (const std::exception&) {
         return false;
     }
+    if (identity.empty())
+        return true;
     const auto start = report.find_first_not_of(" \r\n\t");
     if (start == std::string::npos || report[start] != '{')
         return false;
@@ -939,7 +939,8 @@ std::string handle_audio_render(const std::string& params_json) {
         return !raw.empty() && raw != "null";
     };
     auto arg_error = [](const std::string& msg) {
-        return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(msg) + "}]}";
+        return "{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":" + json_string(msg) +
+               "}]}";
     };
 
     // ── Validate every argument BEFORE creating any temp dir, so an early
@@ -1085,26 +1086,24 @@ std::string handle_audio_render(const std::string& params_json) {
         return arg_error(message);
     }
 
+    if (!add_audio_release(normalized_json, identity))
+        return validation_refusal("companion-report-unavailable. Invalid release_pair.");
     if (want_latency) {
-        if (latency_json.empty()) {
-            std::string message = "Error: pulp audio render did not write a latency report";
-            if (!output.empty())
-                message += "\n" + output;
-            return arg_error(message);
-        }
+        if (latency_json.empty())
+            return missing_artifact_result(run, "pulp audio render",
+                                           "did not write a latency report", cli);
         // A failed proof is an ERROR result, not a payload the caller has to
         // remember to inspect. The evidence goes with it so the reason is right
         // there: which delay was measured, which was reported, or why neither.
         if (!add_audio_release(latency_json, identity))
             return validation_refusal("companion-report-unavailable. Invalid release_pair.");
-        if (run.failed())
-            return arg_error("Error: the plugin's reported latency was not proven.\n" +
-                             latency_json);
-        return json_tool_payload(latency_json);
+        return json_tool_payload(latency_json, run.failed());
     }
 
-    if (!add_audio_release(normalized_json, identity))
-        return validation_refusal("companion-report-unavailable. Invalid release_pair.");
+    if (auto failure = classify_command_run(run, "pulp audio render", cli)) {
+        failure->output += "\n" + normalized_json;
+        return command_error_result(*failure);
+    }
     return json_tool_payload(normalized_json);
 }
 
