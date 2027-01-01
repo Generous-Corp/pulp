@@ -6,6 +6,7 @@
 #include <pulp/host/graph_serializer.hpp>
 #include <pulp/host/isolated_plugin_slot.hpp>
 #include <pulp/runtime/detail/durable_file_replacement.hpp>
+#include <pulp/runtime/json_text.hpp>
 
 #include "graph_serializer_internal.hpp"
 #include "graph_serializer_regions.hpp"
@@ -18,6 +19,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <new>
 #include <span>
 #include <string>
 #include <string_view>
@@ -520,7 +522,7 @@ plain_document(const SignalGraph& graph,
         root.addMember("sample_regions", regions_arr);
     }
 
-    return choc::json::toString(root, true);
+    return runtime::json_text(root, true);
 }
 
 // The plain document wrapped in the saved-identity v7 envelope: format 7,
@@ -602,7 +604,7 @@ saved_identity_document(const SignalGraph& graph,
             events.addArrayElement(record);
             root.addMember("event_connections", events);
         }
-        return choc::json::toString(root, true);
+        return runtime::json_text(root, true);
     } catch (...) {
         return {};
     }
@@ -653,7 +655,7 @@ legacy_v6_document(const SignalGraph& graph,
         logical.addMember("identities", identities);
         root.addMember("logical_identities", logical);
         root.addMember("bindings", bindings);
-        return choc::json::toString(root, true);
+        return runtime::json_text(root, true);
     } catch (...) {
         return {};
     }
@@ -667,7 +669,7 @@ legacy_v6_document(const SignalGraph& graph,
 // the graph breaks.
 std::string serialize(const SignalGraph& graph,
                       const std::unordered_map<NodeId, std::pair<float, float>>& editor_layout,
-                      bool saved_identity, std::string* reason) {
+                      bool saved_identity, std::string* reason) try {
     if (reason)
         reason->clear();
     // Only the saved-identity document names event connection endpoints by
@@ -686,6 +688,10 @@ std::string serialize(const SignalGraph& graph,
     }
     return saved_identity ? saved_identity_document(graph, editor_layout)
                           : plain_document(graph, editor_layout);
+} catch (const std::bad_alloc&) {
+    if (reason)
+        *reason = "out of memory";
+    return {};
 }
 } // namespace
 
