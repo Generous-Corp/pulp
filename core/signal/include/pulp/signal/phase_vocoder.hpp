@@ -124,7 +124,9 @@ public:
                     const double expected = static_cast<double>(Ha) * omega;
                     const double dev = princarg((phase - prev_phase[k]) - expected);
                     const double true_freq = omega + dev / static_cast<double>(Ha);
-                    sum_phase[k] += static_cast<double>(Hs) * true_freq;
+                    // Bound the angle before narrowing to the sample precision.
+                    // Whole turns carry no signal but consume float phase bits.
+                    sum_phase[k] = princarg(sum_phase[k] + static_cast<double>(Hs) * true_freq);
                 }
                 prev_phase[k] = phase;
                 buf[k] = std::polar(static_cast<SampleType>(mag),

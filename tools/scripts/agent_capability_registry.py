@@ -197,7 +197,7 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 REVIEWED_HEADERS: list[dict[str, Any]] = [
     {
         'include': 'pulp/signal/phase_vocoder.hpp',
-        'fingerprint': 'sha256:0277b4ad833384bb09fc03f598e7678ccba49369e8445cd8b2fe8853de5f9924',
+        'fingerprint': 'sha256:2f47ef65d631e6e22778bff979c925489cfd1e086ac1da397091168b15c228b3',
         'disposition': 'infrastructure',
         'capability_keys': [],
         'rationale': 'Offline mono FFT stretch and pitch primitive; allocating buffer transforms with finite phase history and exact bypass, not an installed agent capability.',

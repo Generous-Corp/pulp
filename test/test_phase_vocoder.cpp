@@ -208,3 +208,29 @@ TEST_CASE("PhaseVocoder nonfinite samples do not enter phase history",
         REQUIRE(pv.pitch_shift(input, 7.0) == short_clean);
     }
 }
+
+TEST_CASE("PhaseVocoder preserves a coherent tone throughout a long stretch",
+          "[signal][phasevocoder]") {
+    constexpr int fft_size = 2048;
+    constexpr int bin = 37;
+    constexpr double amplitude = 0.25;
+    for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        CAPTURE(rate);
+        std::vector<float> input(static_cast<std::size_t>(rate) * 2);
+        const auto reference = [](std::size_t sample) {
+            return amplitude * std::cos(2.0 * kPi * bin * static_cast<double>(sample) / fft_size);
+        };
+        for (std::size_t i = 0; i < input.size(); ++i)
+            input[i] = static_cast<float>(reference(i));
+        PhaseVocoder pv({.fft_size = fft_size,
+                         .synthesis_hop = 512,
+                         .window = pulp::signal::WindowFunction::Type::rectangular});
+        const auto output = pv.time_stretch(input, 2.0);
+        // A bin-centered sinusoid has an exact phase advance at every hop.
+        // Exclude the incomplete overlap at each end from this phase test.
+        double maximum_error = 0.0;
+        for (std::size_t i = fft_size; i + 2 * fft_size < output.size(); ++i)
+            maximum_error = std::max(maximum_error, std::abs(output[i] - reference(i)));
+        REQUIRE(maximum_error < 1.0e-5);
+    }
+}
