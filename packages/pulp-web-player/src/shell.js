@@ -1175,12 +1175,13 @@ export async function mountDemo(opts) {
     let saved = null;
     const memo = () => $("#memo");
     const setStat = (m) => { $("#memostat").textContent = m; };
+    const reportFailure = (action, error) => setStat(`${action} failed: ${error?.message || error}`);
 
     async function pushMemo(text) {
       const st = await S.wam.getState();
       let params = new Uint8Array(0);
       try { params = parseContainer(st).params; } catch {}
-      S.wam.setState(buildContainer(params, buildMemoPlugin(text)));
+      await S.wam.setState(buildContainer(params, buildMemoPlugin(text)));
     }
     async function pullMemo() {
       const st = await S.wam.getState();
@@ -1188,29 +1189,36 @@ export async function mountDemo(opts) {
     }
 
     let t = null;
-    memo().addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => pushMemo(memo().value), 120); });
+    memo().addEventListener("input", () => {
+      clearTimeout(t);
+      t = setTimeout(() => { pushMemo(memo().value).catch((error) => reportFailure("memo update", error)); }, 120);
+    });
     $("#memosave").addEventListener("click", async () => {
-      await pushMemo(memo().value);
-      saved = await S.wam.getState();
-      setStat(`saved (${saved.length} bytes)`);
+      try {
+        await pushMemo(memo().value);
+        saved = await S.wam.getState();
+        setStat(`saved (${saved.length} bytes)`);
+      } catch (error) { reportFailure("save", error); }
     });
     $("#memoload").addEventListener("click", async () => {
       if (!saved) { setStat("nothing saved yet"); return; }
-      S.wam.setState(saved);
-      await new Promise((r) => setTimeout(r, 30));
-      memo().value = await pullMemo();
-      setStat("loaded — memo restored");
+      try {
+        await S.wam.setState(saved);
+        await new Promise((r) => setTimeout(r, 30));
+        memo().value = await pullMemo();
+        setStat("loaded — memo restored");
+      } catch (error) { reportFailure("load", error); }
     });
 
     window.__memo = {
       get: pullMemo,
       set: async (txt) => { memo().value = txt; await pushMemo(txt); },
       save: async () => { await pushMemo(memo().value); saved = await S.wam.getState(); return saved.length; },
-      load: async () => { if (!saved) return null; S.wam.setState(saved); await new Promise((r) => setTimeout(r, 30)); memo().value = await pullMemo(); return memo().value; },
+      load: async () => { if (!saved) return null; await S.wam.setState(saved); await new Promise((r) => setTimeout(r, 30)); memo().value = await pullMemo(); return memo().value; },
     };
     // Seed the field from whatever the plugin currently holds. The section DOM is
     // built at load (before S.wam exists), so defer the seed to audio activation.
-    const seed = () => { if (S.wam) pullMemo().then((txt) => { memo().value = txt; }); };
+    const seed = () => { if (S.wam) pullMemo().then((txt) => { memo().value = txt; }).catch((error) => reportFailure("memo seed", error)); };
     S.seedMemo = seed;
     seed();
   }
