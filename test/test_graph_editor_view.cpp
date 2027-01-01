@@ -1,17 +1,33 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 
 #include <pulp/canvas/canvas.hpp>
 #include <pulp/host/signal_graph.hpp>
+#include <pulp/host/graph_history.hpp>
 #include <pulp/view/input_events.hpp>
+#include <pulp/view/pointer_dispatch.hpp>
+#include <pulp/view/screenshot.hpp>
 #include <pulp/view/widgets/graph_editor_view.hpp>
+#include "support/unique_temp_dir.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <vector>
 
 using pulp::canvas::DrawCommand;
 using pulp::canvas::RecordingCanvas;
 using pulp::host::SignalGraph;
 using pulp::view::MouseEvent;
 using pulp::view::Point;
+using pulp::view::KeyCode;
+using pulp::view::KeyEvent;
+using pulp::view::GestureEvent;
+using pulp::view::GesturePhase;
+using pulp::view::kModCmd;
+using pulp::view::kModCtrl;
 using pulp::view::kModAlt;
 using pulp::view::kModShift;
 using pulp::view::widgets::GraphEditorView;
@@ -19,6 +35,11 @@ using pulp::view::widgets::GraphEditorView;
 namespace {
 
 constexpr float kNodeW = 160.0f;
+#if defined(__APPLE__)
+constexpr uint16_t kMainModifier = kModCmd;
+#else
+constexpr uint16_t kMainModifier = kModCtrl;
+#endif
 
 Point output_port(float node_x, float node_y = 10.0f) {
     return {node_x + kNodeW, node_y + 24.0f};
@@ -62,7 +83,471 @@ bool has_stroke_color(const RecordingCanvas& canvas, pulp::canvas::Color color) 
                        });
 }
 
+void capture_editor(GraphEditorView& editor, const char* name, int width, int height) {
+    const char* proof_dir = std::getenv("PULP_NODE_EDITOR_PROOF_DIR");
+    if (!proof_dir) return;
+    const auto png = pulp::view::render_to_png(editor, width, height, 1.0f);
+    REQUIRE_FALSE(png.empty());
+    std::ofstream out(std::filesystem::path(proof_dir) / name, std::ios::binary);
+    REQUIRE(out.good());
+    out.write(reinterpret_cast<const char*>(png.data()),
+              static_cast<std::streamsize>(png.size()));
+    REQUIRE(out.good());
+}
+
 } // namespace
+
+TEST_CASE("GraphEditorView zoom stays anchored and canvas pan preserves node geometry",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    const auto node = graph.add_gain_node("Gain");
+    GraphEditorView editor(graph);
+    editor.set_bounds({0, 0, 800, 400});
+    editor.set_node_position(node, 100.0f, 50.0f);
+    capture_editor(editor, "node-default.png", 800, 400);
+    editor.set_canvas_zoom(2.0f, {120.0f, 60.0f});
+    REQUIRE(editor.canvas_zoom() == 2.0f);
+    REQUIRE(editor.canvas_to_screen({120.0f, 60.0f}) == Point{120.0f, 60.0f});
+
+    editor.pan_canvas(30.0f, 15.0f);
+    REQUIRE(editor.canvas_to_screen({100.0f, 50.0f}) == Point{110.0f, 55.0f});
+    RecordingCanvas canvas;
+    editor.paint(canvas);
+    REQUIRE(has_fill_rect(canvas, 100.0f, 50.0f, 160.0f, 80.0f));
+
+    const Point anchor{120.0f, 60.0f};
+    const auto anchored_world = editor.screen_to_canvas(anchor);
+    MouseEvent wheel;
+    wheel.position = anchor;
+    wheel.modifiers = kMainModifier;
+    wheel.is_wheel = true;
+    wheel.scroll_delta_y = -10.0f;
+    editor.on_mouse_event(wheel);
+    REQUIRE(editor.canvas_zoom() > 2.0f);
+    REQUIRE(editor.screen_to_canvas(anchor).x == Catch::Approx(anchored_world.x));
+    REQUIRE(editor.screen_to_canvas(anchor).y == Catch::Approx(anchored_world.y));
+
+    GestureEvent pinch;
+    pinch.phase = GesturePhase::changed;
+    pinch.position = anchor;
+    pinch.delta_scale = 0.2f;
+    const auto wheel_zoom = editor.canvas_zoom();
+    editor.on_gesture_event(pinch);
+    REQUIRE(editor.canvas_zoom() > wheel_zoom);
+    REQUIRE(editor.screen_to_canvas(anchor).x == Catch::Approx(anchored_world.x));
+    REQUIRE(editor.screen_to_canvas(anchor).y == Catch::Approx(anchored_world.y));
+
+    const auto before_pan = editor.canvas_to_screen({100.0f, 50.0f});
+    wheel.modifiers = 0;
+    wheel.scroll_delta_x = 5.0f;
+    wheel.scroll_delta_y = 7.0f;
+    editor.on_mouse_event(wheel);
+    const auto after_pan = editor.canvas_to_screen({100.0f, 50.0f});
+    REQUIRE(after_pan.x == Catch::Approx(before_pan.x - 5.0f));
+    REQUIRE(after_pan.y == Catch::Approx(before_pan.y - 7.0f));
+    capture_editor(editor, "node-zoom.png", 800, 400);
+}
+
+TEST_CASE("GraphEditorView selects and moves several nodes then deletes them",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    const auto first = graph.add_gain_node("First");
+    const auto second = graph.add_gain_node("Second");
+    const auto third = graph.add_gain_node("Third");
+    GraphEditorView editor(graph);
+    editor.set_node_position(first, 10.0f, 10.0f);
+    editor.set_node_position(second, 240.0f, 10.0f);
+    editor.set_node_position(third, 470.0f, 10.0f);
+
+    editor.on_mouse_down({30.0f, 50.0f});
+    editor.on_mouse_up({30.0f, 50.0f});
+    editor.on_mouse_event(modifier_event(kModShift));
+    editor.on_mouse_down({260.0f, 50.0f});
+    editor.on_mouse_up({260.0f, 50.0f});
+    REQUIRE(editor.selected_nodes().size() == 2);
+    REQUIRE(editor.is_selected(first));
+    REQUIRE(editor.is_selected(second));
+    REQUIRE_FALSE(editor.is_selected(third));
+    editor.set_editor_ink_enabled(true);
+    RecordingCanvas selected_picture;
+    editor.paint(selected_picture);
+    const auto selected_outlines = std::count_if(
+        selected_picture.commands().begin(), selected_picture.commands().end(),
+        [](const DrawCommand& command) {
+            return command.type == DrawCommand::Type::stroke_rect;
+        });
+    REQUIRE(selected_outlines == 2);
+    capture_editor(editor, "node-selected.png", 800, 400);
+
+    REQUIRE(editor.focusable());
+    REQUIRE(pulp::view::transfer_input_focus(editor, &editor));
+    REQUIRE(editor.has_focus());
+    REQUIRE(pulp::view::deliver_key_event(editor, {.key = KeyCode::right}));
+    REQUIRE(editor.node_position(first) == Point{11.0f, 10.0f});
+    REQUIRE(editor.node_position(second) == Point{241.0f, 10.0f});
+    REQUIRE(editor.node_position(third) == Point{470.0f, 10.0f});
+    REQUIRE(pulp::view::deliver_key_event(editor, {.key = KeyCode::delete_}));
+    REQUIRE(graph.nodes().size() == 1);
+    REQUIRE(graph.node(third) != nullptr);
+    REQUIRE(editor.selected_nodes().empty());
+}
+
+TEST_CASE("GraphEditorView restores keyboard and drag movement with undo",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    const auto node = graph.add_gain_node("Move");
+    GraphEditorView editor(graph);
+    editor.set_node_position(node, 10.0f, 10.0f);
+    editor.on_mouse_down({30.0f, 50.0f});
+    editor.on_mouse_up({30.0f, 50.0f});
+
+    REQUIRE(editor.on_key_event({.key = KeyCode::right}));
+    REQUIRE(editor.node_position(node) == Point{11.0f, 10.0f});
+    REQUIRE(editor.undo());
+    REQUIRE(editor.node_position(graph.nodes().front().id) == Point{10.0f, 10.0f});
+    REQUIRE(editor.redo());
+    REQUIRE(editor.node_position(graph.nodes().front().id) == Point{11.0f, 10.0f});
+
+    editor.on_mouse_down({30.0f, 50.0f});
+    editor.on_mouse_drag({40.0f, 50.0f});
+    editor.on_mouse_up({40.0f, 50.0f});
+    REQUIRE(editor.node_position(graph.nodes().front().id) == Point{21.0f, 10.0f});
+    REQUIRE(editor.undo());
+    REQUIRE(editor.node_position(graph.nodes().front().id) == Point{11.0f, 10.0f});
+}
+
+TEST_CASE("GraphEditorView cancelled drag restores layout without an undo entry",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    const auto node = graph.add_gain_node("Move");
+    GraphEditorView editor(graph);
+    editor.set_bounds({0, 0, 400, 200});
+    editor.set_node_position(node, 10.0f, 10.0f);
+    REQUIRE_FALSE(editor.can_undo());
+
+    REQUIRE(pulp::view::deliver_mouse_down(editor, &editor, {30.0f, 50.0f}, 0));
+    pulp::view::deliver_mouse_drag(editor, &editor, {70.0f, 50.0f}, 0, 1,
+                                   pulp::view::PointerType::mouse, 0.5f,
+                                   pulp::view::MouseButton::left);
+    REQUIRE(editor.node_position(node) == Point{50.0f, 10.0f});
+    pulp::view::deliver_mouse_cancel(editor, &editor, {70.0f, 50.0f}, 0, 1,
+                                     pulp::view::MouseButton::left);
+    REQUIRE(editor.node_position(node) == Point{10.0f, 10.0f});
+    REQUIRE_FALSE(editor.can_undo());
+}
+
+TEST_CASE("GraphEditorView keyboard commands cancel an active node drag first",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    const auto node = graph.add_gain_node("Move");
+    GraphEditorView editor(graph);
+    editor.set_node_position(node, 10.0f, 10.0f);
+    editor.on_mouse_down({30.0f, 50.0f});
+    editor.on_mouse_drag({70.0f, 50.0f});
+    REQUIRE(editor.node_position(node) == Point{50.0f, 10.0f});
+    REQUIRE(editor.on_key_event({.key = KeyCode::right}));
+    editor.on_mouse_up({70.0f, 50.0f});
+    REQUIRE(editor.node_position(node) == Point{11.0f, 10.0f});
+    REQUIRE(editor.undo());
+    REQUIRE(editor.node_position(graph.nodes().front().id) == Point{10.0f, 10.0f});
+    REQUIRE_FALSE(editor.can_undo());
+}
+
+TEST_CASE("GraphEditorView public edits cancel a held drag before recording history",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    GraphEditorView editor(graph);
+    REQUIRE(editor.add_gain_node_at({10.0f, 10.0f}, "First") != 0);
+    SECTION("add") {
+        editor.on_mouse_down({30.0f, 50.0f});
+        editor.on_mouse_drag({40.0f, 50.0f});
+        REQUIRE(editor.add_gain_node_at({240.0f, 10.0f}, "Second") != 0);
+    }
+    SECTION("paste") {
+        REQUIRE(editor.copy_selection());
+        editor.on_mouse_down({30.0f, 50.0f});
+        editor.on_mouse_drag({40.0f, 50.0f});
+        REQUIRE(editor.paste_at({240.0f, 10.0f}));
+    }
+    editor.on_mouse_up({40.0f, 50.0f});
+    REQUIRE(graph.nodes().size() == 2);
+    const auto first = std::find_if(graph.nodes().begin(), graph.nodes().end(),
+                                     [](const auto& node) { return node.name == "First"; });
+    REQUIRE(first != graph.nodes().end());
+    REQUIRE(editor.node_position(first->id) == Point{10.0f, 10.0f});
+    REQUIRE(editor.undo());
+    REQUIRE(graph.nodes().size() == 1);
+    REQUIRE(editor.can_undo());
+    REQUIRE(editor.undo());
+    REQUIRE(graph.nodes().empty());
+    REQUIRE_FALSE(editor.can_undo());
+}
+
+TEST_CASE("GraphEditorView records audio and MIDI edges with the same endpoints",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    graph.add_gain_node("A");
+    graph.add_gain_node("B");
+    GraphEditorView editor(graph);
+    editor.set_node_position(graph.nodes()[0].id, 10.0f, 10.0f);
+    editor.set_node_position(graph.nodes()[1].id, 240.0f, 10.0f);
+    editor.on_mouse_down(output_port(10.0f));
+    editor.on_mouse_up(input_port(240.0f));
+    REQUIRE(graph.connections().size() == 1);
+    REQUIRE_FALSE(graph.connections().front().midi);
+    editor.on_mouse_event(modifier_event(kModAlt));
+    editor.on_mouse_down(output_port(10.0f));
+    editor.on_mouse_up(input_port(240.0f));
+    REQUIRE(graph.connections().size() == 2);
+    REQUIRE(graph.connections().back().midi);
+    REQUIRE(editor.undo());
+    REQUIRE(graph.connections().size() == 1);
+    REQUIRE_FALSE(graph.connections().front().midi);
+    REQUIRE(editor.redo());
+    REQUIRE(graph.connections().size() == 2);
+    REQUIRE(std::count_if(graph.connections().begin(), graph.connections().end(),
+                          [](const auto& edge) { return edge.midi; }) == 1);
+}
+
+TEST_CASE("GraphEditorView connection ink is opt in for wire and drag preview",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    const auto first = graph.add_gain_node("First");
+    const auto second = graph.add_gain_node("Second");
+    REQUIRE(graph.connect(first, 0, second, 0));
+    GraphEditorView editor(graph);
+    editor.set_node_position(first, 10.0f, 10.0f);
+    editor.set_node_position(second, 240.0f, 10.0f);
+    const auto count_ink = [&](RecordingCanvas& picture) {
+        editor.paint(picture);
+        return std::count_if(picture.commands().begin(), picture.commands().end(),
+                             [](const DrawCommand& command) {
+                                 return command.type == DrawCommand::Type::stroke_current_path;
+                             });
+    };
+    RecordingCanvas legacy;
+    REQUIRE(count_ink(legacy) == 0);
+    editor.set_editor_ink_enabled(true);
+    RecordingCanvas wired;
+    REQUIRE(count_ink(wired) == 1);
+    editor.on_mouse_down(output_port(10.0f));
+    editor.on_mouse_drag({200.0f, 100.0f});
+    RecordingCanvas dragging;
+    REQUIRE(count_ink(dragging) == 2);
+    editor.on_mouse_cancel({200.0f, 100.0f});
+}
+
+TEST_CASE("GraphEditorView retains unrelated groups through layout undo and redo",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    const auto first = graph.add_gain_node("First");
+    const auto second = graph.add_gain_node("Second");
+    const auto moving = graph.add_gain_node("Moving");
+    GraphEditorView editor(graph);
+    editor.set_node_position(first, 10.0f, 10.0f);
+    editor.set_node_position(second, 240.0f, 10.0f);
+    editor.set_node_position(moving, 470.0f, 10.0f);
+    editor.on_mouse_down({30.0f, 50.0f});
+    editor.on_mouse_up({30.0f, 50.0f});
+    editor.on_mouse_event(modifier_event(kModShift));
+    editor.on_mouse_down({260.0f, 50.0f});
+    editor.on_mouse_up({260.0f, 50.0f});
+    REQUIRE(editor.create_group("Unchanged") != 0);
+    editor.on_mouse_event(modifier_event(0));
+    editor.on_mouse_down({490.0f, 50.0f});
+    editor.on_mouse_up({490.0f, 50.0f});
+    REQUIRE(editor.on_key_event({.key = KeyCode::right}));
+    REQUIRE(editor.undo());
+    REQUIRE(editor.group_count() == 1);
+    RecordingCanvas undo_picture;
+    editor.paint(undo_picture);
+    REQUIRE(has_text(undo_picture, "Unchanged"));
+    REQUIRE(editor.redo());
+    REQUIRE(editor.group_count() == 1);
+    RecordingCanvas redo_picture;
+    editor.paint(redo_picture);
+    REQUIRE(has_text(redo_picture, "Unchanged"));
+}
+
+TEST_CASE("GraphEditorView refuses a partial delete after external node removal",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    const auto first = graph.add_gain_node("First");
+    const auto second = graph.add_gain_node("Second");
+    GraphEditorView editor(graph);
+    editor.set_node_position(first, 10.0f, 10.0f);
+    editor.set_node_position(second, 240.0f, 10.0f);
+    editor.on_mouse_down({30.0f, 50.0f});
+    editor.on_mouse_up({30.0f, 50.0f});
+    editor.on_mouse_event(modifier_event(kModShift));
+    editor.on_mouse_down({260.0f, 50.0f});
+    editor.on_mouse_up({260.0f, 50.0f});
+    REQUIRE(editor.selected_nodes().size() == 2);
+    REQUIRE(graph.remove_node(second));
+
+    REQUIRE_FALSE(editor.on_key_event({.key = KeyCode::delete_}));
+    REQUIRE(graph.nodes().size() == 1);
+    REQUIRE(graph.node(first) != nullptr);
+    REQUIRE(editor.node_position(first) == Point{10.0f, 10.0f});
+    REQUIRE(editor.selected_nodes().size() == 2);
+    REQUIRE_FALSE(editor.can_undo());
+}
+
+TEST_CASE("GraphEditorView preserves undo safety for unresolved graph nodes",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    const auto gain = graph.add_gain_node("Gain");
+    pulp::host::NodeId unresolved = 0;
+    SECTION("custom node") {
+        unresolved = graph.add_unresolved_custom_node("pulp.test.absent", 2, 1, 1,
+                                                     "Absent");
+    }
+    SECTION("plugin node") {
+        pulp::host::PluginInfo info;
+        info.name = "Unavailable";
+        info.unique_id = "test:unavailable:1";
+        info.format = pulp::host::PluginFormat::VST3;
+        unresolved = graph.add_unresolved_plugin_node(info, 1, 1, "Unavailable");
+    }
+    REQUIRE(unresolved != 0);
+    GraphEditorView editor(graph);
+    editor.set_node_position(gain, 10.0f, 10.0f);
+    editor.set_node_position(unresolved, 240.0f, 10.0f);
+    editor.on_mouse_down({30.0f, 50.0f});
+    editor.on_mouse_up({30.0f, 50.0f});
+    editor.on_mouse_event(modifier_event(kModShift));
+    editor.on_mouse_down({260.0f, 50.0f});
+    editor.on_mouse_up({260.0f, 50.0f});
+    REQUIRE(editor.create_group("Keep") != 0);
+    REQUIRE_FALSE(editor.on_key_event({.key = KeyCode::delete_}));
+    REQUIRE(graph.nodes().size() == 2);
+    REQUIRE(graph.node(gain) != nullptr);
+    REQUIRE(graph.node(unresolved) != nullptr);
+    REQUIRE(editor.selected_nodes().size() == 2);
+    REQUIRE(editor.group_count() == 1);
+    REQUIRE_FALSE(editor.can_undo());
+}
+
+TEST_CASE("GraphEditorView saves a ten node patch after full undo and redo",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    const auto discarded = graph.add_gain_node("Discarded");
+    REQUIRE(graph.remove_node(discarded));
+    GraphEditorView editor(graph);
+    editor.set_bounds({0, 0, 960, 400});
+    editor.set_editor_ink_enabled(true);
+    std::vector<Point> locations;
+    for (int i = 0; i < 10; ++i) {
+        const Point position{30.0f + (i % 5) * 185.0f,
+                             60.0f + (i / 5) * 140.0f};
+        const auto id = editor.add_gain_node_at(position, "Gain " + std::to_string(i));
+        REQUIRE(id != 0);
+        locations.push_back(position);
+    }
+    REQUIRE(graph.nodes().size() == 10);
+    for (int i = 0; i < 9; ++i) {
+        editor.on_mouse_down(output_port(locations[i].x, locations[i].y));
+        editor.on_mouse_up(input_port(locations[i + 1].x, locations[i + 1].y));
+        REQUIRE(graph.connections().size() == static_cast<std::size_t>(i + 1));
+    }
+    RecordingCanvas wires;
+    editor.paint(wires);
+    REQUIRE(std::count_if(wires.commands().begin(), wires.commands().end(),
+                          [](const DrawCommand& command) {
+                              return command.type == DrawCommand::Type::stroke_current_path;
+                          }) == 9);
+    editor.on_mouse_down({950.0f, 390.0f});
+    editor.on_mouse_up({950.0f, 390.0f});
+    REQUIRE(editor.selected_nodes().empty());
+    const char* proof_dir = std::getenv("PULP_NODE_EDITOR_PROOF_DIR");
+    const auto output_dir = proof_dir ? std::filesystem::path(proof_dir)
+                                  : pulp::test::make_unique_temp_dir("pulp-node-editor");
+    const auto before_path = output_dir / "ten-before.pulpgraph";
+    const auto after_path = output_dir / "ten-after.pulpgraph";
+    capture_editor(editor, "ten-before.png", 960, 400);
+    REQUIRE(pulp::host::GraphSerializer::to_saved_file(graph, before_path,
+                                                       editor.editor_layout()).ok);
+    REQUIRE(graph.connections().size() == 9);
+    for (int i = 0; i < 19; ++i) REQUIRE(editor.undo());
+    REQUIRE(graph.nodes().empty());
+    REQUIRE(graph.connections().empty());
+    REQUIRE_FALSE(editor.can_undo());
+    for (int i = 0; i < 19; ++i) REQUIRE(editor.redo());
+    REQUIRE(graph.nodes().size() == 10);
+    REQUIRE(graph.connections().size() == 9);
+    REQUIRE_FALSE(editor.can_redo());
+    for (int i = 0; i < 10; ++i) {
+        const auto name = "Gain " + std::to_string(i);
+        const auto node = std::find_if(graph.nodes().begin(), graph.nodes().end(),
+                                       [&](const auto& candidate) { return candidate.name == name; });
+        REQUIRE(node != graph.nodes().end());
+        REQUIRE(editor.node_position(node->id) == locations[i]);
+    }
+    capture_editor(editor, "ten-after.png", 960, 400);
+    REQUIRE(pulp::host::GraphSerializer::to_saved_file(graph, after_path,
+                                                       editor.editor_layout()).ok);
+    const auto read_file = [](const std::filesystem::path& path) {
+        std::ifstream input(path, std::ios::binary);
+        REQUIRE(input.good());
+        return std::string(std::istreambuf_iterator<char>(input),
+                           std::istreambuf_iterator<char>());
+    };
+    const auto saved = read_file(before_path);
+    const auto restored = read_file(after_path);
+    const auto comparison = pulp::host::diff_graph_documents(saved, restored);
+    REQUIRE(comparison.ok());
+    REQUIRE(comparison.equal());
+    REQUIRE(comparison.layout_changed.empty());
+    if (!proof_dir) {
+        std::filesystem::remove(before_path);
+        std::filesystem::remove(after_path);
+        std::filesystem::remove(output_dir);
+    }
+}
+
+TEST_CASE("GraphEditorView copies selected nodes and shows groups in its overview",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    const auto first = graph.add_gain_node("First");
+    const auto second = graph.add_gain_node("Second");
+    REQUIRE(graph.connect(first, 0, second, 0));
+    GraphEditorView editor(graph);
+    editor.set_bounds({0, 0, 800, 400});
+    editor.set_node_position(first, 10.0f, 10.0f);
+    editor.set_node_position(second, 240.0f, 10.0f);
+
+    editor.on_mouse_down({30.0f, 50.0f});
+    editor.on_mouse_up({30.0f, 50.0f});
+    editor.on_mouse_event(modifier_event(kModShift));
+    editor.on_mouse_down({260.0f, 50.0f});
+    editor.on_mouse_up({260.0f, 50.0f});
+    REQUIRE(editor.selected_nodes().size() == 2);
+    const auto group = editor.create_group("Pair");
+    REQUIRE(group != 0);
+    editor.set_overview_visible(true);
+
+    RecordingCanvas picture;
+    editor.paint(picture);
+    REQUIRE(has_text(picture, "Pair"));
+    REQUIRE(has_fill_rect(picture, 630.0f, 290.0f, 160.0f, 100.0f));
+    capture_editor(editor, "group-overview.png", 800, 400);
+    editor.on_mouse_down({710.0f, 340.0f});
+    REQUIRE(editor.canvas_to_screen({10.0f, 10.0f}).x != 10.0f);
+
+    REQUIRE(editor.copy_selection());
+    REQUIRE(editor.paste_at({500.0f, 200.0f}));
+    REQUIRE(graph.nodes().size() == 4);
+    REQUIRE(graph.connections().size() == 2);
+    REQUIRE(editor.selected_nodes().size() == 2);
+    REQUIRE(editor.create_group("Copies") != 0);
+    REQUIRE(editor.group_count() == 2);
+    REQUIRE(editor.on_key_event({.key = KeyCode::delete_}));
+    REQUIRE(graph.nodes().size() == 2);
+    REQUIRE(graph.connections().size() == 1);
+    REQUIRE(editor.group_count() == 1);
+    REQUIRE(editor.ungroup(group));
+    REQUIRE(editor.group_count() == 0);
+}
 
 TEST_CASE("GraphEditorView paints graph nodes connections and drag ghost",
           "[view][graph_editor][issue-493]") {

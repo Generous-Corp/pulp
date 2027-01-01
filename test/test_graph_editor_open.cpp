@@ -9,6 +9,7 @@
 #include <pulp/host/plugin_slot.hpp>
 #include <pulp/host/signal_graph.hpp>
 #include <pulp/view/hosted_editor_attachment.hpp>
+#include <pulp/view/pointer_dispatch.hpp>
 #include <pulp/view/widgets/graph_editor_view.hpp>
 #include <pulp/view/window_host.hpp>
 
@@ -139,9 +140,53 @@ TEST_CASE("GraphEditorView opens a node's editor through the host provider",
     REQUIRE(gev.open_node_editor(id));
     REQUIRE(host.attach_calls == 1);
 
+    gev.set_bounds({0, 0, 800, 400});
+    gev.on_mouse_down({60.0f, 80.0f});
+    gev.on_mouse_up({60.0f, 80.0f});
+    REQUIRE_FALSE(gev.on_key_event({.key = pulp::view::KeyCode::delete_}));
+    REQUIRE(graph.node(id) != nullptr);
+    REQUIRE(gev.is_editor_open(id));
+    REQUIRE(host.detach_calls == 0);
+
     gev.close_node_editor(id);
     REQUIRE_FALSE(gev.is_editor_open(id));
     REQUIRE(host.detach_calls == 1);
+}
+
+TEST_CASE("GraphEditorView double click uses transformed node coordinates outside the overview",
+          "[view][graph-editor][editor]") {
+    SignalGraph graph;
+    const NodeId id = add_fake_plugin_node(graph);
+    FakeWindowHost host;
+    GraphEditorView editor(graph);
+    editor.set_bounds({0, 0, 800, 400});
+    editor.set_node_position(id, 100.0f, 80.0f);
+    editor.set_editor_host_provider([&](NodeId requested) {
+        REQUIRE(requested == id);
+        return &host;
+    });
+    editor.set_canvas_zoom(2.0f, {0.0f, 0.0f});
+    editor.pan_canvas(50.0f, 30.0f);
+
+    const auto double_click = [&](pulp::view::Point point) {
+        REQUIRE(pulp::view::deliver_mouse_down(editor, &editor, point, 0, 2));
+        pulp::view::deliver_mouse_up(editor, &editor, point, 0, 2, {});
+    };
+    double_click({120.0f, 100.0f}); // the untransformed node location
+    REQUIRE(host.attach_calls == 0);
+    REQUIRE_FALSE(editor.is_editor_open(id));
+
+    double_click({280.0f, 220.0f}); // inside the transformed node
+    REQUIRE(host.attach_calls == 1);
+    REQUIRE(editor.is_editor_open(id));
+    editor.close_node_editor(id);
+    REQUIRE(host.detach_calls == 1);
+
+    editor.pan_canvas(400.0f, 100.0f);
+    editor.set_overview_visible(true);
+    double_click({680.0f, 330.0f}); // node geometry beneath the overview
+    REQUIRE(host.attach_calls == 1);
+    REQUIRE_FALSE(editor.is_editor_open(id));
 }
 
 TEST_CASE("GraphEditorView open_node_editor is a no-op without a usable host",
