@@ -1716,7 +1716,7 @@ public:
 
     /// What the hosting application calls itself, as sent: it may be a product
     /// name or a bundle identifier. Empty when the host has not said, or when
-    /// the format does not report it (docs/guides/host-track-info.md). Unlike
+    /// the format does not report it. Unlike
     /// `runtime_context().host_reported_name` it never guesses from the
     /// process, and it can arrive after construction. Not for the audio thread.
     std::string host_name() const;

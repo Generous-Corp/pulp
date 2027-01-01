@@ -17,6 +17,7 @@
 #import "../core/format/src/au_audio_unit.h"
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -422,12 +423,16 @@ TEST_CASE("AUv3 concurrent context setters publish the latest call",
     });
     @autoreleasepool {
         PulpAudioUnit* unit = make_unit('TstB');
+        Ivar ticket_ivar = class_getInstanceVariable([PulpAudioUnit class], "_contextNameSerial");
+        REQUIRE(ticket_ivar != nullptr);
+        auto* tickets = reinterpret_cast<std::atomic<std::uint64_t>*>(
+            reinterpret_cast<char*>(unit) + ivar_getOffset(ticket_ivar));
+        const auto first_ticket = tickets->load();
         Method setter = class_getInstanceMethod([AUAudioUnit class], @selector(setContextName:));
         REQUIRE(setter != nullptr);
         const IMP original = method_getImplementation(setter);
         dispatch_semaphore_t entered = dispatch_semaphore_create(0);
         dispatch_semaphore_t resume = dispatch_semaphore_create(0);
-        dispatch_semaphore_t second_done = dispatch_semaphore_create(0);
         // Stall the earlier call inside the superclass setter. Its later return
         // must not give it a newer publication ticket than the second call.
         IMP delayed = imp_implementationWithBlock(^(id self, NSString* name) {
@@ -447,12 +452,12 @@ TEST_CASE("AUv3 concurrent context setters publish the latest call",
         if (overlapped) {
             dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
               @autoreleasepool { unit.contextName = @"New"; }
-              dispatch_semaphore_signal(second_done);
             });
         }
-        // The first call can resume only after the second call has returned.
-        const bool second_returned = overlapped && dispatch_semaphore_wait(
-            second_done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0;
+        // Both calls enter before the stalled superclass setter may return.
+        for (int i = 0; i < 200 && tickets->load() < first_ticket + 2; ++i)
+            [NSThread sleepForTimeInterval:0.01];
+        const bool second_entered = tickets->load() >= first_ticket + 2;
         dispatch_semaphore_signal(resume);
         dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
         method_setImplementation(setter, original);
@@ -460,15 +465,15 @@ TEST_CASE("AUv3 concurrent context setters publish the latest call",
         dispatch_release(group);
         dispatch_release(entered);
         dispatch_release(resume);
-        dispatch_release(second_done);
         REQUIRE(overlapped);
-        REQUIRE(second_returned);
+        REQUIRE(second_entered);
         __block bool drained = false;
         dispatch_async(dispatch_get_main_queue(), ^{ drained = true; });
         for (int i = 0; i < 200 && !drained; ++i)
             [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         REQUIRE(drained);
         CHECK(processor->host_track_info().name == "New");
+        CHECK([unit.contextName isEqualToString:@"New"]);
         [unit release];
     }
 }

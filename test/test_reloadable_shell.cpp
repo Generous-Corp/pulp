@@ -62,6 +62,15 @@ void install(const fs::path& src, const fs::path& watched, int tick) {
     fs::last_write_time(watched, fs::file_time_type{} + std::chrono::seconds(2000 + tick));
 }
 
+struct HostFactProbe : pulp::format::reload::ReloadableShellCore {
+    using ReloadableShellCore::ReloadableShellCore;
+    std::string logic_reads() const {
+        const auto bytes =
+            with_active_logic([](format::Processor& p) { return p.serialize_plugin_state(); });
+        return {bytes.begin(), bytes.end()};
+    }
+};
+
 }  // namespace
 
 TEST_CASE("ReloadableShell hot-swaps DSP through the Processor path", "[reload][shell]") {
@@ -225,17 +234,9 @@ TEST_CASE("ReloadableShell with no logic path runs as passthrough", "[reload][sh
 
 TEST_CASE("ReloadableShell hands the host's facts to its logic", "[reload][shell][host-track]") {
     // "<host name>|<track name>", read inside the logic library.
-    struct Probe : pulp::format::reload::ReloadableShellCore {
-        using ReloadableShellCore::ReloadableShellCore;
-        std::string logic_reads() const {
-            const auto bytes =
-                with_active_logic([](format::Processor& p) { return p.serialize_plugin_state(); });
-            return {bytes.begin(), bytes.end()};
-        }
-    };
     const fs::path watched = fs::path(RELOAD_WATCH_DIR) / "pulp_shell_watched_track.dylib";
     install(RELOAD_LOGIC_UNITY, watched, /*tick=*/0);
-    Probe shell(watched.string());
+    HostFactProbe shell(watched.string());
     state::StateStore store;
     shell.define_parameters(store);
     shell.set_state_store(&store);
@@ -281,17 +282,9 @@ TEST_CASE("ReloadableShell hands the host's facts to its logic", "[reload][shell
 
 TEST_CASE("ReloadableShell serializes host facts with the initial logic handoff",
           "[reload][shell][host-track]") {
-    struct Probe : pulp::format::reload::ReloadableShellCore {
-        using ReloadableShellCore::ReloadableShellCore;
-        std::string logic_reads() const {
-            const auto bytes =
-                with_active_logic([](format::Processor& p) { return p.serialize_plugin_state(); });
-            return {bytes.begin(), bytes.end()};
-        }
-    };
     const fs::path watched = fs::path(RELOAD_WATCH_DIR) / "pulp_shell_handoff.dylib";
     install(RELOAD_LOGIC_UNITY, watched, /*tick=*/0);
-    Probe shell(watched.string());
+    HostFactProbe shell(watched.string());
     state::StateStore store;
     shell.define_parameters(store);
     shell.set_state_store(&store);

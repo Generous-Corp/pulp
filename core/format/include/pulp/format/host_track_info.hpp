@@ -10,7 +10,7 @@
 /// Read it with `Processor::host_track_info()`, or be told with
 /// `Processor::on_host_track_info_changed()` or
 /// `Processor::subscribe_host_track_info()`. None of these is for the audio
-/// thread. See docs/guides/host-track-info.md for what each format delivers.
+/// thread. Availability differs by format.
 
 #include <cstddef>
 #include <cstdint>

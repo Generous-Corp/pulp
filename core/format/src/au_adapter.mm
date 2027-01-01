@@ -68,6 +68,7 @@
 #include <limits>
 #import <mach/mach_time.h>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <pulp/events/plugin_main_thread.hpp>
 #include <pulp/format/adapter_boundary.hpp>
@@ -486,6 +487,7 @@ struct PulpWeakUnit {
     pulp::format::detail::StateDirtyWatch _stateDirty;
     // Counts -setContextName: calls, so a queued older name is not published.
     std::atomic<std::uint64_t> _contextNameSerial;
+    std::recursive_mutex _contextNameMutex;
     AUAudioUnitBus *_inputBus;
     AUAudioUnitBus *_outputBus;
     AUAudioUnitBusArray *_inputBusArray;
@@ -565,7 +567,11 @@ struct PulpWeakUnit {
 // call off the main thread is moved there.
 - (void)setContextName:(NSString*)contextName {
     const std::uint64_t serial = ++_contextNameSerial;
-    [super setContextName:contextName];
+    {
+        std::lock_guard<std::recursive_mutex> lock(_contextNameMutex);
+        if (_contextNameSerial != serial) return;
+        [super setContextName:contextName];
+    }
     // Manual retain/release: the block retains both while it is queued.
     NSString* name = [[contextName copy] autorelease];
     void (^publish)(void) = ^{
