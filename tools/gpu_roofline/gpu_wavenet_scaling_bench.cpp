@@ -63,8 +63,8 @@ using Clock = std::chrono::steady_clock;
 namespace {
 
 using pulp::tools::wavenet::ArrayShape;
-using pulp::tools::wavenet::ModelShape;
 using pulp::tools::wavenet::cpu_reference;
+using pulp::tools::wavenet::ModelShape;
 
 std::vector<uint32_t> pow2_dilations(uint32_t first, uint32_t last) {
     std::vector<uint32_t> d;

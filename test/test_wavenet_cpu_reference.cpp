@@ -11,7 +11,8 @@ TEST_CASE("WaveNet CPU reference multiplies input mixin in double precision", "[
     // Only the input mixin feeds tanh. The head and output scale are unity.
     const std::vector<float> weights{0.0f, 0.0f, 0.0f, mixin, 0.0f, 0.0f, 1.0f, 1.0f};
     constexpr float sample = 0x1.0008p0f;
-    const auto actual = pulp::tools::wavenet::cpu_reference(model, weights, {sample, -sample, 0.0f});
+    const auto actual =
+        pulp::tools::wavenet::cpu_reference(model, weights, {sample, -sample, 0.0f});
     // (1 + 2^-13)^2 / 2 includes a 2^-27 term that float multiplication loses.
     const double expected = std::tanh(0.5 + 0x1p-13 + 0x1p-27);
     REQUIRE(actual.size() == 3);
