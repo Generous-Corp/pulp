@@ -83,6 +83,13 @@ count below four is checked as four. The slowest measured block plus 20 % must
 fit in the time that `a2_host` promises. Everything except the GPU name is
 checked before a device is opened, and all of it before anything is submitted.
 
+`a2_allow_uncalibrated` lets a product offer A2 on the GPU as an experiment
+before its machines are measured. It replaces the record and nothing else:
+shared memory, stated callback times and the deadline check on each block still
+apply, and the CPU model still takes over. `a2_status().calibrated` tells the
+two cases apart. Set it only for a control that the user turns on, and do not
+call the result realtime.
+
 While it runs, every block must also bring its `GpuAudioCallbackTiming` and
 have that much time left. A block without timing, with too little time, or with
 a late result ends GPU delivery until the next `prepare()`. The CPU model plays

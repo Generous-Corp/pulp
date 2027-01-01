@@ -80,13 +80,20 @@ struct GpuNeuralModelRequest {
     std::uint32_t gpu_max_inflight = 0;
     /// Optional A2 model for the GPU: one stream, so one channel kernel, and
     /// family Custom. The GPU runs it only when `a2_calibration` was measured
-    /// with this SDK, machine and host setup. Otherwise the node runs its CPU
-    /// model, reported Degraded, and a2_status() says why.
+    /// with this SDK, machine and host setup, or `a2_allow_uncalibrated` is set.
+    /// Otherwise the node runs its CPU model, reported Degraded, and a2_status()
+    /// says why.
     const GpuA2Session::Config* a2_gpu = nullptr;
     /// With `a2_gpu` only. Pass what read_gpu_a2_calibration() returned, also
     /// when it refused the record: the node then reports that cause.
     GpuA2CalibrationResult a2_calibration{};
     GpuA2HostSetup a2_host{};
+    /// With `a2_gpu` only. Runs A2 on the GPU although no record shows that this
+    /// machine is fast enough, for a control that the user turns on and that is
+    /// labelled experimental. Late blocks are then likely on a busy machine; the
+    /// CPU model still takes over. `a2_host` must state its callback times.
+    /// a2_status().calibrated stays false unless `a2_calibration` covers the setup.
+    bool a2_allow_uncalibrated = false;
 };
 
 enum class GpuNeuralModelError : std::uint8_t {

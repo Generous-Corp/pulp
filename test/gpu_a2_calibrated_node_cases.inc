@@ -113,6 +113,7 @@ struct Setup {
     };
     bool product = false; // the public factory with its own backend
     bool uncalibrated = false;
+    bool consent = false; // the public a2_allow_uncalibrated
     bool staged = false;
     const bool* lost = nullptr;
 };
@@ -150,6 +151,7 @@ struct Rig {
         request.a2_gpu = &a2;
         request.a2_calibration = setup.calibration;
         request.a2_host = setup.host;
+        request.a2_allow_uncalibrated = setup.consent;
         request.gpu_max_inflight = setup.inflight;
         using Storage = detail::DawnSharedIoProvider::StorageKind;
         auto result = setup.product
@@ -348,6 +350,57 @@ TEST_CASE("A2 reports a switched-off provider and an unrelated model",
     GpuNeuralRealtimeNode empty({});
     CHECK_FALSE(empty.a2_status().requested);
     CHECK_FALSE(empty.a2_status().gpu_active);
+}
+
+TEST_CASE("Consent to an uncalibrated A2 still needs callback times",
+          "[gpu_audio][neural][a2][calibration]") {
+    Setup setup;
+    setup.product = true;
+    setup.consent = true;
+    setup.calibration = {};
+    setup.host.min_callback_gap_ns = 0;
+    check_refused(setup, NoCallbackTiming);
+    setup.host = {.host_sample_rate = 44'100, .host_block_size = 128, .instances = 1};
+    check_refused(setup, NoCallbackTiming);
+}
+
+TEST_CASE("A2 runs on an unmeasured GPU only with the caller's consent",
+          "[gpu_audio][neural][a2][calibration][physical]") {
+    Setup setup;
+    setup.product = true;
+    setup.calibration = GENERATE(0, 1) == 0 ? GpuA2CalibrationResult{} : handle(made_up_record());
+    const auto cause = setup.calibration.calibration ? WrongSdkBuild : NoRecord;
+    check_refused(setup, cause);
+    setup.consent = true;
+    Rig rig(setup);
+    if (!rig.on_gpu())
+        SKIP("no authenticated A2 provider");
+    CHECK_FALSE(rig.node->a2_status().calibrated);
+    for (std::uint32_t i = 0; i < kLead + 2; ++i)
+        rig.block();
+    CHECK(rig.node->a2_status().gpu_active);
+    CHECK(rig.transport.delivery_snapshot().gpu_blocks > 0);
+    CHECK_FALSE(rig.cpu_played());
+    // The deadline still counts: one block without time ends GPU delivery.
+    rig.block(1);
+    rig.check_stopped(DeadlineMissed);
+    for (std::uint32_t i = 0; i < kLead + 1; ++i)
+        rig.block();
+    CHECK(rig.cpu_played());
+    CHECK(rig.transport.delivery_snapshot().silence_blocks == 0);
+}
+
+TEST_CASE("Consent changes neither a covered A2 setup nor the shared memory rule",
+          "[gpu_audio][neural][a2][calibration][physical]") {
+    Setup setup;
+    setup.consent = true;
+    Rig covered(setup);
+    if (!covered.on_gpu())
+        SKIP("no authenticated A2 provider");
+    CHECK(covered.node->a2_status().calibrated);
+    setup.staged = true;
+    setup.calibration = {};
+    check_refused(setup, ProviderUnavailable, GpuAudioUnavailableReason::DeviceInitFailed);
 }
 
 TEST_CASE("Every A2 refusal has its own name", "[gpu_audio][a2][calibration]") {

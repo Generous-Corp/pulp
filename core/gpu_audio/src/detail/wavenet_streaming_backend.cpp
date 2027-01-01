@@ -341,6 +341,23 @@ A2StreamingBackend::running_target(const GpuA2SessionAccess::Identity* gpu) cons
 
 A2Refusal A2StreamingBackend::calibration_refusal(std::uint32_t lead_blocks,
                                                   const GpuA2SessionAccess::Identity* gpu) {
+    const auto cause = record_refusal(lead_blocks, gpu);
+    calibrated_ = cause == A2Refusal::None;
+    if (calibrated_ || !config_.allow_uncalibrated)
+        return cause;
+    // Consent replaces only the evidence. Shared memory and a real deadline for
+    // each block are still required.
+    if (gpu != nullptr && !gpu->imported_memory)
+        return A2Refusal::ProviderUnavailable;
+    const auto& host = config_.host;
+    return least_delivery_time_ns(host.min_callback_gap_ns, host.max_blocks_per_callback,
+                                  lead_blocks, steady_host(lead_blocks)) == 0
+               ? A2Refusal::NoCallbackTiming
+               : A2Refusal::None;
+}
+
+A2Refusal A2StreamingBackend::record_refusal(std::uint32_t lead_blocks,
+                                             const GpuA2SessionAccess::Identity* gpu) {
     const auto& [calibration, unread] = config_.calibration;
     if (!calibration || !calibration->record || unread != A2Refusal::None)
         return unread == A2Refusal::None ? A2Refusal::NoRecord : unread;
@@ -373,6 +390,7 @@ bool A2StreamingBackend::prepare(const StreamingPrepareContext& context) noexcep
         return false;
     refusal_.store(A2Refusal::None, std::memory_order_release);
     needed_ns_ = 0;
+    calibrated_ = false;
     if (!valid_streaming_prepare_context(context) || config_.model_id.empty() ||
         config_.architecture.empty() || config_.model_version.empty() ||
         config_.artifact_sha256.empty() || context.spec->model_id != config_.model_id ||
