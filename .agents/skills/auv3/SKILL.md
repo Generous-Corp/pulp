@@ -2070,3 +2070,9 @@ retains the unit and it outlives the host's release until the block has run.
 AU v3 leaves `Processor::host_name()` empty: its
 `runtime_context().host_reported_name` is the wrapper's identifier, not a name
 the host gave.
+
+## Check the type of every value read from `fullState`
+
+A host can pass any object as the state, and any value under `pulpState`.
+`setFullState:` checks the dictionary and the `NSData` before using either;
+anything else is refused like a state that cannot be read.
