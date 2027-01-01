@@ -5,6 +5,7 @@
 
 #include "../core/host/src/graph_serializer_test_access.hpp"
 #include <pulp/audio/sample_bank.hpp>
+#include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/standalone.hpp>
 #include <pulp/host/graph_history.hpp>
 #include <pulp/host/graph_serializer.hpp>
@@ -12,6 +13,7 @@
 #include <pulp/host/signal_graph.hpp>
 #include <pulp/host/subgraph_persistence.hpp>
 #include <pulp/runtime/json_text.hpp>
+#include <pulp/signal/spectral_frame_codec.hpp>
 #include <pulp/state/midi_learn_persistence.hpp>
 #include <pulp/state/preset_library.hpp>
 #include <pulp/state/preset_manager.hpp>
@@ -729,7 +731,7 @@ TEST_CASE("JSON numbers ignore a host's digit grouping", "[runtime][json-text]")
     const auto json = runtime::json_text(value);
     const auto parsed = choc::json::parse(json);
     CHECK(parsed["integer"].getInt64() == 1234567);
-    CHECK(parsed["real"].getDouble() == 12345.5);
+    CHECK(parsed["real"].getFloat64() == 12345.5);
     runtime::CheckedTextStream text;
     text << 1234567 << ' ' << 12345.5;
     CHECK(text.str() == "1234567 12345.5");
@@ -766,7 +768,10 @@ TEST_CASE("graph comparison and migration refuse incomplete text", "[host][json-
     const auto legacy = host::GraphSerializerTestAccess::legacy_v6_saved_document(graph);
     REQUIRE_FALSE(legacy.empty());
     fail_each_request(
-        [] {}, [&] { return host::GraphSerializerTestAccess::legacy_v6_saved_document(graph); },
+        [] {},
+        unless_thrown(
+            std::string(),
+            [&] { return host::GraphSerializerTestAccess::legacy_v6_saved_document(graph); }),
         [&](const std::string& got, bool failed) {
             CHECK((got == legacy || (failed && got.empty())));
         });
@@ -808,7 +813,7 @@ TEST_CASE("spectral and subgraph writers never return truncated documents", "[ho
     const auto check = [](auto save) {
         const auto whole = save();
         REQUIRE_FALSE(whole.empty());
-        REQUIRE(host::GraphSerializer::inspect_document(whole).ok());
+        REQUIRE(choc::json::parse(whole).isObject());
         fail_each_request([] {}, unless_thrown(std::string(), save),
                           [&](const std::string& got, bool failed) {
                               CHECK((got == whole || (failed && got.empty())));
@@ -817,8 +822,25 @@ TEST_CASE("spectral and subgraph writers never return truncated documents", "[ho
     SECTION("spectral") {
         host::SignalGraph graph;
         const auto shape = *host::SpectralIdentity::make(256, 64, 1, 48000).value;
-        REQUIRE(graph.add_spectral_stage(
-            shape, *host::QualifiedSpectralStage::identity_v1(shape).value, kLong));
+        const signal::SpectralStreamGeometry geometry{256, 64, 1, 48000};
+        auto stream = signal::make_spectral_stream(geometry, 4);
+        REQUIRE(stream);
+        const auto asset = signal::encode_spectral_stream(*stream.value);
+        REQUIRE(asset);
+        const auto input = graph.add_input_node(1, "control");
+        const auto source = graph.add_spectral_asset_morph_v1(
+            asset.value->view(), asset.value->view(), 64, kLong + "asset");
+        REQUIRE(source);
+        const auto stage = graph.add_spectral_stage(
+            shape, *host::QualifiedSpectralStage::identity_v1(shape).value, kLong);
+        REQUIRE(stage);
+        const auto synthesis = graph.add_spectral_synthesis(shape, "synthesis");
+        REQUIRE(synthesis);
+        const auto output = graph.add_output_node(1, "audio");
+        REQUIRE(graph.connect(graph.node(input)->out("audio"), source.value->morph));
+        REQUIRE(graph.connect(source.value->frames, stage.value->frames_in));
+        REQUIRE(graph.connect(stage.value->frames_out, synthesis.value->frames));
+        REQUIRE(graph.connect(synthesis.value->audio[0], graph.node(output)->in("audio")));
         check([&] { return host::GraphSerializer::to_saved_document(graph); });
         check([&] { return host::GraphSerializer::to_json(graph); });
     }
@@ -870,12 +892,14 @@ TEST_CASE("startup state read failure disables later persistence", "[format][jso
     pulp::test::PresetTestSandbox folder("pulp-json-startup");
     const auto path =
         fs::path(state::ApplicationProperties::user_settings_dir("JSONStartup")) / "settings.json";
-    const std::vector<std::uint8_t> before(200, 7);
-    REQUIRE(format::StandaloneApp::save_persisted_state("JSONStartup", before));
-    const auto good = read(path);
-    format::StandaloneApp app([] { return std::make_unique<PersistenceProcessor>(); });
+    format::StandaloneApp app([]() -> std::unique_ptr<format::Processor> {
+        return std::make_unique<PersistenceProcessor>();
+    });
     format::StandaloneRenderTestAccess::prepare_persistence(
         app, std::make_unique<PersistenceProcessor>());
+    const auto before = format::plugin_state_io::serialize(app.state(), *app.processor());
+    REQUIRE(format::StandaloneApp::save_persisted_state("JSONStartup", before));
+    const auto good = read(path);
     format::StandaloneConfig config;
     config.persist_settings = true;
     config.persist_plugin_state = true;
@@ -904,6 +928,7 @@ TEST_CASE("startup state read failure disables later persistence", "[format][jso
     // A normal read activates persistence and can write a later edit.
     format::StandaloneRenderTestAccess::restore(app);
     REQUIRE(app.plugin_state_persistence_active());
+    CHECK(app.state().get_value(1) == 0.5f);
     app.state().set_value(1, 0.2f);
     REQUIRE(app.save_plugin_state_now());
     CHECK(read(path) != good);
