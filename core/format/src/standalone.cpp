@@ -598,6 +598,8 @@ void StandaloneApp::render_audio_block(
         proc_ctx.process_mode = ProcessMode::Realtime;
         proc_ctx.render_speed_hint = RenderSpeedHint::Realtime;
         proc_ctx.position_samples = block_start_samples;
+        proc_ctx.host_time_ns = ctx.host_time_ns;
+        proc_ctx.transport_validity.set(TransportField::HostTime, ctx.host_time_valid);
         proc_ctx.is_playing = transport.playing;
         proc_ctx.is_recording = config_.transport_recording;
         proc_ctx.tempo_bpm = transport.tempo_bpm;

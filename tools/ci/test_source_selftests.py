@@ -349,6 +349,29 @@ class RunTests(unittest.TestCase):
             )
             self.assertEqual(lane.main(["run", "--manifest", str(path), "--min-count", "2"]), 1)
 
+    def test_a_gate_host_multiplies_every_time_limit_and_ci_keeps_it(self) -> None:
+        tests = [entry("a", ["{repo}/a.py"]), {**entry("b", ["{repo}/b.py"]), "timeout": 300.0}]
+        seen: list[dict] = []
+
+        def fake_run(entries, **_kwargs):
+            seen.append({e["name"]: e.get("timeout") for e in entries})
+            return [{"name": e["name"], "returncode": 0} for e in entries]
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(lane, "run", fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            path = pathlib.Path(tmp) / "m.json"
+            path.write_text(json.dumps({"schema_version": 1, "tests": tests}), encoding="utf-8")
+            self.assertEqual(lane.main(["run", "--manifest", str(path)]), 0)
+            self.assertEqual(lane.main(["run", "--manifest", str(path), "--time-limit-scale", "3"]), 0)
+        self.assertEqual(seen[0]["b"], 300.0)
+        self.assertEqual(seen[1], {"a": 3 * lane.DEFAULT_TIMEOUT, "b": 900.0})
+
+    def test_a_time_limit_scale_below_one_is_refused(self) -> None:
+        for bad in ("0", "0.5", "nan", "11"):
+            with self.subTest(bad=bad), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                lane.main(["run", "--time-limit-scale", bad])
+
 
 class SkipAccountingTests(unittest.TestCase):
     """A skip is reported as a skip: never counted as passed, never a green

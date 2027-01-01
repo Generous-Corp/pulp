@@ -120,7 +120,7 @@ tools:
   category: audio
   use_when: Render a plugin bundle offline — no DAW, no audio device — to a WAV + metrics.
   invocation: pulp audio render --help
-  inputs: A plugin bundle with plain --param values and a WAV or --input-signal (silence, sine, noise, impulse, step, burst, stepped-levels, log-sweep, multitone, twin-tone or explicitly seeded pink-noise).
+  inputs: To identify an installed engine before a render, run pulp-cpp version beside that launcher. This leaves pending upgrades untouched. Supply a plugin bundle with plain --param values and a WAV or --input-signal (silence, sine, noise, impulse, step, burst, stepped-levels, log-sweep, multitone, twin-tone or explicitly seeded pink-noise).
   outputs: An int16/int24/float32 WAV + metrics JSON matching `validate summarize --json`.
   availability: always
   skill: audio-harness
