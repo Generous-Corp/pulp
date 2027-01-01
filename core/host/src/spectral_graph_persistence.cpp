@@ -6,7 +6,6 @@
 
 #include <choc/text/choc_JSON.h>
 #include <pulp/runtime/base64.hpp>
-#include <pulp/runtime/json_text.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -414,7 +413,7 @@ std::string write(const SignalGraph& graph,
             root.addMember("logical_identities", logical);
             root.addMember("bindings", bindings);
         }
-        auto json = runtime::json_text(root, true);
+        auto json = choc::json::toString(root, true);
         if (json.size() > GraphSerializer::max_file_bytes)
             return refuse("the spectral document exceeds the file size limit");
         // Saving must not publish a document that the strict typed reader

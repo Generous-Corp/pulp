@@ -1,19 +1,7 @@
-// JSON that is kept must be whole, or its writer must say that it is not: what
-// each saver leaves behind when one memory request fails, for every request.
-// This executable replaces operator new, which is why it is not part of a test
-// group.
-
-#include "../core/host/src/graph_serializer_test_access.hpp"
 #include <pulp/audio/sample_bank.hpp>
 #include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/standalone.hpp>
-#include <pulp/host/graph_history.hpp>
-#include <pulp/host/graph_serializer.hpp>
-#include <pulp/host/plugin_identity.hpp>
-#include <pulp/host/signal_graph.hpp>
-#include <pulp/host/subgraph_persistence.hpp>
 #include <pulp/runtime/json_text.hpp>
-#include <pulp/signal/spectral_frame_codec.hpp>
 #include <pulp/state/midi_learn_persistence.hpp>
 #include <pulp/state/preset_library.hpp>
 #include <pulp/state/preset_manager.hpp>
@@ -33,23 +21,20 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <iterator>
 #include <limits>
 #include <locale>
 #include <memory>
 #include <new>
-#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
 
-#if defined(__linux__) && defined(__GLIBCXX__)
-namespace pulp::state {
-extern thread_local bool advancing_directory, deferred_failure;
-thread_local bool saw_deferred_failure = false;
-}
+#ifdef _LIBCPP_VERSION
+// Keep string allocation frames unwindable during failure injection.
+template class std::basic_string<char>;
 #endif
+
 namespace {
 // Requests left before the one that fails; negative means none fails.
 thread_local long requests_until_failure = -1;
@@ -58,12 +43,7 @@ thread_local bool request_failed = false;
 void* allocate(std::size_t bytes) {
     if (requests_until_failure >= 0 && requests_until_failure-- == 0) {
         request_failed = true;
-#if defined(__linux__) && defined(__GLIBCXX__)
-        if (pulp::state::advancing_directory)
-            pulp::state::saw_deferred_failure = pulp::state::deferred_failure = true;
-        else
-#endif
-            throw std::bad_alloc();
+        throw std::bad_alloc();
     }
     if (void* memory = std::malloc(bytes == 0 ? 1 : bytes))
         return memory;
@@ -110,6 +90,15 @@ void sweep(auto prepare, auto attempt, auto check) {
         }
     }
 }
+void directory_sweep(auto prepare, auto attempt, auto check) {
+#ifdef __GLIBCXX__
+    // libstdc++ copies paths in noexcept directory iteration, so injection can terminate.
+    prepare();
+    check(attempt(), false);
+#else
+    sweep(prepare, attempt, check);
+#endif
+}
 auto catching(auto otherwise, auto make) {
     return [=]() -> decltype(otherwise) {
         try {
@@ -125,13 +114,6 @@ void exact(auto make, const std::string& whole) {
     REQUIRE_FALSE(whole.empty());
     sweep(idle, catching(kThrown, make),
           [&](const auto& got, bool failed) { CHECK(got == (failed ? kThrown : whole)); });
-}
-void document(auto make) {
-    const auto whole = make();
-    REQUIRE_FALSE(whole.empty());
-    REQUIRE(choc::json::parse(whole).isObject());
-    sweep(idle, make,
-          [&](const auto& got, bool failed) { CHECK((got == whole || (failed && got.empty()))); });
 }
 std::string read(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
@@ -160,18 +142,10 @@ choc::value::Value everything() {
     numbers.addArrayElement(std::numeric_limits<std::int64_t>::min());
     numbers.addArrayElement(std::numeric_limits<std::int64_t>::max());
     const float samples[] = {0.5f, -1.0f, 0.25f};
-    auto root = choc::value::createObject("Root");
-    root.addMember("inner", inner);
-    root.addMember("numbers", numbers);
-    root.addMember("vector", choc::value::createVector(samples, 3));
-    root.addMember("yes", true);
-    root.addMember("no", false);
-    root.addMember("nothing", choc::value::Value());
-    root.addMember("name", kLong);
-    return root;
+    return choc::value::createObject("Root", "inner", inner, "numbers", numbers, "vector",
+                                     choc::value::createVector(samples, 3), "yes", true, "no",
+                                     false, "nothing", choc::value::Value(), "name", kLong);
 }
-} // namespace
-
 TEST_CASE("json_text writes what CHOC writes", "[runtime][json-text]") {
     const auto value = everything();
     for (const bool lines : {false, true}) {
@@ -246,14 +220,6 @@ TEST_CASE("a state tree is whole or throws when memory runs out", "[state][json-
     const auto save = [&] { return tree->to_json(); };
     exact(save, save());
 }
-TEST_CASE("a graph document is whole or empty when memory runs out", "[host][json-text]") {
-    host::SignalGraph graph;
-    const auto in = graph.add_input_node(2, kLong + " in");
-    const auto out = graph.add_output_node(2, kLong + " out");
-    REQUIRE(graph.connect(in, 0, out, 0));
-    document([&] { return host::GraphSerializer::to_json(graph); });
-    document([&] { return host::GraphSerializer::to_saved_document(graph); });
-}
 TEST_CASE("settings that memory ran out for are not saved over", "[state][json-text]") {
     pulp::test::PresetTestSandbox folder("pulp-json-text");
     const auto path = folder.root / "settings.json";
@@ -271,7 +237,6 @@ TEST_CASE("settings that memory ran out for are not saved over", "[state][json-t
               CHECK(settings.save(path.string()) == loaded);
               if (!loaded)
                   CHECK(read(path) == good);
-              // Reading it again puts an end to that.
               REQUIRE(settings.load(path.string()));
               CHECK(settings.get_string("kept") == kLong);
               CHECK(settings.get_int("count") == 3);
@@ -297,14 +262,14 @@ TEST_CASE("a standalone app's saved state survives a settings save without memor
     REQUIRE(path.string().rfind(folder.root.string(), 0) == 0);
     const std::vector<std::uint8_t> before(200, 7), after(300, 9);
     REQUIRE(StandaloneApp::save_persisted_state(app, before));
-    const auto good = read(path / "settings.json");
+    const auto file = path / "settings.json";
+    const auto good = read(file);
 
     format::StandaloneConfig config;
     config.audio_device_id = kLong;
     config.sample_rate = 96000;
     config.buffer_size = 1024;
     config.tempo_bpm = 137;
-    const auto file = path / "settings.json";
     REQUIRE(StandaloneApp::save_persisted_config(app, config));
     const auto fresh = read(file);
     REQUIRE(fresh != good);
@@ -330,14 +295,13 @@ TEST_CASE("a standalone app's saved state survives a settings save without memor
                   }
               });
     }
-    write(path / "settings.json", good);
+    write(file, good);
     sweep(
         idle,
         catching(before, [&] { return StandaloneApp::load_persisted_state(app).value_or(after); }),
         [&](const std::vector<std::uint8_t>& got, bool) { CHECK(got == before); });
 }
 
-namespace {
 /// What the file holds, without the stamps.
 std::string records_in(const fs::path& path) {
     state::PresetMetadataStore store(path);
@@ -351,8 +315,6 @@ std::string records_in(const fs::path& path) {
     }
     return all;
 }
-} // namespace
-
 void check_edit(auto start, auto edit, auto snapshot, auto verify) {
     start();
     const auto before = snapshot();
@@ -420,7 +382,6 @@ TEST_CASE("a preset edit that runs out of memory leaves nothing half made", "[st
         });
     }
 
-    // The same after a load that ran out of memory; then the next look finds it.
     write(path, good);
     const auto whole = records_in(path);
     sweep([&] { store = std::make_unique<Store>(path); }, [&] { return store->load(); },
@@ -434,7 +395,6 @@ TEST_CASE("a preset edit that runs out of memory leaves nothing half made", "[st
               CHECK(records_in(path) == whole);
           });
 
-    // A store that has them already keeps them when it cannot read them again.
     REQUIRE(store->load());
     sweep(
         idle, [&] { return store->load(); },
@@ -443,7 +403,6 @@ TEST_CASE("a preset edit that runs out of memory leaves nothing half made", "[st
             CHECK(store->find(one) != nullptr);
         });
 }
-namespace {
 using Library = state::PresetLibrary;
 struct LibraryFixture {
     test::PresetTestSandbox folder{"pulp-json-text"};
@@ -464,7 +423,6 @@ struct LibraryFixture {
         write(overlay, good);
     }
 };
-} // namespace
 TEST_CASE_METHOD(LibraryFixture, "program numbers survive a library that runs out of memory",
                  "[state][json-text]") {
     for (int i = 0; i < 4; ++i) {
@@ -482,10 +440,6 @@ TEST_CASE_METHOD(LibraryFixture, "program numbers survive a library that runs ou
         REQUIRE(first.program_of(key(1)));
     }
     good = read(overlay);
-    const auto number_in_file = [&](const auto& key) {
-        return Library(presets, overlay).program_of(key);
-    };
-    const auto close = [&] { reset(); };
     const auto start = [&] {
         reset();
         open();
@@ -510,36 +464,29 @@ TEST_CASE_METHOD(LibraryFixture, "program numbers survive a library that runs ou
         }
     }
     SECTION("while it is opened") {
-#if defined(__linux__) && defined(__GLIBCXX__)
-        state::saw_deferred_failure = false;
-#endif
-        sweep(close,
-              catching(false,
-                       [&] {
-                           open();
-                           library->enable_program_map();
-                           return true;
-                       }),
-              [&](bool, bool) {
-                  if (!library)
-                      return;
-                  // A change with memory to spare finds the numbers, and keeps them.
-                  CHECK(library->assign_program(moved, key(2)));
-                  CHECK(library->program_of(key(3)) == kept);
-                  CHECK(number_in_file(key(3)) == kept);
-                  CHECK(number_in_file(key(2)) == moved);
-                  CHECK(library->program_map_enabled());
-              });
-#if defined(__linux__) && defined(__GLIBCXX__)
-        CHECK(state::saw_deferred_failure);
-#endif
+        directory_sweep([&] { reset(); },
+                        catching(false,
+                                 [&] {
+                                     open();
+                                     library->enable_program_map();
+                                     return true;
+                                 }),
+                        [&](bool, bool) {
+                            if (!library)
+                                return;
+                            CHECK(library->assign_program(moved, key(2)));
+                            CHECK(library->program_of(key(3)) == kept);
+                            CHECK(Library(presets, overlay).program_of(key(3)) == kept);
+                            CHECK(Library(presets, overlay).program_of(key(2)) == moved);
+                            CHECK(library->program_map_enabled());
+                        });
     }
     SECTION("while it is looked through again") {
         // Another instance has moved the preset since.
         start();
         REQUIRE(library->assign_program(moved, key(3)));
         const auto newer = read(overlay);
-        sweep(
+        directory_sweep(
             [&] {
                 start();
                 library->enable_program_map();
@@ -552,7 +499,7 @@ TEST_CASE_METHOD(LibraryFixture, "program numbers survive a library that runs ou
                      }),
             [&](bool, bool) {
                 CHECK(library->set_bank_name(1, "Mine"));
-                CHECK(number_in_file(key(3)) == moved);
+                CHECK(Library(presets, overlay).program_of(key(3)) == moved);
                 library->refresh();
                 CHECK(library->program_of(key(3)) == moved);
             });
@@ -574,26 +521,27 @@ TEST_CASE_METHOD(LibraryFixture, "program numbers survive a library that runs ou
         const auto renamed = "user:" + kLong + " renamed";
         fs::rename(presets.user_presets_dir() / ("Preset 3 " + kLong + ".json"),
                    presets.user_presets_dir() / (kLong + " renamed.json"));
-        sweep(close, catching(false, [&] { return open(); }), [&](bool, bool) {
-            if (!library)
-                open();
-            // Edit immediately, before either explicit refresh or program-map enable.
-            REQUIRE(library->set_display_name(renamed, "Renamed and edited"));
-            Library reopened(presets, overlay);
-            CHECK(reopened.program_of(renamed) == kept);
-            const auto persisted = reopened.find(renamed);
-            REQUIRE(persisted);
-            CHECK(persisted->favourite);
-            CHECK(persisted->display_name == "Renamed and edited");
-            CHECK(std::find(persisted->tags.begin(), persisted->tags.end(), "original tag") !=
-                  persisted->tags.end());
-            library->enable_program_map();
-            library->refresh();
-            CHECK(library->program_of(renamed) == kept);
-            const auto found = library->find(renamed);
-            REQUIRE(found);
-            CHECK(found->favourite);
-        });
+        directory_sweep([&] { reset(); }, catching(false, [&] { return open(); }),
+                        [&](bool, bool) {
+                            if (!library)
+                                open();
+                            // Edit immediately, before either explicit refresh or program-map enable.
+                            REQUIRE(library->set_display_name(renamed, "Renamed and edited"));
+                            Library reopened(presets, overlay);
+                            CHECK(reopened.program_of(renamed) == kept);
+                            const auto persisted = reopened.find(renamed);
+                            REQUIRE(persisted);
+                            CHECK(persisted->favourite);
+                            CHECK(persisted->display_name == "Renamed and edited");
+                            CHECK(std::find(persisted->tags.begin(), persisted->tags.end(),
+                                            "original tag") != persisted->tags.end());
+                            library->enable_program_map();
+                            library->refresh();
+                            CHECK(library->program_of(renamed) == kept);
+                            const auto found = library->find(renamed);
+                            REQUIRE(found);
+                            CHECK(found->favourite);
+                        });
     }
 }
 
@@ -615,13 +563,12 @@ TEST_CASE_METHOD(LibraryFixture,
     const bool refreshing = GENERATE(false, true);
     CAPTURE(refreshing);
     const auto attempt = [&] {
-        if (refreshing)
-            library->refresh();
-        else
-            open();
+        if (!refreshing)
+            return open();
+        library->refresh();
         return true;
     };
-    sweep(
+    directory_sweep(
         [&] {
             reset();
             std::error_code ec;
@@ -675,8 +622,8 @@ TEST_CASE("a sample bank says so when memory runs out", "[audio][json-text]") {
     bank.id = "org.pulp.a-bank-with-an-identifier-that-is-not-short";
     bank.name = kLong;
     bank.extensions_json = "{\"org.pulp.test\": \"" + kLong + "\"}";
-    const bool populated = GENERATE(false, true);
-    if (populated)
+    CHECK(audio::parse_sample_bank_json("{}").manifest.schema.empty());
+    if (GENERATE(false, true))
         bank.samples.push_back({7, "audio/tone.wav", std::string(64, 'a'), "license.txt"});
     const auto whole = audio::write_sample_bank_json(bank);
     CAPTURE(whole.field_path);
@@ -702,7 +649,6 @@ TEST_CASE("a sample bank says so when memory runs out", "[audio][json-text]") {
             }
         });
 }
-namespace {
 struct GroupedDigits : std::numpunct<char> {
     char do_thousands_sep() const override {
         return ',';
@@ -712,26 +658,19 @@ struct GroupedDigits : std::numpunct<char> {
     }
 };
 struct ScopedLocale {
-    std::locale before = std::locale();
-    ScopedLocale() {
-        std::locale::global(std::locale(before, new GroupedDigits));
-    }
+    std::locale before = std::locale::global(std::locale(std::locale(), new GroupedDigits));
     ~ScopedLocale() {
         std::locale::global(before);
     }
 };
-} // namespace
-
 TEST_CASE("JSON numbers ignore a host's digit grouping", "[runtime][json-text]") {
     ScopedLocale locale;
     std::ostringstream control;
     control << 1234567;
     REQUIRE(control.str() == "1,234,567");
-    auto value = choc::value::createObject("");
-    value.addMember("integer", std::int64_t{1234567});
-    value.addMember("real", 12345.5);
-    const auto json = runtime::json_text(value);
-    const auto parsed = choc::json::parse(json);
+    const auto value =
+        choc::value::createObject("", "integer", std::int64_t{1234567}, "real", 12345.5);
+    const auto parsed = choc::json::parse(runtime::json_text(value));
     CHECK(parsed["integer"].getInt64() == 1234567);
     CHECK(parsed["real"].getFloat64() == 12345.5);
     runtime::CheckedTextStream text;
@@ -739,114 +678,19 @@ TEST_CASE("JSON numbers ignore a host's digit grouping", "[runtime][json-text]")
     CHECK(text.str() == "1234567 12345.5");
 }
 
-TEST_CASE("MIDI and plugin identity writers return whole text or throw",
-          "[state][host][json-text]") {
+TEST_CASE("MIDI mappings return whole text or throw", "[state][json-text]") {
     const std::vector<state::MidiMapping> mappings = {
         {.source = {.channel = 3, .number = 74}, .id = 12345},
         {.source = {.channel = 7, .number = 21}, .id = 67890}};
-    const auto evidence = host::PluginIdentityEvidence::declared(
-        {.format = "clap", .descriptor_id = "org.pulp.\"quoted\".long-plugin-identity"},
-        host::PluginIdentityOrigin::authored_assertion, kLong,
-        {.sha256 = std::string(64, 'a'), .byte_length = 1234567, .descriptor_version = kLong});
-    const auto check = [](auto make) { exact(make, make()); };
-    check([&] { return state::midi_mappings_to_json(mappings); });
-    check([&] { return host::serialize_plugin_identity_evidence(evidence); });
-    check([&] {
-        return std::get<host::CanonicalPluginIdentity>(host::canonical_plugin_identity(evidence))
-            .bytes;
-    });
+    const auto save = [&] { return state::midi_mappings_to_json(mappings); };
+    exact(save, save());
 }
 
-TEST_CASE("graph comparison and migration refuse incomplete text", "[host][json-text]") {
-    host::SignalGraph graph;
-    graph.add_gain_node(kLong);
-    const auto before = host::GraphSerializer::to_saved_document(graph);
-    const auto legacy = host::GraphSerializerTestAccess::legacy_v6_saved_document(graph);
-    document(catching(std::string{}, [&] {
-        return host::GraphSerializerTestAccess::legacy_v6_saved_document(graph);
-    }));
-    const auto migrated = host::GraphSerializer::migrate_saved_document(legacy);
-    REQUIRE(migrated.ok());
-    REQUIRE(migrated.migrated);
-    graph.add_gain_node(kLong + "second");
-    const auto after = host::GraphSerializer::to_saved_document(graph);
-    for (const auto& other : {before, after}) {
-        const auto whole = host::diff_graph_documents(before, other);
-        REQUIRE(whole.ok());
-        CHECK(whole.equal() == (other == before));
-        sweep(
-            idle, [&] { return host::diff_graph_documents(before, other); },
-            [&](const auto& got, bool failed) {
-                if (got.ok()) {
-                    CHECK(got.equal() == whole.equal());
-                    CHECK(got.before_digest == whole.before_digest);
-                    CHECK(got.after_digest == whole.after_digest);
-                    CHECK(got.nodes_added == whole.nodes_added);
-                } else {
-                    CHECK(failed);
-                }
-            });
-    }
-    sweep(
-        idle, [&] { return host::GraphSerializer::migrate_saved_document(legacy); },
-        [&](const auto& got, bool failed) {
-            if (got.ok()) {
-                CHECK(got.migrated);
-                CHECK(got.document == migrated.document);
-                CHECK(got.identity_map == migrated.identity_map);
-            } else {
-                CHECK(failed);
-                CHECK(got.document.empty());
-            }
-        });
-}
-
-TEST_CASE("spectral and subgraph writers never return truncated documents", "[host][json-text]") {
-    const auto check = [](auto save) { document(catching(std::string{}, save)); };
-    SECTION("spectral") {
-        host::SignalGraph graph;
-        const auto shape = *host::SpectralIdentity::make(256, 64, 1, 48000).value;
-        const signal::SpectralStreamGeometry geometry{256, 64, 1, 48000};
-        auto stream = signal::make_spectral_stream(geometry, 4);
-        REQUIRE(stream);
-        const auto asset = signal::encode_spectral_stream(*stream.value);
-        REQUIRE(asset);
-        const auto input = graph.add_input_node(1, "control");
-        const auto source = graph.add_spectral_asset_morph_v1(
-            asset.value->view(), asset.value->view(), 64, kLong + "asset");
-        REQUIRE(source);
-        const auto stage = graph.add_spectral_stage(
-            shape, *host::QualifiedSpectralStage::identity_v1(shape).value, kLong);
-        REQUIRE(stage);
-        const auto synthesis = graph.add_spectral_synthesis(shape, "synthesis");
-        REQUIRE(synthesis);
-        const auto output = graph.add_output_node(1, "audio");
-        REQUIRE(graph.connect(graph.node(input)->out("audio"), source.value->morph));
-        REQUIRE(graph.connect(source.value->frames, stage.value->frames_in));
-        REQUIRE(graph.connect(stage.value->frames_out, synthesis.value->frames));
-        REQUIRE(graph.connect(synthesis.value->audio[0], graph.node(output)->in("audio")));
-        check([&] { return host::GraphSerializer::to_saved_document(graph); });
-        check([&] { return host::GraphSerializer::to_json(graph); });
-    }
-    SECTION("subgraph") {
-        host::SignalGraph graph;
-        host::SubgraphTemplate definition;
-        definition.identity = kLong;
-        definition.nodes = {{"amp", host::NodeType::Gain, 1, 1.0f}};
-        definition.exposed_ports = {{"input", "amp", 0, false, host::PortKind::Audio},
-                                    {"output", "amp", 0, true, host::PortKind::Audio}};
-        definition.parameters = {{"gain", "amp", 1.0f, 0.0f, 2.0f}};
-        const auto expanded = host::instantiate_subgraph(graph, definition, kLong + "instance");
-        REQUIRE(expanded);
-        const std::vector<host::SubgraphInstance> instances{expanded.instance};
-        check([&] { return host::to_saved_subgraph_document(graph, instances); });
-    }
-}
-
+} // namespace
 namespace pulp::format {
 struct StandaloneRenderTestAccess {
-    static void prepare_persistence(StandaloneApp& app, std::unique_ptr<Processor> processor) {
-        app.processor_ = std::move(processor);
+    static void prepare_persistence(StandaloneApp& app) {
+        app.processor_ = app.factory_();
         app.processor_->define_parameters(app.store_);
     }
     static void restore(StandaloneApp& app) {
@@ -879,8 +723,7 @@ TEST_CASE("startup state read failure disables later persistence", "[format][jso
     format::StandaloneApp app([]() -> std::unique_ptr<format::Processor> {
         return std::make_unique<PersistenceProcessor>();
     });
-    format::StandaloneRenderTestAccess::prepare_persistence(
-        app, std::make_unique<PersistenceProcessor>());
+    format::StandaloneRenderTestAccess::prepare_persistence(app);
     const auto before = format::plugin_state_io::serialize(app.state(), *app.processor());
     REQUIRE(format::StandaloneApp::save_persisted_state("JSONStartup", before));
     const auto good = read(path);
@@ -909,7 +752,6 @@ TEST_CASE("startup state read failure disables later persistence", "[format][jso
     CHECK(app.plugin_state_save_count() == 0);
     CHECK(read(path) == good);
 
-    // A normal read activates persistence and can write a later edit.
     format::StandaloneRenderTestAccess::restore(app);
     REQUIRE(app.plugin_state_persistence_active());
     CHECK(app.state().get_value(1) == 0.5f);

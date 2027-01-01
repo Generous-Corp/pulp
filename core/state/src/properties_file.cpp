@@ -42,43 +42,40 @@ static bool parse_property_double(const std::string& text, double& out) {
     return true;
 }
 
-bool PropertiesFile::load(std::string_view path) {
-    unread_ = true; // until there is an answer, save() leaves the file alone
-    try {
-        path_ = std::string(path);
-        if (std::ifstream file(path_); file) {
-            const std::string content((std::istreambuf_iterator<char>(file)),
-                                      std::istreambuf_iterator<char>());
-            decltype(values_) values;
-            if (!content.empty()) {
-                auto json = choc::json::parse(content);
-                if (!json.isObject())
-                    return unread_ = false;
+bool PropertiesFile::load(std::string_view path) try {
+    unread_ = true;
+    path_ = std::string(path);
+    std::ifstream file(path_);
+    if (!file)
+        return unread_ = false;
+    const std::string content((std::istreambuf_iterator<char>(file)), {});
+    decltype(values_) next;
+    if (!content.empty()) {
+        auto json = choc::json::parse(content);
+        if (!json.isObject())
+            return unread_ = false;
+        for (uint32_t i = 0; i < json.size(); ++i) {
+            auto member = json.getObjectMemberAt(i);
+            std::string key(member.name);
 
-                for (uint32_t i = 0; i < json.size(); ++i) {
-                    auto member = json.getObjectMemberAt(i);
-                    std::string key(member.name);
-
-                    if (member.value.isString())
-                        values[key] = std::string(member.value.getString());
-                    else if (member.value.isBool())
-                        values[key] = member.value.getBool() ? "true" : "false";
-                    else if (member.value.isInt32())
-                        values[key] = std::to_string(member.value.getInt32());
-                    else if (member.value.isInt64())
-                        values[key] = std::to_string(member.value.getInt64());
-                    else if (member.value.isFloat64())
-                        values[key] = std::to_string(member.value.getFloat64());
-                }
-            }
-            values_.swap(values);
-            unread_ = false;
-            return true;
+            if (member.value.isString())
+                next[key] = std::string(member.value.getString());
+            else if (member.value.isBool())
+                next[key] = member.value.getBool() ? "true" : "false";
+            else if (member.value.isInt32())
+                next[key] = std::to_string(member.value.getInt32());
+            else if (member.value.isInt64())
+                next[key] = std::to_string(member.value.getInt64());
+            else if (member.value.isFloat64())
+                next[key] = std::to_string(member.value.getFloat64());
         }
-    } catch (const std::bad_alloc&) {
-        return false;
-    } catch (...) { // not JSON
     }
+    values_.swap(next);
+    unread_ = false;
+    return true;
+} catch (const std::bad_alloc&) {
+    return false;
+} catch (...) {
     return unread_ = false;
 }
 

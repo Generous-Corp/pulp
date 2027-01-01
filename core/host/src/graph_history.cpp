@@ -1,7 +1,6 @@
 #include <pulp/host/graph_history.hpp>
 #include <pulp/host/signal_graph_runtime.hpp>
 #include <pulp/runtime/crypto.hpp>
-#include <pulp/runtime/json_text.hpp>
 
 #include <choc/text/choc_JSON.h>
 
@@ -28,7 +27,7 @@ template <typename V> void append_canonical(const V& value, std::string& out) {
         for (std::size_t i = 0; i < names.size(); ++i) {
             if (i)
                 out.push_back(',');
-            out += runtime::json_quoted(names[i]);
+            out += choc::json::toString(choc::value::createString(names[i]), false);
             out.push_back(':');
             append_canonical(value[names[i]], out);
         }
@@ -45,7 +44,7 @@ template <typename V> void append_canonical(const V& value, std::string& out) {
         out.push_back(']');
         return;
     }
-    out += runtime::json_text(value, false);
+    out += choc::json::toString(value, false);
 }
 
 template <typename V> std::string canonical(const V& value) {
@@ -103,7 +102,7 @@ void append_region_canonical(const V& value, std::string& out, const Identity& i
         for (std::size_t i = 0; i < names.size(); ++i) {
             if (i)
                 out.push_back(',');
-            out += runtime::json_quoted(names[i]);
+            out += choc::json::toString(choc::value::createString(names[i]), false);
             out.push_back(':');
             append_region_canonical(value[names[i]], out, identity, is_region_node_key(names[i]));
         }
@@ -122,10 +121,10 @@ void append_region_canonical(const V& value, std::string& out, const Identity& i
     }
     if (node_ids &&
         (value.isInt32() || value.isInt64() || value.isFloat32() || value.isFloat64())) {
-        out += runtime::json_quoted(identity(value));
+        out += choc::json::toString(choc::value::createString(identity(value)), false);
         return;
     }
-    out += runtime::json_text(value, false);
+    out += choc::json::toString(value, false);
 }
 
 // Numbering-independent digest of the compared view: node fields and
@@ -238,7 +237,7 @@ std::optional<GraphDocumentDiffCode> read_document(std::string_view json, Docume
             for (std::size_t n = 0; n < names.size(); ++n) {
                 if (n)
                     text.push_back(',');
-                text += runtime::json_quoted(names[n]);
+                text += choc::json::toString(choc::value::createString(names[n]), false);
                 text.push_back(':');
                 append_canonical(processor[names[n]], text);
             }
@@ -269,7 +268,7 @@ std::optional<GraphDocumentDiffCode> read_document(std::string_view json, Docume
                 if (!first)
                     attributes.push_back(',');
                 first = false;
-                attributes += runtime::json_quoted(name);
+                attributes += choc::json::toString(choc::value::createString(name), false);
                 attributes.push_back(':');
                 append_canonical(c[name], attributes);
             }

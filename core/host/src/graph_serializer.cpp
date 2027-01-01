@@ -5,7 +5,6 @@
 #include <pulp/host/processor_restore.hpp>
 #include <pulp/host/sample_region_parameters.hpp>
 #include <pulp/runtime/crypto.hpp>
-#include <pulp/runtime/json_text.hpp>
 #include <pulp/runtime/log.hpp>
 
 #include "graph_load_refusal.hpp"
@@ -15,6 +14,8 @@
 #include "graph_serializer_test_access.hpp"
 #include "spectral_graph_persistence.hpp"
 #include "subgraph_voice_records.hpp"
+
+#include <choc/text/choc_JSON.h>
 
 #include <algorithm>
 #include <atomic>
@@ -122,7 +123,7 @@ bool append_document_canonical(const V& value, std::string& output, GraphDocumen
         for (std::size_t i = 0; i < names.size(); ++i) {
             if (i)
                 output.push_back(',');
-            output += runtime::json_quoted(names[i]);
+            output += choc::json::toString(choc::value::createString(names[i]), false);
             output.push_back(':');
             if (!append_document_canonical(value[names[i]], output, refusal, depth + 1))
                 return false;
@@ -145,7 +146,7 @@ bool append_document_canonical(const V& value, std::string& output, GraphDocumen
         refusal = GraphDocumentRefusal::NonFiniteNumber;
         return false;
     }
-    output += runtime::json_text(value, false);
+    output += choc::json::toString(value, false);
     return true;
 }
 
@@ -468,7 +469,7 @@ bool append_semantic_canonical(const V& value, std::string& output, GraphDocumen
         for (std::size_t i = 0; i < names.size(); ++i) {
             if (i)
                 output.push_back(',');
-            output += runtime::json_quoted(names[i]);
+            output += choc::json::toString(choc::value::createString(names[i]), false);
             output.push_back(':');
             if (!append_semantic_canonical(value[names[i]], output, refusal, depth + 1,
                                            in_node || names[i] == "nodes"))
@@ -488,7 +489,7 @@ bool append_semantic_canonical(const V& value, std::string& output, GraphDocumen
         output.push_back(']');
         return true;
     }
-    output += runtime::json_text(value, false);
+    output += choc::json::toString(value, false);
     return true;
 }
 
@@ -1705,7 +1706,7 @@ GraphSerializer::migrate_saved_document(std::string_view json) {
             }
             root.setMember("subgraphs", records);
         }
-        auto migrated = runtime::json_text(root, true);
+        auto migrated = choc::json::toString(root, true);
         // The result must be a valid v7 document; anything else is a defect
         // in this function, refused rather than returned.
         const auto check = inspect_document(migrated);

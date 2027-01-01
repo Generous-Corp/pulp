@@ -24,7 +24,7 @@
     "core/state/src/state_tree.cpp"
   ],
   "vellum_inherits": false,
-  "rationale": "A settings file, preset edits, program numbers and a graph document are no longer cut short or replaced when memory runs out while they are written or read: JSON that is kept is written without CHOC's stream, which swallows std::bad_alloc, and a file that could not be read for want of memory is not saved over. Vellum is past its framework transfer and keeps its own copies of these files under framework/core, so no re-export carries this edit. Its copies at the linked commit still write through CHOC's stream and need the same change there.",
+  "rationale": "Settings, preset edits and program numbers are no longer cut short or replaced when memory runs out while they are written or read: JSON that is kept is written without CHOC's stream, which swallows std::bad_alloc, and a file that could not be read for want of memory is not saved over. Vellum is past its framework transfer and keeps its own copies of these files under framework/core, so no re-export carries this edit. Its copies at the linked commit still write through CHOC's stream and need the same change there.",
   "vellum_needs_basis": "vellum_ref",
   "vellum_ref": "Generous-Corp/vellum@1ea08973cb24e887c75899e696682e87ffd1f76b",
   "covers_commits": [

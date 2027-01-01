@@ -2428,13 +2428,6 @@ corresponding nodes are still created with null slots so connection ids stay
 stable. `GraphNode` has a `plugin_info` member that survives a failed slot
 load so re-saving an unresolved-plugin node preserves its identity.
 
-Write kept JSON with `runtime::json_text` / `json_quoted`
-(`pulp/runtime/json_text.hpp`), never `choc::json::toString`: CHOC writes through
-a stream that swallows `std::bad_alloc`, so a song saved while memory runs out
-came back with a piece missing and no error. The savers catch `std::bad_alloc`
-and return an empty document. `pulp-test-json-text` fails every memory request
-in turn; add a case there for a new saver.
-
 ### Plugin nodes resolve against known roots — `last_path` is a hint
 
 The file names each plugin node's `last_path`. `from_json` never loads that

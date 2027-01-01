@@ -293,8 +293,7 @@ bool PresetLibrary::relink_locked() {
                 return false;
             if (!store_.rekey(orphan.key, match->key)) {
                 persist_ok_ = false;
-                // A failed disk write can still retain the move for this session.
-                // Otherwise keep recovery pending so an edit cannot strand it.
+                // Retry before any edit unless the move survived in memory.
                 if (!store_.find(match->key))
                     return false;
             }
@@ -621,6 +620,8 @@ bool PresetLibrary::keep_program_map_locked(ProgramMap next) {
 }
 
 bool PresetLibrary::pin_program_defaults_locked() {
+    if (!ensure_program_map_locked())
+        return false;
     // New presets of each source, in a stable order (file name, then key) that
     // does not move when a preset is renamed in the overlay.
     std::map<std::string, std::vector<const Entry*>> by_scope;
@@ -702,8 +703,8 @@ bool PresetLibrary::assign_program(BankProgram position, const std::string& key)
     bool ok = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        ok = find_entry_locked(key) &&
-             edit_program_map_locked([&](ProgramMap& map) { return map.assign(position, key); });
+        ok = edit_program_map_locked(
+            [&](ProgramMap& map) { return find_entry_locked(key) && map.assign(position, key); });
     }
     notify(ok);
     return ok;

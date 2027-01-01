@@ -52,7 +52,7 @@
     },
     {
       "path": "core/host/src/graph_serializer.cpp",
-      "max_loc": 3093,
+      "max_loc": 3094,
       "note": "GraphSerializer public entry points, document shape and load; persisted sample-region validation, plugin node resolution, the save path and later split concerns belong in focused graph_serializer_*.cpp units"
     },
     {
