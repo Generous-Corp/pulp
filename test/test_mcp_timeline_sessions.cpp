@@ -61,6 +61,12 @@ TEST_CASE("timeline MCP sessions expose exact diff and journaled undo redo",
 
     const std::string command =
         R"JSON([{"data":{"clip_id":"4","expected":{"fade_in_duration":"0","fade_out_duration":"0","gain_linear_bits":"1065353216"},"replacement":{"fade_in_duration":"0","fade_out_duration":"0","gain_linear_bits":"1056964608"},"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.set_clip_playback_properties","version":1}])JSON";
+    for (const auto* profile : {"false", "\"\""}) {
+        const auto malformed_profile =
+            handle_timeline_command_apply("{\"commands\":" + command + "," + session_argument +
+                                          ",\"writer_profile\":" + profile + "}");
+        require_contains(malformed_profile, "writer_profile must be a non-empty string");
+    }
     const auto applied =
         handle_timeline_command_apply("{\"commands\":" + command + "," + session_argument + "}");
     require_contains(applied, R"JSON("revision":"1")JSON");
@@ -134,12 +140,20 @@ TEST_CASE("timeline MCP sessions isolate simultaneous mutation and dirty state",
     require_contains(second_before, R"JSON("items":[])JSON");
 }
 
-TEST_CASE("timeline MCP apply rejects project and session together at runtime",
+TEST_CASE("timeline MCP apply requires exactly one project source",
           "[mcp][tools][timeline][iteration]") {
-    const auto response = handle_timeline_command_apply(
-        R"JSON({"commands":[{}],"project":"{}","session_id":"timeline-any"})JSON");
-    require_contains(response, R"JSON("isError":true)JSON");
-    require_contains(response, "exactly one of project or session_id is required");
+    for (const auto* selectors : {
+             "",
+             R"(,"project":"{}","session_id":"timeline-any")",
+             R"(,"project":"{}","session_id":"")",
+             R"(,"project":null,"session_id":"timeline-any")",
+         }) {
+        CAPTURE(selectors);
+        const auto response =
+            handle_timeline_command_apply(std::string(R"({"commands":[{}])") + selectors + "}");
+        require_contains(response, R"("isError":true)");
+        require_contains(response, "exactly one of project or session_id is required");
+    }
 }
 
 TEST_CASE("timeline MCP session store retains its count cap with deterministic eviction",
@@ -729,6 +743,14 @@ TEST_CASE("timeline MCP refuses retry controls on a stateless apply",
         require_contains(refused, "require session_id");
     }
 
+    auto extra_member = command;
+    extra_member.insert(2, R"("extra":true,)");
+    require_contains(handle_timeline_command_apply("{\"commands\":" + extra_member + "," +
+                                                   project_argument + "}"),
+                     "unexpected command envelope member");
+    require_contains(handle_timeline_command_apply("{\"commands\":" + command + "," +
+                                                   project_argument + R"(,"output":"unused"})"),
+                     "unexpected timeline argument");
     // Positive control: the same stateless apply without them commits.
     const auto accepted =
         handle_timeline_command_apply("{\"commands\":" + command + "," + project_argument + "}");

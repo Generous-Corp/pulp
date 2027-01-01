@@ -206,7 +206,8 @@ class MidiLearnEngine {
         return serialize_midi_mappings(all);
     }
 
-    /// The table as a JSON document for a preset or export file.
+    /// The table as a JSON document for a preset or export file. Throws
+    /// std::bad_alloc rather than return part of it.
     std::string save_json() const {
         const auto all = mappings();
         return midi_mappings_to_json(all);

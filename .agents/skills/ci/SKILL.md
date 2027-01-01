@@ -5145,6 +5145,7 @@ out to be non-hardware (a misdiagnosis worth not repeating). Check in this order
    a false pass); raising is not. So: never raise it, always lower it when you
    shrink. A PR that both grows one hotspot and shrinks another needs a
    `Hotspot-Grow:` trailer *and* a `max_loc` reduction.
+   Count blank lines and comments too. The guard counts a final line even if it lacks a newline.
 2b4. **Header fan-out grew?** The `header-fanout` gate
    (`header_fanout_guard.py`, ledger `header_fanout_guard.json`) counts the
    translation units whose `#include` closure holds each tracked header, from the
@@ -15164,6 +15165,24 @@ timings rather than on a runner's scheduler.
 A lane that runs nightly, postsubmit or by dispatch calls `.github/workflows/offgate-report.yml` from a final `offgate-report` job (`needs: [<lane jobs>]`, `if: always()`, `permissions: contents: read, issues: write, actions: read`, `conclusion: ${{ needs.<job>.result }}`). `tools/ci/offgate_report.py` keeps ONE open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<main-broken|release|advisory>`, plus `PARKED/<platform>` for linux or windows): a red, cancelled, startup_failure or timed_out run opens it or comments on it, the next green run comments and closes it, and `skipped` writes nothing. Writes happen only when `report_issue` is true and `github.ref` is `refs/heads/main`, never on the event name, and every write is best effort so the report cannot turn a lane red. Never make the report job a required check.
 
 Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severity, `area`, `max_hours` between runs, optional `watch_job` and `repro`). `area` becomes an `area:<x>` label, so every issue carries exactly `ci-offgate`, `severity:*`, `area:*` and `PARKED/<platform>`; do not add another label scheme. A lane with `"job": null` has no report job yet: the heartbeat reads its newest completed run on main (or just the job named by `watch_job`) and opens, updates and closes the same issue, so a lane can be tracked without editing its workflow. The issue body names the workflow and job, the first failing step with a ~30 line log excerpt, the last green sha with a compare link, the repro command and a Pick up section. `offgate-heartbeat.yml` reads it every 6 hours and reports a lane whose newest run on main is older than `max_hours`, which is how a disabled schedule or a `startup_failure` (no jobs, so no report job) is noticed. `tools/ci/test_offgate_report.py` fails if a manifest lane's job does not call the reusable workflow. Dry-run the issue logic with `python3 tools/ci/offgate_report.py plan <recorded.json>`. A lane that already keeps its own tracker (nightly full build, nightly intel, iOS compile gate, debug-O0, software GPU proof, cross-platform check) moves onto this one when its owning change next touches it.
+
+## The daily dependency drift report
+
+`deps-drift-check.yml` runs `tools/deps/drift_report.py` daily and keeps one
+tracking issue (title `Dependency drift: weekly audit`; the title is how the
+issue is found, so do not rename it). The previous state lives in a hidden
+comment in the issue body, so editing that body by hand resets the baseline. A
+comment means a row newly fell behind, got a newer release in its pinned line,
+or its lookup started failing; unchanged runs are silent.
+
+- A failed lookup is `lookup_failed`, never current or missing.
+  `audit.run_git_ls_remote` raises `GitLookupFailed`; "" means the repository
+  answered with no match.
+- Find the tracker with issue search. The issue list's `creator=` filter returns
+  nothing for `github-actions[bot]`, which reads as "no tracker" and files a
+  duplicate.
+- The `dependency-drift` off-gate lane goes red when the job fails, including
+  when every lookup failed, and reports scheduled runs only.
 
 ## Python test entrypoint last
 

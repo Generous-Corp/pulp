@@ -301,11 +301,8 @@
     {
       "name": "clean-lane-builds-selftest",
       "argv": [
-        "-m",
-        "unittest",
-        "test_clean_lane_builds"
+        "{repo}/tools/scripts/test_clean_lane_builds.py"
       ],
-      "cwd": "{repo}/tools/scripts",
       "timeout": 120.0
     },
     {
@@ -524,6 +521,13 @@
       "name": "deps-cmake-commands-selftest",
       "argv": [
         "{repo}/tools/deps/test_cmake_commands.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "deps-drift-report-selftest",
+      "argv": [
+        "{repo}/tools/deps/test_drift_report.py"
       ],
       "timeout": 120.0
     },

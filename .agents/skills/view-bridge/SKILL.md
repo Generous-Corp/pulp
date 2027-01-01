@@ -59,6 +59,7 @@ it and closes it before the main editor detaches. This is where a plug-in's
 settings sections show once its editor comes from a factory: the
 `settings_sections()` tabs exist only in the create_view() window. Tests open it
 with `StandaloneApp::set_test_hooks({.open_plugin_settings_frame = N})`; the contract window's test controls live in `detail/standalone_test_hooks.hpp`, never in the public `StandaloneConfig`.
+Standalone persistence tests link `pulp::standalone-contract` without `pulp::format` so GPU libraries cannot supply string routines that lack unwind tables.
 
 The host's own Audio/MIDI settings have a native window on macOS only. For the
 other platforms a UI package installs a form, an `EditorFactory` for
