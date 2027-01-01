@@ -1,5 +1,5 @@
 {
   "schema": "pulp.agent-capability-fingerprint.v1",
   "include": "pulp/format/processor.hpp",
-  "fingerprint": "sha256:4f377889cfc6e51ffae28de7b816a2e9948b812de5450619fadd1cdaa7ded2fe"
+  "fingerprint": "sha256:fd3f687fc2f2c4c2aad40bc0b8f61491aeea34e6c63234f024baddee5eaa4b8b"
 }
