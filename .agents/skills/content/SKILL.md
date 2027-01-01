@@ -103,6 +103,11 @@ the shared contract in
 - [`content`](../content/SKILL.md) — data-only packs (presets/samples) → an installed plugin
 - [`installable-tools`](../installable-tools/SKILL.md) — machine-level dev/agent tooling under `~/.pulp/tools/`, plus the shared validate-and-uninstall-from-outside-a-checkout bar
 
+`pulp music drum hit` writes a WAV at its selected `-o` path, which may be inside
+a project. That write does not install a content pack or change project
+configuration. Use the content validation and install steps above when handling
+an actual pack.
+
 ## Archive entry names are screened portably
 
 Content-pack archive entries pass through `pulp::runtime::is_safe_relative_path`

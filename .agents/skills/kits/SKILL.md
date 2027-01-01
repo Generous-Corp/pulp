@@ -134,6 +134,11 @@ the shared contract in
 - [`content`](../content/SKILL.md) — data-only packs (presets/samples) → an installed plugin
 - [`installable-tools`](../installable-tools/SKILL.md) — machine-level dev/agent tooling under `~/.pulp/tools/`, plus the shared validate-and-uninstall-from-outside-a-checkout bar
 
+`pulp music drum hit` writes a WAV at its selected `-o` path, which may be inside
+a project. That write does not create or apply a kit or change project
+configuration. Keep the plan, verify and approval steps above for actual kit
+changes.
+
 ## Sample-bank schemas live here, but banks are content, not kits
 
 `tools/kits/pulp-sample-bank.schema.json` describes `pulp.sample-bank.v1`, and
