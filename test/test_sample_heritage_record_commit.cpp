@@ -645,3 +645,35 @@ TEST_CASE("record commit failures publish no partial asset",
     REQUIRE(invalid_zone.status == SampleHeritageRecordCommitStatus::InvalidRecordChain);
     REQUIRE_FALSE(invalid_zone.asset.has_value());
 }
+
+TEST_CASE("adaptive record stretch keeps unity gain through its final overlap",
+          "[sample][heritage][record-commit][stretch][adaptive][gain]") {
+    for (const auto rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        for (const auto frames : {60u, 61u, 62u, 63u, 64u, 65u}) {
+            for (const auto crossfade : {0u, 1u, 4u, 8u}) {
+                CAPTURE(rate, frames, crossfade);
+                Buffer<float> source(2, frames);
+                std::fill(source.channel(0).begin(), source.channel(0).end(), 0.25f);
+                std::fill(source.channel(1).begin(), source.channel(1).end(), -0.5f);
+                SampleHeritageProfile profile;
+                profile.profile_id = "neutral.adaptive-constant";
+                profile.host_sample_rate = rate;
+                profile.record_commit.push_back({SampleHeritageBlockDomain::RecordCommit, false,
+                                                 SampleHeritageRecordCommitAdaptiveStretchBlock{
+                                                     .factor = 2.0,
+                                                     .decision_hop_samples = 8,
+                                                     .search_radius_samples = 4,
+                                                     .search_stride_samples = 1,
+                                                     .crossfade_samples = crossfade}});
+                const auto result = commit_sample_heritage_recording(profile, read_view(source),
+                                                                     rate, provenance());
+                REQUIRE(result.valid());
+                REQUIRE(result.asset->audio().num_samples() == frames * 2);
+                for (const auto sample : result.asset->audio().channel(0))
+                    CHECK(sample == Catch::Approx(0.25f).margin(1.0e-7f));
+                for (const auto sample : result.asset->audio().channel(1))
+                    CHECK(sample == Catch::Approx(-0.5f).margin(1.0e-7f));
+            }
+        }
+    }
+}
