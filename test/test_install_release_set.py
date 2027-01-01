@@ -208,8 +208,8 @@ exec /bin/mv "$@"
         self.assertEqual(self.fault_at_move("pulp-cpp", "crash").returncode, -9)
         stage = self.dest / ".pulp-install"
         self.assertTrue((stage / "state").is_file())
-        self.assertEqual((stage / "state").read_text().strip(), "swapping")
-        entries = (stage / "files").read_text().splitlines()
+        self.assertEqual((stage / "state").read_text(encoding="utf-8").strip(), "swapping")
+        entries = (stage / "files").read_text(encoding="utf-8").splitlines()
         self.assertEqual([(e[0], e.split(" ", 1)[1]) for e in entries], list(zip("RAR", TOOLS)))
         before = self.identities()
         retry = self.install()
@@ -222,7 +222,7 @@ exec /bin/mv "$@"
     def test_killed_after_commit_allows_retry(self):
         self.assertEqual(self.fault_at_move("pulp-mcp", "committed").returncode, -9)
         stage = self.dest / ".pulp-install"
-        self.assertEqual((stage / "state").read_text().strip(), "committed")
+        self.assertEqual((stage / "state").read_text(encoding="utf-8").strip(), "committed")
         self.assertEqual(self.install().returncode, 0)
         self.assertEqual(sorted(f.name for f in self.dest.iterdir()), list(TOOLS))
 
@@ -231,13 +231,13 @@ exec /bin/mv "$@"
         stage.mkdir()
         for owner in (None, f"pulp-v1 {os.getpid()}"):
             if owner:
-                (stage / "pid").write_text(owner)
+                (stage / "pid").write_text(owner, encoding="utf-8")
             p = self.install()
             self.assertNotEqual(p.returncode, 0)
             self.assertIn("is running" if owner else "Cannot verify ownership", p.stderr)
             self.assertTrue(stage.is_dir())
             self.assertEqual(self.identities(), self.before)
-        (stage / "pid").write_text("pulp-v1 99999999")
+        (stage / "pid").write_text("pulp-v1 99999999", encoding="utf-8")
         self.assertEqual(self.install().returncode, 0)
         self.assertFalse(stage.exists())
 
