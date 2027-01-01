@@ -1,3 +1,4 @@
+#include "normalized_midi7.hpp"
 #include <pulp/format/detail/standalone_musical_typing.hpp>
 
 #include <pulp/runtime/log.hpp>
@@ -12,10 +13,6 @@
 namespace pulp::format::detail {
 
 namespace {
-
-std::uint8_t midi_velocity(float velocity) {
-    return static_cast<std::uint8_t>(std::clamp(std::lround(velocity * 127.0f), 1l, 127l));
-}
 
 std::uint8_t midi_unit_value(float value) {
     return static_cast<std::uint8_t>(std::clamp(std::lround(value * 127.0f), 0l, 127l));
@@ -183,7 +180,8 @@ void StandaloneMusicalTyping::note_on(int note, float velocity) {
     note_publications_[midi_note].store(true, std::memory_order_release);
     const auto prior_generation = note_generations_[midi_note].load(std::memory_order_acquire);
     note_generations_[midi_note].store(prior_generation + 1, std::memory_order_release);
-    if (emit(midi::MidiEvent::note_on(0, midi_note, midi_velocity(velocity)))) {
+    if (emit(midi::MidiEvent::note_on(0, midi_note,
+                                      format::detail::normalized_to_midi7(velocity, 1)))) {
         note_recovery_generations_[midi_note].store(0, std::memory_order_release);
     } else {
         note_generations_[midi_note].store(prior_generation, std::memory_order_release);

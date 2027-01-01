@@ -278,6 +278,8 @@ bus matching or edit queuing in a backend is a review finding. The CLAP and
 VST3 slots are built this way; see `test_hosted_slot_process_request.cpp`,
 `test_clap_slot_process_fidelity.cpp`, and `test_vst3_slot_process_fidelity.cpp`.
 
+The CLAP and VST3 slots share the format adapters’ MIDI 1.0 velocity conversion.
+
 Those suites drive fake plugins. To check behavior from inside a real bundle,
 use the Pulp Host Probe fixture (`test/fixtures/host_probe`): it is built as a
 VST3 and a CLAP bundle, reports what its host delivered through read-only
