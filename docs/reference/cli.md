@@ -2400,10 +2400,24 @@ limit applies to the version check. The launcher lets the render finish.
 starting the engine, even with `PULP_USE_CPP=1`. Use `pulp version` without
 that override for a diagnostic warning.
 
+`pulp audio validate list` and MCP `operation=list` start no program. They
+report `available` when the engine file is in place and always set
+`release_checked` to false. The measurement checks the release. The engine is
+the `pulp-cpp` beside the launcher or MCP server. The launcher named `pulp` is
+not an engine, and a `pulp-cpp` that is only on `PATH` is not used.
+
+In a Pulp checkout MCP uses the checkout's own build. Any other project uses a
+`pulp-cpp` in its `build` folder, or else the installed one. `PULP_BUILD_DIR`
+names one build folder for MCP. If the engine is not there, the listing says so
+and a measurement exits 2.
+
 To test a different release deliberately, select a checkout build or set
 `PULP_RS_CPP_BINARY` to the engine path for the Rust launcher. Keep the returned
 `release_pair` with the result. It names the launcher and engine that produced
-it. The override still needs a readable `pulp-cpp version`.
+it. The override still needs a readable `pulp-cpp version`. Explicit overrides
+and external MCP checkout engines carry this identity even when versions
+match. A launcher or server that automatically selects its own matching
+build forwards the native report unchanged.
 
 If an alternate engine returns an incomplete or contradictory validation
 report, `companion-report-unavailable` means the result cannot be trusted.
@@ -2432,6 +2446,8 @@ pulp audio scope [target] --window 2048 --trigger rising-zero --channel 0 [--jso
 pulp audio scope --input-wav tone.wav --window 2048 [--json scope.json] [--png scope.png]
 pulp audio spectrogram <file> --png <out.png> [--fft 2048 --hop 512 --window hann --scale linear|log|mel --db-range 90 --start s --end s --channel n --width px --height px --json <sidecar> --absolute-paths]
 pulp audio waveform <file> --png <out.png> [--start s --end s --channel n --width px --height px --select a,b --json <sidecar> --absolute-paths]
+pulp audio validate list [--json]
+pulp audio validate doctor capture.wav --loudness --lra-max 15 --json
 pulp audio validate summarize <file.wav> [--json] [--absolute-paths]
 pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
 pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase <hz,...> [--channel <n>] [--group-delay-expect <samples> [--group-delay-tolerance <samples>]] [--json]
@@ -2542,6 +2558,7 @@ same mistake as reading it as a pass.
 | `inspect` | Report a file's byte layout without decoding it: regions with offsets and sizes, parsed header fields, stream facts, specification-violation warnings, and the in-memory decoder's verdict; `--json` emits `pulp.audio.file_inspect.v1`. Reads only headers, so a multi-gigabyte file costs the same as a 44-byte one |
 | `spectrogram` | Display-only spectrogram PNG of an audio file (STFT over memory-mapped windows, linear/log/mel axis, fixed palette, burned-in footer) with a `pulp.audio.image.v1` sidecar. Exit `2` when there is nothing to render |
 | `waveform` | Display-only peak waveform PNG from `WaveformOverview` levels with red clip markers at or above full scale, plus the same sidecar. Exit `2` when there is nothing to render |
+| `validate list` | Use `--json` for `pulp.audio.validate-discovery.v1` or call `pulp_audio_validate` with only `{"operation":"list"}`. Each check reports prerequisites, MCP support, CLI availability and a next step. The separate advisory delegate reports installation status only. Discovery opens no device, starts no worker, broker or installer and writes no files. Unknown list flags exit 1. MCP measurements require `file` and return `exit_code` 2 if the CLI is missing. |
 | `validate summarize` | Decode a WAV and print an agent-readable signal summary (peak/RMS/DC/dominant pitch); `--json` emits `pulp.audio.summarize.v1` with the input named by basename unless `--absolute-paths` |
 | `validate doctor` | Read THD/THD+N (`--thd`) or spectrum magnitude (`--response`) from one WAV. Use `--phase` with a dry reference for transfer phase and group delay. Use `--latency` with paired dry/wet files to compare measured delay with a reported sample count. Aliasing (`--aliasing`) reports resolved fold components, detection floor, residual and model limits. Sidebands (`--sidebands`) classify carrier ± modulation harmonics and residual in dBc. Loudness (`--loudness`) reports LUFS/LRA/sample and true peak with per-reading availability. |
 | `validate compare` | Check the worst channel of two WAVs against a dBFS limit. Use `null` for the peak sample difference or `spectral` for the RMS difference between whole-record magnitudes. |

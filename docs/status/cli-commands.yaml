@@ -2673,6 +2673,12 @@ commands:
             required: false
           - name: --absolute-paths
             kind: flag
+      - name: validate list
+        summary: "List offline audio checks, MCP support and optional delegate status without running tools"
+        args:
+          - name: --json
+            kind: flag
+            description: Emit pulp.audio.validate-discovery.v1 with operation status, prerequisites, and remedies
       - name: validate summarize
         summary: "Decode a WAV and print an agent-readable signal summary (peak/RMS/DC/pitch); --json emits pulp.audio.summarize.v1 with the input named by basename unless --absolute-paths"
         args:
@@ -2768,7 +2774,7 @@ commands:
             description: Maximum residual energy in dBc, default -60
           - name: --json
             kind: flag
-            description: Return typed evidence, phase checkpoints, loudness availability and reasons, including when the command exits 1 or 2
+            description: Return typed evidence for phase, latency, aliasing, sidebands or loudness. THD and response accept text output only.
           - name: --loudness
             kind: flag
           - name: --integrated-lufs-min
@@ -2803,8 +2809,12 @@ commands:
             kind: option
           - name: --threshold
             kind: option
+          - name: --align
+            kind: option
+            description: Select none, latency, varispeed:R, stretch:R, pitch:S or ratio:auto.
           - name: --json
             kind: option
+            description: Write the advisory report to this path.
       - name: plugin-inspect
         summary: "Load a third-party plugin in a disposable worker and emit its host-visible metadata, buses, latency, tail, and complete parameter API as pulp.audio.plugin-inspect.v1 JSON."
         args:
@@ -2832,7 +2842,23 @@ commands:
           - name: --out
             kind: option
             required: true
+          - name: --latency-report
+            kind: option
+            description: Write bundle latency evidence to this JSON path. Use noise for delayed-null or one impulse for marker.
+          - name: --latency-policy
+            kind: option
+            description: Choose delayed-null or marker with --latency-report.
+          - name: --latency-expect
+            kind: option
+            description: Expected latency in samples for the report.
+          - name: --latency-tolerance
+            kind: option
+            description: Allowed error in samples for the report.
+          - name: --latency-intrinsic
+            kind: option
+            description: Intrinsic delay in samples for marker only.
           - name: --duration-ms
+            description: Supply exactly one duration in milliseconds or frames.
             kind: option
             required: false
           - name: --duration-frames
@@ -2876,9 +2902,11 @@ commands:
             kind: option
             required: false
           - name: --param
+            description: Repeat for each event.
             kind: option
             required: false
           - name: --midi
+            description: Repeat for each event.
             kind: option
             required: false
           - name: --tail-ms

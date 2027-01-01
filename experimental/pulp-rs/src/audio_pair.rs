@@ -362,6 +362,20 @@ impl Pair {
     }
 }
 
+/// An audio engine is the one beside the launcher, or one that the caller
+/// names. A `pulp-cpp` that is only on `PATH` belongs to another installation.
+fn selected(path: &Path) -> bool {
+    std::env::var_os("PULP_RS_CPP_BINARY").is_some_and(|v| !v.is_empty())
+        || std::env::current_exe()
+            .ok()
+            .as_deref()
+            .and_then(Path::parent)
+            .is_some_and(|dir| {
+                path.parent()
+                    .is_some_and(|p| p == dir || p == dir.join("tools/cli"))
+            })
+}
+
 pub(crate) fn warning() -> Option<String> {
     if fallthrough::is_fallthrough_disabled() || crate::build_info::baked_sdk_version().is_none() {
         return None;
@@ -380,7 +394,7 @@ pub(crate) fn warning() -> Option<String> {
     }
     if !adjacent {
         return Some(format!(
-            "Audio engine outside the installation. {} Its release is checked when you measure.",
+            "Audio engine outside the installation. {} A measurement uses an engine outside the installation only when PULP_RS_CPP_BINARY names it.",
             pair.identities()
         ));
     }
@@ -401,8 +415,15 @@ pub(crate) fn check(args: &[String], path: Option<&Path>) -> Option<i32> {
         return None;
     }
     let words: Vec<_> = words.collect();
+    let path = path.filter(|p| selected(p));
     let measure = match words.as_slice() {
-        ["validate", "list", ..] => return None,
+        ["validate", "list", "--help" | "-h"] => {
+            println!("Usage: pulp audio validate list [--json]");
+            return Some(0);
+        }
+        ["validate", "list", options @ ..] => {
+            return Some(crate::audio_catalog::list(options, path.is_some()))
+        }
         ["validate", _, "--help" | "-h"]
         | []
         | ["validate" | "render" | "help" | "-h" | "--help"]

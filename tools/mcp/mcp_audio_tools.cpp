@@ -7,6 +7,7 @@
 #include "mcp_tools_internal.hpp"
 #include "pulp_mcp_version.h"
 
+#include "../audio_validation_catalog.hpp"
 #include <choc/text/choc_JSON.h>
 #include <pulp/platform/child_process.hpp>
 #include <pulp/tools/audio/excerpt_service.hpp>
@@ -38,19 +39,49 @@ namespace {
 std::mutex audio_cli_executable_mutex;
 fs::path audio_cli_executable;
 
-// The installed pair works from an ordinary audio directory. Inside a source
-// tree keep the existing project-local binary selection and missing-CLI error.
-// Tests may provide the launch identity, but the project-root decision must
-// still run through the same production path.
 fs::path audio_server_path() {
     std::lock_guard lock(audio_cli_executable_mutex);
     return audio_cli_executable.empty() ? current_process_executable_path() : audio_cli_executable;
 }
 
-fs::path audio_cli_path() {
-    const auto process_executable = audio_server_path();
+// The native engine that lists and runs the audio checks, and the build folder
+// it comes from. The folder is empty for an installed pair.
+struct AudioEngine {
+    fs::path path;
+    fs::path build;
+};
+
+// CMakeLists.txt and core/ also describe a project that only uses Pulp.
+bool pulp_checkout(const fs::path& root) {
+    std::error_code ec;
+    return fs::is_regular_file(root / "tools" / "cli" / "pulp_cli.cpp", ec);
+}
+
+// The launcher named "pulp" is never an engine. It could delegate to a
+// different installation through PATH.
+bool audio_engine_ready(const fs::path& path) {
+    return (path.filename() == "pulp-cpp" || path.filename() == "pulp-cpp.exe") &&
+           executable_file(path);
+}
+
+// Listing and measuring share this choice, and no program is started here.
+// PULP_BUILD_DIR is an explicit choice, so a wrong value is reported and never
+// replaced by another build. A Pulp checkout uses its own build. Other projects
+// use a pulp-cpp they built, or else the installed pair.
+AudioEngine select_audio_engine() {
     const auto root = find_project_root();
-    return root.empty() ? sibling_pulp_cpp_path(process_executable) : source_build_cli_path(root);
+    if (const auto* named = std::getenv("PULP_BUILD_DIR"); named && *named) {
+        // An absolute value replaces the folder in front of it.
+        const auto build = (root.empty() ? fs::current_path() : root) / named;
+        return {resolve_native_cli_binary(build), build};
+    }
+    if (!root.empty()) {
+        const auto build = root / "build";
+        const auto built = resolve_native_cli_binary(build);
+        if (audio_engine_ready(built) || pulp_checkout(root))
+            return {built, build};
+    }
+    return {sibling_pulp_cpp_path(audio_server_path()), {}};
 }
 
 // A run that was meant to write an artifact and did not. A non-zero exit keeps
@@ -469,8 +500,6 @@ std::string validation_refusal(const std::string& reason) {
                              true);
 }
 
-// Probe only the executable selected for this call. A launcher named "pulp"
-// could delegate through PATH to a completely different installation.
 // The launcher and the server accept exactly three canonical decimal
 // components. Refuse ambiguous output such as a partial or suffixed version.
 bool release_number(std::string_view version) {
@@ -500,19 +529,18 @@ fs::path audio_build_folder(const fs::path& executable, const char* kind) {
                : fs::path{};
 }
 
-std::optional<std::string> check_audio_release(const fs::path& cli, std::string& identity) {
+// Probe only the executable selected for this call.
+std::optional<std::string> check_audio_release(const AudioEngine& engine, std::string& identity) {
+    const auto& cli = engine.path;
     const auto server = audio_server_path();
     const std::string version = PULP_MCP_SERVER_VERSION;
     const auto server_build = audio_build_folder(server, "mcp");
     // A user is free to name the install directory tools/cli.
-    const auto selected_build =
-        cli.parent_path() == server.parent_path() ? fs::path{} : audio_build_folder(cli, "cli");
-    const auto project = find_project_root();
-    // In a source checkout, a missing engine may resolve to build/pulp.
-    // That file is the Rust launcher, never a second measurement engine.
-    const auto build = !selected_build.empty() ? selected_build
-                       : !project.empty()      ? cli.parent_path()
-                                               : server_build;
+    const auto selected_build = !engine.build.empty() ? engine.build
+                                : cli.parent_path() == server.parent_path()
+                                    ? fs::path{}
+                                    : audio_build_folder(cli, "cli");
+    const auto build = !selected_build.empty() ? selected_build : server_build;
     std::error_code ec;
     auto refuse = [&](const std::string& code, const std::string& found) {
         auto why = code + ". " + server.string() + " (" + version + ") selected " + cli.string() +
@@ -541,9 +569,11 @@ std::optional<std::string> check_audio_release(const fs::path& cli, std::string&
         return why + "Restart MCP. Check the installed launcher for repair instructions with " +
                command;
     };
-    if ((cli.filename() != "pulp-cpp" && cli.filename() != "pulp-cpp.exe") ||
-        !fs::is_regular_file(cli, ec))
-        return refuse("binary-missing. pulp-cpp was not found", "unknown");
+    if (!audio_engine_ready(cli))
+        return refuse(
+            "binary-missing. " +
+                std::string(pulp::tools::validation::catalog_data()["missing"].getString()),
+            "unknown");
 
     pulp::platform::ProcessOptions options;
     options.timeout_ms = 10000;
@@ -610,9 +640,10 @@ bool matches_validation_exit(const choc::value::ValueView& report, int code, boo
 
 // Pass argv directly so filenames and diagnostics never change the JSON stream.
 std::string run_audio_validation(const std::vector<std::string>& arguments) {
-    const auto cli = audio_cli_path();
+    const auto engine = select_audio_engine();
+    const auto& cli = engine.path;
     std::string identity;
-    if (auto error = check_audio_release(cli, identity))
+    if (auto error = check_audio_release(engine, identity))
         return validation_refusal(*error);
     pulp::platform::ProcessOptions options;
     options.timeout_ms = 120000;
@@ -895,7 +926,15 @@ std::string handle_audio_validate(const std::string& params_json) {
     } catch (const std::exception&) {
         return validation_refusal("Pass an object with operation and file");
     }
-    if (!params.isObject() || !params["file"].isString() || !params["operation"].isString())
+    if (!params.isObject() || !params["operation"].isString())
+        return validation_refusal("Pass operation and file as strings");
+    if (params["operation"].getString() == "list") {
+        if (params.size() != 1)
+            return validation_refusal("For discovery pass only operation=list");
+        return json_tool_payload(
+            pulp::tools::validation::catalog(audio_engine_ready(select_audio_engine().path), true));
+    }
+    if (!params["file"].isString())
         return validation_refusal("Pass operation and file as strings");
     const std::string file(params["file"].getString());
     if (file.empty() || file.front() == '-' || file.find('\0') != std::string::npos)
@@ -913,7 +952,8 @@ std::string handle_audio_validate(const std::string& params_json) {
         return validate_loudness(params, file);
     if (operation == "compare")
         return validate_compare(params, file);
-    return validation_refusal("Unsupported operation. See pulp_audio_validate in tools/list");
+    return validation_refusal(
+        "Unsupported operation. Call operation=list to see available analyzers and next steps");
 }
 
 std::string handle_audio_render(const std::string& params_json) {
@@ -1022,7 +1062,8 @@ std::string handle_audio_render(const std::string& params_json) {
     const bool want_latency = has("latency") && extract_bool(params_json, "latency", false);
     const auto latency_path = (temp_dir / "latency.json").string();
 
-    const auto cli = audio_cli_path();
+    const auto engine = select_audio_engine();
+    const auto& cli = engine.path;
     std::string cmd = shell_quote(cli.string()) + " audio render";
     cmd += " --plugin " + shell_quote(plugin);
     cmd += " --out " + shell_quote(out);
@@ -1061,7 +1102,7 @@ std::string handle_audio_render(const std::string& params_json) {
     // only the artifact would report a DISPROVEN latency to the agent as a
     // success — the exact conflation this proof exists to prevent.
     std::string identity;
-    if (auto error = check_audio_release(cli, identity))
+    if (auto error = check_audio_release(engine, identity))
         return validation_refusal(*error);
     const auto run = exec_with_status(cmd);
     const auto& output = run.output;
@@ -1108,13 +1149,14 @@ std::string handle_audio_render(const std::string& params_json) {
 }
 
 std::string handle_audio_compare(const std::string& params_json) {
-    auto root = find_project_root();
-    if (root.empty()) {
-        return "{\"content\":[{\"type\":\"text\",\"text\":\"Error: not in a Pulp project\"}]}";
-    }
     auto arg_error = [](const std::string& msg) {
         return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(msg) + "}]}";
     };
+
+    auto root = find_project_root();
+    if (root.empty())
+        return arg_error("Error: not in a Pulp project. Run pulp_audio_compare from a source "
+                         "checkout or use pulp audio compare --help");
 
     auto reference = extract_string(params_json, "reference");
     auto candidate = extract_string(params_json, "candidate");

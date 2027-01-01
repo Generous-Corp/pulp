@@ -100,6 +100,13 @@ class AudioRelease(unittest.TestCase):
         if code == "version-mismatch":
             self.assertIn(FAKE_VERSION, doc["reason"])
 
+    def checkout(self):
+        for name in ("CMakeLists.txt", "tools/cli/pulp_cli.cpp"):
+            path = self.home / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        (self.home / "core").mkdir()
+
     def test_missing(self):
         self.cpp.unlink()
         q = self.run_cli(*COMPARE, "spectral", "--json")
@@ -255,7 +262,7 @@ class AudioRelease(unittest.TestCase):
         self.cpp.rename(other)
         q = self.run_cli(*COMPARE, "null", "--json")
         self.assertEqual(q.returncode, 2)
-        self.refusal(json.loads(q.stdout), self.cli, other, "version-mismatch")
+        self.refusal(json.loads(q.stdout), self.cli, self.cpp, "binary-missing")
         self.assertFalse(self.marker.exists())
         self.env["PULP_RS_CPP_BINARY"] = str(other)
         # The override must be visible, including in a retained JSON result.
@@ -275,8 +282,7 @@ class AudioRelease(unittest.TestCase):
         self.assertFalse(self.marker.exists())
 
     def checkout_engine(self):
-        (self.home / "CMakeLists.txt").touch()
-        (self.home / "core").mkdir()
+        self.checkout()
         engine = self.home / "build" / "tools" / "cli" / self.cpp.name
         engine.parent.mkdir(parents=True)
         return engine
@@ -452,8 +458,7 @@ class AudioRelease(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
     def test_source_advice(self):
-        (self.home / "CMakeLists.txt").touch()
-        (self.home / "core").mkdir()
+        self.checkout()
         build = self.home / "build"
         build.mkdir()
         (build / "CMakeCache.txt").touch()
@@ -522,6 +527,114 @@ class AudioRelease(unittest.TestCase):
         self.assertEqual(q.returncode, 0)
         self.assertTrue(json.loads(data)["passed"])
 
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_list_starts_nothing(self):
+        listing = ["audio", "validate", "list", "--json"]
+        native = json.loads(self.run_cli(*listing, command=self.cpp).stdout)
+        self.assertEqual(json.loads(self.run_cli("--no-color", *listing, command=self.cpp).stdout), native)
+        q = self.run_cli(*listing)
+        self.assertEqual(q.returncode, 0, q.stderr)
+        self.assertEqual(json.loads(q.stdout), native)
+        self.assertEqual(self.call(dict(operation="list")), native)
+        self.assertIs(native["available"], True)
+        self.assertIs(native["release_checked"], False)
+        self.assertEqual(self.run_cli(*listing, "--other").returncode, 1)
+        text = [self.run_cli(*listing[:-1], command=c).stdout.split() for c in (None, self.cpp)]
+        self.assertEqual(*text)
+        # Any start of this engine leaves a marker, also a version check.
+        self.trap(self.cpp, self.version)
+        self.run_cli("version", command=self.cpp)
+        self.assertTrue(self.marker.exists(), "the trap does not work")
+        self.marker.unlink()
+        for rollback in ("", "1"):
+            self.env["PULP_USE_CPP"] = rollback
+            for prefix in ([], ["--no-color"]):
+                q = self.run_cli(*prefix, *listing)
+                self.assertEqual(q.returncode, 0, q.stderr)
+                self.assertEqual(json.loads(q.stdout), native)
+                help_out = self.run_cli(*prefix, *listing[:-1], "--help")
+                self.assertIn("list [--json]", help_out.stdout)
+        del self.env["PULP_USE_CPP"]
+        self.assertEqual(self.call(dict(operation="list")), native)
+        self.assertFalse(self.marker.exists(), "listing started the engine")
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_empty_tool_home(self):
+        # An empty PULP_HOME means the default folder in all three programs.
+        wrapper = self.home / ".pulp/tools/python-envs/audio-quality-lab/run.sh"
+        wrapper.parent.mkdir(parents=True)
+        self.trap(wrapper, "0")
+        listing = ["audio", "validate", "list", "--json"]
+        self.env.update(PULP_HOME="", PATH="")
+        # The owner cannot run a file with mode 0601.
+        for mode, present in ((0o700, True), (0o601, False)):
+            wrapper.chmod(mode)
+            native = json.loads(self.run_cli(*listing, command=self.cpp).stdout)
+            self.assertIs(native["delegate"]["installed"], present)
+            self.assertEqual(json.loads(self.run_cli(*listing).stdout), native)
+            self.assertEqual(self.call(dict(operation="list")), native)
+        self.assertFalse(self.marker.exists())
+
+    def trap(self, path, version):
+        path.unlink(missing_ok=True)
+        path.write_text(f'#!/bin/sh\necho "$*" >> "$HOME/invoked"\n'
+                        f'echo "Pulp SDK version: {version}"\n', encoding="utf-8")
+        path.chmod(0o700)
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_path_is_not_an_engine(self):
+        # The decoy has the right version, so only its place can rule it out.
+        self.cpp.unlink()
+        self.trap(self.home / self.cpp.name, self.version)
+        q = self.run_cli("audio", "validate", "list", "--json")
+        self.assertEqual(q.returncode, 0, q.stderr)
+        listed = json.loads(q.stdout)
+        self.assertEqual(listed, self.call(dict(operation="list")))
+        self.assertIs(listed["available"], False)
+        for row in listed["operations"]:
+            self.assertIs(row["available"], False)
+            self.assertIn("pulp-cpp", row["reason"])
+            self.assertIn("matching pulp-cpp beside pulp and pulp-mcp", row["next_step"])
+        q = self.run_cli(*COMPARE, "null", "--json")
+        self.assertEqual(q.returncode, 2, q.stderr)
+        self.refusal(json.loads(q.stdout), self.cli, self.cpp, "binary-missing")
+        self.refusal(self.call(dict(ARGS, mode="null")), self.mcp, self.cpp, "binary-missing")
+        self.assertFalse(self.marker.exists(), "the program on PATH was started")
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_named_build(self):
+        # The installed pair and the default build both look usable.
+        (self.home / "build/tools/cli").mkdir(parents=True)
+        self.trap(self.home / "build/tools/cli" / self.cpp.name, self.version)
+        named = self.home / "named"
+        for project in (False, True):
+            if project:
+                self.checkout()
+            for value in ("missing", str(named)):
+                with self.subTest(project=project, value=value):
+                    self.env["PULP_BUILD_DIR"] = value
+                    listing = self.call(dict(operation="list"))
+                    self.assertIs(listing["available"], False)
+                    for row in listing["operations"]:
+                        self.assertIn("rebuild the MCP build selected by PULP_BUILD_DIR", row["next_step"])
+                    doc = self.call(dict(ARGS, mode="spectral"))
+                    self.assertEqual(doc["exit_code"], 2)
+                    self.assertIn("binary-missing", doc["reason"])
+                    self.assertIn(str(self.home / value), doc["reason"])
+        self.assertFalse(self.marker.exists())
+        engine = named / "tools/cli/Release" / self.cpp.name
+        engine.parent.mkdir(parents=True)
+        shutil.copy2(self.cpp, engine)
+        # A file that cannot run does not hide the engine of this build.
+        blocked = named / "tools/cli" / self.cpp.name
+        blocked.touch()
+        for mode in (0o600, 0o601, 0o610):
+            blocked.chmod(mode)
+            doc = self.call(dict(ARGS, mode="spectral"))
+            self.assertTrue(doc.get("passed"), doc)
+            self.assertEqual(doc["release_pair"]["companion"], str(engine))
+        self.assertFalse(self.marker.exists())
+
     @unittest.skipUnless(os.name == "posix", "uses inherited file descriptors")
     def test_inherited_output(self):
         # A complete-looking response is unsafe while a writer is still alive.
@@ -584,11 +697,35 @@ class AudioRelease(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
     def test_checkout(self):
-        self.fake()
         built = self.checkout_engine()
-        self.cpp.rename(built)
         launcher = built.parents[2] / self.cli.name
         shutil.copy2(self.cli, launcher)
+        shutil.copy2(self.cpp, built)
+        args = [*COMPARE, "spectral", "--tolerance", "-60", "--json"]
+        direct = self.run_cli(*args, command=built)
+        self.assertEqual(direct.returncode, 0, direct.stderr)
+        self.assertNotIn("release_pair", json.loads(direct.stdout))
+        with self.subTest(selection="automatic"):
+            auto = self.run_cli(*args, command=launcher)
+            self.assertEqual(auto.returncode, 0, auto.stderr)
+            self.assertEqual(auto.stdout, direct.stdout)
+        with self.subTest(selection="override"):
+            self.env["PULP_RS_CPP_BINARY"] = str(built)
+            override = self.run_cli(*args, command=launcher)
+            del self.env["PULP_RS_CPP_BINARY"]
+            self.assertEqual(override.returncode, 0, override.stderr)
+            pair = json.loads(override.stdout)["release_pair"]
+            self.assertEqual(pair["selection"], "override")
+            self.assertEqual(pair["companion"], str(built))
+        with self.subTest(selection="same-build MCP"):
+            installed = self.mcp
+            self.mcp = built.parents[1] / "mcp" / installed.name
+            self.mcp.parent.mkdir()
+            shutil.copy2(installed, self.mcp)
+            self.assertEqual(self.call(dict(ARGS, mode="spectral")), json.loads(direct.stdout))
+            self.mcp = installed
+        self.fake()
+        self.cpp.replace(built)
         q = self.run_cli(*COMPARE, "null", "--json", command=launcher)
         self.assertEqual(q.returncode, 0)
         self.source_advice(self.run_cli("version", command=launcher).stderr)
@@ -657,14 +794,15 @@ class AudioRelease(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
     def test_server_source_advice(self):
-        (self.home / "CMakeLists.txt").touch()
-        (self.home / "core").mkdir()
+        self.checkout()
         missing = self.call(dict(ARGS, mode="spectral"))
         self.assertEqual(missing["exit_code"], 2)
         self.source_advice(missing["reason"])
-        (self.home / "CMakeLists.txt").unlink()
+        # A project that only uses Pulp keeps the installed pair.
+        (self.home / "tools/cli/pulp_cli.cpp").unlink()
         self.assertTrue(self.call(dict(ARGS, mode="spectral")).get("passed"))
         self.cpp.unlink()
+        self.assertNotIn("Rebuild", self.call(dict(ARGS, mode="spectral"))["reason"])
         self.cli.unlink()
         orphaned = self.call(dict(ARGS, mode="spectral"))
         self.assertEqual(orphaned["exit_code"], 2)

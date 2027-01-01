@@ -4,6 +4,7 @@
 // and stored artifact bundles using the reusable pulp::audio-analysis lib —
 // it does NOT instantiate a Processor because the generic CLI is not tied to
 // a plugin. Verbs:
+//   list [--json]                          List checks and prerequisites
 //   summarize <file.wav> [--json]          — agent-readable signal summary
 //   doctor    <file.wav> [--thd] [--response f1,f2,...] [options]
 //   compare   <reference.wav> <candidate.wav> [--mode null|spectral] [--tolerance <dbfs>] [--json]

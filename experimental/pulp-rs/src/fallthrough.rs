@@ -186,7 +186,7 @@ fn executable_candidates(dir: &Path, name: &str, windows: bool) -> Vec<PathBuf> 
     candidates
 }
 
-fn is_file_executable(path: &Path) -> bool {
+pub(crate) fn is_file_executable(path: &Path) -> bool {
     let Ok(md) = std::fs::metadata(path) else {
         return false;
     };
@@ -195,8 +195,11 @@ fn is_file_executable(path: &Path) -> bool {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        md.permissions().mode() & 0o111 != 0
+        // An execute bit for somebody else does not help this user.
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::CString::new(path.as_os_str().as_bytes())
+            // SAFETY: the pointer is a valid C string for the whole call.
+            .is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::X_OK) } == 0)
     }
     #[cfg(not(unix))]
     {
