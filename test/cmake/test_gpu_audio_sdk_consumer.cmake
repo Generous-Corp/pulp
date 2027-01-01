@@ -95,6 +95,7 @@ file(WRITE "${_root}/src/lifecycle_probe.cpp" [=[
 #include <pulp/gpu_audio/gpu_audio_capability.hpp>
 #include <pulp/gpu_audio/gpu_audio_node.hpp>
 #include <pulp/gpu_audio/gpu_audio_status.hpp>
+#include <pulp/gpu_audio/gpu_audio_session.hpp>
 #include <pulp/gpu_audio/gpu_audio_transport.hpp>
 #include <algorithm>
 #include <cstdint>
@@ -130,6 +131,8 @@ public:
 int main() {
     ProbeNode node;
     GpuAudioTransport transport;
+    GpuAudioSession session;
+    session.stop();
     if (!node.prepare() || !transport.prepare(&node, {.ring_blocks = 8})) return 10;
     const auto report = transport.capability_report();
     if (report.path != GpuAudioExecutionPath::Staged ||

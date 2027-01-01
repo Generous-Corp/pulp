@@ -849,6 +849,9 @@ pulp_add_test_suite(pulp-test-convolver-non-uniform GROUP pulp-test-group-core-s
 # On UNIX the callback probe traps locks as well as allocations.
 pulp_add_test_suite(pulp-test-gpu-audio-transport
     SOURCES test_gpu_audio_transport.cpp
+            ${CMAKE_SOURCE_DIR}/core/gpu_audio/src/gpu_audio_session.cpp
+            ${CMAKE_SOURCE_DIR}/core/gpu_audio/src/detail/a2_running_facts.cpp
+            ${CMAKE_SOURCE_DIR}/core/gpu_audio/src/detail/a2_calibration_record.cpp
             $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
             $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>
             ${CMAKE_SOURCE_DIR}/core/gpu_audio/src/gpu_audio_transport.cpp
@@ -857,7 +860,7 @@ pulp_add_test_suite(pulp-test-gpu-audio-transport
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/include
                  ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
     COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
-pulp_test_spawns(pulp-test-gpu-audio-transport NONE REASON "forks itself without exec and loads nothing the tree builds")
+pulp_test_spawns(pulp-test-gpu-audio-transport NONE REASON "runs another copy of itself to test concurrent log writers")
 
 # Capability and program validators, plus the transport's refusal of a
 # shape those validators would reject. GPU-agnostic, like the transport suite.

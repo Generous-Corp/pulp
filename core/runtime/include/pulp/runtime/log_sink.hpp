@@ -82,6 +82,11 @@ class FileLogSink {
 
     void write(LogLevel level, std::string_view category, std::string_view message) const;
 
+    /// Append one preformatted record, adding a newline. Reject embedded line
+    /// breaks, NUL, records over 8 KiB and records too large for the file.
+    /// Returns false on invalid input or a storage failure.
+    bool write_line(std::string_view record) const;
+
     /// The sink function for `set_log_sink`.
     LogSink sink() const;
     operator LogSink() const {

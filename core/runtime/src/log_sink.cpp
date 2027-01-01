@@ -221,8 +221,9 @@ bool FileLogSink::Impl::open_file_locked(std::string* error) {
         ::close(fd);
         fd = -1;
     }
-    const int opened = ::openat(dir_fd, options.file_name.c_str(),
-                                O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+    const int opened =
+        ::openat(dir_fd, options.file_name.c_str(),
+                 O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
     if (opened < 0) {
         set_error(error, errno == ELOOP
                              ? "log file is a symlink: " + (dir / options.file_name).string()
@@ -437,6 +438,24 @@ std::optional<FileLogSink> FileLogSink::open(FileLogSinkOptions options, std::st
 
 void FileLogSink::write(LogLevel level, std::string_view category, std::string_view message) const {
     impl_->write(level, category, message);
+}
+
+bool FileLogSink::write_line(std::string_view record) const {
+    if (record.empty() || record.size() > kMaxRecordBytes ||
+        record.size() >= impl_->options.max_file_bytes ||
+        record.find_first_of("\r\n\0", 0, 3) != record.npos)
+        return false;
+    std::string line(record);
+    line += '\n';
+    std::lock_guard guard(impl_->mutex);
+    const auto room = impl_->options.max_file_bytes - line.size();
+    if (impl_->size > room)
+        impl_->rotate_locked();
+    if (impl_->size > room || !impl_->append_locked(line)) {
+        ++impl_->dropped;
+        return false;
+    }
+    return true;
 }
 
 LogSink FileLogSink::sink() const {

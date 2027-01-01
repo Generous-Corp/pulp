@@ -521,3 +521,23 @@ TEST_CASE("FileLogSink keeps writing to its directory after the path is swapped 
 }
 
 #endif
+
+TEST_CASE("FileLogSink preserves preformatted lines and refuses forged records",
+          "[log_sink][file]") {
+    TempDir tmp;
+    auto opts = options_in(tmp.path / "logs");
+    opts.max_file_bytes = 4;
+    opts.max_files = 2;
+    auto sink = FileLogSink::open(opts);
+    REQUIRE(sink);
+    CHECK_FALSE(sink->write_line("a\nb"));
+    CHECK_FALSE(sink->write_line("a\rb"));
+    CHECK_FALSE(sink->write_line(std::string_view("a\0b", 3)));
+    CHECK_FALSE(sink->write_line("1234"));
+    REQUIRE(sink->write_line("123"));
+    REQUIRE(sink->write_line("{}"));
+    REQUIRE(sink->write_line("[]"));
+    CHECK(slurp(sink->path()) == "[]\n");
+    CHECK(slurp(sink->rotated_path(1)) == "{}\n");
+    CHECK_FALSE(fs::exists(sink->rotated_path(2)));
+}

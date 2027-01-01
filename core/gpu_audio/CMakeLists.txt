@@ -28,6 +28,7 @@ file(GLOB _pulp_gpu_audio_public_headers CONFIGURE_DEPENDS
 target_sources(pulp-gpu-audio
     PRIVATE
         src/gpu_audio_transport.cpp
+        src/gpu_audio_session.cpp
         # The force seam and adapter-facts cache; Dawn-free, built everywhere.
         src/gpu_audio_availability.cpp
         src/gpu_convolution_reverb.cpp

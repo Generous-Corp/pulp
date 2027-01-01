@@ -3433,3 +3433,192 @@ TEST_CASE(
     os_release(usable);
 }
 #endif
+
+#if PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS
+#include <pulp/gpu_audio/gpu_audio_session.hpp>
+#include <pulp/platform/special_dir.hpp>
+#include "support/unique_temp_dir.hpp"
+#include <choc/text/choc_JSON.h>
+#include <fstream>
+#include <sys/stat.h>
+#include <spawn.h>
+
+namespace {
+namespace fs = std::filesystem;
+using pulp::platform::SpecialDir;
+using pulp::test::wait_for_condition;
+struct SessionHome {
+    fs::path base = pulp::test::make_unique_temp_dir("gpu-sessions");
+    fs::path folder = base / "PulpGPU" / "Example";
+    fs::path live = folder / "0.jsonl";
+    SessionHome() {
+        pulp::platform::set_special_dir_override(SpecialDir::logs, base);
+    }
+    ~SessionHome() {
+        pulp::platform::clear_special_dir_overrides();
+        std::error_code ec;
+        fs::remove_all(base, ec);
+    }
+};
+
+constexpr GpuAudioSessionInfo info{
+    "Example", "1.0", "CLAP", "Host", "2.1", 1, GpuAudioProgramKind::Neural, {42}};
+std::string read_log(const fs::path& path) {
+    std::ifstream input(path);
+    return {std::istreambuf_iterator<char>(input), {}};
+}
+
+// Sequential consistency orders the writer's entry and the destructor's join.
+std::atomic<int> barrier{0}, writes{0};
+} // namespace
+
+namespace pulp::gpu_audio {
+void session_write_probe(bool joining) {
+    if (!joining)
+        ++writes;
+    int expected = joining ? 2 : 1;
+    if (barrier.compare_exchange_strong(expected, expected + 1) && !joining &&
+        !wait_for_condition([] { return barrier == 3; }))
+        barrier = -1;
+}
+} // namespace pulp::gpu_audio
+
+TEST_CASE("GPU session records late rejection and recovery while processing", "[gpu_session]") {
+    SessionHome home;
+    HealthHarness h;
+    GpuAudioSession log;
+    REQUIRE(log.start(h.transport, info));
+    REQUIRE(wait_for_condition([&] { return read_log(home.live).ends_with("\n"); }));
+    h.node.realtime_status = detail::kRealtimeGpuMissed;
+    size_t allocations;
+    {
+        pulp::test::ScopedRtProcessProbe probe;
+        for (int i = 0; i < 32; ++i)
+            h.callback();
+        allocations = probe.allocation_count();
+    }
+    CHECK(allocations == 0);
+    h.node.health.terminal_counts[static_cast<size_t>(GpuAudioTerminalDisposition::LateRejected)] =
+        1;
+    h.transport.pump();
+    REQUIRE(wait_for_condition([&] {
+        return read_log(home.live).find("\"observation\":\"late_rejected\"") != std::string::npos;
+    }));
+    h.node.inject_recovery(GpuAudioRecoveryReason::ProviderFailure, 33);
+    h.transport.pump();
+    log.stop();
+    const auto rows = read_log(home.live);
+    CHECK(rows.find("\"recovery\":\"provider_failure\"") != std::string::npos);
+    CHECK(rows.find("\"running\":\"cpu\"") != std::string::npos);
+    CHECK(rows.find("\"cpu_fallback_blocks\":32") != std::string::npos);
+    CHECK(rows.find("\"late_rejected\":1") != std::string::npos);
+    CHECK(rows.find("\"latency_samples\":64") != std::string::npos);
+    CHECK((fs::status(home.folder).permissions() & fs::perms::all) == fs::perms::owner_all);
+    CHECK((fs::status(home.live).permissions() & fs::perms::all) ==
+          (fs::perms::owner_read | fs::perms::owner_write));
+}
+
+TEST_CASE("GPU session is inert unless explicitly started with public metadata", "[gpu_session]") {
+    SessionHome home;
+    HealthHarness h;
+    const auto before = writes.load();
+    {
+        GpuAudioSession log;
+        for (auto invalid : {"../path", "sk-example", "user@example.org", "token=value"}) {
+            auto bad = info;
+            bad.plugin = invalid;
+            CHECK_FALSE(log.start(h.transport, bad));
+        }
+        h.callback();
+    }
+    CHECK(writes == before);
+    CHECK(fs::is_empty(home.base));
+    GpuAudioSession log;
+    REQUIRE(log.start(h.transport, info));
+    log.stop();
+    REQUIRE(fs::exists(home.live));
+    REQUIRE(chmod(home.folder.c_str(), 0500) == 0);
+    REQUIRE(log.start(h.transport, info));
+    log.stop();
+    CHECK(writes == before + 1);
+    CHECK_FALSE(fs::exists(home.folder / "1.jsonl"));
+    CHECK(chmod(home.folder.c_str(), 0700) == 0);
+}
+
+TEST_CASE("GPU session joins an in-flight write before returning", "[gpu_session]") {
+    SessionHome home;
+    HealthHarness h;
+    {
+        GpuAudioSession log;
+        barrier = 1;
+        REQUIRE(log.start(h.transport, info));
+        REQUIRE(wait_for_condition([] { return barrier == 2; }));
+    }
+    CHECK(barrier.exchange(0) == 3);
+    CHECK(read_log(home.live).ends_with("}\n"));
+}
+
+TEST_CASE("GPU session concurrent process writer", "[.gpu_session_child]") {
+    const auto* root = std::getenv("PULP_TEST_SESSION_ROOT");
+    if (!root)
+        return;
+    pulp::platform::set_special_dir_override(SpecialDir::logs, root);
+    HealthHarness h;
+    GpuAudioSession log;
+    REQUIRE(log.start(h.transport, info));
+}
+
+TEST_CASE("GPU session locks survive rotation and separate processes", "[gpu_session]") {
+    SessionHome home;
+    HealthHarness h;
+    GpuAudioSession first, second;
+    REQUIRE(first.start(h.transport, info));
+    REQUIRE(wait_for_condition([&] { return read_log(home.live).ends_with("\n"); }));
+    // Make the active slot the oldest so only its lock prevents reuse.
+    fs::last_write_time(home.live, fs::file_time_type::clock::now() - std::chrono::hours(1));
+    for (int i = 1; i < 8; ++i) {
+        const auto path = home.folder / (std::to_string(i) + ".jsonl");
+        std::ofstream{path};
+        fs::last_write_time(path, fs::file_time_type::clock::now() + std::chrono::hours(i));
+    }
+    REQUIRE(second.start(h.transport, info));
+    REQUIRE(wait_for_condition([&] { return read_log(home.folder / "1.jsonl").ends_with("\n"); }));
+    const auto executable = pulp::platform::special_dir(SpecialDir::current_executable);
+    auto env = "PULP_TEST_SESSION_ROOT=" + home.base.string();
+    auto exe = executable.string();
+    std::string filter = "[.gpu_session_child]";
+    char* args[] = {exe.data(), filter.data(), nullptr};
+    char* environment[] = {env.data(), nullptr};
+    pid_t child{};
+    REQUIRE(posix_spawn(&child, exe.c_str(), nullptr, nullptr, args, environment) == 0);
+    int status{};
+    REQUIRE(waitpid(child, &status, 0) == child);
+    REQUIRE(status == 0);
+    first.stop();
+    second.stop();
+    std::vector<std::string> ids;
+    for (int i = 0; i < 3; ++i) {
+        const auto row = read_log(home.folder / (std::to_string(i) + ".jsonl"));
+        REQUIRE(std::count(row.begin(), row.end(), '\n') == 1);
+        const auto value = choc::json::parse(row);
+        ids.emplace_back(value["session"].getString());
+    }
+    std::sort(ids.begin(), ids.end());
+    CHECK(std::unique(ids.begin(), ids.end()) == ids.end());
+    for (int i = 0; i < 8; ++i) {
+        const auto path = home.folder / (std::to_string(i) + ".jsonl");
+        std::ofstream(path) << std::string(256 * 1024 - 1, ' ') << '\n';
+        REQUIRE(chmod(path.c_str(), 0600) == 0);
+    }
+    REQUIRE(first.start(h.transport, info));
+    first.stop();
+    size_t files = 0;
+    for (auto& f : fs::directory_iterator(home.folder)) {
+        if (f.path().extension() != ".lock") {
+            CHECK(f.file_size() <= 256 * 1024);
+            ++files;
+        }
+    }
+    CHECK(files == 9);
+}
+#endif
