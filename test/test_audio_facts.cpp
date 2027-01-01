@@ -97,14 +97,10 @@ TEST_CASE("tail growth allows steady ripple and silence after a signal", "[audio
 }
 
 TEST_CASE("decoded fixtures exercise each intended negative control", "[audio][facts][gate]") {
-    const auto non_finite = facts_for("non_finite.wav");
-    CHECK(non_finite.has_non_finite);
-
-    const auto rising_tail = facts_for("rising_tail.wav");
-    CHECK(rising_tail.tail_growth_db == Catch::Approx(20.0 * std::log10(0.25 / 0.02)));
-
-    const auto clipped = facts_for("click_track.wav");
-    CHECK(clipped.clipped_fraction > 0.0);
+    CHECK(facts_for("non_finite.wav").has_non_finite);
+    CHECK(facts_for("rising_tail.wav").tail_growth_db ==
+          Catch::Approx(20.0 * std::log10(0.25 / 0.02)));
+    CHECK(facts_for("click_track.wav").clipped_fraction > 0.0);
 }
 
 TEST_CASE("facts retain the largest per-channel DC offset", "[audio][facts]") {
