@@ -51,17 +51,27 @@ Get-Content -Raw $env:TEST_INSTALLER | Invoke-Expression
 
 $script:failures = 0
 $script:number = 0
-function Test-Install($What, $Status, $Sums, $Allow, $Installs, $Message, $Existing = $false) {
+function Test-Install($What, $Status, $Sums, $Allow, $Installs, $Message, $Existing = $false,
+                      $Locked = '', $MissingLauncher = $false, $Running = $false) {
     $script:number++
     $target = "$work\install$script:number"
     $tools = 'pulp.exe', 'pulp-cpp.exe', 'pulp-mcp.exe'
     $before = @{}
+    $attributes = @{}
+    $lock = $null
+    $child = $null
     if ($Existing) {
         New-Item -ItemType Directory -Path $target | Out-Null
         foreach ($tool in $tools) {
             $path = Join-Path $target $tool
-            Set-Content -LiteralPath $path -Value "previous $tool" -Encoding Ascii
+            if ($MissingLauncher -and $tool -eq 'pulp.exe') { continue }
+            if ($Running -and $tool -eq 'pulp-mcp.exe') {
+                Copy-Item -LiteralPath "$work\payload\$tool" -Destination $path
+            } else {
+                Set-Content -LiteralPath $path -Value "previous $tool" -Encoding Ascii
+            }
             $before[$tool] = (Get-FileHash -LiteralPath $path).Hash
+            $attributes[$tool] = [IO.File]::GetAttributes($path)
         }
     }
     Set-Content "$work\status" $Status
@@ -69,15 +79,35 @@ function Test-Install($What, $Status, $Sums, $Allow, $Installs, $Message, $Exist
     $env:PULP_ALLOW_UNVERIFIED = $Allow
     $env:PULP_INSTALL_DIR = $target
     $env:TEST_NO_SERVER = if ($Status -eq 0) { '1' } else { '' }
-    $ErrorActionPreference = 'Continue'
-    $said = & $shell -NoProfile -ExecutionPolicy Bypass -File "$work\run.ps1" 2>&1 | Out-String
-    $code = $LASTEXITCODE
-    $ErrorActionPreference = 'Stop'
+    try {
+        if ($Locked) {
+            # Permit inspection but deny delete sharing during the real replacement.
+            $lock = [IO.File]::Open("$target\$Locked", 'Open', 'Read', 'ReadWrite')
+        }
+        if ($Running) {
+            $child = Start-Process -FilePath "$target\pulp-mcp.exe" -ArgumentList '--held' -PassThru -NoNewWindow
+        }
+        $ErrorActionPreference = 'Continue'
+        $said = & $shell -NoProfile -ExecutionPolicy Bypass -File "$work\run.ps1" 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($child -and $child.HasExited) { throw 'The running tool fixture exited too soon.' }
+    } finally {
+        if ($lock) { $lock.Dispose() }
+        if ($child) {
+            if (!$child.HasExited) { $child.Kill(); $child.WaitForExit() }
+            $child.Dispose()
+        }
+    }
     $changed = @()
+    if (Test-Path -LiteralPath "$target\.pulp-install") { $changed += 'staging files' }
     foreach ($tool in $tools) {
         $path = Join-Path $target $tool
         $present = Test-Path -LiteralPath $path -PathType Leaf
-        if ($Existing) {
+        if ($before.ContainsKey($tool)) {
+            if (!$Installs -and $present -and [IO.File]::GetAttributes($path) -ne $attributes[$tool]) {
+                $changed += "$tool attributes"
+            }
             $expected = if ($Installs) { (Get-FileHash -LiteralPath "$work\payload\$tool").Hash } else { $before[$tool] }
             if (!$present -or (Get-FileHash -LiteralPath $path).Hash -ne $expected) { $changed += $tool }
         } elseif (!$Installs -and $present) {
@@ -117,10 +147,15 @@ try {
 class Fixture {
     static int Main(string[] args) {
         string name = System.IO.Path.GetFileNameWithoutExtension(System.Environment.GetCommandLineArgs()[0]);
+        if (args.Length == 1 && args[0] == "--held") { System.Threading.Thread.Sleep(90000); return 0; }
         if (args.Length != 1 || args[0] != (name == "pulp-cpp" ? "version" : "--version")) return 2;
         string prefix = name == "pulp-cpp" ? "Pulp SDK version: " : name == "pulp-mcp" ? "pulp-mcp " : "";
         System.Console.WriteLine(prefix + (name == System.Environment.GetEnvironmentVariable("PULP_TEST_OLD") ? "1.309.0" : System.Environment.GetEnvironmentVariable("PULP_VERSION")));
-        return name == System.Environment.GetEnvironmentVariable("PULP_TEST_FAIL") ? 3 : 0;
+        if (name == System.Environment.GetEnvironmentVariable("PULP_TEST_FAIL")) {
+            System.Console.Error.WriteLine("cannot load fixture.dll");
+            return 3;
+        }
+        return 0;
     }
 }
 '@
@@ -160,13 +195,18 @@ class Fixture {
     $env:PULP_VERSION = '1.310.0'
     Test-Install 'complete release' 200 "$right  $name" 0 $true 'Pulp CLI installed successfully'
     Test-Install 'complete upgrade replaces all tools' 200 "$right  $name" 0 $true 'Pulp CLI installed successfully' $true
+    foreach ($lockName in 'pulp-cpp.exe', 'pulp-mcp.exe') {
+        Test-Install "locked $lockName restores tools" 200 "$right  $name" 0 $false 'Cannot replace' $true $lockName
+    }
+    Test-Install 'locked final tool removes new launcher' 200 "$right  $name" 0 $false 'Cannot replace' $true 'pulp-mcp.exe' $true
+    Test-Install 'running server keeps tools' 200 "$right  $name" 0 $false 'Close any running' $true -Running $true
     foreach ($tool in 'pulp', 'pulp-cpp', 'pulp-mcp') {
         $env:PULP_TEST_OLD = $tool
         Test-Install "wrong $tool release" 200 "$right  $name" 0 $false "$tool.exe does not match"
         Test-Install "wrong $tool keeps installed tools" 200 "$right  $name" 0 $false "$tool.exe does not match" $true
         Remove-Item Env:PULP_TEST_OLD
         $env:PULP_TEST_FAIL = $tool
-        Test-Install "failed $tool version keeps installed tools" 200 "$right  $name" 0 $false 'Version check failed' $true
+        Test-Install "failed $tool version keeps installed tools" 200 "$right  $name" 0 $false 'cannot load fixture.dll' $true
         Remove-Item Env:PULP_TEST_FAIL
     }
 } finally {

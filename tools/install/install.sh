@@ -32,10 +32,16 @@ INSTALL_DIR="${PULP_INSTALL_DIR:-$HOME/.pulp/bin}"
 VERSION="${PULP_VERSION:-latest}"
 NO_MODIFY_PATH="${PULP_NO_MODIFY_PATH:-0}"
 
-for arg in "$@"; do
+while [ "$#" -gt 0 ]; do
+    arg=$1
+    shift
     case "$arg" in
+        --version=)  echo "Error: --version needs a value." >&2; exit 2 ;;
         --version=*) VERSION="${arg#*=}" ;;
-        --version)   shift; VERSION="$1" ;;
+        --version)
+            case "${1:-}" in ""|-*) echo "Error: --version needs a value." >&2; exit 2 ;; esac
+            VERSION=$1
+            shift ;;
         --dir=)      echo "Error: --dir needs a value. Use --dir=. for the current directory." >&2
                      exit 2 ;;
         --dir=*)     INSTALL_DIR="${arg#*=}" ;;
@@ -64,6 +70,8 @@ for arg in "$@"; do
             echo ""
             echo "Scope:"
             echo "  Current releases require matching pulp, pulp-cpp and pulp-mcp."
+            echo "  Close running tools first. If replacement fails, the installer"
+            echo "  tries to restore your files and reports any saved originals."
             echo "  Installs CLI tools and requests the matching SDK by default."
             echo "  Does not install Shipyard or GitHub CLI (gh)."
             exit 0
@@ -236,13 +244,14 @@ probe_release() (
     unset PULP_USE_CPP PULP_RS_CPP_BINARY PULP_RS_CLI_VERSION PULP_UPGRADE_INSTALL_TARBALL_DIR
     export PULP_UPDATE_CHECK_DISABLED=1 PULP_NO_UPDATE_CHECK=1 PULP_HOME="$TMP_DIR/probe-home"
     ulimit -f 16
-    "$1" "$2" </dev/null >../version.out 2>/dev/null &
+    "$1" "$2" </dev/null >../version.out 2>../version.err &
     pid=$!
     tries=0
     while kill -0 "$pid" 2>/dev/null; do
         if [ "$tries" -ge 300 ]; then
             kill -KILL "$pid" 2>/dev/null || :
             wait "$pid" 2>/dev/null || :
+            echo "Version check timed out after 30 seconds" >../version.err
             exit 1
         fi
         sleep 0.1
@@ -251,6 +260,13 @@ probe_release() (
     wait "$pid" || exit 1
     sed -n '1p' ../version.out
 )
+
+# Loader failures often identify the missing shared library. Keep the
+# native diagnostic on one line and strip terminal control characters.
+probe_failed() {
+    detail=$(LC_ALL=C tr '[:cntrl:]' ' ' < "$TMP_DIR/version.err" | head -c 768)
+    refuse_release "Cannot run $1${detail:+ ($detail)}"
+}
 
 EXPECTED_VERSION=${VERSION#v}
 if [ "$VERSION" = latest ] && [ -z "${PULP_INSTALL_ARCHIVE:-}" ]; then
@@ -273,7 +289,7 @@ for tool in pulp pulp-cpp pulp-mcp; do
     fi
 done
 if [ -z "$LAYOUT" ]; then
-    LAUNCHER=$(probe_release ./pulp --version) || refuse_release "Cannot run pulp --version"
+    LAUNCHER=$(probe_release ./pulp --version) || probe_failed "pulp --version"
     printf '%s\n' "$LAUNCHER" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' ||
         refuse_release "Invalid pulp version"
     if [ "$EXPECTED_VERSION" != latest ] && [ "$LAUNCHER" != "$EXPECTED_VERSION" ]; then
@@ -282,12 +298,12 @@ if [ -z "$LAYOUT" ]; then
     EXPECTED_VERSION=$LAUNCHER
 fi
 if [ -f "$TMP_DIR/verify/pulp-cpp" ]; then
-    CPP=$(probe_release ./pulp-cpp version) || refuse_release "Cannot run pulp-cpp version"
+    CPP=$(probe_release ./pulp-cpp version) || probe_failed "pulp-cpp version"
     [ "$CPP" = "Pulp SDK version: $EXPECTED_VERSION" ] ||
         refuse_release "pulp-cpp does not match pulp $EXPECTED_VERSION"
 fi
 if [ -f "$TMP_DIR/verify/pulp-mcp" ]; then
-    MCP=$(probe_release ./pulp-mcp --version) || refuse_release "Cannot run pulp-mcp --version"
+    MCP=$(probe_release ./pulp-mcp --version) || probe_failed "pulp-mcp --version"
     [ "$MCP" = "pulp-mcp $EXPECTED_VERSION" ] ||
         refuse_release "pulp-mcp does not match pulp $EXPECTED_VERSION"
 fi
@@ -297,49 +313,109 @@ mkdir -p "$INSTALL_DIR"
 echo "Extracting to $INSTALL_DIR..."
 CONTROL_BROKER_STAGE=""
 CONTROL_PAYLOAD_HAS_COMPANIONS=0
-ARCHIVE_MEMBERS=$(tar -tzf "$TMP_DIR/pulp.tar.gz")
-if printf '%s\n' "$ARCHIVE_MEMBERS" | grep -qx 'pulp-control-broker'; then
-    mkdir -p "$TMP_DIR/control-broker-stage"
-    if printf '%s\n' "$ARCHIVE_MEMBERS" | grep -qx 'pulp-control-standalone-host' && \
-       printf '%s\n' "$ARCHIVE_MEMBERS" | grep -qx \
-           'pulp-control-standalone-host.inspector-capabilities.json' && \
-       printf '%s\n' "$ARCHIVE_MEMBERS" | grep -qx 'libwgpu_native.dylib'; then
-        tar xzf "$TMP_DIR/pulp.tar.gz" \
-            -C "$TMP_DIR/control-broker-stage" \
-            pulp-control-broker \
-            pulp-control-standalone-host \
-            pulp-control-standalone-host.inspector-capabilities.json \
-            libwgpu_native.dylib
-        CONTROL_PAYLOAD_HAS_COMPANIONS=1
-    else
-        # Historical broker-bearing releases predate the companion host. Their
-        # own archived CLI still owns the legacy broker-only transaction.
-        tar xzf "$TMP_DIR/pulp.tar.gz" \
-            -C "$TMP_DIR/control-broker-stage" pulp-control-broker
-    fi
+if [ -f "$TMP_DIR/verify/pulp-control-broker" ]; then
+    mkdir "$TMP_DIR/control-broker-stage"
     CONTROL_BROKER_STAGE="$TMP_DIR/control-broker-stage/pulp-control-broker"
-    CONTROL_STANDALONE_HOST_STAGE="$TMP_DIR/control-broker-stage/pulp-control-standalone-host"
-    CONTROL_STANDALONE_MANIFEST_STAGE="$TMP_DIR/control-broker-stage/pulp-control-standalone-host.inspector-capabilities.json"
-    CONTROL_STANDALONE_RUNTIME_STAGE="$TMP_DIR/control-broker-stage/libwgpu_native.dylib"
-    # The Rust installer owns the broker transaction and, for current
-    # releases, the host closure. The shared WebGPU runtime is ALSO ordinary
-    # payload: pulp-cpp, pulp-mcp and pulp-import-design load it from this
-    # directory (@loader_path), and the broker transaction installs it only
-    # when activation succeeds. Extracting it here means a failed or refused
-    # activation rolls back to this release's runtime instead of to none.
-    if [ "$CONTROL_PAYLOAD_HAS_COMPANIONS" = "1" ]; then
-        tar --exclude='pulp-control-broker' \
-            --exclude='pulp-control-standalone-host' \
-            --exclude='pulp-control-standalone-host.inspector-capabilities.json' \
-            -xzf "$TMP_DIR/pulp.tar.gz" -C "$INSTALL_DIR"
-    else
-        tar --exclude='pulp-control-broker' \
-            -xzf "$TMP_DIR/pulp.tar.gz" -C "$INSTALL_DIR"
+    mv "$TMP_DIR/verify/pulp-control-broker" "$CONTROL_BROKER_STAGE"
+    if [ -f "$TMP_DIR/verify/pulp-control-standalone-host" ] &&
+       [ -f "$TMP_DIR/verify/pulp-control-standalone-host.inspector-capabilities.json" ] &&
+       [ -f "$TMP_DIR/verify/libwgpu_native.dylib" ]; then
+        CONTROL_PAYLOAD_HAS_COMPANIONS=1
+        CONTROL_STANDALONE_HOST_STAGE="$TMP_DIR/control-broker-stage/pulp-control-standalone-host"
+        CONTROL_STANDALONE_MANIFEST_STAGE="$CONTROL_STANDALONE_HOST_STAGE.inspector-capabilities.json"
+        CONTROL_STANDALONE_RUNTIME_STAGE="$TMP_DIR/control-broker-stage/libwgpu_native.dylib"
+        mv "$TMP_DIR/verify/pulp-control-standalone-host" "$CONTROL_STANDALONE_HOST_STAGE"
+        mv "$TMP_DIR/verify/pulp-control-standalone-host.inspector-capabilities.json" "$CONTROL_STANDALONE_MANIFEST_STAGE"
+        # The CLI also needs the runtime when optional activation fails.
+        cp -p "$TMP_DIR/verify/libwgpu_native.dylib" "$CONTROL_STANDALONE_RUNTIME_STAGE"
     fi
-else
-    tar xzf "$TMP_DIR/pulp.tar.gz" -C "$INSTALL_DIR"
 fi
-chmod +x "$INSTALL_DIR/pulp"
+
+# Keep the originals on the same volume. A missing staged file records
+# a completed rename even when a signal arrives before the next command.
+finish_install() {
+    trap '' HUP INT TERM
+    trap - EXIT
+    set +e
+    restore_failed=0
+    if [ "$swapping" = 1 ]; then
+        echo "Error: installation interrupted. Restoring the previous tools." >&2
+        while IFS= read -r record; do
+            member=${record#?}
+            [ ! -e "$stage/new/$member" ] || continue
+            case "$record" in
+                R*) mv -f "$stage/old/$member" "$INSTALL_DIR/$member" || restore_failed=1 ;;
+                A*) rm -f "$INSTALL_DIR/$member" || restore_failed=1 ;;
+            esac
+        done < "$stage/files"
+        while IFS= read -r member; do
+            [ ! -d "$INSTALL_DIR/$member" ] || rmdir "$INSTALL_DIR/$member" || restore_failed=1
+        done < "$stage/undo-dirs"
+    fi
+    if [ "$restore_failed" = 1 ]; then
+        echo "Error: restore incomplete. Recover the remaining originals from $stage/old." >&2
+    else
+        rm -r "$stage" </dev/null
+    fi
+    rm -r "$TMP_DIR" </dev/null
+    exit "$1"
+}
+
+stage="$INSTALL_DIR/.pulp-install"
+swapping=0
+if ! mkdir -m 700 "$stage"; then
+    refuse_release "Cannot reserve $stage. Check for another install or saved originals in $stage/old"
+fi
+trap 'finish_install $?' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir "$stage/old" "$stage/new"
+# Reject links, special files and ambiguous line-delimited paths before
+# following any member into a live directory.
+invalid=$(cd "$TMP_DIR/verify" && find . \( -name '*
+*' -o \( ! -type d ! -type f \) \) -print)
+[ -z "$invalid" ] || refuse_release "Unsupported archive path $invalid"
+cp -pR "$TMP_DIR/verify/." "$stage/new/"
+(cd "$stage/new" && find . ! -name . -print) > "$stage/list"
+LC_ALL=C sort "$stage/list" > "$stage/ordered"
+: > "$stage/files"
+: > "$stage/dirs"
+while IFS= read -r entry; do
+    member=${entry#./}
+    live="$INSTALL_DIR/$member"
+    if [ -L "$live" ] || [ "$live" -ef "$stage" ]; then
+        refuse_release "Unsafe destination $live"
+    fi
+    if [ -d "$stage/new/$member" ]; then
+        if [ ! -d "$live" ]; then
+            [ ! -e "$live" ] || refuse_release "Expected a directory at $live"
+            printf '%s\n' "$member" >> "$stage/dirs"
+        fi
+        mkdir "$stage/old/$member"
+    else
+        # Record replacements separately from additions. An inaccessible
+        # backup must never be mistaken for a previously absent tool.
+        action=A
+        if [ -e "$live" ]; then
+            [ -f "$live" ] || refuse_release "Expected a regular file at $live"
+            ln "$live" "$stage/old/$member" || refuse_release "Cannot save $live"
+            action=R
+        fi
+        printf '%s%s\n' "$action" "$member" >> "$stage/files"
+    fi
+done < "$stage/ordered"
+
+LC_ALL=C sort -r "$stage/dirs" > "$stage/undo-dirs"
+swapping=1
+while IFS= read -r member; do
+    mkdir "$INSTALL_DIR/$member"
+done < "$stage/dirs"
+while IFS= read -r record; do
+    member=${record#?}
+    mv -f "$stage/new/$member" "$INSTALL_DIR/$member"
+done < "$stage/files"
+swapping=0
 
 # The broker is deliberately health-only here. The hidden Rust reconciler
 # owns codesign/plist/launchctl validation and rollback; this shell installer

@@ -114,8 +114,13 @@ function Get-PulpToolVersion($Path, $Flag) {
             $Proc.Kill()
             throw "Version check timed out"
         }
-        if ($Proc.ExitCode -ne 0 -or !$OutputTask.Wait(1000) -or !$ErrorTask.Wait(1000)) {
-            throw "Version check failed"
+        if (!$OutputTask.Wait(1000) -or !$ErrorTask.Wait(1000)) {
+            throw "Version check failed to close its output"
+        }
+        if ($Proc.ExitCode -ne 0) {
+            $Detail = ($ErrorTask.Result -replace '\p{Cc}+', ' ').Trim()
+            if (!$Detail -and $Proc.ExitCode -eq -1073741515) { $Detail = "A required DLL could not load" }
+            throw "Version check failed ($($Proc.ExitCode)) $($Detail.Substring(0, [Math]::Min(768, $Detail.Length)))"
         }
         return ($OutputTask.Result -split "\r?\n")[0]
     } catch {
@@ -154,6 +159,111 @@ function Confirm-PulpReleaseSet($Folder, $Target) {
     if ($Tools -contains "pulp-mcp.exe" -and
         (Get-PulpToolVersion (Join-Path $Folder "pulp-mcp.exe") "--version") -cne "pulp-mcp $Number") {
         throw "pulp-mcp.exe does not match release $Number. No tools were replaced."
+    }
+}
+
+# A fixed, exclusively created staging directory also protects the backups
+# from a concurrent install or a retry after an incomplete restore.
+function Install-PulpFiles($Source, $Destination) {
+    $Stage = Join-Path $Destination '.pulp-install'
+    try {
+        New-Item -ItemType Directory -Path $Stage -ErrorAction Stop | Out-Null
+    } catch {
+        throw "Cannot reserve $Stage. Check for another install or saved originals in $Stage\old. $_"
+    }
+    $Plan = @()
+    $Swapping = $false
+    $RestoreFailed = $false
+    try {
+        # Inspect parents before children and install the three CLI tools in order.
+        $Items = Get-ChildItem -LiteralPath $Source -Recurse -Force | Sort-Object @{
+            Expression = {
+                if ($_.PSIsContainer) { 0 }
+                elseif ($_.Name -eq 'pulp.exe') { 2 }
+                elseif ($_.Name -eq 'pulp-cpp.exe') { 3 }
+                elseif ($_.Name -eq 'pulp-mcp.exe') { 4 }
+                else { 1 }
+            }
+        }, FullName
+        foreach ($Item in $Items) {
+            $Name = $Item.FullName.Substring($Source.Length + 1)
+            $Live = Join-Path $Destination $Name
+            $New = Join-Path "$Stage\new" $Name
+            $Old = Join-Path "$Stage\old" $Name
+            try {
+                $Previous = Get-Item -LiteralPath $Live -Force -ErrorAction Stop
+            } catch [System.Management.Automation.ItemNotFoundException] {
+                $Previous = $null
+            }
+            if ($Live -eq $Stage -or ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                ($Previous -and (($Previous.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                    $Previous.PSIsContainer -ne $Item.PSIsContainer))) {
+                throw "Unsafe destination $Live. No tools were replaced."
+            }
+            if ($Item.PSIsContainer) {
+                if ($Previous) { continue }
+            } else {
+                if ($Previous) {
+                    try {
+                        [IO.File]::Open($Live, 'Open', 'ReadWrite', 'ReadWrite').Dispose()
+                    } catch {
+                        throw "Cannot open $Live for replacement. Close any running Pulp tools and retry. $_"
+                    }
+                }
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($New))
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Old))
+                [IO.File]::Copy($Item.FullName, $New)
+            }
+            $Plan += [pscustomobject]@{
+                Path = $Live; Staged = $New; Backup = $Old
+                Directory = $Item.PSIsContainer; Exists = [bool]$Previous
+            }
+        }
+        $Swapping = $true
+        foreach ($Step in $Plan) {
+            try {
+                if ($Step.Directory) {
+                    [void][IO.Directory]::CreateDirectory($Step.Path)
+                } elseif ($Step.Exists) {
+                    [IO.File]::Replace($Step.Staged, $Step.Path, $Step.Backup)
+                } else {
+                    [IO.File]::Move($Step.Staged, $Step.Path)
+                }
+            } catch {
+                throw "Cannot replace $($Step.Path). Close any running Pulp tools and retry. $_"
+            }
+        }
+        $Swapping = $false
+    } finally {
+        # PowerShell runs finally on Ctrl+C. Use the actual rename results
+        # so a stop just after a move cannot skip that file during rollback.
+        if ($Swapping) {
+            for ($Index = $Plan.Count - 1; $Index -ge 0; $Index--) {
+                $Step = $Plan[$Index]
+                try {
+                    if ($Step.Directory) {
+                        if ([IO.Directory]::Exists($Step.Path)) { [IO.Directory]::Delete($Step.Path) }
+                    } elseif ([IO.File]::Exists($Step.Backup)) {
+                        if ([IO.File]::Exists($Step.Path)) {
+                            [IO.File]::Replace($Step.Backup, $Step.Path, $Step.Staged)
+                        } else {
+                            [IO.File]::Move($Step.Backup, $Step.Path)
+                        }
+                    } elseif (![IO.File]::Exists($Step.Staged)) {
+                        if ($Step.Exists) { throw "Original unavailable at $($Step.Backup)" }
+                        [IO.File]::Delete($Step.Path)
+                    }
+                } catch {
+                    $RestoreFailed = $true
+                    [Console]::Error.WriteLine("Cannot restore $($Step.Path). $_")
+                }
+            }
+        }
+        if ($RestoreFailed) {
+            [Console]::Error.WriteLine("Restore incomplete. Recover remaining originals from $Stage\old.")
+        } else {
+            Remove-Item -LiteralPath $Stage -Recurse -Force
+        }
     }
 }
 
@@ -196,9 +306,7 @@ try {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 
     Write-Host "Extracting to $InstallDir..."
-    Get-ChildItem -LiteralPath $VerifyDir -Force | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination $InstallDir -Recurse -Force
-    }
+    Install-PulpFiles $VerifyDir $InstallDir
 
     # Avoid launching the installed binary with developer overrides or open stdin.
     $PulpExe = Join-Path $InstallDir "pulp.exe"

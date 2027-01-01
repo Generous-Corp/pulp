@@ -3100,8 +3100,16 @@ Set `PULP_HOME` to relocate the SDK cache, asset cache, and config root.
 The public installers unpack each release in a temporary directory. For
 current releases, the launcher (`pulp`), native engine (`pulp-cpp`) and MCP
 server (`pulp-mcp`) must all report the requested version. A failed check
-leaves the existing tools in place. Retry with the complete archive for
-your platform.
+leaves the existing tools in place. Resolve any missing library named in
+the error, then retry with the complete archive for your platform.
+
+Close running Pulp tools before replacing them. The public installers
+stage files on the destination volume and check the paths first. If a
+replacement fails or you interrupt the installer, it tries to restore
+the previous files. If recovery fails, keep the printed `.pulp-install/old`
+directory. Close any process locking a file, then recover the saved files
+in their original locations before retrying. This protection covers file
+replacement. A later SDK or optional broker failure leaves the CLI installed.
 
 For older pins, the installer requires the engine from 0.78.0 and the server
 from 0.102.0. It checks the version of each companion in the archive even

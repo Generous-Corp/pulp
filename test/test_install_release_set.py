@@ -57,7 +57,8 @@ class ReleaseInstall(unittest.TestCase):
         path.chmod(0o755)
 
     def identities(self):
-        return [(p.stat().st_ino, p.read_bytes()) for p in (self.dest / t for t in TOOLS)]
+        return [(p.stat().st_ino, p.stat().st_mode, p.read_bytes()) if p.exists() else None
+                for p in (self.dest / t for t in TOOLS)]
 
     def install(self, state="skip", version="latest", modify=False, overrides=None, args=()):
         archive = self.home / "release.tar.gz"
@@ -120,6 +121,119 @@ class ReleaseInstall(unittest.TestCase):
         self.assertEqual(project.read_text(encoding="utf-8"), "project file")
         self.assertEqual(self.identities(), self.before)
 
+    def test_version_pin_works_in_either_order(self):
+        for args in (("--no-modify-path", "--version", VERSION), ("--version", VERSION, "--no-modify-path")):
+            good = self.install(version="1.310.1", args=args)
+            self.assertEqual(good.returncode, 0, good.stderr)
+            before = self.identities()
+            rejected = self.install(args=[a if a != VERSION else "1.310.1" for a in args])
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("Expected pulp 1.310.1", rejected.stderr)
+            self.assertEqual(self.identities(), before)
+
+    def test_preflight_refuses_unsafe_destinations(self):
+        last = self.dest / "pulp-mcp"
+        last.unlink()
+        last.mkdir()
+        (last / "user-data").write_bytes(b"keep")
+        for kind in ("directory", "symlink"):
+            with self.subTest(kind=kind):
+                if kind == "symlink":
+                    last.rename(self.home / "outside")
+                    last.symlink_to(self.home / "outside" / "user-data")
+                p = self.install()
+                self.assertNotEqual(p.returncode, 0, p.stdout)
+                self.assertIn("pulp-mcp", p.stderr)
+                for name, prior in zip(TOOLS[:2], self.before[:2]):
+                    self.assertEqual((self.dest / name).stat().st_ino, prior[0])
+                self.assertEqual((last if last.is_symlink() else last / "user-data").read_bytes(), b"keep")
+                self.assertEqual(sorted(f.name for f in self.dest.iterdir()), list(TOOLS))
+
+    def fault_at_move(self, tool, fault="fail"):
+        # Let the real rename finish before sending TERM. The shell may
+        # receive it before it executes its next statement.
+        self.executable(self.traps / "mv", r"""#!/bin/sh
+[ "$1" != -f ] || shift
+case "$1" in
+    */new/*)
+        echo "$2" >> "$HOME/moves"
+        if [ "$2" = "$PULP_INSTALL_DIR/$TOOL" ]; then
+            if [ "$FAULT" = interrupt ]; then
+                /bin/mv "$@" || exit 72
+                kill -TERM "$PPID"
+                exit 0
+            fi
+            exit 73
+        fi ;;
+    */old/pulp) [ "$FAULT" != recovery ] || exit 74 ;;
+esac
+exec /bin/mv "$@"
+""")
+        moves = self.home / "moves"
+        moves.unlink(missing_ok=True)
+        p = self.install(overrides=dict(TOOL=tool, FAULT=fault))
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertNotIn("installed successfully", p.stdout)
+        self.assertTrue(moves.is_file(), p.stderr)
+        attempts = moves.read_text(encoding="utf-8").splitlines()
+        self.assertIn(str(self.dest / "pulp"), attempts)
+        self.assertEqual(attempts[-1], str(self.dest / tool))
+        return p
+
+    def test_restore_after_a_late_failure_or_interrupt(self):
+        (self.dest / "pulp").chmod(0o751)
+        (self.dest / "pulp-cpp").chmod(0o555)
+        (self.dest / "pulp-mcp").chmod(0o700)
+        prior = self.identities()
+        for tool in TOOLS[1:]:
+            for fault in ("fail", "interrupt"):
+                with self.subTest(tool=tool, fault=fault):
+                    self.fault_at_move(tool, fault)
+                    self.assertEqual(self.identities(), prior)
+                    self.assertEqual(sorted(f.name for f in self.dest.iterdir()), list(TOOLS))
+
+    def test_restore_partial_and_fresh_installations(self):
+        (self.dest / "pulp").unlink()
+        for fresh in (False, True):
+            if fresh:
+                for name in TOOLS[1:]:
+                    (self.dest / name).unlink()
+            prior = self.identities()
+            self.fault_at_move("pulp-mcp", "interrupt")
+            self.assertEqual(self.identities(), prior)
+            self.assertEqual(sorted(f.name for f in self.dest.iterdir()), [] if fresh else list(TOOLS[1:]))
+
+    def test_restore_other_payloads_without_removing_user_files(self):
+        old = self.dest / "browser_capture"
+        old.mkdir()
+        (old / "user").write_bytes(b"keep")
+        (old / "capture.mjs").write_bytes(b"old")
+        for folder in ("browser_capture", "jsx-runtime"):
+            (self.payload / folder).mkdir()
+            (self.payload / folder / "capture.mjs").write_bytes(b"new")
+        p = self.fault_at_move("pulp-mcp")
+        self.assertEqual(self.identities(), self.before, p.stderr)
+        self.assertEqual((old / "capture.mjs").read_bytes(), b"old")
+        self.assertEqual((old / "user").read_bytes(), b"keep")
+        self.assertEqual(sorted(f.name for f in self.dest.iterdir()), ["browser_capture", *TOOLS])
+        (self.traps / "mv").unlink()
+        good = self.install()
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertEqual((old / "user").read_bytes(), b"keep")
+        self.assertEqual((old / "capture.mjs").read_bytes(), b"new")
+        self.assertEqual((self.dest / "jsx-runtime" / "capture.mjs").read_bytes(), b"new")
+
+    def test_report_preserved_copy_if_restoring_fails(self):
+        p = self.fault_at_move("pulp-mcp", "recovery")
+        backup = self.dest / ".pulp-install" / "old"
+        self.assertIn(str(backup), p.stderr)
+        self.assertEqual(self.identities()[1:], self.before[1:])
+        self.assertEqual((backup / "pulp").read_bytes(), self.before[0][2])
+        (self.traps / "mv").unlink()
+        retry = self.install()
+        self.assertNotEqual(retry.returncode, 0)
+        self.assertEqual((backup / "pulp").read_bytes(), self.before[0][2])
+
     def test_complete_archive_for_a_different_release(self):
         p = self.install(version="1.310.1")
         self.assertNotEqual(p.returncode, 0, p.stdout)
@@ -136,6 +250,19 @@ class ReleaseInstall(unittest.TestCase):
                 self.assertNotEqual(p.returncode, 0, p.stdout)
                 self.assertIn("Invalid Pulp release tag", p.stderr)
                 self.assertEqual(self.identities(), self.before)
+
+    def test_report_a_bounded_loader_error(self):
+        self.executable(self.payload / "pulp-cpp", r"""#!/bin/sh
+printf 'missing libfixture.so\n\033[31m%01800d' 0 >&2
+exit 127
+""")
+        p = self.install()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("Cannot run pulp-cpp version", p.stderr)
+        self.assertIn("missing libfixture.so", p.stderr)
+        self.assertNotIn("\033", p.stderr)
+        self.assertLess(len(p.stderr), 1024)
+        self.assertEqual(self.identities(), self.before)
 
     def test_probe_uses_the_incoming_tools(self):
         overrides = dict(PULP_USE_CPP="1", PULP_RS_CPP_BINARY=str(self.dest / "pulp-cpp"),
