@@ -12,6 +12,8 @@ Run:  python3 tools/scripts/test_windows_cli_compile_workflow.py
 from __future__ import annotations
 
 import re
+import subprocess
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -147,7 +149,7 @@ class CompileLane(unittest.TestCase):
 
     def test_builds_the_release_cli_targets(self) -> None:
         build = step(self.compile, precheck.COMPILE_STEP)["run"]
-        self.assertIn("--target pulp-cli pulp-mcp", build)
+        self.assertIn("--target pulp-cli pulp-mcp pulp-lv2-ttlgen --", build)
         self.assertIn("-k 0", build)
         self.assertRegex(
             (REPO / "tools/cli/CMakeLists.txt").read_text(encoding="utf-8"),
@@ -157,6 +159,41 @@ class CompileLane(unittest.TestCase):
             (REPO / "tools/mcp/CMakeLists.txt").read_text(encoding="utf-8"),
             r"add_executable\(pulp-mcp\b",
         )
+
+    def test_loader_edits_reach_the_required_check(self) -> None:
+        paths = (REPO / "tools/ci/workflow_lint_paths.txt").read_text(encoding="utf-8").splitlines()
+        self.assertIn("tools/lv2-ttlgen/**", paths)
+        self.assertIn("core/runtime/include/pulp/runtime/log.hpp", scope.TTLGEN_HEADERS)
+        self.assertIn("core/platform/include/pulp/platform/detect.hpp", scope.TTLGEN_HEADERS)
+        for header in scope.TTLGEN_HEADERS:
+            self.assertIn(header, paths)
+
+    def test_ttlgen_can_resolve_the_windows_loader_headers(self) -> None:
+        # The normal Unix build takes the dlfcn branch. Ask CMake for the
+        # actual driver's search paths without inheriting the SDK's targets.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "CMakeLists.txt").write_text(
+                """cmake_minimum_required(VERSION 3.22)
+project(TtlgenHeaders LANGUAGES CXX)
+set(PROJECT_SOURCE_DIR "${PULP_ROOT}")
+add_subdirectory("${PULP_ROOT}/tools/lv2-ttlgen" ttlgen)
+get_target_property(dirs pulp-lv2-ttlgen INCLUDE_DIRECTORIES)
+file(WRITE "${CMAKE_BINARY_DIR}/roots.txt" "${dirs}")
+""",
+                encoding="utf-8",
+            )
+            build = root / "build"
+            result = subprocess.run(
+                ["cmake", "-S", tmp, "-B", str(build), f"-DPULP_ROOT={REPO.as_posix()}"],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            roots = (build / "roots.txt").read_text(encoding="utf-8").split(";")
+            for source in sorted(scope.TTLGEN_HEADERS):
+                header = source.split("/include/")[1]
+                with self.subTest(header=header):
+                    self.assertTrue(any((Path(path) / header).is_file() for path in roots), header)
 
     def test_push_paths_cover_the_always_relevant_trees(self) -> None:
         paths = triggers(self.lane)["push"]["paths"]

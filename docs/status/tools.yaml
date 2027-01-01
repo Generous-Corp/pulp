@@ -78,11 +78,10 @@ tools:
 - name: audio-quality-lab
   path: tools/audio/quality-lab
   category: audio
-  use_when: Decide whether a DSP change made a sound WORSE — and at which timestamp.
-  invocation: python -m quality_lab.cli compare --reference <ref.wav> --candidate <cand.wav>
-  inputs: A reference WAV + a candidate WAV (or a synthetic case/degradation).
-  outputs: Per-artifact verdicts (transient smear, dulling, metallic HF, graininess) localized to a timestamp,
-    with coverage/confidence.
+  use_when: Compare one advisory axis on a matched WAV pair. Use a known-good golden reference for a directional judgment.
+  invocation: pulp audio compare reference.wav candidate.wav --profile tonal-balance --json report.json
+  inputs: Matched reference and candidate WAVs. The MCP tool pulp_audio_compare requires a Pulp source project.
+  outputs: An advisory verdict and the evidence for the selected profile.
   availability: optional-install
   install: pulp tool install audio-quality-lab
   skill: audio-harness
@@ -118,10 +117,10 @@ tools:
 - name: audio-render
   path: tools/cli/cmd_audio.cpp
   category: audio
-  use_when: Render a plugin bundle offline — no DAW, no audio device — to a WAV + metrics.
+  use_when: Render a plugin bundle offline to a WAV and metrics. A mismatched installed pulp-cpp returns exit 2 before plugin load.
   invocation: pulp audio render --help
-  inputs: A plugin bundle with plain --param values and a WAV or --input-signal (silence, sine, noise, impulse, step, burst, stepped-levels, log-sweep, multitone, twin-tone or explicitly seeded pink-noise).
-  outputs: An int16/int24/float32 WAV + metrics JSON matching `validate summarize --json`.
+  inputs: To identify an installed engine before a render, run pulp-cpp version beside that launcher. This leaves pending upgrades untouched. Supply a plugin bundle with plain --param values and a WAV or --input-signal (silence, sine, noise, impulse, step, burst, stepped-levels, log-sweep, multitone, twin-tone or explicitly seeded pink-noise).
+  outputs: An int16/int24/float32 WAV + metrics JSON matching `validate summarize --json`. Use --latency-report PATH for bundle latency evidence.
   availability: always
   skill: audio-harness
   docs: guides/audio-inspector.md
@@ -160,14 +159,14 @@ tools:
 - name: audio-validate
   path: tools/cli/cmd_audio_validate.cpp
   category: audio
-  use_when: Measure transfer phase and group delay, paired-file latency evidence, modeled alias folds, modulation sidebands or loudness (integrated LUFS, separately gated LRA, sample peak and true peak). Summarize and compare WAVs. MCP pulp_audio_validate supports phase, latency, aliasing, sidebands, loudness and compare.
-  invocation: pulp audio validate doctor wet.wav --latency --reference dry.wav --reported-samples 13 --json
-  inputs: A rendered WAV (see `pulp run --audio-capture-rolling` for steady-state capture) or an artifact bundle. Phase and latency need matching dry and wet files. Latency delayed-null needs broadband passthrough audio or marker needs one known onset. Aliasing requires a modeled fold order. Sidebands require an in-band carrier and explicit modulation frequency. Use --loudness with an optional --lra-max in LU.
-  outputs: 'summarize: metrics; doctor: phase/group delay, measured-versus-reported latency evidence, response/THD, alias components with detection floor and residual/model-limit evidence, sideband/residual dBc, or loudness JSON with integrated LUFS, LRA in LU, sample peak in dBFS, true peak in dBTP, per-reading availability, duration, padding and methodology; compare: deterministic pass/fail null/spectral gate; assert: assertions.json verdicts.'
+  use_when: Measure transfer phase and group delay, paired-file latency evidence, modeled alias folds, modulation sidebands or loudness (integrated LUFS, separately gated LRA, sample peak and true peak). Summarize and compare WAVs. Use MCP pulp_audio_validate with operation=list to discover checks. THD, response, summarize and assert require the CLI. A mismatched installed pulp-cpp returns exit 2. Restart MCP and check the installed launcher with pulp doctor --versions --json.
+  invocation: pulp audio validate list --json
+  inputs: No file for list. Install the CLI, native engine and MCP server from the same release. The project can pin a different SDK. For measurements supply a rendered WAV (see `pulp run --audio-capture-rolling` for steady-state capture) or an artifact bundle. After replacing the Windows tools, restart MCP and check pulp doctor --versions --json. Phase and latency need matching dry and wet files. Latency delayed-null needs broadband passthrough audio or marker needs one known onset. Aliasing requires a modeled fold order. Sidebands require an in-band carrier and explicit modulation frequency. Use --loudness with an optional --lra-max in LU.
+  outputs: 'list: passive pulp.audio.validate-discovery.v1 catalog with prerequisites and next steps; summarize: metrics; doctor: phase/group delay, measured-versus-reported latency evidence, response/THD, alias components with detection floor and residual/model-limit evidence, sideband/residual dBc, or loudness JSON with integrated LUFS, LRA in LU, sample peak in dBFS, true peak in dBTP, per-reading availability, duration, padding and methodology; compare: deterministic pass/fail null/spectral gate; assert: assertions.json verdicts.'
   availability: always
   skill: audio-harness
   docs: reference/cli.md
-  blind_spots: A spectral gap interrupts unwrapped phase. Group delay can remain valid at later bins. Paired-file latency cannot prove host-report stability, and delayed-null applies only to a declared passthrough or fully dry path. Aliasing gates only modeled harmonic orders. A strong unmodeled fold is model-limited and exits 2. Sideband windows must leave residual bins and resolve expected lines; explicit modulation 0 is the unmodulated control. LRA needs three seconds of real audio and thirty rounded hops. Incomplete windows and unsupported rates return exit 2 and preserve available readings. Non-finite samples and magnitudes above 1e6 invalidate all readings. Spectral comparison ignores phase, requires signal and can reflect truncation.
+  blind_spots: With PULP_USE_CPP set, use upgrade --check-only and stop. Use the intended Rust launcher with upgrade --install --to X.Y.Z, then restart MCP. If the launcher is missing or cannot start, rerun the installer. A spectral gap interrupts unwrapped phase. Group delay can remain valid at later bins. Paired-file latency cannot prove host-report stability, and delayed-null applies only to a declared passthrough or fully dry path. Aliasing gates only modeled harmonic orders. A strong unmodeled fold is model-limited and exits 2. Sideband windows must leave residual bins and resolve expected lines; explicit modulation 0 is the unmodulated control. LRA needs three seconds of real audio and thirty rounded hops. Incomplete windows and unsupported rates return exit 2 and preserve available readings. Non-finite samples and magnitudes above 1e6 invalidate all readings. Spectral comparison ignores phase, requires signal and can reflect truncation.
 - name: gpu-audio-evidence
   path: tools/scripts/gpu_audio_p4_evidence.py
   category: audio

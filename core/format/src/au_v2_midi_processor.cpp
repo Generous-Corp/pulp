@@ -10,6 +10,7 @@
 #include <optional>
 
 #include <pulp/format/au_v2_midi_processor.hpp>
+#include "cf_track_info.hpp"
 #include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/registry.hpp>
 #include <pulp/runtime/log.hpp>
@@ -171,6 +172,8 @@ OSStatus PulpAUMidiProcessor::GetPropertyInfo(AudioUnitPropertyID inID,
                                               UInt32& outDataSize,
                                               bool& outWritable)
 {
+    if (inID == kAudioUnitProperty_AUHostIdentifier)
+        return detail::au_host_identifier_info(inScope, outDataSize, outWritable);
     if (inID == kAudioUnitProperty_OfflineRender)
         return offline_render_.property_info(inScope, outDataSize, outWritable);
     if (inID == kAudioUnitProperty_ParameterClumpName)
@@ -282,11 +285,20 @@ OSStatus PulpAUMidiProcessor::GetProperty(AudioUnitPropertyID inID,
     return MusicDeviceBase::GetProperty(inID, inScope, inElement, outData);
 }
 
+void PulpAUMidiProcessor::PropertyChanged(AudioUnitPropertyID inID, AudioUnitScope inScope,
+                                          AudioUnitElement inElement) {
+    if (inID == kAudioUnitProperty_ContextName && processor_)
+        processor_->set_host_track_info(detail::track_info_from_context_name(GetContextName()));
+    ausdk::MusicDeviceBase::PropertyChanged(inID, inScope, inElement);
+}
+
 OSStatus PulpAUMidiProcessor::SetProperty(AudioUnitPropertyID inID,
                                           AudioUnitScope inScope,
                                           AudioUnitElement inElement,
                                           const void* inData, UInt32 inDataSize)
 {
+    if (inID == kAudioUnitProperty_AUHostIdentifier)
+        return detail::set_au_host_identifier(processor_.get(), inScope, inData, inDataSize);
     if (inID == kAudioUnitProperty_OfflineRender)
         return offline_render_.set(inScope, inData, inDataSize);
     if (inID == kAudioUnitProperty_MIDIOutputCallback) {
@@ -322,6 +334,11 @@ OSStatus PulpAUMidiProcessor::Initialize()
     midi_in_.reserve(kMaxEventsPerBlock + SkippedReleases::kMaxEvents, kMaxSysexPerBlock,
                      kMaxSysexPayloadBytes);
     skipped_releases_.clear();
+    // MIDI queued in an earlier render session must not sound in this one.
+    while (midi_in_queue_.try_pop()) {
+    }
+    while (sysex_in_queue_.try_pop()) {
+    }
     midi_out_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
     midi_in_.set_realtime_capacity_limit(true);
     midi_out_.set_realtime_capacity_limit(true);
@@ -369,6 +386,8 @@ OSStatus PulpAUMidiProcessor::HandleMIDIEvent(UInt8 inStatus, UInt8 inChannel,
                                               UInt8 inData1, UInt8 inData2,
                                               UInt32 inStartFrame)
 {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     auto ev = decode_midi_event(static_cast<uint8_t>(inStatus),
                                 static_cast<uint8_t>(inChannel),
                                 static_cast<uint8_t>(inData1),
@@ -380,6 +399,8 @@ OSStatus PulpAUMidiProcessor::HandleMIDIEvent(UInt8 inStatus, UInt8 inChannel,
 
 OSStatus PulpAUMidiProcessor::HandleSysEx(const UInt8* inData, UInt32 inLength)
 {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     if (!inData || inLength == 0) return noErr;
     // Lock-free, bounded copy. AU v2 SysEx carries no per-event sample offset
     // at this SDK layer; it is delivered at block start. A SysEx that does not

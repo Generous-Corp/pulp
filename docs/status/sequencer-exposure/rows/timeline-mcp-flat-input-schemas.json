@@ -1,0 +1,77 @@
+{
+  "id": "timeline-mcp-flat-input-schemas",
+  "title": "Timeline MCP uses flat input schemas for apply and export",
+  "classification": "offline_cli_mcp",
+  "delivery_state": "pending",
+  "claim_id": "pulp-mcp-flat-schemas",
+  "owned_paths": [
+    ".agents/skills/timeline/SKILL.md",
+    "core/timeline/schema/timeline_mcp_tools.json",
+    "core/timeline/tools/schema_mcp_emit.py",
+    "core/timeline/tools/test_schema_mcp_emit.py",
+    "test/test_mcp_timeline_sessions.cpp",
+    "test/test_mcp_timeline_tools.cpp",
+    "tools/mcp/mcp_timeline_tools.cpp"
+  ],
+  "evidence": [
+    {
+      "path": "test/test_mcp_server.cpp",
+      "needles": [
+        "MCP tool input schemas have no top-level combinators"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "The change applies at the MCP argument boundary."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "CLI arguments are defined and validated separately."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "exposed",
+      "rationale": "Apply checks exactly one project source. Export checks the planning and publishing forms.",
+      "evidence": [
+        {
+          "kind": "mcp_definition",
+          "path": "core/timeline/schema/timeline_mcp_tools.json",
+          "needles": [
+            "pulp_timeline_command_apply",
+            "pulp_timeline_export"
+          ]
+        },
+        {
+          "kind": "mcp_handler",
+          "path": "tools/mcp/mcp_timeline_tools.cpp",
+          "needles": [
+            "handle_timeline_command_apply",
+            "handle_timeline_export"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "registered_writer",
+        "writer_profile": "proposal",
+        "bounds": {
+          "max_session_retained_bytes": 33554432,
+          "max_transaction_retained_bytes": 1048576
+        },
+        "refusal_codes": [
+          "capability_denied",
+          "writer_quota_exhausted",
+          "stale_revision"
+        ]
+      }
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "Timeline apply and export use the offline tool boundary."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "The MCP server publishes these tool definitions directly."
+    }
+  }
+}

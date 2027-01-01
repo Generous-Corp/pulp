@@ -1,6 +1,6 @@
 {
-  "version": "v3.2.1",
-  "source": "tools/import-design/catalogs/yoga.tsv + https://www.yogalayout.dev/docs/styling + facebook/yoga@v3.2.1 YGEnums.h",
+  "version": "v3.2.2",
+  "source": "tools/import-design/catalogs/yoga.tsv + https://www.yogalayout.dev/docs/styling + facebook/yoga@v3.2.2 YGEnums.h",
   "properties": {
     "alignContent": {
       "kind": "enum",

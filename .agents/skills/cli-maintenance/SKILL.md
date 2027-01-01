@@ -22,6 +22,12 @@ headless and discoverable. The reference page should point agents to
 `pulp audio render`, `pulp audio validate doctor`, and `pulp audio validate
 compare`, including the JSON availability/reason and exit-code contract.
 
+Exercise the macOS and Linux shell installer in an isolated home.
+A partial archive must fail
+before it replaces the launcher, engine or MCP server. A cache listing
+needs matching version markers and CMake target declarations. Only a
+consumer build tests the libraries and dependencies.
+
 ## Project design import delegation
 
 `pulp import-design --project` forwards to `vellum import` before resolving
@@ -41,6 +47,20 @@ Vellum build and look for the real staged project import in verbose CTest
 output as well as the stub arguments and exit codes.
 
 ## Silent validation
+
+Keep plain `pulp-cpp version` ahead of update hooks. A measurement or
+installation can probe a binary while an upgrade is pending. The shellout
+test uses `version check` as the positive control for marker consumption.
+
+Keep `audio validate list` ahead of the update hooks. The launcher, `pulp-cpp`
+and `tools/mcp/mcp_audio_tools.cpp` read the rows from
+`tools/audio_validation_catalog.inc`. This listing starts no measurement engine.
+Only the list operation omits `file` in `pulp_audio_validate`.
+
+Keep the installed launcher and MCP version checks ahead of `audio render`
+and `audio validate` execution. Exercise the paired binaries with the
+`pulp-audio-release-pair` test. Discovery must remain independent of a render
+or analysis run.
 
 Keep `--input-signal` and MCP `input_signal` in sync. Validate time and
 frequency fields after resolving duration and rate so flag order is immaterial.
@@ -279,6 +299,13 @@ measured failure, and exit 2 means unavailable or unverified. Reserve exit 1
 for a validated completed measurement: recipe runtime exceptions, invalid
 internal results, and artifact-publication failures are typed `unverified`
 results with exit 2 when `--json` is requested.
+
+For STFT, distinguish software adapter refusal from a forced policy before
+interpreting exit 2. A refused software renderer such as Windows WARP reports
+`stft_software_adapter_refused` and `unverified` on all four stages. Forced
+policy returns `stft_forced_software` or `stft_forced_unavailable` with
+`unavailable` before adapter selection. Check that no stage completed work.
+Neither case measures GPU performance.
 
 The Rust front delegates to its matched `pulp-cpp` sibling. The
 `pulp_gpu_probe` MCP tool must spawn that sibling with an argv API rather than a
@@ -1580,6 +1607,14 @@ directory is replaced. The broker is optional, so `install.sh` reports a
 failed activation as a warning and exits 0. Never "fix" a missing runtime
 with a symlink to `~/.pulp/lib`: that directory is an old SDK install prefix holding an unrelated wgpu build,
 and the broker transaction refuses a symlink at the runtime path.
+
+The shell installer runs version probes on the destination volume so a
+non-executable temporary directory can still hold the download.
+
+Test Windows installer recovery with `test/test_installer_checksums.ps1`
+under Windows PowerShell 5.1 and PowerShell 7. Keep the staged file ID and
+SHA256 checks together. A failed flush on retry must preserve the backups.
+A successful shell installer test does not cover these Windows paths.
 
 ### A stale installed CLI applies ITS defaults — the stale-CLI guard
 
@@ -3011,7 +3046,7 @@ and an explicit disabled/not-queried latest-version line instead of probing
 GitHub Releases. Otherwise PR sandbox lanes can fail spuriously when GitHub
 release fetches are blocked or rate-limited.
 
-## `pulp upgrade` self-heals PATH
+## Historical C++ upgrade path and PATH
 
 After a successful self-update, `cmd_upgrade.cpp` calls
 `upgrade_install::ensure_dir_on_path(install_dir, ...)` to append the CLI's own
@@ -3245,8 +3280,16 @@ macOS so cross-platform scripts do not need OS conditionals. Keep this flag in
 
 ## `pulp upgrade` — self-update
 
-Lives in `tools/cli/cmd_upgrade.cpp` (moved out of `cmd_misc.cpp` in
-#547 Slice 2 so the update-check surface can grow independently) and
+The shipped Rust launcher checks for updates by default. Parse `upgrade` in
+Rust even with repeated `--no-color`. Reject positional versions and an empty
+`--to` with exit 2. Keep the original arguments for checkout reruns and
+explicit `PULP_USE_CPP` rollback. Test upgrade routing with a private
+`PULP_HOME`, a delegate that records its arguments and
+`PULP_UPDATE_CHECK_DISABLED=1` to prevent installation. For the Cargo
+build guard, use a copied launcher inside a literal `target` directory,
+an explicit `--to X.Y.Z` and an empty local `PULP_UPGRADE_INSTALL_TARBALL_DIR`.
+
+The older C++ path lives in `tools/cli/cmd_upgrade.cpp` and
 calls `pulp::cli::pulp_upgrade_url_for()` from
 `tools/cli/upgrade_url.hpp`. The URL/asset-name convention is **pinned
 by the release workflow** (`.github/workflows/release-cli.yml`) and guarded

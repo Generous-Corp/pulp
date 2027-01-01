@@ -419,12 +419,12 @@
       "name": "CLAP",
       "category": "format-sdk",
       "license": "MIT",
-      "version": "1.2.10",
+      "version": "1.2.11",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/free-audio/clap.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "1.2.10"
+        "ref": "1.2.11"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -457,12 +457,23 @@
       "name": "cpp-httplib",
       "category": "runtime",
       "license": "MIT",
-      "version": "vendored-snapshot",
+      "version": "v0.41.0 (vendored, with local changes)",
       "source_kind": "vendored",
       "repository": "https://github.com/yhirose/cpp-httplib.git",
       "upstream": {
-        "kind": "none"
+        "kind": "git-tag",
+        "ref": "v0.41.0"
       },
+      "notes": "external/cpp-httplib/httplib.h is v0.41.0 plus local changes, each marked 'Local change' in the file. They include upstream's security fixes for the client side; replacing the file with a release is a merge, and the security-tagged cases in test/test_http.cpp check that the fixes survive it.",
+      "advisories_reviewed": [
+        {"id": "CVE-2026-45352", "reason": "Fixed locally: chunk sizes accept hex digits only."},
+        {"id": "CVE-2026-54919", "reason": "Fixed locally: the certificate chain is checked for IP-address hosts."},
+        {"id": "CVE-2026-102944", "reason": "Fixed locally: cookies are dropped on a cross-origin redirect."},
+        {"id": "CVE-2026-103930", "reason": "Fixed locally: a request target with line breaks and other control characters except tab is refused."},
+        {"id": "CVE-2026-45372", "reason": "Not reachable: affects the server, which Pulp uses only in tests."},
+        {"id": "CVE-2026-46527", "reason": "Not reachable: affects the server, which Pulp uses only in tests."},
+        {"id": "CVE-2026-77358", "reason": "Not reachable: affects the WebSocket client, which Pulp does not use."}
+      ],
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "link_targets": ["pulp-cpp-httplib"],
@@ -554,6 +565,10 @@
         "kind": "git-tag",
         "ref": "1.5.9"
       },
+      "advisories_reviewed": [
+        {"id": "OSV-2020-778", "reason": "Judged fixed in 1.5.9 from reading the decoder (a repeated sub-metadata name now stops decoding instead of freeing the node still being written, and entry sizes are bounded); not reproduced."},
+        {"id": "OSV-2020-828", "reason": "Judged fixed in 1.5.9 from reading the decoder (a repeated sub-metadata name now stops decoding instead of freeing the node still being written, and entry sizes are bounded); not reproduced."}
+      ],
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "notes": "Optional, only fetched when PULP_ENABLE_DRACO=ON. Codex 2026-04-21 wave 2 P2 on #565: reclassified from the developer-supplied vendor-SDK carve-out into the normal dependency graph so strict audits and upstream-drift checks cover it.",
@@ -662,16 +677,16 @@
       "name": "Gradle Wrapper",
       "category": "tooling",
       "license": "Apache-2.0",
-      "version": "8.11",
+      "version": "8.11.1",
       "source_kind": "vendored",
       "repository": "https://github.com/gradle/gradle.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "v8.11.0"
+        "ref": "v8.11.1"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
-      "notes": "Redistributed Android build bootstrap. gradle-wrapper.jar SHA-256: b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13; the JAR manifest identifies Gradle Wrapper and SPDX Apache-2.0, and META-INF/LICENSE contains the full license.",
+      "notes": "Redistributed Android build bootstrap. gradle-wrapper.jar SHA-256: b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13; the JAR manifest identifies Gradle Wrapper and SPDX Apache-2.0, and META-INF/LICENSE contains the full license. The JAR is byte-identical to the official Gradle 9.3.x wrapper JAR; version is the distribution that gradle-wrapper.properties downloads.",
       "source_files": [
         "android/gradlew",
         "android/gradlew.bat",
@@ -907,12 +922,12 @@
       "name": "Mbed TLS",
       "category": "runtime",
       "license": "Apache-2.0",
-      "version": "v3.6.2",
+      "version": "v3.6.8",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/Mbed-TLS/mbedtls.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "v3.6.2"
+        "ref": "v3.6.8"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -1177,12 +1192,12 @@
       "name": "Node.js runtime",
       "category": "design-import",
       "license": "MIT and bundled third-party notices",
-      "version": "22.23.2",
+      "version": "22.24.0",
       "source_kind": "release-asset",
       "repository": "https://github.com/nodejs/node",
       "upstream": {
         "kind": "github_release",
-        "tag": "v22.23.2"
+        "tag": "v22.24.0"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -1241,12 +1256,12 @@
       "name": "Oboe",
       "category": "audio",
       "license": "Apache-2.0",
-      "version": "1.11.0",
+      "version": "1.11.2",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/google/oboe.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "1.11.0"
+        "ref": "1.11.2"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -1486,7 +1501,7 @@
       "name": "Remotion",
       "category": "developer-tooling",
       "license": "Remotion License (source-available; free under Remotion's usage threshold, paid company license above it)",
-      "version": "4.0.513",
+      "version": "4.0.551",
       "source_kind": "developer-supplied",
       "repository": "https://github.com/remotion-dev/remotion",
       "upstream": {
@@ -1552,13 +1567,13 @@
       "name": "SDL3",
       "category": "view",
       "license": "zlib",
-      "version": "release-3.4.18",
+      "version": "release-3.4.22",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/libsdl-org/SDL.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "release-3.4.18",
-        "commit": "829a65d769d935c4852f8159e964312c0957260a"
+        "ref": "release-3.4.22",
+        "commit": "4efb4a0d95e8187a77f2574d197e6843e483c5bf"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -1622,6 +1637,10 @@
         "kind": "git-tag",
         "ref": "v3.12.3"
       },
+      "advisories_reviewed": [
+        {"id": "CVE-2026-8295", "reason": "Not present: the document-builder string_builder::escape_and_append does not exist in v3.12.3."},
+        {"id": "CVE-2026-88358", "reason": "Not present: dom::parser::parse_unpadded does not exist in v3.12.3."}
+      ],
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "link_targets": ["simdjson", "simdjson::simdjson"],
@@ -1866,12 +1885,12 @@
       "source_kind": "fetchcontent",
       "repository": "https://github.com/mrdoob/three.js.git",
       "upstream": {
-        "kind": "git-branch",
-        "ref": "dev"
+        "kind": "git-tag",
+        "ref": "r183"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
-      "notes": "Pinned native WebGPU runtime for demos, tests, and installed-SDK consumers. Fetched or supplied through PULP_THREEJS_RUNTIME_DIR when PULP_ENABLE_THREEJS_RUNTIME is enabled (the default when GPU support is enabled), then staged under share/pulp/threejs.",
+      "notes": "Pinned native WebGPU runtime for demos, tests, and installed-SDK consumers. Fetched or supplied through PULP_THREEJS_RUNTIME_DIR when PULP_ENABLE_THREEJS_RUNTIME is enabled (the default when GPU support is enabled), then staged under share/pulp/threejs. Vellum vendors the same revision under assets/threejs, so move both together.",
       "source_files": [
         "CMakeLists.txt"
       ]
@@ -2247,13 +2266,13 @@
       "name": "Yoga",
       "category": "view",
       "license": "MIT",
-      "version": "v3.2.1",
+      "version": "v3.2.2",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/facebook/yoga.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "v3.2.1",
-        "commit": "042f5013152eb81c1552dec945b88f7b95ca350f"
+        "ref": "v3.2.2",
+        "commit": "8e31207cf5d5e6bd9ec06b55a5a5b2d492dde2d9"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,

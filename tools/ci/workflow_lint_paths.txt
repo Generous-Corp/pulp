@@ -52,6 +52,13 @@ tools/scripts/test_windows_cli_compile_scope.py
 tools/scripts/windows_cli_release_precheck.py
 tools/scripts/test_windows_cli_release_precheck.py
 tools/scripts/test_windows_cli_compile_workflow.py
+tools/lv2-ttlgen/**
+core/host/include/pulp/host/dl_shim.hpp
+core/host/include/pulp/host/detail/plugin_path.hpp
+core/runtime/include/pulp/runtime/log.hpp
+core/runtime/include/pulp/runtime/exceptions.hpp
+core/platform/include/pulp/platform/detect.hpp
+core/platform/include/pulp/platform/win32_sane.hpp
 tools/scripts/release_reconcile.py
 tools/scripts/test_release_reconcile.py
 tools/scripts/release_step_timeouts.py

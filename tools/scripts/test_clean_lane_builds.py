@@ -34,6 +34,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 SCRIPT = HERE / "clean_lane_builds.py"
 sys.path.insert(0, str(HERE))
 import clean_lane_builds as reaper  # noqa: E402
+import parallel_unittest  # noqa: E402
 
 DAY = 86400
 # Acting needs a Python that removes a tree through an open directory (3.11+).
@@ -2234,4 +2235,4 @@ class InstrumentFailures(Base):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    parallel_unittest.main(__file__)

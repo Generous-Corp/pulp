@@ -207,6 +207,23 @@ template <class Unit> void send_skipped_events(Unit& unit) {
     REQUIRE(unit.MIDIEvent(0xB2, 120, 0, 11) == noErr);
 }
 
+// Notes and SysEx sent while the unit is not initialized are refused.
+template <class Unit> void require_midi_refused(Unit& unit) {
+    const std::array<UInt8, 6> sysex{0xF0, 0x7D, 0x01, 0x02, 0x03, 0xF7};
+    REQUIRE(unit.MIDIEvent(0x90, 60, 100, 0) == kAudioUnitErr_Uninitialized);
+    REQUIRE(unit.MIDIEvent(0x80, 60, 0, 0) == kAudioUnitErr_Uninitialized);
+    REQUIRE(unit.MIDIEvent(0xB0, 1, 99, 0) == kAudioUnitErr_Uninitialized);
+    REQUIRE(unit.SysEx(sysex.data(), static_cast<UInt32>(sysex.size())) ==
+            kAudioUnitErr_Uninitialized);
+}
+
+// Queued and never rendered: the next Initialize must drop them.
+template <class Unit> void send_unrendered_midi(Unit& unit) {
+    const std::array<UInt8, 6> sysex{0xF0, 0x7D, 0x01, 0x02, 0x03, 0xF7};
+    REQUIRE(unit.MIDIEvent(0x90, 72, 100, 0) == noErr);
+    REQUIRE(unit.SysEx(sysex.data(), static_cast<UInt32>(sysex.size())) == noErr);
+}
+
 }  // namespace
 
 TEST_CASE("AU v2 instrument Render path is allocation/lock-free",
@@ -434,6 +451,36 @@ TEST_CASE("AU v2 instrument keeps the note-offs of a block skipped by a restore"
     REQUIRE(instrument.Render(flags, timestamp, kFrames) == noErr);
     REQUIRE(g_last_rt_processor->seen_midi_count == 0); // once only
 
+    instrument.DoCleanup();
+}
+
+TEST_CASE("AU v2 instrument: MIDI from outside a render session never sounds later",
+          "[au][au-v2][instrument][midi][uninitialized]") {
+    ScopedFactoryRegistration registration(create_rt_instrument);
+    constexpr UInt32 kFrames = 256;
+    format::au::PulpAUInstrument instrument(nullptr);
+    instrument.CreateElements();
+    REQUIRE(instrument.GetOutput(0)->SetStreamFormat(make_float_format(48000.0, 2)) == noErr);
+    UInt32 max_frames = kFrames;
+    REQUIRE(instrument.DispatchSetProperty(kAudioUnitProperty_MaximumFramesPerSlice,
+                                           kAudioUnitScope_Global, 0, &max_frames,
+                                           sizeof(max_frames)) == noErr);
+    require_midi_refused(instrument);
+    REQUIRE(instrument.DoInitialize() == noErr);
+    send_unrendered_midi(instrument);
+    instrument.DoCleanup();
+    require_midi_refused(instrument);
+    REQUIRE(instrument.DoInitialize() == noErr);
+    REQUIRE(instrument.MIDIEvent(0x90, 64, 100, 0) == noErr);
+
+    AudioUnitRenderActionFlags flags = 0;
+    AudioTimeStamp timestamp{};
+    timestamp.mFlags = kAudioTimeStampSampleTimeValid;
+    REQUIRE(instrument.Render(flags, timestamp, kFrames) == noErr);
+    REQUIRE(g_last_rt_processor != nullptr);
+    REQUIRE(g_last_rt_processor->seen_midi_count == 1);
+    REQUIRE(g_last_rt_processor->seen_midi[0].bytes == std::array<std::uint8_t, 3>{0x90, 64, 100});
+    REQUIRE(g_last_rt_processor->observed_sysex_size == 0);
     instrument.DoCleanup();
 }
 

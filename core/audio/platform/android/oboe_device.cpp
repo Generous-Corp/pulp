@@ -363,13 +363,16 @@ private:
     bool open_output_stream() {
         oboe::AudioStreamBuilder builder;
         builder.setDirection(oboe::Direction::Output)
-               ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-               ->setSharingMode(oboe::SharingMode::Exclusive)
-               ->setFormat(oboe::AudioFormat::Float)
-               ->setChannelCount(requested_channels_)
-               ->setDataCallback(this)
-               ->setErrorCallback(this)
-               ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Best);
+            ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+            ->setSharingMode(oboe::SharingMode::Exclusive)
+            ->setFormat(oboe::AudioFormat::Float)
+            ->setChannelCount(requested_channels_)
+            ->setDataCallback(this)
+            ->setErrorCallback(this)
+            // Oboe defaults to Auto, which lets the platform spatializer
+            // into the path and can add latency.
+            ->setSpatializationBehavior(oboe::SpatializationBehavior::Never)
+            ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Best);
 
         if (requested_sample_rate_ > 0) {
             builder.setSampleRate(requested_sample_rate_);

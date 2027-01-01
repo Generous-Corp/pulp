@@ -36,6 +36,8 @@
 
 static void print_audio_usage() {
     std::cout << "pulp audio — render plug-ins and analyze audio\n\n";
+    std::cout << "Installed render and validate commands require a matching pulp-cpp. "
+                 "Restart MCP and check with pulp doctor --versions --json.\n\n";
     std::cout << "Usage:\n";
     std::cout << "  pulp audio model list [--json]\n";
     std::cout << "  pulp audio model status [--json]\n";
@@ -46,7 +48,9 @@ static void print_audio_usage() {
                  "--channel 0 [--json <path>]\n";
     std::cout << "  pulp audio scope --input-wav <path> --window 2048 --trigger rising-zero "
                  "--channel 0 [--json <path>] [--png <path>]\n";
-    std::cout << "  pulp audio validate <verb> ...   (summarize|doctor|compare|assert)\n";
+    std::cout << "  pulp audio validate <verb> ...   (list|summarize|doctor|compare|assert)\n";
+    std::cout << "  pulp audio validate list --json\n";
+    std::cout << "      Lists offline checks, MCP support and optional Audio Quality Lab status.\n";
     std::cout
         << "  pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json\n"
            "      Measure transfer phase and group delay. See audio validate --help for limits.\n";

@@ -926,9 +926,10 @@ class HeldLeaseTests(unittest.TestCase):
     """--held-lease-jobs asks tartci for the lease that an ancestor of this process holds."""
 
     def ask(self, failures: int, lease: str = "mine", *, problems: list[str] | None = None,
-            status_rc: int = 0, broken_json: bool = False) -> tuple[subprocess.CompletedProcess, int]:
-        start = subprocess.check_output(["ps", "-p", str(os.getpid()), "-o", "lstart="],
-                                        text=True, encoding="utf-8").strip()
+            status_rc: int = 0, broken_json: bool = False, ps_says: str = "",
+            stored: str = "") -> tuple[subprocess.CompletedProcess, int]:
+        start = stored or subprocess.check_output(["ps", "-p", str(os.getpid()), "-o", "lstart="],
+                                                  text=True, encoding="utf-8").strip()
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             row = {"id": lease, "lease_size_cores": 5, "pid": os.getpid(), "process_start_time": start}
@@ -944,8 +945,18 @@ cat "{tmp}/status.json"
 exit {status_rc}
 """, encoding="utf-8")
             stub.chmod(0o755)
+            path = os.environ["PATH"]
+            if ps_says:  # the real parent of each process, with this start time
+                ps = tmp / "bin" / "ps"
+                ps.parent.mkdir()
+                ps.write_text(f"""#!/bin/bash
+echo "$({shutil.which("ps")} -p "$2" -o ppid=) {ps_says}"
+""", encoding="utf-8")
+                ps.chmod(0o755)
+                path = f"{ps.parent}{os.pathsep}{path}"
             got = subprocess.run(["bash", str(SCRIPT), "--held-lease-jobs"], capture_output=True, text=True, check=False,
-                                 encoding="utf-8", env={**os.environ, "PULP_TARTCI_BIN": str(stub), "LEASED_BUILD_ID": "mine",
+                                 encoding="utf-8", env={**os.environ, "PATH": path,
+                                                        "PULP_TARTCI_BIN": str(stub), "LEASED_BUILD_ID": "mine",
                                                         "PULP_LEASE_STATUS_RETRY_S": "0"})
             return got, len((tmp / "asked").read_text(encoding="utf-8").splitlines())
 
@@ -953,6 +964,17 @@ exit {status_rc}
         for failures in (0, 2):
             got, asked = self.ask(failures)
             self.assertEqual((got.returncode, got.stdout.strip(), asked), (0, "5", failures + 1), got.stderr)
+
+    def test_a_padded_day_matches_the_stored_time(self) -> None:
+        for day, stored in (("Jan  1", "Jan 1"), ("Jan  1", "Jan  1"), ("Jan 11", "Jan 11")):
+            got, _ = self.ask(0, ps_says=f"Fri {day} 00:08:15 2027", stored=f"Fri {stored} 00:08:15 2027")
+            self.assertEqual((got.returncode, got.stdout.strip()), (0, "5"), got.stderr)
+
+    def test_another_start_time_is_refused(self) -> None:
+        for stored in ("Fri Jan 1 00:08:16 2027", "Mon Jan 11 00:08:15 2027", "Fri Jan 1 00:08:15 2026", "-"):
+            got, _ = self.ask(0, ps_says="Fri Jan  1 00:08:15 2027", stored=stored)
+            self.assertEqual((got.returncode, got.stdout), (75, ""), stored)
+            self.assertIn("not a live ancestor", got.stderr)
 
     def test_three_failures_refuse_and_say_why(self) -> None:
         got, asked = self.ask(3)

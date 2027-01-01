@@ -912,18 +912,13 @@ doesn't abort the rest. Running inside the Pulp source checkout is
 refused because that is a framework release/version operation, not a
 consumer project SDK bump.
 
-**Migration notes** print after a successful bump so users see any API
-changes the hop introduced.
+Before changing a project pin, check [migration notes](#upgrade) with the
+verified target release. The Rust project command does not print them.
 
-**When to use `pulp upgrade` vs `pulp project pin`:** use
-`pulp upgrade` to replace the installed Pulp CLI/SDK toolchain. Use
-`pulp project pin` after that when the current project should move to
-that SDK. The Claude `/upgrade` flow exposes this as "upgrade the
-tool" vs "upgrade the tool and bump this project's SDK pin".
-
-**Post-upgrade hook:** the `update.bump_projects` config key (prompt
-| auto | off; default prompt) controls whether `pulp upgrade` prints
-a project-pin hint after a successful CLI upgrade.
+Use `pulp upgrade --install` to replace the installed CLI tools. Use
+`pulp sdk install --version X.Y.Z` to download an SDK and `pulp project pin`
+only when the current project should select that SDK. Check the actual
+selection with `pulp doctor --versions --json`.
 
 ### ci-host
 
@@ -2383,6 +2378,50 @@ compensation require a host binding and are not silently simulated. Use
 
 **Status**: experimental
 
+Before `audio render` or `audio validate` measures anything, the installed
+launcher or MCP server checks the selected `pulp-cpp` release. If the versions
+differ, exit 2 means the command could not measure. The `--json` and MCP
+responses set `available` to false. The reason names both executables, their
+versions and the next command. Restart an open MCP session and check the
+installed launcher with `pulp doctor --versions --json`. An old server can
+remain in memory after a successful upgrade. Follow the launcher's repair
+instructions only if it still reports a mismatch. When updates are disabled,
+restore the matching binaries from one package. In a source tree, rebuild
+the `pulp-cli` target. A project SDK pin does not change a WAV measurement.
+
+On `probe-timeout`, retry when the machine is less busy. The ten-second
+limit applies to the version check. The launcher lets the render finish.
+`pulp --version` and `pulp -V` print the launcher's version without
+starting the engine, even with `PULP_USE_CPP=1`. Use `pulp version` without
+that override for a diagnostic warning.
+
+If a Pulp source checkout declares a different version and has its own built launcher, Pulp hands the command to that launcher first.
+
+This listing starts no measurement engine. Both `pulp audio validate list` and MCP `operation=list`
+report `available` when the engine file is in place and always set
+`release_checked` to false. The measurement checks the release. The engine is
+the `pulp-cpp` beside the launcher or MCP server. The launcher named `pulp` is
+not an engine, and a `pulp-cpp` that is only on `PATH` is not used.
+
+In a Pulp checkout MCP uses the checkout's own build. Any other project uses a
+`pulp-cpp` in its `build` folder, or else the installed one. `PULP_BUILD_DIR`
+names one build folder for MCP. If the engine is not there, the listing says so
+and a measurement exits 2.
+
+To test a different release deliberately, select a checkout build or set
+`PULP_RS_CPP_BINARY` to the engine path for the Rust launcher. Keep the returned
+`release_pair` with the result. It names the launcher and engine that produced
+it. The override still needs a readable `pulp-cpp version`. Explicit overrides
+and external MCP checkout engines carry this identity even when versions
+match. A launcher or server that automatically selects its own matching
+build forwards the native report unchanged.
+
+If an alternate engine returns an incomplete or contradictory validation
+report, `companion-report-unavailable` means the result cannot be trusted.
+Check the selected engine's JSON against its process exit code. A pass (0)
+or measured failure (1) has `available: true`. An unavailable reading (2)
+has `available: false` and a reason. A WAV summary has no verdict.
+
 Repo-level audio analysis tooling. Manages offline audio model metadata, reads reproducible excerpt bundles, and runs live/offline Audio Scope analysis. The current `excerpt-find` path is a WAV-first deterministic/null-backend ranking scaffold for dataset and evaluation workflows; it does not run semantic text/audio embedding inference yet. This is developer tooling for building datasets and evaluation corpora — not a runtime API.
 
 ```bash
@@ -2404,6 +2443,8 @@ pulp audio scope [target] --window 2048 --trigger rising-zero --channel 0 [--jso
 pulp audio scope --input-wav tone.wav --window 2048 [--json scope.json] [--png scope.png]
 pulp audio spectrogram <file> --png <out.png> [--fft 2048 --hop 512 --window hann --scale linear|log|mel --db-range 90 --start s --end s --channel n --width px --height px --json <sidecar> --absolute-paths]
 pulp audio waveform <file> --png <out.png> [--start s --end s --channel n --width px --height px --select a,b --json <sidecar> --absolute-paths]
+pulp audio validate list [--json]
+pulp audio validate doctor capture.wav --loudness --lra-max 15 --json
 pulp audio validate summarize <file.wav> [--json] [--absolute-paths]
 pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
 pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase <hz,...> [--channel <n>] [--group-delay-expect <samples> [--group-delay-tolerance <samples>]] [--json]
@@ -2514,6 +2555,7 @@ same mistake as reading it as a pass.
 | `inspect` | Report a file's byte layout without decoding it: regions with offsets and sizes, parsed header fields, stream facts, specification-violation warnings, and the in-memory decoder's verdict; `--json` emits `pulp.audio.file_inspect.v1`. Reads only headers, so a multi-gigabyte file costs the same as a 44-byte one |
 | `spectrogram` | Display-only spectrogram PNG of an audio file (STFT over memory-mapped windows, linear/log/mel axis, fixed palette, burned-in footer) with a `pulp.audio.image.v1` sidecar. Exit `2` when there is nothing to render |
 | `waveform` | Display-only peak waveform PNG from `WaveformOverview` levels with red clip markers at or above full scale, plus the same sidecar. Exit `2` when there is nothing to render |
+| `validate list` | Use `--json` for `pulp.audio.validate-discovery.v1` or call `pulp_audio_validate` with only `{"operation":"list"}`. Each check reports prerequisites, MCP support, CLI availability and a next step. The separate advisory delegate reports installation status only. This listing starts no measurement engine. Unknown list flags exit 1. MCP measurements require `file` and return `exit_code` 2 if the CLI is missing. |
 | `validate summarize` | Decode a WAV and print an agent-readable signal summary (peak/RMS/DC/dominant pitch); `--json` emits `pulp.audio.summarize.v1` with the input named by basename unless `--absolute-paths` |
 | `validate doctor` | Read THD/THD+N (`--thd`) or spectrum magnitude (`--response`) from one WAV. Use `--phase` with a dry reference for transfer phase and group delay. Use `--latency` with paired dry/wet files to compare measured delay with a reported sample count. Aliasing (`--aliasing`) reports resolved fold components, detection floor, residual and model limits. Sidebands (`--sidebands`) classify carrier ± modulation harmonics and residual in dBc. Loudness (`--loudness`) reports LUFS/LRA/sample and true peak with per-reading availability. |
 | `validate compare` | Check the worst channel of two WAVs against a dBFS limit. Use `null` for the peak sample difference or `spectral` for the RMS difference between whole-record magnitudes. |
@@ -3021,6 +3063,30 @@ offline captures without duplicating trigger or measurement logic. `--png` is
 offline-only and writes a deterministic trace image of the acquired real
 samples.
 
+### Installing the CLI on Windows
+
+Close the running tools before using `install.ps1`. Use a local NTFS
+directory where `fsutil file queryFileID` can read file IDs. Use
+`PULP_INSTALL_DIR` to choose the destination. `PULP_NO_MODIFY_PATH=1`
+keeps the installer from changing PATH or the MCP setting.
+
+The installer checks the archive and the versions of `pulp.exe`,
+`pulp-cpp.exe` and `pulp-mcp.exe` before replacing any current tool.
+For older releases, it requires the engine from 0.78.0 and the server
+from 0.102.0. It checks any included companion. Before 1.310.0 the launcher
+has no version flag, so the installer checks the launcher file only.
+
+If a replacement fails, the installer tries to restore the previous files.
+If it stops during recovery, stop all installers and keep `.pulp-install`,
+including `plan.json`, `old` and `undo`. Check both the file ID and SHA256
+before restoring a backup or removing a newly installed file. Preserve any
+file another writer may own. If ownership is unclear, install in a new
+directory. Follow the printed instructions for a stale cleanup marker.
+
+After installation, restart MCP and run `pulp doctor --versions --json`.
+The PowerShell installer installs CLI tools. Install the SDK separately
+with `pulp sdk install --version X.Y.Z` if needed.
+
 ### sdk
 
 **Status**: usable
@@ -3049,6 +3115,45 @@ pulp sdk clean                                # Remove all cached SDK versions
 ```
 
 Set `PULP_HOME` to relocate the SDK cache, asset cache, and config root.
+
+### Installing the CLI on macOS and Linux
+
+The shell installer unpacks each release in a temporary directory. For
+current releases, the launcher (`pulp`), native engine (`pulp-cpp`) and MCP
+server (`pulp-mcp`) must all report the requested version. A failed check
+leaves the existing tools in place. Resolve any missing library named in
+the error, then retry with the complete archive for your platform.
+
+Close running Pulp tools before replacing them. The installer stages
+files on the destination volume and checks the paths first. If a
+replacement fails or you interrupt the installer, it tries to restore
+the previous files. Stop all installers before manual recovery. Keep
+`.pulp-install`, including `old`, `undo` and the recovery plan in `files`
+and `undo-dirs`. Preserve other writers’ files. If the state
+or plan is unclear, keep the saved copies and install in a new directory.
+After restoring the files, move `.pulp-install` aside before retrying.
+For a stale cleanup marker, use the printed command to remove only the
+empty marker after confirming no updater is running. Then retry.
+A later SDK or optional broker failure leaves the CLI installed.
+
+For older pins, the installer requires the engine from 0.78.0 and the server
+from 0.102.0. It checks the version of each companion in the archive even
+when optional. Each check allows 30 seconds for startup. Launchers before
+1.310.0 lack a passive `--version` flag, so the installer only checks that
+the launcher file is usable. If an old release omits the server, check the
+existing `pulp-mcp` and `PULP_MCP_BINARY` before using MCP with that pin.
+
+Set `PULP_SKIP_SDK_INSTALL=1` to skip the matching SDK. The installer
+preserves project pins.
+Run `pulp doctor --versions --json` inside the project to see its pin.
+
+The installer confirms SDK metadata after a successful download or cache
+lookup. It checks the downloaded entry in `pulp sdk status`, `version.txt`,
+the CMake package version and the exported Pulp targets. Build the project
+to test its dependencies. If the cache is incomplete, move only the named
+version directory aside and run the printed retry command.
+
+### SDK archive verification
 
 `pulp sdk install` verifies the downloaded SDK archive against the release's `SHA256SUMS` before extracting it, under the same rules as [`pulp upgrade`](#upgrade): a mismatch or a missing manifest on a release at or above `checksum_manifest_floor` refuses the install; older manifest-less releases install with a warning.
 
@@ -3447,24 +3552,51 @@ backend.
 
 **Status**: usable
 
-Update the Pulp CLI binary to the latest (or a specific) version.
+The installed Rust launcher checks for an update by default. To install a
+release, add `--install`. Use the absolute path to the launcher you intend to
+repair when more than one Pulp installation is present. If the launcher
+is missing or cannot start, rerun the installer.
+
+If `PULP_USE_CPP` is nonempty or you have an older native CLI, use
+`pulp upgrade --check-only` and stop before changing files. It may return
+cached text. On older native versions even `upgrade --json` can install.
+The following commands assume the shipped Rust launcher, confirmed with
+`pulp upgrade --help` showing the explicit install flag and no rollback
+override.
+
+The Rust launcher accepts `--no-color` before or after `upgrade`. Supply an
+explicit release as `--install --to X.Y.Z`. A positional version or an empty
+`--to` returns exit 2 without invoking the native installer.
 
 ```bash
-pulp upgrade                                      # upgrade to latest release
-pulp upgrade 0.2.0                                # install specific version
-pulp upgrade --check-only                         # report cached latest release; no download
-pulp upgrade --notes                              # print migration notes for installed -> cached latest
-pulp upgrade --notes --json                       # same, stable-shape JSON (agent-consumable)
-pulp upgrade --notes --from 0.25.0 --to 0.29.0    # explicit hop override
+pulp upgrade                                      # refresh the latest release, no install
+pulp upgrade --check-only --json                  # use fresh cached information if available
+pulp upgrade --install                            # install the latest CLI tools
+pulp upgrade --install --to X.Y.Z                 # replace X.Y.Z with the release to install
+pulp doctor --versions --json                     # verify the selected tools and project pin
 ```
 
-Downloads the release from GitHub, installs the archive's top-level companion payloads next to the current binary, replaces the current binary, and verifies. Current archives install Rust `pulp` plus the `pulp-cpp` fallthrough delegate together. Requires `curl`.
+Resolve any symlink to the intended launcher before starting an install.
+Run one updater at a time. If a file is missing after installation, rerun
+the installer for the same release.
+
+Restart a running MCP server after an upgrade. Compare `pulp --version`,
+`pulp-cpp version` and `pulp-mcp --version` in the same installation.
+The project can still pin another SDK. Download an SDK separately with
+`pulp sdk install --version X.Y.Z`. Setting `PULP_UPDATE_CHECK_DISABLED=1`
+disables the Rust upgrade command, including installation. Check the
+reported version even after a zero exit.
 
 Before anything is extracted, the archive is checked against the release's `SHA256SUMS` asset (the manifest every release publishes beside its archives). A digest mismatch, a manifest with no entry for the archive, or a missing manifest on a release at or above the floor in `tools/scripts/release_product_matrix.json` (`checksum_manifest_floor`) refuses the upgrade and prints the expected and observed digests. Older releases without a manifest still install, with a `WARNING:` line saying the archive was not verified. A successful check prints `Verified SHA-256: <digest>`.
 
-`--check-only` reads the on-disk cache written by the on-every-invocation background refresh and prints installed/latest/notes. If the cache is empty (first run), it falls through to a single live GitHub query.
-
-`--notes` filters the embedded migration index (built from `docs/migrations/*.md` at compile time) through each entry's `applies_if` expression and prints only the notes relevant to the upgrade hop. No network, no binary swap. The JSON variant emits a stable-shape document (`from`, `to`, `entries[].{version, breaking, summary, applies_if, body}`) for the `/upgrade` Claude Code skill.
+A stale or missing cache can trigger one release lookup with `--check-only`.
+Use `--install --to X.Y.Z` to install a release you already reviewed.
+For migration entries, use the verified target release’s native engine.
+An old engine can only see the notes embedded when it was built. Before
+changing a project, check the exact hop with
+`pulp-cpp upgrade --notes --json --from X.Y.Z --to A.B.C`. The Rust
+`pulp upgrade --notes` response identifies the hop with an empty entries
+array. It cannot establish that a release has no breaking changes.
 
 ### config
 
@@ -3873,6 +4005,13 @@ pulp version bump major --plugin  # Bump plugin version (pulp_add_plugin VERSION
 pulp version check            # Verify version consistency
 pulp version check --with-bump-check  # Also run the PR version-bump gate report
 ```
+
+To identify a native engine without consuming a pending upgrade, run
+`pulp-cpp version` from the intended installation by absolute path. The first
+line gives the SDK version compiled into that executable. A project version
+on a later line describes the project in the current directory. The plain
+native query skips update checks, completion notices and old binary cleanup.
+Explicit `version check` and `version bump` retain their usual behavior.
 
 The Rust user-facing CLI also supports `--json` on the default `version` view. The JSON object reports the running CLI version, Claude plugin version, plugin minimum CLI version, and discovered plugin manifest path using the same semver-compatible field shape as `pulp doctor --versions --json`.
 

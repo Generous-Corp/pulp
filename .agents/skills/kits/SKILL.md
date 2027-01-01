@@ -88,9 +88,24 @@ Developer notes:
 - For the Pulp renderer path, `--execute-screenshots` runs the screenshot tool via `pulp::platform::exec` (argv vector, no shell) in `maybe_execute_screenshot_profile`. Keep it off `std::system`: on Windows a `cmd /c` command that starts with a quoted tool path plus further quotes mis-parses and never launches the tool. See the `exec`-vs-`std::system` gotcha in the `cli-maintenance` skill.
 - After applying a UI kit, recommend `pulp_use_kit_ui(...)` only when the developer chooses to attach the reviewed script/tokens/assets.
 - Graph/native kits must surface exported fixtures/files, platform claims, and realtime claims before apply. Verification must not load dynamic libraries.
+- Compare two existing WAV fixtures without running kit code using
+  `pulp audio validate compare reference.wav candidate.wav --mode null --tolerance -60 --json`.
+  Exit 1 means the peak difference exceeded the example limit of −60 dBFS.
+  Exit 2 means the comparison was unavailable. For `version-mismatch`, run
+  `pulp doctor --versions --json` before drawing conclusions about the kit.
+  If a CLI archive fails its version check, keep the kit's SDK pin and
+  retry the installation with the complete release for this platform.
+  With the installed Rust launcher and no rollback override, use
+  `pulp upgrade --install --to X.Y.Z` for the intended CLI release.
+- On Windows, close Pulp tools before reinstalling. Preserve `.pulp-install`
+  if recovery stops. Start MCP again after the repair and compare the same
+  kit fixtures before changing project settings.
 - Signed `node-pack` kits must not claim iOS/AUv3 support.
 
 ## Agent Workflow
+
+To check a captured kit example, use `pulp audio validate list` to find
+WAV checks without loading the kit or starting a host.
 
 1. Search only local roots with `pulp kit search` when discovery is needed; do not treat results like curated `pulp add` packages.
 2. Validate or inspect the kit. If the result is `lane: content` or `kind: content-pack`, switch to the `pulp content` workflow before preview/install.

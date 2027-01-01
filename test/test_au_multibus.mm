@@ -6,6 +6,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -16,7 +17,10 @@
 #import "../core/format/src/au_audio_unit.h"
 
 #include <array>
+#include <atomic>
+#include <cstdlib>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace {
@@ -359,4 +363,162 @@ TEST_CASE("AU v3 renders at the width the host negotiated", "[au][auv3][bus][for
         [unit deallocateRenderResources];
         [unit release];
     }
+}
+
+static void wait_group_or_abort(dispatch_group_t group) {
+    if (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)))
+        std::abort();
+}
+
+TEST_CASE("AUv3 contextName reaches the processor", "[au][auv3][host-track]") {
+    static pulp::format::Processor* processor = nullptr;
+    ScopedFactoryRegistration factory([]() -> std::unique_ptr<pulp::format::Processor> {
+        auto made = create_multibus();
+        processor = made.get();
+        return made;
+    });
+    @autoreleasepool {
+        PulpAudioUnit* unit = make_unit('TstB');
+        CHECK(processor->host_track_info().empty());
+        unit.contextName = @"Break\n";
+        CHECK(processor->host_track_info().name == "Break");
+        CHECK([unit.contextName isEqualToString:@"Break\n"]);
+        unit.contextName = @"";
+        REQUIRE(processor->host_track_info().name);
+        CHECK(processor->host_track_info().name->empty());
+        unit.contextName = nil;
+        CHECK_FALSE(processor->host_track_info().name);
+
+        // Set off the main thread, it is delivered on the main queue.
+        dispatch_group_t group = dispatch_group_create();
+        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+          unit.contextName = @"Later";
+        });
+        wait_group_or_abort(group);
+        CHECK_FALSE(processor->host_track_info().name);
+        for (int i = 0; i < 200 && !processor->host_track_info().name; ++i)
+            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        CHECK(processor->host_track_info().name == "Later");
+
+        // One still queued does not undo a newer one.
+        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+          unit.contextName = @"Old";
+        });
+        wait_group_or_abort(group);
+        dispatch_release(group);
+        unit.contextName = @"New";
+        __block bool drained = false;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          drained = true;
+        });
+        for (int i = 0; i < 200 && !drained; ++i)
+            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        REQUIRE(drained);
+        CHECK(processor->host_track_info().name == "New");
+        [unit release];
+    }
+}
+
+TEST_CASE("AUv3 concurrent context setters publish the latest call", "[au][auv3][host-track]") {
+    static pulp::format::Processor* processor = nullptr;
+    ScopedFactoryRegistration factory([]() -> std::unique_ptr<pulp::format::Processor> {
+        auto made = create_multibus();
+        processor = made.get();
+        return made;
+    });
+    @autoreleasepool {
+        PulpAudioUnit* unit = make_unit('TstB');
+        Ivar ticket_ivar = class_getInstanceVariable([PulpAudioUnit class], "_contextNameSerial");
+        REQUIRE(ticket_ivar != nullptr);
+        auto* tickets = reinterpret_cast<std::atomic<std::uint64_t>*>(
+            reinterpret_cast<char*>(unit) + ivar_getOffset(ticket_ivar));
+        const auto first_ticket = tickets->load();
+        Method setter = class_getInstanceMethod([AUAudioUnit class], @selector(setContextName:));
+        REQUIRE(setter != nullptr);
+        const IMP original = method_getImplementation(setter);
+        dispatch_semaphore_t entered = dispatch_semaphore_create(0);
+        dispatch_semaphore_t resume = dispatch_semaphore_create(0);
+        // Stall the earlier call inside the superclass setter.
+        IMP delayed = imp_implementationWithBlock(^(id self, NSString* name) {
+          if ([name isEqualToString:@"Old"]) {
+              dispatch_semaphore_signal(entered);
+              dispatch_semaphore_wait(resume, DISPATCH_TIME_FOREVER);
+          }
+          ((void (*)(id, SEL, NSString*))original)(self, @selector(setContextName:), name);
+        });
+        method_setImplementation(setter, delayed);
+        dispatch_group_t group = dispatch_group_create();
+        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+          @autoreleasepool {
+              unit.contextName = @"Old";
+          }
+        });
+        const bool overlapped =
+            dispatch_semaphore_wait(entered, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) ==
+            0;
+        if (overlapped) {
+            dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+              @autoreleasepool {
+                  unit.contextName = @"New";
+              }
+            });
+        }
+        // Both calls enter before the stalled superclass setter may return.
+        for (int i = 0; i < 200 && tickets->load() < first_ticket + 2; ++i)
+            [NSThread sleepForTimeInterval:0.01];
+        const bool second_entered = tickets->load() >= first_ticket + 2;
+        dispatch_semaphore_signal(resume);
+        wait_group_or_abort(group);
+        method_setImplementation(setter, original);
+        imp_removeBlock(delayed);
+        dispatch_release(group);
+        dispatch_release(entered);
+        dispatch_release(resume);
+        REQUIRE(overlapped);
+        REQUIRE(second_entered);
+        __block bool drained = false;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          drained = true;
+        });
+        for (int i = 0; i < 200 && !drained; ++i)
+            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        REQUIRE(drained);
+        CHECK(processor->host_track_info().name == "New");
+        CHECK([unit.contextName isEqualToString:@"New"]);
+        [unit release];
+    }
+}
+
+TEST_CASE("AUv3 contextName queued off the main thread survives the host releasing the unit",
+          "[au][auv3][host-track]") {
+    static std::vector<std::string> events;
+    struct Reporting : MultiBusProcessor {
+        ~Reporting() override {
+            events.push_back("destroyed");
+        }
+        void on_host_track_info_changed(const pulp::format::HostTrackInfo& info) override {
+            events.push_back(info.name.value_or("-"));
+        }
+    };
+    events.clear();
+    ScopedFactoryRegistration factory(
+        []() -> std::unique_ptr<pulp::format::Processor> { return std::make_unique<Reporting>(); });
+    @autoreleasepool {
+        PulpAudioUnit* unit = make_unit('TstB');
+        dispatch_group_t group = dispatch_group_create();
+        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+          @autoreleasepool {
+              unit.contextName = @"Gone";
+          }
+        });
+        wait_group_or_abort(group);
+        dispatch_release(group);
+        [unit release]; // the host is done with it before the main queue runs
+    }
+    CHECK(events.empty()); // the queued block still holds the unit
+    for (int i = 0; i < 200 && events.size() < 2; ++i)
+        @autoreleasepool {
+            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        }
+    CHECK(events == std::vector<std::string>{"Gone", "destroyed"});
 }
