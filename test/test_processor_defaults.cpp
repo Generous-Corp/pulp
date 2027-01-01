@@ -1605,10 +1605,7 @@ TEST_CASE("Parameter processing helpers are allocation-free after setup",
 
 TEST_CASE("value_channels() defaults to null and costs the vtable nothing",
           "[format][processor][node-abi][value-channel]") {
-    // The default must be null: every processor written before this virtual
-    // existed declares no channels, and the framework must then run nothing on
-    // its behalf. "Zero cost when undeclared" is this return value, not a
-    // per-block branch somewhere else.
+    // An earlier processor declares no value channels by default.
     struct Bare : pulp::format::Processor {
         pulp::format::PluginDescriptor descriptor() const override { return {}; }
         void define_parameters(pulp::state::StateStore&) override {}
@@ -1627,16 +1624,8 @@ TEST_CASE("value_channels() defaults to null and costs the vtable nothing",
     });
     CHECK(visited_default);
 
-    // No sizeof assertion here on purpose. `Processor` already has virtuals, so
-    // appending one cannot grow the object — the vptr is present either way,
-    // and that is a language guarantee rather than something a runtime check
-    // establishes. What WOULD move sizeof is adding a data member, which this
-    // change does not do (the channel set is owned by the subclass, reached
-    // through the virtual). Pinning the literal size instead would be brittle:
-    // it is 4560 bytes here because of the f64 fallback scratch arrays, and
-    // that figure differs by platform, so the check would fail in CI on Linux
-    // and Windows while proving nothing the node_abi_gate does not already
-    // enforce.
+    // A virtual adds no data member; node_abi_gate checks the layout.
+    // A literal sizeof here would differ across platforms.
 
     // An overriding processor is reachable through the base pointer.
     struct WithChannels : Bare {
@@ -1708,9 +1697,7 @@ TEST_CASE("Processor's layout matches the recorded ABI, tail padding included",
 
 TEST_CASE("An opted-out processor's param_events() read is recorded without allocating",
           "[format][processor][params][rt-safety]") {
-    // The adapters arm the monitor with the queue they hand the processor;
-    // param_events() then marks the read on the audio thread. A fresh thread
-    // stands in for a host audio thread touching it for the first time.
+    // A fresh thread stands in for the adapter's first audio-thread read.
     PlainProcessor processor;
     pulp::state::ParameterEventQueue queue;
     processor.set_param_events(&queue);
@@ -1745,10 +1732,7 @@ TEST_CASE("An opted-out processor's param_events() read is recorded without allo
 
 TEST_CASE("Arming one opted-out monitor keeps another monitor's recorded read",
           "[format][processor][params][rt-safety]") {
-    // Two adapters whose queues hash to the same slot: the second arm probes
-    // the first's slot on its way to a free one, and must leave the first's
-    // record alone. Only the addresses matter to the table, so stand-ins from
-    // one buffer pick a colliding pair.
+    // Colliding queue addresses must retain both adapters' records.
     alignas(64) static std::array<unsigned char, 64 * 1024> addresses{};
     const auto* first_queue =
         reinterpret_cast<const pulp::state::ParameterEventQueue*>(addresses.data());
@@ -1945,9 +1929,7 @@ TEST_CASE("a track subscription may outlive its processor", "[format][host-track
     subscription.reset();
 }
 
-// A host may deliver off the main thread while the editor is closing. Once
-// reset() returns, the editor may be freed, so no callback may still be running.
-// `subscribe` gets the callback body; `publish` makes the host deliver.
+// reset() must finish any off-thread callback before its editor can be freed.
 template <typename Subscribe, typename Publish>
 bool reset_waits_for_running_callback(Subscribe subscribe, Publish publish) {
     std::mutex mutex;
