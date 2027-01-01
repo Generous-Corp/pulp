@@ -119,6 +119,11 @@ updated to the directories.
   path. Changes to inline filtering still require reviewed fingerprints even
   when signatures stay the same. Keep their capability-key lists empty and
   regenerate only the affected surface records after the final header edits.
+  The two CharacterDelay wet outputs share state. Use `process()` for
+  tone on the first echo and `process_with_feedback_only_tone()` for
+  tone on later repeats. Neither method adds a generator capability.
+  The Forge catalog descriptor lists the controls a consumer can use.
+  Regenerate the method inventory as well when a public method changes.
   The scalar lookup table uses this review path. Its prepared table is
   signal-processing infrastructure. When the public header changes,
   refresh its registry fingerprint and regenerate its header record.
