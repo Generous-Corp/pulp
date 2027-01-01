@@ -120,6 +120,7 @@ PULP_RS_EXTERNAL_INPUTS = (
     ".agents/skills/trace-sql/pulp_gpu_health_transitions.sql",
     ".agents/skills/trace-sql/pulp_gpu_probe_correlation.sql",
     ".agents/skills/trace-sql/pulp_gpu_startup_breakdown.sql",
+    "tools/audio_validation_catalog.inc",
     "tools/import-design/browser_capture/runtime_manifest.txt",
     "tools/packages/pulp-packages-verify.cmake",
     "tools/packages/tool-registry.json",

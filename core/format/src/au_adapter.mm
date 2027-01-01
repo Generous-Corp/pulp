@@ -68,9 +68,11 @@
 #include <limits>
 #import <mach/mach_time.h>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <pulp/events/plugin_main_thread.hpp>
 #include <pulp/format/adapter_boundary.hpp>
+#include "cf_track_info.hpp"
 #include <pulp/format/ara.hpp>
 #include <pulp/format/au_factory_presets.hpp>
 #include <pulp/format/audio_workgroup_client.hpp>
@@ -483,6 +485,9 @@ struct PulpWeakUnit {
     pulp::format::ContractSessionRegistry _contractSessions;
     // Reports Processor::flag_state_dirty(). -dealloc stops it first.
     pulp::format::detail::StateDirtyWatch _stateDirty;
+    // Counts -setContextName: calls, so a queued older name is not published.
+    std::atomic<std::uint64_t> _contextNameSerial;
+    std::recursive_mutex _contextNameMutex;
     AUAudioUnitBus *_inputBus;
     AUAudioUnitBus *_outputBus;
     AUAudioUnitBusArray *_inputBusArray;
@@ -557,6 +562,30 @@ struct PulpWeakUnit {
 @end
 
 @implementation PulpAudioUnit
+
+// The only track fact AU v3 has. Apple names no thread for the setter, so a
+// call off the main thread is moved there.
+- (void)setContextName:(NSString*)contextName {
+    const std::uint64_t serial = ++_contextNameSerial;
+    {
+        std::lock_guard<std::recursive_mutex> lock(_contextNameMutex);
+        if (_contextNameSerial != serial)
+            return;
+        [super setContextName:contextName];
+    }
+    // Manual retain/release: the block retains both while it is queued.
+    NSString* name = [[contextName copy] autorelease];
+    void (^publish)(void) = ^{
+      if (self->_bridge.processor && self->_contextNameSerial == serial) {
+          self->_bridge.processor->set_host_track_info(
+              pulp::format::detail::track_info_from_context_name((CFStringRef)name));
+      }
+    };
+    if (NSThread.isMainThread)
+        publish();
+    else
+        dispatch_async(dispatch_get_main_queue(), publish);
+}
 
 - (instancetype)initWithComponentDescription:(AudioComponentDescription)componentDescription
                                      options:(AudioComponentInstantiationOptions)options

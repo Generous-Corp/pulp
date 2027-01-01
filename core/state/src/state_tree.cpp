@@ -1,6 +1,6 @@
 #include <pulp/state/state_tree.hpp>
 #include <pulp/state/undo_manager.hpp>
-#include <choc/text/choc_JSON.h>
+#include <pulp/runtime/json_text.hpp>
 
 #include <algorithm>
 #include <map>
@@ -1131,7 +1131,7 @@ static StateTree::Ptr choc_to_tree(const choc::value::ValueView& val) {
 
 std::string StateTree::to_json() const {
     auto val = tree_to_choc(*this);
-    return choc::json::toString(val, true);
+    return runtime::json_text(val, true);
 }
 
 StateTree::Ptr StateTree::from_json(std::string_view json) {

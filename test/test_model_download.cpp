@@ -11,6 +11,8 @@
 
 #include <httplib.h>
 
+#include "support/self_signed_certificate.hpp"
+
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -593,4 +595,47 @@ TEST_CASE("model downloader: connect timeout is always bounded",
     REQUIRE(download_connect_timeout_seconds(600) == 15);
     // Defensive: a negative timeout is treated like the default, not unbounded.
     REQUIRE(download_connect_timeout_seconds(-1) == 15);
+}
+
+TEST_CASE("model downloader: an untrusted certificate is refused for an IP-literal host",
+          "[runtime][model][download][tls]") {
+    const auto certificate = pulp::test::make_self_signed_certificate("127.0.0.1", true);
+    httplib::SSLServer server(httplib::SSLServer::PemMemory{
+        certificate.cert_pem.c_str(), certificate.cert_pem.size(), certificate.key_pem.c_str(),
+        certificate.key_pem.size(), nullptr, 0, nullptr});
+    REQUIRE(server.is_valid());
+    std::atomic<int> handled{0};
+    server.Get("/model.bin", [&](const httplib::Request&, httplib::Response& response) {
+        ++handled;
+        response.set_content("model", "application/octet-stream");
+    });
+    const int port = server.bind_to_any_port("127.0.0.1");
+    std::thread thread([&] { server.listen_after_bind(); });
+    server.wait_until_ready();
+
+    const fs::path root = fs::temp_directory_path() / "pulp-mm-ip-tls";
+    fs::remove_all(root);
+    // The listener works: a client that checks nothing reads the file.
+    bool control = false;
+    {
+        httplib::SSLClient client("127.0.0.1", port);
+        client.enable_server_certificate_verification(false);
+        client.set_read_timeout(2);
+        const auto got = client.Get("/model.bin");
+        control = got && got->body == "model";
+    }
+    const DownloadRequest request{.url = "https://127.0.0.1:" + std::to_string(port) + "/model.bin",
+                                  .dest = root / "model.bin",
+                                  .expected_sha256 = sha256_hex("model"),
+                                  .timeout_seconds = 2};
+    const auto result = download_file(request);
+    server.stop();
+    thread.join();
+
+    REQUIRE(control);
+    CAPTURE(result.error);
+    REQUIRE_FALSE(result.ok);
+    REQUIRE(handled == 1);
+    REQUIRE_FALSE(fs::exists(root / "model.bin"));
+    fs::remove_all(root);
 }

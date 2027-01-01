@@ -37,6 +37,7 @@ class View {
 // Out of line, so the declaration (and the vtable layout) is unchanged; the
 // body frees the runtime context an adapter published for this instance.
 Processor::~Processor() {
+    detail::release_host_track_info(this);
     detail::release_runtime_context(this);
 }
 

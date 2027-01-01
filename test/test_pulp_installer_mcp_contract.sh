@@ -513,7 +513,11 @@ assert_file_contains \
 assert_file_contains \
     "PowerShell honors no-modify contract before persistence" \
     "$INSTALL_PS1" \
-    'if ((Test-Path $PulpMcpExe) -and (-not $NoModifyPath))'
+    'if ($HasServer -and (-not $NoModifyPath))'
+assert_file_contains \
+    "PowerShell only offers a server shipped by this release" \
+    "$INSTALL_PS1" \
+    '$HasServer = (Test-Path -LiteralPath (Join-Path $VerifyDir "pulp-mcp.exe") -PathType Leaf)'
 
 echo ""
 echo "Result: $PASS pass, $FAIL fail"

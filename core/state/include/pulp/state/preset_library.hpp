@@ -47,6 +47,7 @@ std::string make_preset_key(PresetSource source, std::string_view relative_path,
 /// fixed precision), so metadata and file layout do not change it. A file that
 /// is not strict JSON falls back to `raw:<hex>` over its bytes. Empty when the
 /// file cannot be read.
+/// Throws std::bad_alloc rather than return another digest.
 std::string preset_digest(const std::filesystem::path& file);
 
 struct PresetSummary {
@@ -165,10 +166,12 @@ class PresetLibrary {
     };
 
     void rebuild_locked();
-    void relink_locked();
+    bool relink_locked();
     void load_program_map_locked();
     bool pin_program_defaults_locked();
-    bool save_program_map_locked();
+    bool ensure_program_map_locked();
+    bool edit_program_map_locked(const std::function<bool(ProgramMap&)>& change);
+    bool keep_program_map_locked(ProgramMap next);
     PresetSummary summarize_locked(const Entry& entry) const;
     const Entry* find_entry_locked(const std::string& key) const;
     std::string digest_of_locked(const Entry& entry) const;
@@ -184,6 +187,9 @@ class PresetLibrary {
     bool persist_ok_ = true;
     ProgramMap program_map_;
     bool program_map_enabled_ = false;
+    /// False while the saved map could not be read, or a renamed preset's number
+    /// not moved, for want of memory. Until then nothing is numbered or saved.
+    bool program_map_ready_ = false;
 };
 
 } // namespace pulp::state

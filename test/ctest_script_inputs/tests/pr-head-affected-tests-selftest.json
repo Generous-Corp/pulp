@@ -44,6 +44,7 @@
    "test/test_meter_source.cpp",
    "test/test_sync_race_hammer.cpp",
    "test/vellum-suite-lane/manifest.json",
+   "tools/audio_validation_catalog.inc",
    "tools/ci",
    "tools/ci/build_dir_lock.py",
    "tools/ci/changed_surface_lane_reds.json",

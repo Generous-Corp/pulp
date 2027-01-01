@@ -21,7 +21,7 @@ jobs:
   checksums:
     name: install.ps1 checks the download
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -31,5 +31,40 @@ jobs:
         shell: powershell
         run: test\test_installer_checksums.ps1
       - name: PowerShell 7
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: test\test_installer_checksums.ps1
+      # The steps above run as an administrator. Most people who install are not,
+      # and reading file IDs must work for them too.
+      - name: Windows PowerShell 5.1 as an ordinary user
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $env:SystemDrive 'installer-test'
+          New-Item -ItemType Directory "$folder\test", "$folder\tools\install", "$folder\temp" | Out-Null
+          Copy-Item test\test_installer_checksums.ps1 "$folder\test"
+          Copy-Item tools\install\install.ps1 "$folder\tools\install"
+          Set-Content "$folder\start.ps1" @'
+          $env:TEMP = $env:TMP = "$PSScriptRoot\temp"
+          $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+          if ($me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'This user is an administrator.' }
+          Write-Host "Running as $($me.Identity.Name) on $(([IO.DriveInfo]$PSScriptRoot.Substring(0, 1)).DriveFormat)"
+          & "$PSScriptRoot\test\test_installer_checksums.ps1"
+          exit $LASTEXITCODE
+          '@
+          $password = ConvertTo-SecureString "Aa1-$([Guid]::NewGuid())" -AsPlainText -Force
+          New-LocalUser installer-test -Password $password | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member installer-test
+          icacls $folder /grant 'installer-test:(OI)(CI)M' | Out-Null
+          if ($LASTEXITCODE) { throw 'Could not grant access to the test folder.' }
+          $who = New-Object Management.Automation.PSCredential "$env:COMPUTERNAME\installer-test", $password
+          $run = Start-Process powershell -Credential $who -LoadUserProfile -WorkingDirectory $folder -PassThru `
+            -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$folder\start.ps1" `
+            -RedirectStandardOutput "$folder\out.txt" -RedirectStandardError "$folder\err.txt"
+          $null = $run.Handle  # keeps the exit code readable
+          $ended = $run.WaitForExit(480000)
+          Get-Content "$folder\out.txt", "$folder\err.txt"
+          if (!$ended) { throw 'The test did not end.' }
+          if ($run.ExitCode -ne 0) { throw "The test failed with exit code $($run.ExitCode)." }
+          if (!(Select-String -Quiet 'Running as .*installer-test' "$folder\out.txt")) { throw 'The test did not run as the ordinary user.' }

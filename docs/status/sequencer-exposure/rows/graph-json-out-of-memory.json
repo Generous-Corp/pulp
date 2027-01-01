@@ -1,0 +1,61 @@
+{
+  "id": "graph-json-out-of-memory",
+  "title": "Graph documents are whole or refused when memory runs out",
+  "classification": "public_sdk",
+  "delivery_state": "pending",
+  "claim_id": "graph-json-out-of-memory-20261231",
+  "owned_paths": [
+    "core/host/src/graph_history.cpp",
+    "core/host/src/graph_serializer.cpp",
+    "core/host/src/graph_serializer_save.cpp",
+    "core/host/src/plugin_slot.cpp",
+    "core/host/src/spectral_graph_persistence.cpp",
+    "core/host/src/subgraph_persistence.cpp",
+    "test/cmake/app_audio_host_tests.cmake",
+    "test/test_json_text.cpp",
+    "docs/status/sequencer-exposure/rows/graph-json-out-of-memory.json"
+  ],
+  "evidence": [
+    {
+      "path": "core/host/src/graph_serializer_save.cpp",
+      "needles": ["return runtime::json_text(root, true);", "*reason = \"out of memory\";"]
+    },
+    {"path": "core/host/src/spectral_graph_persistence.cpp", "needles": ["runtime::json_text("]},
+    {
+      "path": "test/test_json_text.cpp",
+      "needles": ["a graph document is whole or empty when memory runs out"]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "exposed",
+      "rationale": "GraphSerializer::to_json, to_saved_document and the file savers return nothing, or a refusal, when memory runs out while they write; they used to return a document with a piece missing. No signature and no document changes.",
+      "evidence": [
+        {
+          "kind": "sdk_header",
+          "path": "core/host/include/pulp/host/graph_serializer.hpp",
+          "needles": ["static std::string to_saved_document("]
+        },
+        {
+          "kind": "test",
+          "path": "test/test_json_text.cpp",
+          "needles": ["check([&] { return host::GraphSerializer::to_saved_document(graph); });"]
+        }
+      ],
+      "authority": {"admission": "read_only", "writer_profile": null, "bounds": null, "refusal_codes": []}
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No command, option or handler changes; the CLI saves through the same functions."
+    },
+    "offline_timeline_mcp": {"disposition": "not_applicable", "rationale": "No MCP operation, schema, or handler changes."},
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "Saving and loading run on the control thread; no runtime operation or audio-thread path changes."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "No design-time capability or agent manifest entry changes."
+    }
+  }
+}

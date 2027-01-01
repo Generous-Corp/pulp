@@ -43,6 +43,19 @@ if(APPLE AND NOT PULP_IOS)
             LABELS "cmake;ios"
             TIMEOUT 180)
 
+        # What the simulator proof of the iOS AUv3 Vellum editor accepts and
+        # refuses. The proof itself runs in ios-auv3-vellum-simulator.yml.
+        add_test(NAME ios-auv3-vellum-proof-judge
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_SOURCE_DIR}/tools/scripts/test_ios_auv3_vellum_judge.py")
+        # The host app template typechecks for macOS and iOS.
+        add_test(NAME ios-auv3-host-template-typecheck
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_SOURCE_DIR}/tools/scripts/test_ios_auv3_vellum_lifecycle.py")
+        set_tests_properties(ios-auv3-vellum-proof-judge ios-auv3-host-template-typecheck PROPERTIES
+            LABELS "cmake;ios;auv3"
+            TIMEOUT 120)
+
         # The ad-hoc signing check the iOS gate runs on the bundles it builds
         # unsigned, against clang-built shallow and deep bundles: the layouts
         # codesign rejects (a top-level Resources/ in a shallow bundle, data in
@@ -1372,6 +1385,10 @@ if(UNIX)
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_installer_checksums.sh)
     set_tests_properties(pulp-installer-checksums PROPERTIES
         LABELS "tooling;installer" TIMEOUT 120)
+    add_test(NAME pulp-installer-release-set
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_install_release_set.py)
+    set_tests_properties(pulp-installer-release-set PROPERTIES
+        LABELS "tooling;installer" TIMEOUT 120)
     add_test(NAME install-control-broker-activation
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_install_control_broker_activation.sh)
     set_tests_properties(install-control-broker-activation PROPERTIES
@@ -1442,6 +1459,13 @@ if(Python3_Interpreter_FOUND)
                     ${CMAKE_CURRENT_SOURCE_DIR}/test_pulp_mcp_binary_smoke.py
                     $<TARGET_FILE:pulp-mcp>)
         set_tests_properties(pulp-mcp-binary-smoke PROPERTIES TIMEOUT 90)
+        # GPU-off configurations omit pulp-cli, which provides the pulp-cpp test binary.
+        if(UNIX AND PULP_ENABLE_GPU)
+            add_test(NAME pulp-audio-discovery
+                COMMAND ${Python3_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/test_audio_discovery.py
+                        $<TARGET_FILE:pulp-cli> $<TARGET_FILE:pulp-mcp>)
+        endif()
     endif()
     # Visual-fidelity diff harness unit + integration tests (PIL-based). The
     # tool (tools/import-design/fidelity_diff.py) measures how close an

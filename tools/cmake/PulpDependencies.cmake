@@ -50,6 +50,7 @@ pulp_patch_choc_v8("${choc_SOURCE_DIR}")
 pulp_patch_choc_json_number_exponent("${choc_SOURCE_DIR}")
 pulp_patch_choc_json_number_token_hook("${choc_SOURCE_DIR}")
 pulp_patch_choc_json_bounded_input("${choc_SOURCE_DIR}")
+pulp_patch_choc_json_whole_strings("${choc_SOURCE_DIR}")
 pulp_patch_choc_quickjs_msvc_stack_check("${choc_SOURCE_DIR}")
 pulp_patch_choc_file_watcher("${choc_SOURCE_DIR}")
 pulp_patch_choc_wav_extensible_container_bits("${choc_SOURCE_DIR}")
@@ -510,11 +511,11 @@ if(PULP_TEXT_SHAPING AND NOT PULP_ENABLE_GPU)
 endif()
 
 # SDL3 — cross-platform windowing, input, GPU context (zlib license)
-pulp_register_fetchcontent_source(SDL3 DIR sdl3 REF release-3.4.18)
+pulp_register_fetchcontent_source(SDL3 DIR sdl3 REF release-3.4.22)
 FetchContent_Declare(
     SDL3
     GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-    GIT_TAG release-3.4.18
+    GIT_TAG release-3.4.22
     GIT_SHALLOW TRUE
 )
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
@@ -669,11 +670,11 @@ else()
 endif()
 
 # CLAP (MIT license) — header-only plugin format
-pulp_register_fetchcontent_source(clap REF 1.2.10)
+pulp_register_fetchcontent_source(clap REF 1.2.11)
 FetchContent_Declare(
     clap
     GIT_REPOSITORY https://github.com/free-audio/clap.git
-    GIT_TAG 1.2.10
+    GIT_TAG 1.2.11
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(clap)
@@ -746,11 +747,11 @@ if(PULP_ENABLE_SCALA_TUNING)
 endif()
 
 # Facebook Yoga (MIT license) — cross-platform CSS Flexbox/Grid layout engine
-pulp_register_fetchcontent_source(yoga REF v3.2.1)
+pulp_register_fetchcontent_source(yoga REF v3.2.2)
 FetchContent_Declare(
     yoga
     GIT_REPOSITORY https://github.com/facebook/yoga.git
-    GIT_TAG v3.2.1
+    GIT_TAG v3.2.2
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR yoga
 )
@@ -816,17 +817,17 @@ endif()
 unset(_pulp_simd_arm64ec)
 
 # Mbed TLS (Apache 2.0) — cryptographic primitives (SHA-256, RSA, AES)
-# Pinned to the exact SHA for v3.6.2. Keep this as a full clone: CMake's shallow
+# Pinned to the exact SHA for v3.6.8. Keep this as a full clone: CMake's shallow
 # FetchContent path can fetch only the remote tip and then fail to checkout this
 # non-tip commit during fresh coverage configures.
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
-pulp_register_fetchcontent_source(mbedtls REF 107ea89daaefb9867ea9121002fbbdf926780e98)
+pulp_register_fetchcontent_source(mbedtls REF 82e69999f91126589a28b70dd75b69fbcabe2711)
 FetchContent_Declare(
     mbedtls
     GIT_REPOSITORY https://github.com/Mbed-TLS/mbedtls.git
-    GIT_TAG 107ea89daaefb9867ea9121002fbbdf926780e98
+    GIT_TAG 82e69999f91126589a28b70dd75b69fbcabe2711
 )
 FetchContent_MakeAvailable(mbedtls)
 set(PULP_HAS_MBEDTLS TRUE)
