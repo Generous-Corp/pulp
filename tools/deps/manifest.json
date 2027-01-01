@@ -419,12 +419,12 @@
       "name": "CLAP",
       "category": "format-sdk",
       "license": "MIT",
-      "version": "1.2.10",
+      "version": "1.2.11",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/free-audio/clap.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "1.2.10"
+        "ref": "1.2.11"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
