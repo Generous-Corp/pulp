@@ -6,6 +6,11 @@
 #include <pulp/audio/sample_bank.hpp>
 #include <pulp/format/standalone.hpp>
 #include <pulp/host/graph_serializer.hpp>
+#include <pulp/host/graph_history.hpp>
+#include <pulp/host/plugin_identity.hpp>
+#include <pulp/host/subgraph_persistence.hpp>
+#include <pulp/state/midi_learn_persistence.hpp>
+#include "../core/host/src/graph_serializer_test_access.hpp"
 #include <pulp/host/signal_graph.hpp>
 #include <pulp/runtime/json_text.hpp>
 #include <pulp/state/preset_library.hpp>
@@ -21,6 +26,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
+#include <locale>
+#include <sstream>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -316,16 +324,40 @@ TEST_CASE("a standalone app's saved state survives a settings save without memor
     REQUIRE(StandaloneApp::save_persisted_state(app, before));
     const auto good = read(path / "settings.json");
 
-    const auto attempt = [&](auto&& save) {
-        fail_each_request([&] { write(path / "settings.json", good); }, unless_thrown(false, save),
-                          [&](bool saved, bool failed) {
-                              CHECK((failed || saved));
-                              const auto now = StandaloneApp::load_persisted_state(app);
-                              CHECK((now == before || (saved && now == after)));
-                          });
-    };
-    attempt([&] { return StandaloneApp::save_persisted_config(app, {}); });
-    attempt([&] { return StandaloneApp::save_persisted_state(app, after); });
+    format::StandaloneConfig config;
+    config.audio_device_id = kLong;
+    config.sample_rate = 96000;
+    config.buffer_size = 1024;
+    config.tempo_bpm = 137;
+    SECTION("configuration") {
+        REQUIRE(StandaloneApp::save_persisted_config(app, config));
+        const auto fresh = read(path / "settings.json");
+        REQUIRE(fresh != good);
+        fail_each_request(
+            [&] { write(path / "settings.json", good); },
+            unless_thrown(false, [&] { return StandaloneApp::save_persisted_config(app, config); }),
+            [&](bool saved, bool failed) {
+                CHECK((failed || saved));
+                CHECK(read(path / "settings.json") == (saved ? fresh : good));
+                CHECK(StandaloneApp::load_persisted_state(app) == before);
+                if (saved) {
+                    const auto loaded = StandaloneApp::load_persisted_config(app);
+                    CHECK(loaded.audio_device_id == config.audio_device_id);
+                    CHECK(loaded.sample_rate == config.sample_rate);
+                    CHECK(loaded.buffer_size == config.buffer_size);
+                    CHECK(loaded.tempo_bpm == config.tempo_bpm);
+                }
+            });
+    }
+    SECTION("state") {
+        fail_each_request(
+            [&] { write(path / "settings.json", good); },
+            unless_thrown(false, [&] { return StandaloneApp::save_persisted_state(app, after); }),
+            [&](bool saved, bool failed) {
+                CHECK((failed || saved));
+                CHECK(StandaloneApp::load_persisted_state(app) == (saved ? after : before));
+            });
+    }
 
     // "Nothing saved" would let the app start clean and save over it.
     write(path / "settings.json", good);
@@ -445,6 +477,7 @@ TEST_CASE("program numbers survive a library that runs out of memory", "[state][
         first.enable_program_map();
         REQUIRE(first.assign_program(kept, key(3)));
         REQUIRE(first.set_favourite(key(3), true));
+        REQUIRE(first.add_tag(key(3), "original tag"));
         REQUIRE(first.program_of(key(1)));
     }
     const auto good = read(overlay);
@@ -532,6 +565,16 @@ TEST_CASE("program numbers survive a library that runs out of memory", "[state][
         fail_each_request(close, open, [&](bool, bool) {
             if (!library)
                 library = std::make_unique<Library>(presets, overlay);
+            // Edit immediately, before either explicit refresh or program-map enable.
+            REQUIRE(library->set_display_name(renamed, "Renamed and edited"));
+            Library reopened(presets, overlay);
+            CHECK(reopened.program_of(renamed) == kept);
+            const auto persisted = reopened.find(renamed);
+            REQUIRE(persisted);
+            CHECK(persisted->favourite);
+            CHECK(persisted->display_name == "Renamed and edited");
+            CHECK(std::find(persisted->tags.begin(), persisted->tags.end(), "original tag") !=
+                  persisted->tags.end());
             library->enable_program_map();
             library->refresh();
             CHECK(library->program_of(renamed) == kept);
@@ -649,4 +692,199 @@ TEST_CASE("a sample bank says so when memory runs out", "[audio][json-text]") {
             if (got.status == SampleBankStatus::ok)
                 CHECK(got.manifest.extensions_json == "{\"org.pulp.test\": \"" + kLong + "\"}");
         });
+}
+
+namespace {
+struct GroupedDigits : std::numpunct<char> {
+    char do_thousands_sep() const override { return ','; }
+    std::string do_grouping() const override { return "\3"; }
+};
+struct ScopedLocale {
+    std::locale before = std::locale();
+    ScopedLocale() { std::locale::global(std::locale(before, new GroupedDigits)); }
+    ~ScopedLocale() { std::locale::global(before); }
+};
+}
+
+TEST_CASE("JSON numbers ignore a host's digit grouping", "[runtime][json-text]") {
+    ScopedLocale locale;
+    std::ostringstream control;
+    control << 1234567;
+    REQUIRE(control.str() == "1,234,567");
+    auto value = choc::value::createObject("");
+    value.addMember("integer", std::int64_t{1234567});
+    value.addMember("real", 12345.5);
+    const auto json = runtime::json_text(value);
+    const auto parsed = choc::json::parse(json);
+    CHECK(parsed["integer"].getInt64() == 1234567);
+    CHECK(parsed["real"].getDouble() == 12345.5);
+    runtime::CheckedTextStream text;
+    text << 1234567 << ' ' << 12345.5;
+    CHECK(text.str() == "1234567 12345.5");
+}
+
+TEST_CASE("MIDI and plugin identity writers return whole text or throw",
+          "[state][host][json-text]") {
+    const std::vector<state::MidiMapping> mappings = {
+        {.source = {.channel = 3, .number = 74}, .id = 12345},
+        {.source = {.channel = 7, .number = 21}, .id = 67890}};
+    const auto evidence = host::PluginIdentityEvidence::declared(
+        {.format = "clap", .descriptor_id = "org.pulp.\"quoted\".long-plugin-identity"},
+        host::PluginIdentityOrigin::authored_assertion, kLong,
+        {.sha256 = std::string(64, 'a'), .byte_length = 1234567, .descriptor_version = kLong});
+    const auto check = [&](auto make) {
+        const auto whole = make();
+        REQUIRE_FALSE(whole.empty());
+        fail_each_request([] {}, unless_thrown(kThrown, make),
+            [&](const std::string& got, bool failed) {
+                CHECK(got == (failed ? kThrown : whole));
+            });
+    };
+    check([&] { return state::midi_mappings_to_json(mappings); });
+    check([&] { return host::serialize_plugin_identity_evidence(evidence); });
+    check([&] {
+        return std::get<host::CanonicalPluginIdentity>(host::canonical_plugin_identity(evidence)).bytes;
+    });
+}
+
+TEST_CASE("graph comparison and migration refuse incomplete text", "[host][json-text]") {
+    host::SignalGraph graph;
+    graph.add_gain_node(kLong);
+    const auto before = host::GraphSerializer::to_saved_document(graph);
+    const auto legacy = host::GraphSerializerTestAccess::legacy_v6_saved_document(graph);
+    const auto migrated = host::GraphSerializer::migrate_saved_document(legacy);
+    REQUIRE(migrated.ok());
+    REQUIRE(migrated.migrated);
+    graph.add_gain_node(kLong + "second");
+    const auto after = host::GraphSerializer::to_saved_document(graph);
+    for (const auto& other : {before, after}) {
+        const auto whole = host::diff_graph_documents(before, other);
+        REQUIRE(whole.ok());
+        CHECK(whole.equal() == (other == before));
+        fail_each_request([] {}, [&] { return host::diff_graph_documents(before, other); },
+            [&](const auto& got, bool failed) {
+                if (got.ok()) {
+                    CHECK(got.equal() == whole.equal());
+                    CHECK(got.before_digest == whole.before_digest);
+                    CHECK(got.after_digest == whole.after_digest);
+                    CHECK(got.nodes_added == whole.nodes_added);
+                } else {
+                    CHECK(failed);
+                }
+            });
+    }
+    fail_each_request([] {}, [&] { return host::GraphSerializer::migrate_saved_document(legacy); },
+        [&](const auto& got, bool failed) {
+            if (got.ok()) {
+                CHECK(got.migrated);
+                CHECK(got.document == migrated.document);
+                CHECK(got.identity_map == migrated.identity_map);
+            } else {
+                CHECK(failed);
+                CHECK(got.document.empty());
+            }
+        });
+}
+
+TEST_CASE("spectral and subgraph writers never return truncated documents", "[host][json-text]") {
+    const auto check = [](auto save) {
+        const auto whole = save();
+        REQUIRE_FALSE(whole.empty());
+        REQUIRE(host::GraphSerializer::inspect_document(whole).ok());
+        fail_each_request([] {}, unless_thrown(std::string(), save),
+            [&](const std::string& got, bool failed) {
+                CHECK((got == whole || (failed && got.empty())));
+            });
+    };
+    SECTION("spectral") {
+        host::SignalGraph graph;
+        const auto shape = *host::SpectralIdentity::make(256, 64, 1, 48000).value;
+        REQUIRE(graph.add_spectral_stage(shape,
+            *host::QualifiedSpectralStage::identity_v1(shape).value, kLong));
+        check([&] { return host::GraphSerializer::to_saved_document(graph); });
+        check([&] { return host::GraphSerializer::to_json(graph); });
+    }
+    SECTION("subgraph") {
+        host::SignalGraph graph;
+        host::SubgraphTemplate definition;
+        definition.identity = kLong;
+        definition.nodes = {{"amp", host::NodeType::Gain, 1, 1.0f}};
+        definition.exposed_ports = {{"input", "amp", 0, false, host::PortKind::Audio},
+                                    {"output", "amp", 0, true, host::PortKind::Audio}};
+        definition.parameters = {{"gain", "amp", 1.0f, 0.0f, 2.0f}};
+        const auto expanded = host::instantiate_subgraph(graph, definition, kLong + "instance");
+        REQUIRE(expanded);
+        const std::vector<host::SubgraphInstance> instances{expanded.instance};
+        check([&] { return host::to_saved_subgraph_document(graph, instances); });
+    }
+}
+
+namespace pulp::format {
+struct StandaloneRenderTestAccess {
+    static void prepare_persistence(StandaloneApp& app, std::unique_ptr<Processor> processor) {
+        app.processor_ = std::move(processor);
+        app.processor_->define_parameters(app.store_);
+    }
+    static void restore(StandaloneApp& app) { app.restore_persisted_state(); }
+};
+}
+
+namespace {
+class PersistenceProcessor : public format::Processor {
+  public:
+    format::PluginDescriptor descriptor() const override {
+        format::PluginDescriptor descriptor;
+        descriptor.name = "JSONStartup";
+        return descriptor;
+    }
+    void define_parameters(state::StateStore& store) override {
+        store.add_parameter({.id = 1, .name = "Gain", .range = {0.0f, 1.0f, 0.5f}});
+    }
+    void prepare(const format::PrepareContext&) override {}
+    void process(audio::BufferView<float>&, const audio::BufferView<const float>&,
+                 midi::MidiBuffer&, midi::MidiBuffer&, const format::ProcessContext&) override {}
+};
+}
+
+TEST_CASE("startup state read failure disables later persistence", "[format][json-text]") {
+    pulp::test::PresetTestSandbox folder("pulp-json-startup");
+    const auto path = fs::path(state::ApplicationProperties::user_settings_dir("JSONStartup")) /
+                      "settings.json";
+    const std::vector<std::uint8_t> before(200, 7);
+    REQUIRE(format::StandaloneApp::save_persisted_state("JSONStartup", before));
+    const auto good = read(path);
+    format::StandaloneApp app([] { return std::make_unique<PersistenceProcessor>(); });
+    format::StandaloneRenderTestAccess::prepare_persistence(
+        app, std::make_unique<PersistenceProcessor>());
+    format::StandaloneConfig config;
+    config.persist_settings = true;
+    config.persist_plugin_state = true;
+    config.state_save_debounce_ms = 0;
+    app.set_config(config);
+
+    // Locate the load boundary without depending on descriptor allocation counts.
+    requests_until_failure = 100000;
+    const std::string name = app.processor()->descriptor().name;
+    const auto descriptor_requests = 100000 - requests_until_failure;
+    requests_until_failure = -1;
+    REQUIRE(name == "JSONStartup");
+    request_failed = false;
+    requests_until_failure = descriptor_requests;
+    format::StandaloneRenderTestAccess::restore(app);
+    requests_until_failure = -1;
+    REQUIRE(request_failed);
+    CHECK_FALSE(app.plugin_state_persistence_active());
+    app.state().set_value(1, 0.9f);
+    CHECK_FALSE(app.save_plugin_state_now());
+    app.service_state_persistence();
+    app.service_state_persistence(std::chrono::steady_clock::now() + std::chrono::seconds(20));
+    CHECK(app.plugin_state_save_count() == 0);
+    CHECK(read(path) == good);
+
+    // A normal read activates persistence and can write a later edit.
+    format::StandaloneRenderTestAccess::restore(app);
+    REQUIRE(app.plugin_state_persistence_active());
+    app.state().set_value(1, 0.2f);
+    REQUIRE(app.save_plugin_state_now());
+    CHECK(read(path) != good);
 }

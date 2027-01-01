@@ -291,7 +291,13 @@ bool PresetLibrary::relink_locked() {
             ProgramMap moved = program_map_;
             if (moved.rekey(orphan.key, match->key) && !keep_program_map_locked(std::move(moved)))
                 return false;
-            store_.rekey(orphan.key, match->key);
+            if (!store_.rekey(orphan.key, match->key)) {
+                persist_ok_ = false;
+                // A failed disk write can still retain the move for this session.
+                // Otherwise keep recovery pending so an edit cannot strand it.
+                if (!store_.find(match->key))
+                    return false;
+            }
         }
     }
     return true;
@@ -471,11 +477,14 @@ std::string PresetLibrary::key_for(const fs::path& preset_file) const {
 
 bool PresetLibrary::edit_locked(const std::string& key,
                                 const std::function<bool(const std::string&)>& apply) {
-    const Entry* e = find_entry_locked(key);
-    if (!e)
-        return false;
     bool ok = false;
     try {
+        // Finish any interrupted relink before creating edits at its new key.
+        if (!ensure_program_map_locked())
+            return false;
+        const Entry* e = find_entry_locked(key);
+        if (!e)
+            return false;
         ok = apply(digest_of_locked(*e));
     } catch (const std::bad_alloc&) { // nothing has changed
     }
@@ -549,6 +558,8 @@ void PresetLibrary::clear_orphans() {
     bool any = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (!ensure_program_map_locked())
+            return;
         for (const auto& rec : store_.records())
             if (!by_key_.count(rec.key))
                 any = store_.erase(rec.key) || any;
