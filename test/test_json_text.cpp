@@ -562,7 +562,11 @@ TEST_CASE("program numbers survive a library that runs out of memory", "[state][
         const auto renamed = "user:" + kLong + " renamed";
         fs::rename(presets.user_presets_dir() / ("Preset 3 " + kLong + ".json"),
                    presets.user_presets_dir() / (kLong + " renamed.json"));
-        fail_each_request(close, open, [&](bool, bool) {
+        const auto open_without_recovery = unless_thrown(false, [&] {
+            library = std::make_unique<Library>(presets, overlay);
+            return true;
+        });
+        fail_each_request(close, open_without_recovery, [&](bool, bool) {
             if (!library)
                 library = std::make_unique<Library>(presets, overlay);
             // Edit immediately, before either explicit refresh or program-map enable.
