@@ -117,6 +117,9 @@ Use `--json` for a machine-readable result containing the selected engine,
 sample rate, frame count and output path. Unknown options, duplicate options,
 a second selector, an empty output path, out-of-range controls and missing
 values exit with code `2`; a failed WAV write exits with code `1`.
+The oscillator kick defaults to velocity `0.85` so its standard hit leaves
+output headroom. Other engines default to `1`. An explicit `--velocity`
+overrides either default.
 
 ### Render one hit
 

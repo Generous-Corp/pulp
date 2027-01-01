@@ -542,7 +542,7 @@ commands:
             required: false
           - name: --velocity
             kind: option
-            description: Hit velocity from 0 to 1; default 1.
+            description: Hit velocity from 0 to 1; default 0.85 for kick.oscillator and 1 for other engines. An explicit value takes precedence.
             required: false
           - name: --seconds
             kind: option

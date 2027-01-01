@@ -5,7 +5,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <choc/text/choc_JSON.h>
+#include <pulp/audio/audio_file.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -38,11 +41,35 @@ TEST_CASE("music drum hit renders a named voice and rejects bad controls", "[cli
     REQUIRE(result["frames"].getInt64() == 960);
     REQUIRE(result["output"].isString());
     REQUIRE(result["output"].getString() == output.string());
+    REQUIRE(result["velocity"].get<double>() == 0.85);
     REQUIRE(fs::is_regular_file(output));
     std::ifstream wav(output, std::ios::binary);
     std::string header(4, '\0');
     wav.read(header.data(), static_cast<std::streamsize>(header.size()));
     REQUIRE(header == "RIFF");
+
+    const auto default_output = root / "default-kick.wav";
+    const auto default_hit =
+        run_pulp({"music", "drum", "hit", "--voice", "kick", "--tone", "0.4", "--seconds", "0.02",
+                  "-o", default_output.string(), "--json"});
+    REQUIRE(default_hit.exit_code == 0);
+    REQUIRE(default_hit.stderr_output.empty());
+    const auto default_result = choc::json::parse(default_hit.stdout_output);
+    REQUIRE(default_result["velocity"].get<double>() == 0.85);
+    const auto default_audio = pulp::audio::read_audio_file(default_output.string());
+    REQUIRE(default_audio.has_value());
+    REQUIRE(default_audio->sample_rate == 48000);
+    REQUIRE(default_audio->num_channels() == 1);
+    REQUIRE(default_audio->num_frames() == 960);
+    const auto& samples = default_audio->channels.front();
+    REQUIRE(std::all_of(samples.begin(), samples.end(),
+                        [](float sample) { return std::isfinite(sample); }));
+    const auto peak = std::max_element(samples.begin(), samples.end(), [](float left, float right) {
+        return std::abs(left) < std::abs(right);
+    });
+    REQUIRE(peak != samples.end());
+    REQUIRE(std::abs(*peak) > 0.0f);
+    REQUIRE(std::abs(*peak) < 0.9f);
 
     const auto engine_alias = run_pulp({"music", "drum", "hit", "--engine", "kick", "--seconds",
                                         "0.01", "-o", (root / "engine-alias.wav").string()});

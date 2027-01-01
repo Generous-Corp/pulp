@@ -435,7 +435,7 @@ int cmd_music_drum_hit(const std::vector<std::string>& args) {
         return 2;
     }
 
-    double velocity = 1.0;
+    double velocity = metadata->id == pulp::signal::drum::EngineId::kick_oscillator ? 0.85 : 1.0;
     if (const auto value = option_value(args, "--velocity")) {
         if (!parse_double_arg(*value, "--velocity", velocity) || velocity < 0.0 || velocity > 1.0) {
             std::cerr << "pulp music drum hit: --velocity must be 0..1\n";

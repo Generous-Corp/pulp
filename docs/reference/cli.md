@@ -4242,6 +4242,8 @@ named controls and `--velocity` accept finite values from 0 to 1. An engine
 can refuse a named control it does not support. The default duration is one
 second, with `--seconds` greater than 0 and at most 30; the default sample rate
 is 48,000 Hz, with `--sample-rate` from 8,000 to 192,000 Hz.
+The default velocity is 0.85 for `kick.oscillator` and 1 for other engines.
+An explicit `--velocity` always takes precedence.
 
 On success, exit 0 writes the WAV and prints a summary, or a JSON object with
 `engine`, `velocity`, `sample_rate`, `frames`, and `output` when `--json` is set.
