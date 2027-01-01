@@ -285,7 +285,7 @@ from `--locked`; when a host reports a tool drift that the lock cannot
 explain, look for one. `mise config explain` lists the keys a config file
 sets and flags unknown ones.
 
-New mise releases surface in the weekly "Dependency drift: weekly audit"
+New mise releases surface in the daily report kept in the "Dependency drift: weekly audit"
 issue (`deps-drift-check.yml`): `tools/deps/manifest.json` tracks mise as a
 `git-tag` upstream, and a test refuses it unless its version and tag match
 `[mise].version`. A newer release there starts the evidence path above; it
