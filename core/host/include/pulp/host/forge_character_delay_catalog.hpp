@@ -65,7 +65,7 @@ inline constexpr state::ParamID kModDepth = 7;     // %
 inline constexpr state::ParamID kDuck = 8;         // %
 inline constexpr state::ParamID kFreeze = 9;       // stepped 0/1
 inline constexpr state::ParamID kReverse = 10;     // stepped 0/1
-inline constexpr state::ParamID kLoopHighCutHz = 11;  // Hz, fully open bypasses the filter
+inline constexpr state::ParamID kLoopHighCutHz = 11; // Hz, fully open bypasses the filter
 
 /// Longest addressable delay, in ms. Matches the DSP's own maximum.
 inline constexpr float kMaxTimeMs = 2000.0f;

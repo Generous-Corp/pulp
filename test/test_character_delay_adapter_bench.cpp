@@ -78,7 +78,8 @@ float control_value_at(pulp::state::ParamID id, std::uint64_t sample) noexcept {
         case catalog::kDuck: return static_cast<float>(0.1 + 0.15 * phase);
         case catalog::kFreeze:
         case catalog::kReverse: return 0.0f;
-        case catalog::kLoopHighCutHz: return static_cast<float>(2500.0 + 8000.0 * triangle);
+        case catalog::kLoopHighCutHz:
+            return static_cast<float>(2500.0 + 8000.0 * triangle);
         default: return 0.0f;
     }
 }

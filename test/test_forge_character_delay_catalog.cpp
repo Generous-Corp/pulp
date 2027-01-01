@@ -293,9 +293,8 @@ TEST_CASE("Forge CharacterDelay lowers and accepts every runtime control",
     for (std::size_t i = 0; i < kParams.size(); ++i) {
         // A distinct interior value per parameter makes swapped IDs visible.
         const auto& param = kParams[i];
-        injected[i] = param.minimum +
-                      (param.maximum - param.minimum) * static_cast<float>(i + 1) /
-                          static_cast<float>(kParamCount + 1);
+        injected[i] = param.minimum + (param.maximum - param.minimum) * static_cast<float>(i + 1) /
+                                          static_cast<float>(kParamCount + 1);
         REQUIRE(all.push(immediate(param.id, injected[i])));
     }
     REQUIRE(injector.inject(all) == InjectStatus::Ok);
@@ -342,7 +341,7 @@ TEST_CASE("A baked delay can soften each repeat without moving the echo",
     // An older saved graph has just the original controls. A fully open
     // filter must reproduce the exact same signal, including the tail.
     constexpr int impulse = 48000;
-    constexpr int interval = 18000;  // Dotted eighth at 120 BPM.
+    constexpr int interval = 18000; // Dotted eighth at 120 BPM.
     const auto render = [](float hz, float amount) {
         BakedDelay fixture(catalog::make_character_delay_node(Character::clean));
         auto injector = fixture.baked().claim_param_injection(fixture.node);
@@ -351,13 +350,15 @@ TEST_CASE("A baked delay can soften each repeat without moving the echo",
         REQUIRE(events.push(immediate(catalog::kTimeMs, 375.0f)));
         REQUIRE(events.push(immediate(catalog::kFeedback, 0.5f)));
         REQUIRE(events.push(immediate(catalog::kCharacter, amount)));
-        if (hz > 0) REQUIRE(events.push(immediate(cut, hz)));
+        if (hz > 0)
+            REQUIRE(events.push(immediate(cut, hz)));
         REQUIRE(injector.inject(events) == InjectStatus::Ok);
         std::vector<float> samples;
         while (samples.size() < impulse + 3 * interval + 512) {
             StereoBlock input;
             StereoBlock output;
-            if (samples.size() == impulse) input.left[0] = 0.5f;
+            if (samples.size() == impulse)
+                input.left[0] = 0.5f;
             process_block(*fixture.result.processor, input, output);
             samples.insert(samples.end(), output.left.begin(), output.left.end());
             REQUIRE(std::all_of(output.right.begin(), output.right.end(),
@@ -374,7 +375,8 @@ TEST_CASE("A baked delay can soften each repeat without moving the echo",
         int onset = -1;
         for (int i = pos - 32; i < pos + 512; ++i) {
             const double sample = samples[i];
-            if (onset == -1 && std::abs(sample) > 1.0e-6) onset = i;
+            if (onset == -1 && std::abs(sample) > 1.0e-6)
+                onset = i;
             total += sample * sample;
             const double delta = sample - samples[i - 1];
             high += delta * delta;
@@ -401,7 +403,8 @@ TEST_CASE("A baked delay can soften each repeat without moving the echo",
             CAPTURE(repeat, current, previous, baseline);
             CHECK(current < 0.9 * previous);
             CHECK(current < 0.5 * baseline);
-            if (amount == 0.0f) CHECK(baseline > 0.95 * reference);
+            if (amount == 0.0f)
+                CHECK(baseline > 0.95 * reference);
             previous = current;
         }
     }
@@ -482,6 +485,22 @@ TEST_CASE("Forge CharacterDelay process and reset are allocation-free",
             const auto count = probe.allocation_count();
             const auto bytes = probe.allocated_bytes();
             CHECK(count == 0);
+            CHECK(bytes == 0);
+        }
+
+        // A static default takes the fast bypass and never touches the
+        // coefficients. Drive the live SVF cutoff in both directions, including
+        // both bypass transitions, on every realization under the allocator.
+        for (const float hz : {3500.0f, 200.0f, 20000.0f}) {
+            pulp::state::ParameterEventQueue sweep;
+            REQUIRE(sweep.push({catalog::kLoopHighCutHz, 0, hz, kFrames - 1}));
+            pulp::test::RtAllocationProbe probe;
+            const auto status = injector.inject(sweep);
+            process_block(*fixture.result.processor, input, output);
+            const auto allocations = probe.allocation_count();
+            const auto bytes = probe.allocated_bytes();
+            CHECK(status == InjectStatus::Ok);
+            CHECK(allocations == 0);
             CHECK(bytes == 0);
         }
 
