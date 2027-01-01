@@ -1,6 +1,6 @@
 ---
 name: upgrade
-description: "Discover new Pulp CLI releases, review applicable migration notes for the version hop, and run `pulp upgrade` with user consent. Shells out to `pulp doctor --versions --json` and `pulp upgrade --notes --json` — no hardcoded paths."
+description: "Discover new Pulp CLI releases, review applicable migration notes for the version hop, and run `pulp upgrade --install` with user consent. Shells out to `pulp doctor --versions --json` and `pulp-cpp upgrade --notes --json` — no hardcoded paths."
 allowed-tools:
   - Bash
   - Read
@@ -21,14 +21,26 @@ command -v pulp >/dev/null 2>&1 || {
 }
 ```
 
-If `pulp` is missing, stop here — the skill cannot operate without the
-installed CLI. The design decision locked in on 2026-04-21 explicitly
-rules out hardcoded plugin paths.
+Set `BIN` to the absolute directory of the intended installation after
+resolving any symlinks. Use this directory for both executables, even if
+PATH selects another installation. If the launcher is missing or cannot
+start, rerun the installer before continuing.
+
+Check for a nonempty `PULP_USE_CPP`, which can send even an absolute path
+to C++. Confirm that the intended Rust launcher's `upgrade --help` shows
+the explicit install flag. If rollback is active or the launcher is
+uncertain, use only `"$BIN/pulp" upgrade --check-only`, then stop. It can
+return cached text. Preserve the override. An older native command can
+install with `--json` alone.
+
+With the Rust launcher, use `--install --to X.Y.Z` to select a version.
+A positional version or empty `--to` exits 2. You can add `--no-color`
+before or after `upgrade`.
 
 ## 2. Pull version diagnostics (structured)
 
 ```bash
-pulp doctor --versions --json > /tmp/pulp-doctor-versions.json 2>/dev/null
+"$BIN/pulp" doctor --versions --json
 ```
 
 Parse the JSON to extract:
@@ -40,42 +52,20 @@ Parse the JSON to extract:
 - `project_cli_min.raw`     — the active project's `cli_min_version` pin (if any)
 - `findings[]`              — advisory skew messages
 
-Derive the **latest available CLI** from the cache without hitting the
-network twice, and CAPTURE the value into a shell variable so step 3
-can reuse it:
-
-```bash
-LATEST="$(pulp upgrade --check-only 2>/dev/null | awk -F'v' '/^Latest:/ {print $2}' | tr -d '[:space:]')"
-```
-
-If the cache is empty, `--check-only` will query GitHub. Note:
-`--check-only` does NOT persist its fetched result into the update
-cache (see `tools/cli/cmd_upgrade.cpp`), so you MUST capture `$LATEST`
-from its stdout and forward it to step 3 explicitly. Relying on the
-`--notes` default cache lookup would resolve `to == from` on first-run
-/ empty-cache machines and silently hide real migration hops.
+Save `cli.raw` as `OLD`. Use `"$BIN/pulp" upgrade --json` for a fresh check. Capture its `latest`
+value as `LATEST`. The cache-aware `--check-only` can also query a release.
+If `source` is `disabled` or `latest` is empty, report that no target was
+resolved. Never substitute an unreviewed release.
 
 ## 3. Pull applicable migration notes
 
-Pass `--to "$LATEST"` (captured in step 2) explicitly so the notes
-surface sees the real hop even when the background cache refresh has
-not yet refreshed:
+Use the native engine beside the selected launcher. Check its version
+against the launcher first. If it is unavailable or mismatched, report the
+gap. The Rust notes response has an empty entries array even for a release
+with published changes.
 
 ```bash
-if [ -n "$LATEST" ]; then
-  pulp upgrade --notes --json --to "$LATEST" > /tmp/pulp-upgrade-notes.json 2>/dev/null
-else
-  pulp upgrade --notes --json > /tmp/pulp-upgrade-notes.json 2>/dev/null
-fi
-```
-
-Defaults when no `--to` is supplied: `from = installed CLI`,
-`to = cached latest` (falls back to `from` on empty cache — which is
-why step 2 captures `$LATEST` and this step forwards it). Override if
-the user asked about a specific hop:
-
-```bash
-pulp upgrade --notes --json --from 0.27.0 --to 0.30.0
+"$BIN/pulp-cpp" upgrade --notes --json --from "$OLD" --to "$LATEST"
 ```
 
 Expected JSON shape (stable surface — do NOT rename keys, they are
@@ -122,8 +112,9 @@ Then the migration notes section. For each entry in `entries[]`:
 <body>
 ```
 
-If `entries[]` is empty, say so plainly: "No migration notes apply to
-this upgrade." Do not manufacture reassurance beyond what the CLI told you.
+An empty list means this index has no matching entries. The old engine
+has only the notes embedded when it was built. Mark its report provisional
+until the verified target engine has checked the same hop.
 
 ## 5. Offer an action menu via AskUserQuestion
 
@@ -131,11 +122,11 @@ Use AskUserQuestion with the relevant options below. Prefer the first
 three when an active project is present; offer the registry-wide option
 only when the user asked for all projects.
 
-- **"Upgrade CLI + pin this project SDK"** — runs `pulp upgrade`,
+- **"Upgrade CLI + pin this project SDK"** — runs `pulp upgrade --install`,
   then proposes `pulp project pin` in the active project resolved by
   `doctor --versions`. This changes the project's pinned Pulp SDK,
   not the app/plugin product version.
-- **"Upgrade CLI only"** — runs `pulp upgrade` only. No project changes.
+- **"Upgrade CLI only"** — runs `pulp upgrade --install` only. No project changes.
 - **"Pin this project SDK only"** — skips `pulp upgrade`; proposes
   `pulp project pin` inside the active project. Useful when the CLI is
   already current but `project_sdk.raw` is behind.
@@ -148,42 +139,47 @@ only when the user asked for all projects.
 
 ## 6. Run the chosen action
 
-For "Upgrade CLI" paths:
+For a CLI install, pass the version the user selected. For example, after
+approval of the latest release, use the same launcher as in step 2.
 
 ```bash
-pulp upgrade
+"$BIN/pulp" upgrade --install --to "${LATEST:?No selected release}"
+"$BIN/pulp" doctor --versions --json
 ```
 
-This downloads the tarball, swaps `~/.pulp/bin/pulp` in place, and
-prints the `pulp upgrade --notes --from <old> --to <new>` hint. On
-error, the CLI restores the pre-upgrade binary from `<path>.bak` — if
-the swap step failed partway, tell the user to check for a stale
-`.bak` file.
+Stop on a failed upgrade. Check that the reported version matches the
+requested one, then restart any running MCP server. SDK installation and
+project pinning are separate actions. Before changing the project, verify
+that the sibling `"$BIN/pulp-cpp" version` also reports the target release.
+Use the previous and intended SDK versions for a project-only hop.
+
+```bash
+"$BIN/pulp-cpp" upgrade --notes --json --from "$OLD" --to "$LATEST"
+```
+
+Show any newly discovered breaking changes before changing the pin. The
+Rust project command does not render these notes.
 
 For "Pin project SDK" paths, do not execute the pin until the user
 has seen the target project and target SDK version. Start with a dry
 run unless the user already gave explicit permission:
 
 ```bash
-pulp project pin --dry-run
-pulp project pin
+"$BIN/pulp" project pin --to "$LATEST" --dry-run
+"$BIN/pulp" project pin --to "$LATEST"
 ```
 
 If the user wants the global CLI and the active project SDK moved in
-one flow, run `pulp upgrade` first, then re-run `pulp doctor --versions`
+one flow, use the verified release from the install step, recheck `"$BIN/pulp" doctor --versions`
 and propose `pulp project pin --to <post-upgrade-cli-version>`. If
 they are inside the Pulp source checkout, do not run `pulp project
 pin`; that checkout uses the release/version workflow.
 
 ## 7. After-upgrade follow-up
 
-Once `pulp upgrade` returns 0, re-read migration notes with explicit
-`--from` / `--to` so the user sees the exact notes for the hop that
-just happened:
-
-```bash
-pulp upgrade --notes --from <pre-upgrade-cli> --to <post-upgrade-cli>
-```
+Report the verified CLI and SDK versions, the selected project pin and
+the migration notes from the destination release. If you could not verify
+that index, name the gap.
 
 If any of those notes are breaking and mention a symbol grep pattern,
 offer to grep the user's project for it as the next turn. Don't
@@ -193,4 +189,4 @@ execute the grep eagerly — wait for explicit consent.
 
 - Skill: `.agents/skills/upgrade/SKILL.md` (full decision tree, common patterns, bypass trailers)
 - CLI: `tools/cli/cmd_upgrade.cpp` (`--notes --json` output)
-- Design: `planning/release-discovery-ux-design-2026-04-20.md` Section C + Slice 4
+- Launcher upgrade logic in `experimental/pulp-rs/src/cmd/upgrade.rs`
