@@ -416,6 +416,14 @@ TEST_CASE("a preset edit that runs out of memory leaves nothing half made", "[st
                           REQUIRE(store->set_favourite(one, true, "digest"));
                           CHECK(records_in(path) == whole);
                       });
+
+    // A store that has them already keeps them when it cannot read them again.
+    REQUIRE(store->load());
+    fail_each_request([] {}, [&] { return store->load(); },
+                      [&](bool ok, bool failed) {
+                          CHECK(ok == !failed);
+                          CHECK(store->find(one) != nullptr);
+                      });
 }
 
 TEST_CASE("program numbers survive a library that runs out of memory", "[state][json-text]") {
