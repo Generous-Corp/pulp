@@ -85,7 +85,10 @@ gives a dotted eighth with progressively softer highs. The first echo keeps the
 chosen character. The second passes through the high cut once, the third twice.
 Keep modulation depth at zero for fixed timing.
 
-Use `delay.tape` when slight drift is part of the sound. All nodes produce
+Use `delay.tape` when slight drift is part of the sound. Physical tape adds
+hiss even before the first note returns. That hiss recirculates through the
+filter, so a recording of the first echo can differ slightly with feedback
+enabled. To check the direct tap alone, set feedback to zero. All nodes produce
 stereo wet output. Use `make_drywet_node()` to mix the original signal back in.
 
 Independent right-channel time, cross-character diffusion, low cut and the
