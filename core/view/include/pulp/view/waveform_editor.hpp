@@ -438,6 +438,7 @@ public:
         canvas.set_line_width(1);
 
         const double samples_per_pixel = viewport.samples_per_pixel();
+        const float in_memory_samples_per_pixel = static_cast<float>(samples_per_pixel);
         const int available_samples = loaded_samples();
         if (sample_detail_enabled_ && samples_per_pixel <= 1.0f) {
             const int last = std::min(available_samples, static_cast<int>(viewport.visible_end()));
@@ -453,13 +454,17 @@ public:
                 canvas.fill_circle(x, y, 2.0f);
             }
         } else {
+            const auto pixel_sample_offset = [&](int pixel) {
+                if (streaming_source_)
+                    return static_cast<int64_t>(static_cast<double>(pixel) * samples_per_pixel);
+                // Existing in-memory views use float pixel spans.
+                return static_cast<int64_t>(static_cast<float>(pixel) * in_memory_samples_per_pixel);
+            };
             for (int px = 0; px < static_cast<int>(b.width); ++px) {
                 int s0 = static_cast<int>(
-                    viewport.visible_start +
-                    static_cast<int64_t>(static_cast<double>(px) * samples_per_pixel));
+                    viewport.visible_start + pixel_sample_offset(px));
                 int s1 = static_cast<int>(
-                    viewport.visible_start +
-                    static_cast<int64_t>(static_cast<double>(px + 1) * samples_per_pixel));
+                    viewport.visible_start + pixel_sample_offset(px + 1));
                 s0 = std::clamp(s0, 0, total_samples_ - 1);
                 s1 = std::clamp(s1, s0 + 1, total_samples_);
                 if (s0 >= available_samples)

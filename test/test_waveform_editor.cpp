@@ -1397,3 +1397,27 @@ TEST_CASE("WaveformEditor legacy impulse keeps its original pixel",
     }
     REQUIRE(impulse_x == 128);
 }
+
+TEST_CASE("WaveformEditor streaming bins retain precise pixel boundaries",
+          "[view][waveform_editor][compatibility]") {
+    constexpr int kSamples = 2646000;
+    constexpr int kImpulse = 416260;
+    std::vector<float> samples(kImpulse + 1, 0.0f);
+    samples[kImpulse] = 0.9f;
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 820, 200});
+    editor.begin_loading(kSamples, 44100.0f);
+    editor.append_loading_samples(samples.data(), static_cast<int>(samples.size()));
+    REQUIRE(editor.loaded_samples() == kImpulse + 1);
+
+    RecordingCanvas commands;
+    editor.paint(commands);
+    int impulse_x = -1;
+    for (const auto& command : commands.commands()) {
+        if (command.type == DrawCommand::Type::stroke_line &&
+            command.f[0] > 8.0f && command.f[0] == command.f[2] &&
+            std::abs(command.f[1] - command.f[3]) > 20.0f)
+            impulse_x = static_cast<int>(command.f[0]);
+    }
+    REQUIRE(impulse_x == 129);
+}
