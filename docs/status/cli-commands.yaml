@@ -847,7 +847,7 @@ commands:
 
   - name: version
     status: usable
-    summary: Show, bump, or check version consistency across Pulp framework, plugin, changelog, and generated metadata surfaces.
+    summary: Show versions, bump a version, or check consistency. A plain pulp-cpp version leaves pending upgrades untouched.
     args:
       - name: --json
         kind: flag

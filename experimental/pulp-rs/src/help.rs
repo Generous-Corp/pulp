@@ -137,7 +137,7 @@ pub const COMMANDS: &[Entry] = &[
     },
     Entry {
         name: "version",
-        summary: "Show, bump, or check version info",
+        summary: "Show versions without update checks, or bump or check versions",
     },
     Entry {
         name: "dev",

@@ -143,6 +143,11 @@ updated to the directories.
   `pulp/signal/modal_bank.hpp` is infrastructure. Check that retunes preserve
   active resonator state and that reactivated modes start silent before
   refreshing its fingerprint.
+- **Freeze-loop capture supports the beat-repeat kernel.**
+  In `pulp/signal/freeze_loop_sampler.hpp`, the effective baked crossfade
+  must fit the selected loop. Keep the short-loop seam regression when
+  changing capture math. Refresh the registry fingerprint and surface record
+  while keeping the existing `signal.beat-repeat-kernel` capability key.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by
