@@ -3,16 +3,16 @@
 // This executable replaces operator new, which is why it is not part of a test
 // group.
 
+#include "../core/host/src/graph_serializer_test_access.hpp"
 #include <pulp/audio/sample_bank.hpp>
 #include <pulp/format/standalone.hpp>
-#include <pulp/host/graph_serializer.hpp>
 #include <pulp/host/graph_history.hpp>
+#include <pulp/host/graph_serializer.hpp>
 #include <pulp/host/plugin_identity.hpp>
-#include <pulp/host/subgraph_persistence.hpp>
-#include <pulp/state/midi_learn_persistence.hpp>
-#include "../core/host/src/graph_serializer_test_access.hpp"
 #include <pulp/host/signal_graph.hpp>
+#include <pulp/host/subgraph_persistence.hpp>
 #include <pulp/runtime/json_text.hpp>
+#include <pulp/state/midi_learn_persistence.hpp>
 #include <pulp/state/preset_library.hpp>
 #include <pulp/state/preset_manager.hpp>
 #include <pulp/state/preset_metadata_store.hpp>
@@ -27,8 +27,6 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
-#include <locale>
-#include <sstream>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -36,9 +34,11 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <locale>
 #include <memory>
 #include <new>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -700,15 +700,23 @@ TEST_CASE("a sample bank says so when memory runs out", "[audio][json-text]") {
 
 namespace {
 struct GroupedDigits : std::numpunct<char> {
-    char do_thousands_sep() const override { return ','; }
-    std::string do_grouping() const override { return "\3"; }
+    char do_thousands_sep() const override {
+        return ',';
+    }
+    std::string do_grouping() const override {
+        return "\3";
+    }
 };
 struct ScopedLocale {
     std::locale before = std::locale();
-    ScopedLocale() { std::locale::global(std::locale(before, new GroupedDigits)); }
-    ~ScopedLocale() { std::locale::global(before); }
+    ScopedLocale() {
+        std::locale::global(std::locale(before, new GroupedDigits));
+    }
+    ~ScopedLocale() {
+        std::locale::global(before);
+    }
 };
-}
+} // namespace
 
 TEST_CASE("JSON numbers ignore a host's digit grouping", "[runtime][json-text]") {
     ScopedLocale locale;
@@ -739,15 +747,15 @@ TEST_CASE("MIDI and plugin identity writers return whole text or throw",
     const auto check = [&](auto make) {
         const auto whole = make();
         REQUIRE_FALSE(whole.empty());
-        fail_each_request([] {}, unless_thrown(kThrown, make),
-            [&](const std::string& got, bool failed) {
-                CHECK(got == (failed ? kThrown : whole));
-            });
+        fail_each_request(
+            [] {}, unless_thrown(kThrown, make),
+            [&](const std::string& got, bool failed) { CHECK(got == (failed ? kThrown : whole)); });
     };
     check([&] { return state::midi_mappings_to_json(mappings); });
     check([&] { return host::serialize_plugin_identity_evidence(evidence); });
     check([&] {
-        return std::get<host::CanonicalPluginIdentity>(host::canonical_plugin_identity(evidence)).bytes;
+        return std::get<host::CanonicalPluginIdentity>(host::canonical_plugin_identity(evidence))
+            .bytes;
     });
 }
 
@@ -766,28 +774,28 @@ TEST_CASE("graph comparison and migration refuse incomplete text", "[host][json-
         REQUIRE(whole.ok());
         CHECK(whole.equal() == (other == before));
         fail_each_request([] {}, [&] { return host::diff_graph_documents(before, other); },
-            [&](const auto& got, bool failed) {
-                if (got.ok()) {
-                    CHECK(got.equal() == whole.equal());
-                    CHECK(got.before_digest == whole.before_digest);
-                    CHECK(got.after_digest == whole.after_digest);
-                    CHECK(got.nodes_added == whole.nodes_added);
-                } else {
-                    CHECK(failed);
-                }
-            });
+                          [&](const auto& got, bool failed) {
+                              if (got.ok()) {
+                                  CHECK(got.equal() == whole.equal());
+                                  CHECK(got.before_digest == whole.before_digest);
+                                  CHECK(got.after_digest == whole.after_digest);
+                                  CHECK(got.nodes_added == whole.nodes_added);
+                              } else {
+                                  CHECK(failed);
+                              }
+                          });
     }
     fail_each_request([] {}, [&] { return host::GraphSerializer::migrate_saved_document(legacy); },
-        [&](const auto& got, bool failed) {
-            if (got.ok()) {
-                CHECK(got.migrated);
-                CHECK(got.document == migrated.document);
-                CHECK(got.identity_map == migrated.identity_map);
-            } else {
-                CHECK(failed);
-                CHECK(got.document.empty());
-            }
-        });
+                      [&](const auto& got, bool failed) {
+                          if (got.ok()) {
+                              CHECK(got.migrated);
+                              CHECK(got.document == migrated.document);
+                              CHECK(got.identity_map == migrated.identity_map);
+                          } else {
+                              CHECK(failed);
+                              CHECK(got.document.empty());
+                          }
+                      });
 }
 
 TEST_CASE("spectral and subgraph writers never return truncated documents", "[host][json-text]") {
@@ -796,15 +804,15 @@ TEST_CASE("spectral and subgraph writers never return truncated documents", "[ho
         REQUIRE_FALSE(whole.empty());
         REQUIRE(host::GraphSerializer::inspect_document(whole).ok());
         fail_each_request([] {}, unless_thrown(std::string(), save),
-            [&](const std::string& got, bool failed) {
-                CHECK((got == whole || (failed && got.empty())));
-            });
+                          [&](const std::string& got, bool failed) {
+                              CHECK((got == whole || (failed && got.empty())));
+                          });
     };
     SECTION("spectral") {
         host::SignalGraph graph;
         const auto shape = *host::SpectralIdentity::make(256, 64, 1, 48000).value;
-        REQUIRE(graph.add_spectral_stage(shape,
-            *host::QualifiedSpectralStage::identity_v1(shape).value, kLong));
+        REQUIRE(graph.add_spectral_stage(
+            shape, *host::QualifiedSpectralStage::identity_v1(shape).value, kLong));
         check([&] { return host::GraphSerializer::to_saved_document(graph); });
         check([&] { return host::GraphSerializer::to_json(graph); });
     }
@@ -829,9 +837,11 @@ struct StandaloneRenderTestAccess {
         app.processor_ = std::move(processor);
         app.processor_->define_parameters(app.store_);
     }
-    static void restore(StandaloneApp& app) { app.restore_persisted_state(); }
+    static void restore(StandaloneApp& app) {
+        app.restore_persisted_state();
+    }
 };
-}
+} // namespace pulp::format
 
 namespace {
 class PersistenceProcessor : public format::Processor {
@@ -848,12 +858,12 @@ class PersistenceProcessor : public format::Processor {
     void process(audio::BufferView<float>&, const audio::BufferView<const float>&,
                  midi::MidiBuffer&, midi::MidiBuffer&, const format::ProcessContext&) override {}
 };
-}
+} // namespace
 
 TEST_CASE("startup state read failure disables later persistence", "[format][json-text]") {
     pulp::test::PresetTestSandbox folder("pulp-json-startup");
-    const auto path = fs::path(state::ApplicationProperties::user_settings_dir("JSONStartup")) /
-                      "settings.json";
+    const auto path =
+        fs::path(state::ApplicationProperties::user_settings_dir("JSONStartup")) / "settings.json";
     const std::vector<std::uint8_t> before(200, 7);
     REQUIRE(format::StandaloneApp::save_persisted_state("JSONStartup", before));
     const auto good = read(path);
