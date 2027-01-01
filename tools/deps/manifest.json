@@ -457,12 +457,23 @@
       "name": "cpp-httplib",
       "category": "runtime",
       "license": "MIT",
-      "version": "vendored-snapshot",
+      "version": "v0.41.0 (vendored, with local changes)",
       "source_kind": "vendored",
       "repository": "https://github.com/yhirose/cpp-httplib.git",
       "upstream": {
-        "kind": "none"
+        "kind": "git-tag",
+        "ref": "v0.41.0"
       },
+      "notes": "external/cpp-httplib/httplib.h is v0.41.0 plus local changes, each marked 'Local change' in the file. They include upstream's security fixes for the client side; replacing the file with a release is a merge, and the security-tagged cases in test/test_http.cpp check that the fixes survive it.",
+      "advisories_reviewed": [
+        {"id": "CVE-2026-45352", "reason": "Fixed locally: chunk sizes accept hex digits only."},
+        {"id": "CVE-2026-54919", "reason": "Fixed locally: the certificate chain is checked for IP-address hosts."},
+        {"id": "CVE-2026-102944", "reason": "Fixed locally: cookies are dropped on a cross-origin redirect."},
+        {"id": "CVE-2026-103930", "reason": "Fixed locally: a request target with control characters is refused."},
+        {"id": "CVE-2026-45372", "reason": "Not reachable: affects the server, which Pulp uses only in tests."},
+        {"id": "CVE-2026-46527", "reason": "Not reachable: affects the server, which Pulp uses only in tests."},
+        {"id": "CVE-2026-77358", "reason": "Not reachable: affects the WebSocket client, which Pulp does not use."}
+      ],
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "link_targets": ["pulp-cpp-httplib"],
