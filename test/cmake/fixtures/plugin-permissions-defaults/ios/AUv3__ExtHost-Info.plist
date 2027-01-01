@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- iOS HostApp Info.plist template for Pulp AUv3 host containers.
+     Variables like ExtHost are substituted by CMake at configure
+     time via pulp_add_ios_host_app(). The AudioComponents entry mirrors
+     the matching AUv3 extension's Info.plist so AVAudioUnitComponentManager
+     filters in ContentView return the embedded plug-in. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>ExtHost</string>
+    <key>CFBundleExecutable</key>
+    <string>$(EXECUTABLE_NAME)</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.pulp.test.ext</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>ExtHost</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>MinimumOSVersion</key>
+    <string>13.0</string>
+    <key>UILaunchScreen</key>
+    <dict/>
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+        <key>UIApplicationSupportsMultipleScenes</key>
+        <false/>
+        <key>UISceneConfigurations</key>
+        <dict>
+            <key>UIWindowSceneSessionRoleApplication</key>
+            <array>
+                <dict>
+                    <key>UISceneConfigurationName</key>
+                    <string>Default Configuration</string>
+                </dict>
+            </array>
+        </dict>
+    </dict>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+    <key>UISupportedInterfaceOrientations~ipad</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+    <key>UIDeviceFamily</key>
+    <array>
+        <integer>1</integer>
+        <integer>2</integer>
+    </array>
+    <!-- Without this key iOS caps every CADisplayLink at 60 Hz on ProMotion
+         iPhones, so the render loop's request for the panel's maximum rate
+         while animating has no effect. iPad ignores the key. -->
+    <key>CADisableMinimumFrameDurationOnPhone</key>
+    <true/>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>audio</string>
+    </array>
+    <!-- Whether ContentView.swift closes the editor while the app is in the
+         background: true for a Vellum editor. Playback goes on either way. -->
+    <key>PulpReleasesEditorInBackground</key>
+    <false/>
+    <!-- Mirror the embedded AUv3 extension's AudioComponent so the
+         HostApp's AVAudioUnitComponentManager filter resolves the
+         right plug-in. These fields are populated from the AUv3
+         extension target's properties by pulp_add_ios_host_app(). -->
+    <key>AudioComponents</key>
+    <array>
+        <dict>
+            <key>description</key>
+            <string>Ext</string>
+            <key>factoryFunction</key>
+            <string></string>
+            <key>manufacturer</key>
+            <string>Pulp</string>
+            <key>name</key>
+            <string>Pulp: Ext</string>
+            <key>sandboxSafe</key>
+            <true/>
+            <key>subtype</key>
+            <string>Fxtr</string>
+            <key>type</key>
+            <string>aufx</string>
+            <key>version</key>
+            <integer>65536</integer>
+        </dict>
+    </array>
+    <!-- AVAudioSession needs a microphone-usage description when an effect
+         is explicitly played through the host input bus. -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>ExtHost uses the microphone to feed audio through the loaded Audio Unit.</string>
+</dict>
+</plist>

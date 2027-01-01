@@ -1260,3 +1260,10 @@ If you need to change the mapping, change it in `window_host.hpp` beside the
 forward transform it inverts, and let `pulp-test-design-viewport-inverse`
 (round-trip: the point paint places at X is the point input recovers from a
 touch at X) tell you whether the pair still agree.
+
+## iOS permission strings
+
+`pulp_add_ios_auv3(... PERMISSIONS ...)` writes usage sentences only; iOS asks
+the user from those. `pulp_add_ios_host_app` copies the extension's sentences.
+The iOS templates still add app groups, inter-app audio and background audio
+to every build.
