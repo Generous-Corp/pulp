@@ -5,7 +5,7 @@
   "cli_only": {
     "add": "Package add — agents shell out to `pulp add` directly; no MCP gain",
     "affected": "Projects the caller's own working-tree diff to build targets and tests; agents run `pulp affected --json` in their checkout, and the MCP server's process has no working diff to project",
-    "audio": "Parent command — actual MCP surface is pulp_audio_model_* and pulp_audio_excerpt_find sub-tools",
+    "audio": "Parent for audio model, excerpt, inspection, rendering, advisory comparison and file validation. Summarize, THD, response and assert are CLI only.",
     "audit": "License audit — agents shell out; output not RPC-shaped",
     "authority": "Static routing and provenance navigator over a source checkout, downstream exact selected SDK, or exact adjacent SDK registry; it exposes no semantic rows or live operations, so agents call the CLI directly",
     "bake": "Produces/verifies a signed .pulpbake file; MCP tools inspect a running UI/audio/params, not file-producing build steps (see #5728 rationale).",
@@ -68,7 +68,7 @@
     "pulp_audio_render": "Sub-tool of `pulp audio` — offline render RPC, no top-level CLI peer",
     "pulp_audio_scope": "Sub-tool of `pulp audio` — scope JSON/PNG surface, no top-level CLI peer",
     "pulp_audio_spectrogram": "Sub-tool of `pulp audio` — display-only spectrogram PNG + pulp.audio.image.v1 sidecar mirroring `pulp audio spectrogram`; `audio` is a parent command, so no top-level CLI peer",
-    "pulp_audio_validate": "Mirrors phase, latency, aliasing, sidebands, loudness and compare under the offline pulp audio validate command",
+    "pulp_audio_validate": "Lists checks without a file and mirrors phase, latency, aliasing, sidebands, loudness and compare under the offline pulp audio validate command",
     "pulp_audio_waveform": "Sub-tool of `pulp audio` — display-only waveform PNG + pulp.audio.image.v1 sidecar mirroring `pulp audio waveform`; `audio` is a parent command, so no top-level CLI peer",
     "pulp_compat": "Introspection tool — reports pulp-mcp / MCP protocol / project SDK versions + per-tool min_sdk floors so clients can pre-filter (#2070). No CLI peer because `pulp doctor --versions` already covers the human surface.",
     "pulp_content_install": "Sub-tool of `pulp content` — explicit content-pack install RPC, no top-level CLI peer",

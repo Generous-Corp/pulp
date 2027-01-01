@@ -283,6 +283,15 @@ class UpstreamStatusTests(unittest.TestCase):
             self.assertEqual(audit.upstream_status(dep("git-tag", "v1.0.0")), "missing")
             self.assertEqual(audit.upstream_status(dep("other")), "unknown")
 
+    def test_threejs_drift_is_measured_against_releases(self) -> None:
+        # Comparing with the moving development branch always differs from the
+        # pin, so it cannot say that a newer release exists.
+        dep = next(d for d in audit.load_manifest() if d["name"] == "three.js")
+        with mock.patch.object(
+            audit, "run_git_ls_remote", return_value="tagsha\trefs/tags/r183"
+        ), mock.patch.object(audit, "github_latest_release", return_value="r188"):
+            self.assertEqual(audit.upstream_status(dep), "present; latest=r188")
+
 
 class RenderingAndMainTests(unittest.TestCase):
     def test_render_markdown_includes_all_missing_sections(self) -> None:

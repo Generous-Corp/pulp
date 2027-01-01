@@ -817,17 +817,17 @@ endif()
 unset(_pulp_simd_arm64ec)
 
 # Mbed TLS (Apache 2.0) — cryptographic primitives (SHA-256, RSA, AES)
-# Pinned to the exact SHA for v3.6.2. Keep this as a full clone: CMake's shallow
+# Pinned to the exact SHA for v3.6.8. Keep this as a full clone: CMake's shallow
 # FetchContent path can fetch only the remote tip and then fail to checkout this
 # non-tip commit during fresh coverage configures.
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
-pulp_register_fetchcontent_source(mbedtls REF 107ea89daaefb9867ea9121002fbbdf926780e98)
+pulp_register_fetchcontent_source(mbedtls REF 82e69999f91126589a28b70dd75b69fbcabe2711)
 FetchContent_Declare(
     mbedtls
     GIT_REPOSITORY https://github.com/Mbed-TLS/mbedtls.git
-    GIT_TAG 107ea89daaefb9867ea9121002fbbdf926780e98
+    GIT_TAG 82e69999f91126589a28b70dd75b69fbcabe2711
 )
 FetchContent_MakeAvailable(mbedtls)
 set(PULP_HAS_MBEDTLS TRUE)

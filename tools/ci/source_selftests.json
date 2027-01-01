@@ -301,11 +301,8 @@
     {
       "name": "clean-lane-builds-selftest",
       "argv": [
-        "-m",
-        "unittest",
-        "test_clean_lane_builds"
+        "{repo}/tools/scripts/test_clean_lane_builds.py"
       ],
-      "cwd": "{repo}/tools/scripts",
       "timeout": 120.0
     },
     {
@@ -2335,6 +2332,13 @@
       "argv": [
         "{repo}/tools/ci/test_windows_vm_manifest.py"
       ]
+    },
+    {
+      "name": "x11-editor-cases-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_x11_editor_cases.py"
+      ],
+      "timeout": 60.0
     },
     {
       "name": "yoga-oracle-pin-lockstep-selftest",

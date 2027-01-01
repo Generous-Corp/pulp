@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261230-pulp-audiolab-1b-discovery-watch",
+  "created_at": "2026-12-30T10:21:08Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging",
+    "design-source-ingest"
+  ],
+  "rationale": "The CLI and MCP list offline WAV checks and report optional tool availability. They read local metadata only. No design import, browser, rendering or packaging authority changes.",
+  "tests": [
+    "ctest --test-dir build -R ^pulp-audio-discovery$",
+    "build/test/pulp-test-cli-audio-validate",
+    "build/test/pulp-test-mcp-server [discovery]",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
