@@ -8,7 +8,7 @@
   "capability_families": [
     "design-output-and-packaging"
   ],
-  "rationale": "The CLI and tools registries describe checks for complete Pulp CLI installations and SDK caches. The public installers verify their own payload. No design import, rendering, Chromium or packaging authority moves.",
+  "rationale": "The CLI and tools registries describe checks for complete Pulp CLI installations and SDK caches. The macOS and Linux shell installer verifies its payload. No design import, rendering, Chromium or packaging authority moves.",
   "tests": [
     "python3 test/test_install_release_set.py",
     "python3 tools/scripts/tools_registry_check.py --check",

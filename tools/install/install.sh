@@ -368,7 +368,9 @@ finish_install() {
             else
                 saved="$stage/old/$member"
             fi
-            { [ ! -d "$live" ] && ln "$saved" "$live"; } || restore_failed=1
+            # link(1) requires an exact destination, even if another process
+            # has put a directory at the live name.
+            link "$saved" "$live" || restore_failed=1
         done < "$stage/files"
         while IFS= read -r member; do
             [ ! -d "$INSTALL_DIR/$member" ] || rmdir "$INSTALL_DIR/$member" || restore_failed=1
@@ -407,6 +409,11 @@ if [ -e "$stage" ] || [ -L "$stage" ]; then
         echo "Interrupted installation. Stop all Pulp updates. Read $stage/files." >&2
         echo "For moved entries (absent from new/) still matching the recorded device:inode:size, restore R files from $stage/old and delete A files from $INSTALL_DIR." >&2
         echo "Keep $stage if the plan or state is unclear. Preserve changed files and undo/. Remove only empty new directories listed in undo-dirs." >&2
+        exit 1
+    fi
+    # A killed installer may have published committed just before its sync.
+    if [ -f "$stage/state" ] && ! sync; then
+        echo "Cannot flush the previous installation. Keep $stage and retry after checking the volume." >&2
         exit 1
     fi
     # One cleaner wins. Recheck ownership in case another retry got here first.

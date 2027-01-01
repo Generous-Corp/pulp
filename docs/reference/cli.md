@@ -3092,18 +3092,20 @@ pulp sdk clean                                # Remove all cached SDK versions
 
 Set `PULP_HOME` to relocate the SDK cache, asset cache, and config root.
 
-The public installers unpack each release in a temporary directory. For
+### Installing the CLI on macOS and Linux
+
+The shell installer unpacks each release in a temporary directory. For
 current releases, the launcher (`pulp`), native engine (`pulp-cpp`) and MCP
 server (`pulp-mcp`) must all report the requested version. A failed check
 leaves the existing tools in place. Resolve any missing library named in
 the error, then retry with the complete archive for your platform.
 
-Close running Pulp tools before replacing them. The public installers
-stage files on the destination volume and check the paths first. If a
+Close running Pulp tools before replacing them. The installer stages
+files on the destination volume and checks the paths first. If a
 replacement fails or you interrupt the installer, it tries to restore
 the previous files. Stop all installers before manual recovery. Keep
-`.pulp-install`, including `old`, `undo` and the plan (`files` and `undo-dirs`
-on Unix, `plan.json` on Windows). Preserve other writers’ files. If the state
+`.pulp-install`, including `old`, `undo` and the recovery plan in `files`
+and `undo-dirs`. Preserve other writers’ files. If the state
 or plan is unclear, keep the saved copies and install in a new directory.
 For a stale cleanup marker, use the printed command to remove only the
 empty marker after confirming no updater is running. Then retry.
@@ -3116,8 +3118,8 @@ when optional. Each check allows 30 seconds for startup. Launchers before
 the launcher file is usable. If an old release omits the server, check the
 existing `pulp-mcp` and `PULP_MCP_BINARY` before using MCP with that pin.
 
-On macOS and Linux, set `PULP_SKIP_SDK_INSTALL=1` to skip the matching SDK.
-Windows installs the CLI tools only. The installer preserves project pins.
+Set `PULP_SKIP_SDK_INSTALL=1` to skip the matching SDK. The installer
+preserves project pins.
 Run `pulp doctor --versions --json` inside the project to see its pin.
 
 The installer confirms SDK metadata after a successful download or cache
@@ -3125,6 +3127,8 @@ lookup. It checks the downloaded entry in `pulp sdk status`, `version.txt`,
 the CMake package version and the exported Pulp targets. Build the project
 to test its dependencies. If the cache is incomplete, move only the named
 version directory aside and run the printed retry command.
+
+### SDK archive verification
 
 `pulp sdk install` verifies the downloaded SDK archive against the release's `SHA256SUMS` before extracting it, under the same rules as [`pulp upgrade`](#upgrade): a mismatch or a missing manifest on a release at or above `checksum_manifest_floor` refuses the install; older manifest-less releases install with a warning.
 
