@@ -2133,7 +2133,7 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME clean-lane-builds-selftest
             COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_SOURCE_DIR}/tools/scripts/test_clean_lane_builds.py")
-        set_tests_properties(clean-lane-builds-selftest PROPERTIES TIMEOUT 300)
+        set_tests_properties(clean-lane-builds-selftest PROPERTIES TIMEOUT 120)
 
         add_test(NAME clean-worktree-builds-selftest
             COMMAND ${Python3_EXECUTABLE}
