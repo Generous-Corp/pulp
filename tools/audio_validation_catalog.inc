@@ -1,6 +1,7 @@
 R"JSON({
   "operations": [
     {"id": "summarize", "mcp": "", "input": "one WAV", "arguments": "summarize FILE --json"},
+    {"id": "gate", "mcp": "", "input": "one WAV", "arguments": "gate FILE --json"},
     {"id": "doctor.thd", "mcp": "", "input": "steady sine", "arguments": "doctor FILE --thd --fundamental HZ"},
     {"id": "doctor.response", "mcp": "", "input": "WAV and frequency checkpoints", "arguments": "doctor FILE --response HZ[,HZ...]"},
     {"id": "doctor.phase", "mcp": "phase", "input": "matched dry and wet WAVs", "arguments": "doctor WET --reference DRY --phase HZ[,HZ...] --json"},

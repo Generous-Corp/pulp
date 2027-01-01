@@ -112,6 +112,22 @@ synthesis.audio >> out.audio
 - `pulp/audio_in` and `pulp/audio_out` take `channels C`, 1 to 16. Without an
   argument list a boundary is stereo, as in flow 1. Channel `0` is the port
   `audio`; channel `k` is `ink` (input side) or `outk` (output side).
+
+For a stem render, use one `pulp/audio_out` with 4, 6, ... 16 channels and
+connect each track to a consecutive stereo pair. `pulp graph render patch.pat
+--input tracks.wav --output mix.wav --stems` writes `mix.stem-1.wav`,
+`mix.stem-2.wav`, and so on, plus `mix.wav`. The mix is the sample sum of the
+stem pairs. `--stems` requires `--output`, refuses an odd or stereo-only output
+boundary, and refuses destinations that already exist. The JSON result lists
+the mix path in `output` and the ordered track paths in `stems`. `channels`
+describes the stereo mix WAV, while `raw_channels` records the graph output
+width. WAVs are staged privately before publication and existing destinations
+are never replaced. If a late collision interrupts publication, earlier files
+may remain; the text and JSON errors list successful links and the failed
+destination without deleting a replacement written by another process. A
+successful exit, not a mix file name, confirms a complete set. Publication
+requires hard-link support on the destination filesystem, so a volume without
+hard links refuses output.
 - `pulp/spectral_analysis` and `pulp/spectral_synthesis` take
   `fft N, hop H, channels C, rate R`; `pulp/spectral_stage` also takes
   `kind identity`. N is a power of two from 256 to 16384, H is 1 to N / 2, C is

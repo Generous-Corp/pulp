@@ -25,6 +25,11 @@ Keep local GPU audio session logs out of kits. A kit can supply code that starts
 
 `pulp kit ...` is for local or external Pulp-native artifacts that may transform a project, install files, or introduce executable source. The workflow is inspect, plan, verify, approve, apply.
 
+`pulp graph render --stems --output MIX.wav` writes local WAV files at the
+selected paths, including paths inside a project. It does not create or apply
+a kit or change project configuration. Keep the inspect, plan and verify steps
+for an actual kit.
+
 Trust rules:
 
 - metadata commands never run package CMake, JavaScript, scripts, dynamic libraries, remote search, or content installers;
@@ -97,8 +102,10 @@ Developer notes:
   `pulp doctor --versions --json` before drawing conclusions about the kit.
   If a CLI archive fails its version check, keep the kit's SDK pin and
   retry the installation with the complete release for this platform.
-  With the installed Rust launcher and no rollback override, use
+  With the current Rust launcher, use
   `pulp upgrade --install --to X.Y.Z` for the intended CLI release.
+  A current `pulp-cpp upgrade --check-only --json` reads local data only.
+  If the launcher cannot start, use the installer for that directory.
 - If another upgrade holds `.pulp-upgrade.lock`, wait for it to finish.
   If it stopped, keep the backups and inspect the installation before
   removing only an empty lock directory. Leave the kit and its SDK pin intact.
