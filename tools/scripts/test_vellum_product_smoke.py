@@ -667,12 +667,31 @@ class VellumProductSmokeTests(unittest.TestCase):
         )):
             step.update(verdict="fail", work_completed=False, code=code)
         self.probe["passes"][3].update(observed=0.0, absolute_error=0.0)
-        self.assertIn("0/4", product_smoke.check_gpu_probe(self.probe, 1, disabled=True))
-        with self.assertRaises(ValueError):
-            product_smoke.check_gpu_probe(self.probe, 2, disabled=True)
-        self.probe["passes"][2]["verdict"] = "pass"
+        # A generic failed kernel run cannot establish that policy blocked acquisition.
         with self.assertRaises(ValueError):
             product_smoke.check_gpu_probe(self.probe, 1, disabled=True)
+
+        self.probe.update(adapter={"class": "unknown", "status": "unavailable"},
+                          verdict="unavailable", numeric_sample_count=0, artifacts=[])
+        for step in self.probe["passes"]:
+            step.update(verdict="unavailable", work_completed=False, code="stft_forced_unavailable",
+                        expected=None, observed=None, absolute_error=None)
+        self.assertIn("0/4", product_smoke.check_gpu_probe(self.probe, 2, disabled=True))
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 2)
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 1, disabled=True)
+        for field, value in (("artifacts", [{}]), ("numeric_sample_count", 1),
+                             ("numeric_sample_count", False), ("verdict", "fail"),
+                             ("adapter", {"class": "software", "status": "authentic"})):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                product_smoke.check_gpu_probe({**self.probe, field: value}, 2, disabled=True)
+        for field, value in (("work_completed", True), ("code", "stft_forced_software"),
+                             ("verdict", "pass"), ("observed", 0.0)):
+            bad = copy.deepcopy(self.probe)
+            bad["passes"][2][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                product_smoke.check_gpu_probe(bad, 2, disabled=True)
 
     def test_ctest_receipt_rejects_a_skip_or_missing_test(self) -> None:
         cases = [f'<testcase name="{name}" status="run"/>' for name in product_smoke.GPU_TESTS]
