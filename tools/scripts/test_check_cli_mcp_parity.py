@@ -563,6 +563,75 @@ class MainExitCodes(unittest.TestCase):
             self.assertIn("not in a Pulp project", err.getvalue())
 
 
+class OfflineAbilityCoverage(unittest.TestCase):
+    def make_ability_repo(self, root: pathlib.Path) -> pathlib.Path:
+        root = make_repo(root)
+        (root / "docs" / "status").mkdir(parents=True)
+        (root / "docs" / "status" / "cli-commands.yaml").write_text("commands: []\n")
+        (root / "docs" / "reference").mkdir(parents=True)
+        (root / "docs" / "reference" / "cli.md").write_text(
+            "pulp audio render --plugin My.clap --out out.wav --duration-ms 500\n"
+        )
+        (root / "docs" / "abilities" / "audio").mkdir(parents=True)
+        (root / "tools" / "cli" / "cmd_audio_render.cpp").write_text(
+            "Usage: pulp audio render --plugin <bundle>\n"
+        )
+        (root / "tools" / "mcp" / "pulp_mcp.cpp").write_text(
+            '{"name":"pulp_audio_render"}\nif (name == "pulp_audio_render") {}\n'
+        )
+        (root / "docs" / "abilities" / "audio" / "render.yaml").write_text(json.dumps({
+            "id": "audio.render-plugin-file",
+            "summary": "Offline render",
+            "intents": ["render a plug-in"],
+            "command": "audio render",
+            "example": "pulp audio render --plugin My.clap --out out.wav --duration-ms 500",
+            "help": {"path": "tools/cli/cmd_audio_render.cpp", "marker": "Usage: pulp audio render"},
+            "reference": {"path": "docs/reference/cli.md", "marker": "pulp audio render"},
+            "mcp": {"tool": "pulp_audio_render", "scope": "Offline file render"},
+            "control": {"operation_id": None, "reason": "No live instance"},
+        }))
+        return root
+
+    def test_missing_description_fails_with_present_command(self) -> None:
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(
+            parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
+        ):
+            repo = self.make_ability_repo(pathlib.Path(td) / "repo")
+            self.assertEqual(parity.check_offline_abilities(repo), [])
+            (repo / "docs" / "abilities" / "audio" / "render.yaml").unlink()
+            self.assertIn(
+                "missing ability description: audio/render.yaml",
+                parity.check_offline_abilities(repo),
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = parity.main(["--mode=report", "--repo-root", str(repo), "--no-color"])
+            self.assertEqual(rc, 1)
+            self.assertIn("FAIL: offline ability coverage incomplete.", out.getvalue())
+
+    def test_missing_dispatch_and_control_ruling_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(
+            parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
+        ):
+            repo = self.make_ability_repo(pathlib.Path(td) / "repo")
+            (repo / "tools" / "mcp" / "pulp_mcp.cpp").write_text(
+                '{"name":"pulp_audio_render"}\n'
+            )
+            ability_path = repo / "docs" / "abilities" / "audio" / "render.yaml"
+            ability = json.loads(ability_path.read_text())
+            ability["control"]["reason"] = ""
+            ability_path.write_text(json.dumps(ability))
+            errors = parity.check_offline_abilities(repo)
+            self.assertTrue(any("MCP dispatch missing" in error for error in errors))
+            self.assertTrue(any("missing control ruling" in error for error in errors))
+            ability["control"] = {"operation_id": "dev.pulp.render/offline@1"}
+            ability_path.write_text(json.dumps(ability))
+            self.assertTrue(any(
+                "offline file command cannot claim live control" in error
+                for error in parity.check_offline_abilities(repo)
+            ))
+
+
 class IntegrationAgainstRealRepo(unittest.TestCase):
     """Smoke test against the real Pulp repo: today's baseline must keep
     the gate green. If this test ever fails locally, either a new CLI

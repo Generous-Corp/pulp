@@ -61,6 +61,17 @@ PACKAGE_MANAGER_COMMANDS = {
 # Usage pseudo-commands do not represent an MCP exposure decision.
 PARITY_EXCLUDED_COMMANDS = PACKAGE_MANAGER_COMMANDS | {"help"}
 
+# These existing offline commands have agent-facing descriptions. Keep the
+# description, CLI help, reference example, MCP projection, and control ruling
+# together as the command surface changes.
+OFFLINE_ABILITY_FILES = (
+    "audio/render.yaml",
+    "audio/validate-loudness.yaml",
+    "graph/catalog.yaml",
+    "graph/render.yaml",
+    "music/rules-check.yaml",
+)
+
 
 # ── Repo helpers ─────────────────────────────────────────────────────────
 
@@ -156,6 +167,72 @@ def extract_mcp_tools(mcp_cpp: Path) -> set[str]:
             and tool["name"].startswith("pulp_")
         )
     return tools
+
+
+def check_offline_abilities(repo: Path) -> list[str]:
+    """Check documented offline command coverage without claiming broker authority."""
+    if not (repo / "docs" / "status" / "cli-commands.yaml").exists():
+        return []
+
+    errors: list[str] = []
+    ability_root = repo / "docs" / "abilities"
+    mcp_source = (repo / "tools" / "mcp" / "pulp_mcp.cpp").read_text()
+    expected = set(OFFLINE_ABILITY_FILES)
+    actual = {str(path.relative_to(ability_root)) for path in ability_root.glob("*/*.yaml")}
+    for missing in sorted(expected - actual):
+        errors.append(f"missing ability description: {missing}")
+
+    def source_text(relative: str, field: str, ability: str) -> str:
+        path = (repo / relative).resolve()
+        if not path.is_relative_to(repo.resolve()) or not path.is_file():
+            errors.append(f"{ability}: {field} source missing or outside repo: {relative}")
+            return ""
+        return path.read_text()
+
+    for relative in sorted(expected & actual):
+        try:
+            ability = json.loads((ability_root / relative).read_text())
+            command = ability["command"]
+            example = ability["example"]
+            help_row = ability["help"]
+            reference = ability["reference"]
+            mcp = ability["mcp"]
+            control = ability["control"]
+            if not isinstance(command, str) or not example.startswith(f"pulp {command} "):
+                errors.append(f"{relative}: example does not call its command")
+            if not ability.get("id") or not ability.get("summary") or not ability.get("intents"):
+                errors.append(f"{relative}: id, summary, and intents are required")
+            help_text = source_text(help_row["path"], "help", relative)
+            if help_row["marker"] not in help_text:
+                errors.append(f"{relative}: CLI help marker missing")
+            reference_text = source_text(reference["path"], "reference", relative)
+            if reference["marker"] not in reference_text or example not in reference_text:
+                errors.append(f"{relative}: reference example or marker missing")
+            if mcp is None:
+                if not ability.get("mcp_reason"):
+                    errors.append(f"{relative}: CLI-only ruling missing")
+            else:
+                name = mcp["tool"]
+                descriptor = next(
+                    (line for line in mcp_source.splitlines() if f'{{"name":"{name}"' in line),
+                    "",
+                )
+                if not descriptor:
+                    errors.append(f"{relative}: MCP tools/list descriptor missing: {name}")
+                if f'name == "{name}"' not in mcp_source:
+                    errors.append(f"{relative}: MCP dispatch missing: {name}")
+                if mcp.get("operation") and f'"{mcp["operation"]}"' not in descriptor:
+                    errors.append(f"{relative}: MCP operation not listed: {mcp['operation']}")
+                if not mcp.get("scope"):
+                    errors.append(f"{relative}: MCP scope missing")
+            operation_id = control.get("operation_id")
+            if operation_id:
+                errors.append(f"{relative}: offline file command cannot claim live control: {operation_id}")
+            elif not control.get("reason"):
+                errors.append(f"{relative}: missing control ruling")
+        except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
+            errors.append(f"{relative}: invalid ability description: {exc}")
+    return errors
 
 
 # ── Baseline ────────────────────────────────────────────────────────────
@@ -400,6 +477,7 @@ def main(argv: list[str] | None = None) -> int:
     mcp_tools = extract_mcp_tools(mcp_source)
     baseline = load_baseline(baseline_path)
     diff = compute_diff(cli_commands, mcp_tools, baseline)
+    ability_errors = check_offline_abilities(repo)
 
     if args.json:
         payload = {
@@ -412,12 +490,19 @@ def main(argv: list[str] | None = None) -> int:
             "accepted_mcp_only": sorted(diff.accepted_mcp_only),
             "stale_cli_only_baseline": sorted(diff.stale_cli_only_baseline),
             "stale_mcp_only_baseline": sorted(diff.stale_mcp_only_baseline),
+            "ability_errors": ability_errors,
         }
         print(json.dumps(payload, indent=2))
     else:
         print(render_text(diff, color=not args.no_color, mode=args.mode))
+        for error in ability_errors:
+            print(f"ABILITY: {error}")
+        if ability_errors:
+            print("FAIL: offline ability coverage incomplete.")
+        else:
+            print("OK: offline ability coverage clean.")
 
-    if args.mode == "report" and diff.new_cli_only:
+    if args.mode == "report" and (diff.new_cli_only or ability_errors):
         return 1
     return 0
 
