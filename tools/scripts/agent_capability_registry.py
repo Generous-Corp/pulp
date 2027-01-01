@@ -767,12 +767,12 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/freeze_loop_sampler.hpp",
-        "fingerprint": "sha256:fa2406081bd7e78a0097eab797da14d2e1854cd0a6972cf6971728050b19348a",
+        "fingerprint": "sha256:7b307c26c0a03f7847bed57dd28dc72387a5af36787b1dc0ea96388cbcb33716",
         "disposition": "capability_support",
         "capability_keys": ["signal.beat-repeat-kernel"],
         "rationale": (
             "Single rolling dry-history and immutable exact-capture owner reused by the "
-            "beat-repeat kernel; legacy freeze and snapshot behavior remains source compatible."
+            "beat-repeat kernel; baked fades fit the selected loop length without changing the API."
         ),
     },
     {
