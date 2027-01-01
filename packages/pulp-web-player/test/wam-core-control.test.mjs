@@ -13,7 +13,7 @@ class Node {
     this.port = { postMessage: (message) => this.messages.push(message),
       close: () => { this.closed = true; } };
     lastNode = this;
-    queueMicrotask(() => this.port.onmessage?.({ data: descriptor }));
+    if (descriptor) queueMicrotask(() => this.port.onmessage?.({ data: descriptor }));
   }
   disconnect() { this.disconnected = true; }
 }
@@ -22,6 +22,8 @@ const ctx = { audioWorklet: { addModule: async () => {} } };
 
 const wam = await PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js" });
 assert.equal(lastNode.options.outputChannelCount[0], 2, "legacy physical bus remains stereo");
+assert.equal(lastNode.options.channelCountMode, undefined,
+  "default input negotiation preserves a mono source without speaker upmix");
 const state = wam.getState();
 const reqId = lastNode.messages.at(-1).reqId;
 wam._onMessage({ type: "paramValue", reqId, value: 8 });
@@ -37,6 +39,15 @@ assert.equal(lastNode.port.onmessage, null);
 assert.equal(lastNode.closed, true);
 assert.equal(lastNode.disconnected, true);
 await assert.rejects(wam.getState(), /not available/);
+
+descriptor = null;
+const slow = PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js" });
+const rejectedSlow = assert.rejects(slow, /timed out|descriptor/, "missing metadata cannot produce a usable node");
+await new Promise((resolve) => setTimeout(resolve, 1550));
+const lateNode = lastNode;
+await rejectedSlow;
+lateNode.port.onmessage?.({ data: { type: "descriptor", json: JSON.stringify({ inputChannels: 4, outputChannels: 4 }) } });
+assert.equal(lateNode.disconnected, true, "late metadata cannot revive a rejected node");
 
 descriptor = { type: "descriptor", json: JSON.stringify({ inputChannels: 4, outputChannels: 4 }) };
 const wide = await PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js", channelCount: 4 });
@@ -66,10 +77,15 @@ ports.writeInput([new Float32Array([0.25, 0.5])], 2, 2);
 assert.equal(bridge.f32()[1], 0.25);
 ports.setInputSample(1, 0, 1);
 ports.writeInput([new Float32Array([0.25, 0.5])], 2, 2);
-assert.equal(bridge.f32()[5], 0, "missing input lane is cleared");
+assert.equal(bridge.f32()[9], 0, "missing input lane is cleared");
 const output = [new Float32Array(2), new Float32Array(2)];
 ports.readInto(output, 2, 1);
 assert.deepEqual([...output[1]], [0, 0], "inactive output lane is not copied");
+const stereo = [new Float32Array([0.25, 0.5]), new Float32Array([-0.5, -0.25])];
+ports.writeInput(stereo, 2, 2);
+assert.deepEqual([...bridge.f32().slice(1, 3)], [...stereo[0]], "stereo left lane is intact");
+assert.deepEqual([...bridge.f32().slice(9, 11)], [...stereo[1]], "stereo right lane is intact");
+
 
 const originalCreateInstance = PulpWAM.createInstance;
 try {

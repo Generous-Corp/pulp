@@ -80,21 +80,29 @@ export default class PulpWAM {
       numberOfInputs: 1,
       numberOfOutputs: 1,
       outputChannelCount: [this._channelCount],
-      channelCount: this._channelCount,
-      channelCountMode: "explicit",
+      ...(this._channelCount > 2 ? { channelCount: this._channelCount } : {}),
       processorOptions: { channelCount: this._channelCount },
     });
 
     // The worklet reports its descriptor (and answers state/param requests).
-    // Race it against a short timeout: in an OfflineAudioContext the worklet may
-    // not run its async DSP init until rendering starts, so we must not block
-    // initialize() on the descriptor — it fills in via _onMessage when it
-    // arrives (during render).
-    const descriptorReady = new Promise((resolve) => { this._resolveDescriptor = resolve; });
+    // A caller must never receive a node before its declared buses are checked.
+    const descriptorReady = new Promise((resolve, reject) => {
+      this._resolveDescriptor = resolve;
+      this._rejectDescriptor = reject;
+    });
     node.port.onmessage = (e) => this._onMessage(e.data);
     this._audioNode = node;
 
-    await Promise.race([descriptorReady, new Promise((r) => setTimeout(r, 1500))]);
+    let readyTimer;
+    try {
+      await Promise.race([descriptorReady, new Promise((_, reject) => {
+        readyTimer = setTimeout(() => reject(new Error("PulpWAM descriptor timed out")), 1500);
+      })]);
+    } finally {
+      clearTimeout(readyTimer);
+      this._resolveDescriptor = null;
+      this._rejectDescriptor = null;
+    }
     if (this._destroyed) throw new Error("PulpWAM was destroyed during initialization");
     if (this._lastError) throw new Error(this._lastError);
     this._initialized = true;
@@ -113,7 +121,10 @@ export default class PulpWAM {
         break;
       case "descriptor":
         try { this._descriptor = JSON.parse(msg.json); } catch { this._descriptor = {}; }
-        if (this._descriptor.outputChannels > this._channelCount ||
+        if (!this._descriptor || !Number.isInteger(this._descriptor.inputChannels) ||
+            !Number.isInteger(this._descriptor.outputChannels) ||
+            this._descriptor.inputChannels < 0 || this._descriptor.outputChannels < 0 ||
+            this._descriptor.outputChannels > this._channelCount ||
             this._descriptor.inputChannels > this._channelCount) {
           this._lastError = "WAM declared bus exceeds channelCount; provide the declared width";
           this.destroy();
@@ -137,6 +148,7 @@ export default class PulpWAM {
         // Surface a worklet-side failure rather than silently timing out.
         console.error("PulpWAM worklet error:", msg.error);
         this._lastError = msg.error;
+        this._rejectDescriptor?.(new Error(String(msg.error || "PulpWAM worklet error")));
         for (const request of this._pending.values()) {
           clearTimeout(request.timer);
           request.reject(new Error(String(msg.error || "PulpWAM worklet error")));
@@ -302,7 +314,7 @@ export default class PulpWAM {
       request.reject(new Error("PulpWAM was destroyed"));
     }
     this._pending.clear();
-    this._resolveDescriptor?.(null);
+    this._rejectDescriptor?.(new Error("PulpWAM was destroyed"));
     const node = this._audioNode;
     if (node) {
       node.port.onmessage = null;
