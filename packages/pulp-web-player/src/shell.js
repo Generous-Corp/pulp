@@ -496,7 +496,7 @@ export async function mountDemo(opts) {
     // the plugin emits (MPE Spreader gives every held note its own channel)
     // needs its own voice to sound at the same time.
     pool: [], voiceByChan: new Map(), voiceClock: 0,
-    descriptor: null, params: null, mode: null, customUi: null, onReady: null,
+    descriptor: null, params: null, mode: null, customUi: null, onReady: null, sessionToken: 0,
   };
 
   // Test seam / inspectable state.
@@ -1176,49 +1176,62 @@ export async function mountDemo(opts) {
     const memo = () => $("#memo");
     const setStat = (m) => { $("#memostat").textContent = m; };
     const reportFailure = (action, error) => setStat(`${action} failed: ${error?.message || error}`);
+    const owner = () => ({ adapter: S.wam, session: S.sessionToken });
+    const isOwner = (o) => !!o.adapter && S.wam === o.adapter && S.sessionToken === o.session;
+    const requireOwner = (o) => { if (!isOwner(o)) throw new Error("memo session was superseded"); };
 
-    async function pushMemo(text) {
-      const st = await S.wam.getState();
+    async function pushMemo(text, o = owner()) {
+      const st = await o.adapter.getState();
+      requireOwner(o);
       let params = new Uint8Array(0);
       try { params = parseContainer(st).params; } catch {}
-      await S.wam.setState(buildContainer(params, buildMemoPlugin(text)));
+      await o.adapter.setState(buildContainer(params, buildMemoPlugin(text)));
+      requireOwner(o);
+      return o;
     }
-    async function pullMemo() {
-      const st = await S.wam.getState();
+    async function pullMemo(o = owner()) {
+      const st = await o.adapter.getState();
+      requireOwner(o);
       try { return readMemoFromPlugin(parseContainer(st).plugin); } catch { return ""; }
     }
 
     let t = null;
     memo().addEventListener("input", () => {
       clearTimeout(t);
-      t = setTimeout(() => { pushMemo(memo().value).catch((error) => reportFailure("memo update", error)); }, 120);
+      const o = owner();
+      t = setTimeout(() => { pushMemo(memo().value, o).catch((error) => { if (isOwner(o)) reportFailure("memo update", error); }); }, 120);
     });
     $("#memosave").addEventListener("click", async () => {
+      const o = owner();
       try {
-        await pushMemo(memo().value);
-        saved = await S.wam.getState();
+        await pushMemo(memo().value, o);
+        const snapshot = await o.adapter.getState();
+        requireOwner(o);
+        saved = snapshot;
         setStat(`saved (${saved.length} bytes)`);
-      } catch (error) { reportFailure("save", error); }
+      } catch (error) { if (isOwner(o)) reportFailure("save", error); }
     });
     $("#memoload").addEventListener("click", async () => {
       if (!saved) { setStat("nothing saved yet"); return; }
+      const o = owner(), snapshot = saved;
       try {
-        await S.wam.setState(saved);
+        await o.adapter.setState(snapshot);
+        requireOwner(o);
         await new Promise((r) => setTimeout(r, 30));
-        memo().value = await pullMemo();
+        memo().value = await pullMemo(o);
         setStat("loaded — memo restored");
-      } catch (error) { reportFailure("load", error); }
+      } catch (error) { if (isOwner(o)) reportFailure("load", error); }
     });
 
     window.__memo = {
       get: pullMemo,
       set: async (txt) => { memo().value = txt; await pushMemo(txt); },
-      save: async () => { await pushMemo(memo().value); saved = await S.wam.getState(); return saved.length; },
-      load: async () => { if (!saved) return null; await S.wam.setState(saved); await new Promise((r) => setTimeout(r, 30)); memo().value = await pullMemo(); return memo().value; },
+      save: async () => { const o = owner(); await pushMemo(memo().value, o); const snapshot = await o.adapter.getState(); requireOwner(o); saved = snapshot; return saved.length; },
+      load: async () => { if (!saved) return null; const o = owner(); await o.adapter.setState(saved); requireOwner(o); await new Promise((r) => setTimeout(r, 30)); memo().value = await pullMemo(o); return memo().value; },
     };
     // Seed the field from whatever the plugin currently holds. The section DOM is
     // built at load (before S.wam exists), so defer the seed to audio activation.
-    const seed = () => { if (S.wam) pullMemo().then((txt) => { memo().value = txt; }).catch((error) => reportFailure("memo seed", error)); };
+    const seed = () => { const o = owner(); if (o.adapter) pullMemo(o).then((txt) => { if (isOwner(o)) memo().value = txt; }).catch((error) => { if (isOwner(o)) reportFailure("memo seed", error); }); };
     S.seedMemo = seed;
     seed();
   }
@@ -1363,6 +1376,7 @@ function connectOutput(S) {
   async function start() {
     if (S.starting || S.ctx) return;
     S.starting = true;
+    S.sessionToken++;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!window.isSecureContext || !AC || !("audioWorklet" in AC.prototype)) {
       S.starting = false;
@@ -1490,6 +1504,7 @@ function connectOutput(S) {
 
   $("#stop").addEventListener("click", async () => {
     if (!S.ctx) return;
+    S.sessionToken++;
     allNotesOff();
     stopSource();
     S.meterToken++;                    // stop the meter/scope loop
