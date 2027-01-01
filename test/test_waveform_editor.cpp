@@ -1332,3 +1332,36 @@ TEST_CASE("WaveformEditor optional marker keeps visible contrast",
     }
     REQUIRE(opaque_marker);
 }
+
+TEST_CASE("WaveformEditor ruler keeps time and sample labels inside the view",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 960, 240});
+    editor.begin_loading(44100 * 61, 44100.0f);
+    float sample = 0.5f;
+    editor.append_loading_samples(&sample, 1);
+    editor.set_time_ruler_visible(true);
+
+    const auto check_labels = [&](int start, int length) {
+        editor.set_visible_range(start, length);
+        RecordingCanvas canvas;
+        editor.paint(canvas);
+        int labels = 0;
+        bool right_tick = false;
+        for (const auto& command : canvas.commands()) {
+            if (command.type == DrawCommand::Type::fill_text) {
+                REQUIRE(command.f[0] >= 2.0f);
+                REQUIRE(command.f[0] + canvas.measure_text(command.text) <= 958.0f);
+                ++labels;
+            }
+            if (command.type == DrawCommand::Type::stroke_line &&
+                command.f[0] >= 900.0f &&
+                std::abs(command.f[1] - command.f[3]) == 5.0f)
+                right_tick = true;
+        }
+        REQUIRE(labels >= 3);
+        REQUIRE(right_tick);
+    };
+    check_labels(0, 44100 * 10);
+    check_labels(44100 * 60 + 16, 128);
+}

@@ -339,6 +339,18 @@ public:
             canvas.set_stroke_color(
                 resolve_color("waveform_center", canvas::Color::rgba8(255, 255, 255, 30)));
             canvas.stroke_line(b.x, wave_top, b.x + b.width, wave_top);
+            float last_label_right = b.x - 4.0f;
+            const auto paint_tick_label = [&](const char* label, float tick_x) {
+                const float label_x = tick_x + 2.0f;
+                const float label_right = label_x + canvas.measure_text(label);
+                if (label_x < b.x + 2.0f || label_right > b.right() - 2.0f ||
+                    label_x < last_label_right + 4.0f)
+                    return;
+                canvas.set_fill_color(resolve_color(
+                    "waveform_center", canvas::Color::rgba8(255, 255, 255, 120)));
+                canvas.fill_text(label, label_x, wave_top - 8.0f);
+                last_label_right = label_right;
+            };
             const double visible_seconds =
                 static_cast<double>(viewport.visible_length) / sample_rate_;
             if (visible_seconds < 0.1) {
@@ -351,9 +363,7 @@ public:
                     char label[40];
                     std::snprintf(label, sizeof(label), "+%lld smp",
                                   static_cast<long long>(sample - viewport.visible_start));
-                    canvas.set_fill_color(resolve_color(
-                        "waveform_center", canvas::Color::rgba8(255, 255, 255, 120)));
-                    canvas.fill_text(label, x + 2.0f, wave_top - 8.0f);
+                    paint_tick_label(label, x);
                 }
             } else {
                 const int64_t step_us = nice_step(visible_seconds * 80000000.0 /
@@ -390,9 +400,7 @@ public:
                                       static_cast<long long>(minutes),
                                       static_cast<long long>(seconds),
                                       static_cast<long long>((tick_us / 1000) % 1000));
-                    canvas.set_fill_color(resolve_color(
-                        "waveform_center", canvas::Color::rgba8(255, 255, 255, 120)));
-                    canvas.fill_text(label, x + 2.0f, wave_top - 8.0f);
+                    paint_tick_label(label, x);
                 }
             }
         }
