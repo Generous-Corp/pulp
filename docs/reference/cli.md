@@ -2511,10 +2511,12 @@ It checks WAV format, audio data and outer chunks, not descriptive metadata
 contents or bytes beyond the declared RIFF end.
 Pass exits 0, measured failure 1, and unavailable input or facts 2; syntax errors exit 1.
 Digital zero has a measured negative-infinity dB reading without a numeric field;
-`facts.availability` explains it. A zero/zero tail ratio is unavailable.
+`facts.availability` explains it. The last 100 ms may be up to 3 dB louder than
+the 100 ms before them; silence padding after a signal counts as no growth.
+`mono_collapse` fails stereo files with identical channels, intended or not.
 Missing or incomplete WAVs keep typed unavailable facts; a digest means all bytes were read.
-The launcher checks engine version for `validate gate`; explicit override
-reports cover `doctor` and `compare`, while `gate` uses release identity.
+The launcher checks the engine version before `validate gate`. Explicit override
+reports cover `doctor` and `compare` only.
 
 **`pulp audio formats --json`** prints one object with a `readers` array and a
 `writers` array, one entry per registered handler in registration order:

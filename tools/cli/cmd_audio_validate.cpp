@@ -407,6 +407,17 @@ std::string gate_json_number(double value) {
     return out.str();
 }
 
+std::string gate_rules_json() {
+    const pulp::audio::GateRules rules;
+    std::ostringstream out;
+    out << std::boolalpha << "{\"forbid_non_finite\":" << rules.forbid_non_finite
+        << ",\"forbid_silence\":" << rules.forbid_silence
+        << ",\"max_true_peak_dbtp\":" << rules.max_true_peak_dbtp << ",\"max_dc\":" << rules.max_dc
+        << ",\"max_tail_growth_db\":" << rules.max_tail_growth_db
+        << ",\"max_clipped_fraction\":" << rules.max_clipped_fraction << '}';
+    return out.str();
+}
+
 int gate_unavailable(const fs::path& input, std::string_view digest, std::string_view reason,
                      bool json_output) {
     if (!json_output) {
@@ -431,9 +442,7 @@ int gate_unavailable(const fs::path& input, std::string_view digest, std::string
             << ":{\"available\":false,\"reason\":" << gate_json_string(reason) << '}';
     }
     out << "}}"
-        << ",\"rules\":{\"forbid_non_finite\":true,\"forbid_silence\":true"
-        << ",\"max_true_peak_dbtp\":0,\"max_dc\":0.01,\"max_tail_growth_db\":0"
-        << ",\"max_clipped_fraction\":0.001}"
+        << ",\"rules\":" << gate_rules_json()
         << ",\"findings\":[],\"available\":false,\"passed\":false,\"exit_code\":2"
         << ",\"reason\":" << gate_json_string(reason)
         << ",\"outcome\":{\"status\":\"refused\",\"available\":false,\"passed\":false"
@@ -448,15 +457,17 @@ int run_gate(const std::vector<std::string>& args) {
     for (const auto& arg : args) {
         if (arg == "--json")
             json_output = true;
-        else if (input.empty())
+        else if (input.empty() && !arg.starts_with("-"))
             input = arg;
         else {
             std::cerr << "Error: unknown gate argument: " << arg << "\n";
             return 1;
         }
     }
-    if (input.empty())
-        return gate_unavailable(input, {}, "gate requires a WAV file", json_output);
+    if (input.empty()) {
+        std::cerr << "Error: gate requires a WAV file\n";
+        return 1;
+    }
     // Keep the exact encoded bytes used for decoding: a later path replacement
     // must not change the digest attached to this measurement. Float64 WAV can
     // use twice the decoded float storage; allow bounded container metadata.
@@ -542,13 +553,10 @@ int run_gate(const std::vector<std::string>& args) {
                         : verdict.pass ? ""
                                        : "one or more render rules failed";
     const auto true_peak_reason =
-        facts.silent_fraction >= 1.0
-            ? std::string_view{"input is silent"}
-            : (facts.sample_rate < 8000.0 ||
-                       facts.sample_rate >
-                           pulp::signal::TruePeakLimiter64::maximum_supported_sample_rate()
-                   ? std::string_view{"unsupported sample rate"}
-                   : std::string_view{"non-finite input or detector failure"});
+        facts.sample_rate < 8000.0 ||
+                facts.sample_rate > pulp::signal::TruePeakLimiter64::maximum_supported_sample_rate()
+            ? std::string_view{"unsupported sample rate"}
+            : std::string_view{"non-finite input or detector failure"};
     const auto lufs_reason =
         facts.has_non_finite ? std::string_view{"input contains non-finite samples"}
         : !facts.lufs_unavailable_reason.empty()
@@ -620,12 +628,7 @@ int run_gate(const std::vector<std::string>& args) {
     append_availability("stereo_correlation", facts.stereo_correlation);
     append_availability("tail_growth_db", facts.tail_growth_db, tail_reason);
     out << "}}"
-        << ",\"rules\":{\"forbid_non_finite\":"
-        << (pulp::audio::GateRules{}.forbid_non_finite ? "true" : "false")
-        << ",\"forbid_silence\":" << (pulp::audio::GateRules{}.forbid_silence ? "true" : "false")
-        << ",\"max_true_peak_dbtp\":0,\"max_dc\":0.01,\"max_tail_growth_db\":0"
-        << ",\"max_clipped_fraction\":0.001}"
-        << ",\"findings\":[";
+        << ",\"rules\":" << gate_rules_json() << ",\"findings\":[";
     bool first_finding = true;
     for (const auto& finding : verdict.findings) {
         if (!first_finding)

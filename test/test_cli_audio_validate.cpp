@@ -347,6 +347,8 @@ TEST_CASE("audio validate gate keeps text and JSON exit classes distinct",
     CHECK(passed_report["schema"].getString() == "pulp.audio.render-gate.v1");
     CHECK(passed_report["available"].getBool());
     CHECK(passed_report["passed"].getBool());
+    CHECK(passed_report["rules"]["max_tail_growth_db"].get<double>() == 3.0);
+    CHECK(passed_report["rules"]["max_dc"].get<double>() == 0.01);
     CHECK(passed_report["exit_code"].get<int>() == 0);
 
     const auto failed = write_generated_wav(temp_wav("gate-dc.wav"), 48000.0, 48000,
@@ -388,11 +390,15 @@ TEST_CASE("audio validate gate keeps text and JSON exit classes distinct",
     // usage errors as exit 1 separately from unavailable exit 2.
     CHECK(bad_extra.exit_code == 1);
     CHECK(bad_extra.stderr_output.find("unknown gate argument") != std::string::npos);
+    CHECK(run_pulp({"audio", "validate", "gate", "--bogus"}).exit_code == 1);
+    CHECK(run_pulp({"audio", "validate", "gate", "--json"}).exit_code == 1);
 
+#if !defined(_WIN32) // Windows refuses control characters in file names.
     const auto escaped = write_sine_wav(temp_wav(std::string("gate-escape-\x01\t.wav")), 440.0,
                                         48000.0, 48000, 0.1f, false);
     const auto escaped_report = gate_report(escaped, 0);
     CHECK(escaped_report["input"]["path"].getString() == escaped.filename().string());
+#endif
 }
 
 TEST_CASE("audio validate gate hashes the complete WAV snapshot and refuses a partial payload",

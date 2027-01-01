@@ -19,7 +19,8 @@ struct GateRules {
     bool forbid_silence = true;
     double max_true_peak_dbtp = 0.0;
     double max_dc = 0.01;
-    double max_tail_growth_db = 0.0;
+    /// Steady material varies between two short windows; 3 dB covers that ripple.
+    double max_tail_growth_db = 3.0;
     double max_clipped_fraction = 0.001;
     std::optional<LoudnessRange> lufs;
 };

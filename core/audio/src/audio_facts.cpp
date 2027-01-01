@@ -104,7 +104,8 @@ AudioFacts analyze(BufferView<const float> audio, double sample_rate,
 
     if (channels > pulp::signal::kMaxMeterChannels)
         facts.lufs_unavailable_reason = "unsupported channel count";
-    if (!facts.has_non_finite && channels <= pulp::signal::kMaxMeterChannels &&
+    if (!facts.has_non_finite && std::isfinite(sample_rate) && sample_rate > 0.0 &&
+        channels <= pulp::signal::kMaxMeterChannels &&
         frames <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         pulp::signal::MultiChannelMeter meter;
         meter.prepare(sample_rate, static_cast<int>(channels), nullptr,
@@ -204,8 +205,9 @@ AudioFacts analyze(BufferView<const float> audio, double sample_rate,
                     facts.tail_growth_db = 20.0 * std::log10(tail_rms / prior_rms);
                 else if (prior_rms > 0.0 && tail_rms == 0.0)
                     facts.tail_growth_db = kNegInfinity;
-                // Zero prior and zero tail have a 0/0 denominator and remain
-                // unavailable. Equal non-zero windows measure exactly 0 dB.
+                else if (tail_rms == 0.0 && peak > 0.0)
+                    facts.tail_growth_db = 0.0; // Silence padding after a signal does not grow.
+                // A file without any signal has no ratio and stays unavailable.
             }
         }
     }

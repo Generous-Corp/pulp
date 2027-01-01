@@ -3,10 +3,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <numbers>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include <pulp/audio/audio_facts.hpp>
@@ -35,6 +38,11 @@ pulp::audio::AudioFacts facts_for(const char* name) {
         static_cast<double>(data->sample_rate));
 }
 
+bool has_finding(const pulp::audio::GateVerdict& verdict, std::string_view code) {
+    return !verdict.pass && std::any_of(verdict.findings.begin(), verdict.findings.end(),
+                                        [&](const auto& row) { return row.code == code; });
+}
+
 } // namespace
 
 TEST_CASE("audio facts describe a clean sine", "[audio][facts]") {
@@ -51,25 +59,41 @@ TEST_CASE("render gate refuses the four bad fixtures and passes clean sine", "[a
     const auto clean = facts_for("clean_sine.wav");
     CHECK(pulp::audio::check(clean).pass);
 
-    const auto silent = pulp::audio::check(facts_for("silence.wav"));
-    REQUIRE_FALSE(silent.pass);
-    CHECK(std::any_of(silent.findings.begin(), silent.findings.end(),
-                      [](const auto& finding) { return finding.code == "silent"; }));
+    for (const auto& [name, code] : {std::pair{"silence.wav", "silent"},
+                                     {"non_finite.wav", "non_finite"},
+                                     {"rising_tail.wav", "tail_grows"},
+                                     {"click_track.wav", "clipped"}}) {
+        INFO(name);
+        CHECK(has_finding(pulp::audio::check(facts_for(name)), code));
+    }
+}
 
-    const auto non_finite = pulp::audio::check(facts_for("non_finite.wav"));
-    REQUIRE_FALSE(non_finite.pass);
-    CHECK(std::any_of(non_finite.findings.begin(), non_finite.findings.end(),
-                      [](const auto& finding) { return finding.code == "non_finite"; }));
-
-    const auto rising_tail = pulp::audio::check(facts_for("rising_tail.wav"));
-    REQUIRE_FALSE(rising_tail.pass);
-    CHECK(std::any_of(rising_tail.findings.begin(), rising_tail.findings.end(),
-                      [](const auto& finding) { return finding.code == "tail_grows"; }));
-
-    const auto clipped = pulp::audio::check(facts_for("click_track.wav"));
-    REQUIRE_FALSE(clipped.pass);
-    CHECK(std::any_of(clipped.findings.begin(), clipped.findings.end(),
-                      [](const auto& finding) { return finding.code == "clipped"; }));
+TEST_CASE("tail growth allows steady ripple and silence after a signal", "[audio][gate][tail]") {
+    std::vector<float> tone(48000), noise(48000), hit(48000, 0.0f), rising(48000);
+    std::uint32_t state = 1;
+    double low = 0.0;
+    for (std::size_t i = 0; i < tone.size(); ++i) {
+        tone[i] = static_cast<float>(0.1 * std::sin(2.0 * std::numbers::pi * 441.25 * i / 48000.0));
+        state = state * 1664525u + 1013904223u;
+        low += 0.1 * (static_cast<double>(state) / 4294967296.0 - 0.5 - low);
+        noise[i] = static_cast<float>(low);
+        if (i < 4800)
+            hit[i] = tone[i];
+        rising[i] = i < 43200 ? tone[i] : 1.6f * tone[i]; // +4.1 dB
+    }
+    const auto facts = [](const std::vector<float>& samples) {
+        const float* channels[] = {samples.data()};
+        return pulp::audio::analyze({channels, 1, samples.size()}, 48000.0);
+    };
+    CHECK(facts(tone).tail_growth_db > 0.0);
+    CHECK(pulp::audio::check(facts(tone)).pass);
+    for (std::size_t end = 9600; end <= noise.size(); end += 4800) {
+        const std::vector<float> part(noise.begin(), noise.begin() + end);
+        CHECK_FALSE(has_finding(pulp::audio::check(facts(part)), "tail_grows"));
+    }
+    CHECK(facts(hit).tail_growth_db == 0.0);
+    CHECK(pulp::audio::check(facts(hit)).pass);
+    CHECK(has_finding(pulp::audio::check(facts(rising)), "tail_grows"));
 }
 
 TEST_CASE("decoded fixtures exercise each intended negative control", "[audio][facts][gate]") {
