@@ -507,7 +507,12 @@ TEST_CASE("DSPX-03 never binds old and new slots concurrently",
             auto stats = (*calls)++ == 0 ? replacement_stats : probe_stats;
             return std::make_unique<StagingSlot>(replacement_behavior, stats);
         });
-    REQUIRE(graph.set_node_live_swap_policy(plugin, allowing_policy()));
+    auto policy = allowing_policy();
+    // This test isolates the publication invariant. A fade intentionally renders
+    // old and new instances together, so disable it while checking that a blocked
+    // old render prevents the replacement from running concurrently.
+    policy.fade_ms = 0;
+    REQUIRE(graph.set_node_live_swap_policy(plugin, policy));
     old_stats->block_process.store(true, std::memory_order_release);
     std::thread audio([&] { render_blocks(graph, 1); });
     REQUIRE(pulp::test::wait_for_condition(

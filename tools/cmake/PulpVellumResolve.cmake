@@ -219,14 +219,34 @@ macro(_pulp_vellum_use _sdk)
     list(PREPEND CMAKE_PREFIX_PATH "${_sdk}")
 endmacro()
 
+# _pulp_vellum_user_dir(<out> <environment-variable> <path-below-home>)
+# The directory the variable names, or the default below the user's home. A
+# Windows shell other than Git Bash sets USERPROFILE and no HOME. The result has
+# forward slashes: _pulp_vellum_use is a macro, so the backslashes of a Windows
+# path would be read again as escapes.
+function(_pulp_vellum_user_dir out variable below_home)
+    set(_dir "$ENV{${variable}}")
+    if(_dir STREQUAL "")
+        set(_home "$ENV{HOME}")
+        if(_home STREQUAL "")
+            set(_home "$ENV{USERPROFILE}")
+        endif()
+        if(_home STREQUAL "")
+            message(FATAL_ERROR
+                "PULP_UI=vellum keeps the Vellum SDK below your home directory, but neither HOME nor "
+                "USERPROFILE is set. Set one of them, or set ${variable} to a directory.")
+        endif()
+        set(_dir "${_home}/${below_home}")
+    endif()
+    cmake_path(SET _dir "${_dir}")
+    set(${out} "${_dir}" PARENT_SCOPE)
+endfunction()
+
 # _pulp_vellum_fetch(<request> <label> <out-tag> <out-sdk-dir>)
 # Stage <request> (pinned, latest or a tag) through the shared helper; <label>
 # names it in messages. Stops configure on failure.
 function(_pulp_vellum_fetch selection label out_tag out_sdk)
-    set(_cache "$ENV{PULP_VELLUM_SDK_CACHE}")
-    if(_cache STREQUAL "")
-        set(_cache "$ENV{HOME}/.cache/pulp/vellum-sdk")
-    endif()
+    _pulp_vellum_user_dir(_cache PULP_VELLUM_SDK_CACHE ".cache/pulp/vellum-sdk")
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(NOT Python3_Interpreter_FOUND)
         message(FATAL_ERROR
@@ -364,10 +384,7 @@ macro(pulp_resolve_vellum)
                 "${_pulp_vellum_have}); set Vellum_DIR to one, or add -DPULP_UI=none.")
         else()
             _pulp_vellum_selection(_pulp_vellum_selection)
-            set(_PULP_VELLUM_SDK_ROOT "$ENV{PULP_VELLUM_SDK_ROOT}")
-            if(_PULP_VELLUM_SDK_ROOT STREQUAL "")
-                set(_PULP_VELLUM_SDK_ROOT "$ENV{HOME}/.local/share/pulp/vellum")
-            endif()
+            _pulp_vellum_user_dir(_PULP_VELLUM_SDK_ROOT PULP_VELLUM_SDK_ROOT ".local/share/pulp/vellum")
             # latest is looked up at most once a day per build directory, so a
             # reconfigure does not spend a GitHub API call.
             set(_pulp_vellum_tag "")

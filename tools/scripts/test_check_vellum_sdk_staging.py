@@ -62,6 +62,15 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         (prefix / "lib/libpulp-vellum.a").unlink()
         self.assertIn("lib/libpulp-vellum.a is missing", checker.check(prefix))
 
+    def test_windows_needs_the_windows_library_name(self) -> None:
+        prefix = self.make_prefix()
+        for platform in ("windows-x64", "windows-arm64"):
+            self.assertIn("lib/pulp-vellum.lib is missing", checker.check(prefix, platform))
+        (prefix / "lib/libpulp-vellum.a").rename(prefix / "lib/pulp-vellum.lib")
+        for platform in ("windows-x64", "windows-arm64"):
+            self.assertEqual(checker.check(prefix, platform), [])
+        self.assertIn("lib/libpulp-vellum.a is missing", checker.check(prefix, "linux-x64"))
+
     def test_placeholder_library_name_fails(self) -> None:
         prefix = self.make_prefix()
         (prefix / "lib/libpulp-vellum.a").unlink()

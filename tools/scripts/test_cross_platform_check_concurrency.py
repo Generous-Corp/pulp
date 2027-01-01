@@ -5,12 +5,19 @@ Dispatches from different branches must run in parallel (one group per ref),
 two runs of one ref must still queue rather than cancel, only main's runs may
 open or close the per-platform tracking issues, and the issue's bisect anchor
 (the last green run) must come from main, never from a proof branch.
+The tracking job's scripts also run here, against a fake gh.
 
 Run:  python3 tools/scripts/test_cross_platform_check_concurrency.py
 """
 
 from __future__ import annotations
 
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -68,7 +75,7 @@ class CrossPlatformCheckConcurrencyTests(unittest.TestCase):
         script = next(
             s["run"] for s in jobs["tracking-issues"]["steps"] if s.get("id") == "range"
         )
-        self.assertIn("Cross-platform check [(]without", script)
+        self.assertIn("Cross-platform check [(]", script)
 
     def test_a_skipped_leg_leaves_its_tracking_issue_alone(self) -> None:
         steps = load()["jobs"]["tracking-issues"]["steps"]
@@ -76,6 +83,100 @@ class CrossPlatformCheckConcurrencyTests(unittest.TestCase):
         skipped = script.index('if [ "$result" = "skipped" ]; then')
         self.assertLess(skipped, script.index("gh issue close"))
         self.assertLess(skipped, script.index("gh issue create"))
+
+    def test_a_partial_dispatch_has_a_title_of_its_own(self) -> None:
+        self.assertIn(
+            "(inputs.windows_only || inputs.windows_runner_selector_json) "
+            "&& 'Cross-platform check (partial dispatch)'", load()["run-name"])
+
+
+FAKE_GH = """#!/bin/bash
+printf '%s\\n' "$*" >> "$GH_LOG"
+case "$1 $2" in
+  "api --paginate")
+    while [ "$1" != "--jq" ]; do shift; done
+    for page in "$GH_PAGES"/*.json; do jq -r "$2" "$page"; done ;;
+  "api "*)
+    while [ "$1" != "--jq" ]; do shift; done
+    set -- "$GH_PAGES"/*.json "$2"
+    jq -r "${!#}" "$1" ;;
+  "issue list") echo '{}' ;;
+esac
+"""
+
+
+@unittest.skipUnless(shutil.which("jq") and shutil.which("bash"), "needs bash and jq")
+class TrackingScriptTests(unittest.TestCase):
+    """The tracking job's own scripts, with a gh that answers from files."""
+
+    def run_step(self, name: str, env: dict[str, str], pages: list[list[dict]] | None = None):
+        steps = load()["jobs"]["tracking-issues"]["steps"]
+        script = next(s["run"] for s in steps if s["name"] == name)
+        for expression, value in (("github.repository", "o/r"), ("github.run_id", "1"),
+                                  ("github.server_url", "https://github.example")):
+            script = script.replace("${{ " + expression + " }}", value)
+        self.assertIsNone(re.search(r"\$\{\{", script))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            (root / "pages").mkdir()
+            gh = root / "bin" / "gh"
+            gh.write_text(FAKE_GH, encoding="utf-8")
+            gh.chmod(0o755)
+            for index, runs in enumerate(pages or []):
+                (root / "pages" / f"{index}.json").write_text(
+                    json.dumps({"workflow_runs": runs}), encoding="utf-8")
+            (root / "log").touch()
+            (root / "output").touch()
+            done = subprocess.run(
+                ["bash", "-c", script], cwd=root, capture_output=True, text=True, encoding="utf-8",
+                check=False, env={
+                    **os.environ, "PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                    "GH_LOG": str(root / "log"), "GH_PAGES": str(root / "pages"),
+                    "GITHUB_OUTPUT": str(root / "output"), "RUN_SHA": "tip", "RUN_URL": "url", **env})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            body = root / "body-windows.md"
+            return ((root / "output").read_text(encoding="utf-8"),
+                    (root / "log").read_text(encoding="utf-8").splitlines(),
+                    body.read_text(encoding="utf-8") if body.exists() else "")
+
+    def tracker(self, windows: str, runner: str) -> tuple[list[str], str]:
+        _, calls, body = self.run_step("Maintain tracking issues", {
+            "LINUX_RESULT": "success", "LINUX_ARM64_RESULT": "skipped", "ANDROID_RESULT": "success",
+            "WINDOWS_RESULT": windows, "WINDOWS_RUNNER_RESULT": runner,
+            "LAST_GREEN_SHA": "", "COMMIT_RANGE": "", "COMPARE_URL": ""})
+        return [call for call in calls if call.startswith("issue create")], body
+
+    def test_a_failed_runner_lookup_opens_the_windows_tracker(self) -> None:
+        for result in ("failure", "cancelled"):
+            with self.subTest(result=result):
+                created, body = self.tracker("skipped", result)
+                self.assertEqual(len(created), 1, created)
+                self.assertIn("Cross-platform Windows check is broken", created[0])
+                self.assertIn(f"Windows runner lookup: `{result}`", body)
+
+    def test_a_planned_skip_opens_nothing(self) -> None:
+        self.assertEqual(self.tracker("skipped", "skipped"), ([], ""))
+        # Control: a failed Windows job opens the tracker through the same path.
+        self.assertEqual(len(self.tracker("failure", "success")[0]), 1)
+
+    def last_green(self, pages: list[list[dict]]) -> str:
+        output, _, _ = self.run_step("Resolve commit range since last green run", {}, pages)
+        return dict(line.split("=", 1) for line in output.splitlines())["last_green_sha"]
+
+    def test_a_full_green_run_is_found_behind_many_partial_ones(self) -> None:
+        def run(number: int, title: str) -> dict:
+            return {"id": number, "display_title": title, "head_sha": f"sha{number}"}
+
+        partial = [
+            "Cross-platform check (without Linux ARM64)", "Cross-platform check (partial dispatch)",
+            "X11 diagnosis (diagnostic, not a nightly)",
+        ]
+        page = [run(100 + n, partial[n % 3]) for n in range(100)]
+        full = [run(1, "Cross-platform check"), run(20, "Cross-platform check"), run(10, "Cross-platform check")]
+        # Run 1 is the current one, so the next full run is the anchor.
+        self.assertEqual(self.last_green([page, page, full]), "sha20")
+        self.assertEqual(self.last_green([page]), "")
 
 
 if __name__ == "__main__":

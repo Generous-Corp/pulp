@@ -297,13 +297,14 @@ def layout_errors(prefix: Path, version: str) -> list[str]:
     return errors
 
 
-def check(prefix: Path) -> list[str]:
+def check(prefix: Path, platform: str = "darwin-arm64") -> list[str]:
     errors: list[str] = []
     if not (prefix / "include/pulp/vellum/editor.hpp").is_file():
         errors.append("include/pulp/vellum/editor.hpp is missing")
 
-    if not (prefix / "lib/libpulp-vellum.a").is_file():
-        errors.append("lib/libpulp-vellum.a is missing")
+    library = "lib/pulp-vellum.lib" if platform.startswith("windows-") else "lib/libpulp-vellum.a"
+    if not (prefix / library).is_file():
+        errors.append(f"{library} is missing")
 
     targets = prefix / "lib/cmake/Pulp/PulpTargets.cmake"
     if not targets.is_file() or not TARGET_RE.search(targets.read_text(encoding="utf-8")):
@@ -340,7 +341,7 @@ def main() -> int:
                         help="check only the installed PulpConfig UI mode (for non-Vellum SDK legs)")
     parser.add_argument("--platform", default="darwin-arm64")
     args = parser.parse_args()
-    errors = [] if args.mode_only else check(args.prefix)
+    errors = [] if args.mode_only else check(args.prefix, args.platform)
     if args.mode_only and args.lock is not None:
         errors.append("--mode-only cannot be combined with --lock")
     if args.mode_only and args.expect_ui_from_vellum is None:

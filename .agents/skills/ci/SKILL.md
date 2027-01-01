@@ -53,7 +53,7 @@ on a real PR. Do them in order.
    m5s `dev-overflow`), `gates.sh` compiles nothing and runs no diff-coverage.
    The build-free Python lanes (source-only selftests, workflow-lint, pr-fast,
    ctest-registered Python, and the sync job's fixture tests) still run there, at
-   `nice -n 19` and background QoS (`taskpolicy -b`), at most two suites at a time
+   `nice -n 19` (no `taskpolicy` clamp: that throttles disk reads too), at most two suites at a time
    (one when `PULP_BUILD_JOBS=1`), each lane under a wall-time cap
    (`PULP_GATES_GATE_HOST_CAP_S`, default 600 s, via `run_capped.py`; the cap holds
    if the wrapper is killed, and a descendant that ignores TERM is SIGKILLed).
@@ -504,10 +504,11 @@ GitHub Actions job build `all` and drive `ctest` themselves, so the CLAUDE.md
 anything with tests); a focused green run proves the affected set, not the
 graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
 
-## Configure the Linux Vellum SDK recipe
+## Configure the Linux and Windows Vellum SDK recipe
 
 The Linux Vellum SDK configure uses the shared `release_vellum_sdk.sh`
-recipe. List the platform in the source matrix and pin its SDK before
+recipe. The recipe also takes the Windows platforms, from Git Bash, but no
+release leg calls it there: the Windows release still ships Pulp's own UI. List the platform in the source matrix and pin its SDK before
 expecting an ON result. The configure replay runs the same recipe as the
 release. Native loader checks run against the packed SDK.
 
@@ -2861,7 +2862,7 @@ an awaited Spectr build ran background-throttled). Read a host's knobs with
 `tartci governor show`; `tartci governor explain` says what each class would get
 now, which is the first thing to run when a build reports a small `-j`.
 A denied `background` build runs leaseless at the host's `TARTCI_AGENT_FLOOR_QOS`.
-`taskpolicy -b` also throttles disk reads: on a busy host a build under it can
+`taskpolicy -b` and `-c utility` also throttle disk reads: on a busy host a build under it can
 stand still for minutes without an error, so check `ps -o pri` (4 = background)
 before looking for a hang.
 
@@ -2888,6 +2889,9 @@ install tree carrying `vellum-artifact.json`). With both set, that run's SDK
 artifact replaces the `pulp.lock` pin and the ledger runs in Vellum mode
 against it. Leave them empty to smoke the pinned SDK. The artifact name must
 match the platform; `tools/ci/vellum_product_smoke.py` refuses any other.
+On Windows both configure steps pass only `-A`: the hosted images change their
+Visual Studio release, and a generator name that is not installed fails before
+any source is compiled.
 
 ### A PR does not re-pin `gpu-vellum-handoff.yaml` — the version bot does
 
@@ -10569,6 +10573,13 @@ What it does:
   `COMMIT` and `SHA256SUMS`. The runner is a shared virtual Mac, so these timings
   follow its load; a quiet Mac can rerun them from the archive without a build.
   Take the archive only from a `schedule` run on `main`.
+- The build uses the compiler cache of the last scheduled run on `main`, which
+  the first shard uploads as `nightly-ccache` (kept three days)
+  (`tools/ci/nightly_ccache.py`). Each shard's summary shows the hits, the
+  misses and the build's minutes. A manual run reads that cache and leaves
+  none; a tier that calls this workflow builds cold. When there is no usable
+  cache, the step warns and the build is only slower, so keep the build budget
+  sized for a cold build.
 - On a **failed** run, opens or updates a single de-duplicated
   tracking issue and auto-closes it on the next green run — the same
   watchdog pattern as `auto-release-watchdog.yml` and
@@ -11745,14 +11756,16 @@ for visibility/drift, never inside `rules[].required_status_checks`.
 
 **Drift enforcement:** `.github/workflows/ruleset-drift-check.yml` runs
 on PR (when `.github/rulesets/**` changes) and weekly on cron. It reads **both**
-live surfaces — the named ruleset and classic branch protection — and diffs
+live surfaces — the named ruleset and classic branch protection, the latter from
+`/branches/main` because the workflow token gets a 403 from
+`/branches/main/protection` — and diffs
 their union against the checked-in JSON. PR runs post/update a single comment;
 the cron job fails loudly on drift so it shows up as a red check on `main`.
 
 A missing ruleset is **not** drift by itself: the contract may live entirely in
-classic branch protection, which is the case here. An unreadable surface (403 —
-the token lacks `administration: read`) **is** drift, deliberately, so a scope
-problem can never be mistaken for "nothing is required". Reading only
+classic branch protection, which is the case here. An unreadable surface (a
+failed read, or an answer without the list of checks) **is** drift, deliberately,
+so it can never be mistaken for "nothing is required". Reading only
 `/rulesets` is what kept this check red on cron from 2026-07-14 onward while the
 real contract was intact.
 
@@ -11775,16 +11788,15 @@ ghapp api repos/Generous-Corp/pulp/branches/main/protection \
 ```
 
 which today returns `macos`, `Enforce version & skill sync`, `Build + prove +
-(owner-gated) deploy`, `Vellum trusted freeze`, `Vellum freeze`, and
-`drift-fast`. Never
+(owner-gated) deploy`, `Vellum trusted freeze`, `Vellum freeze`, `drift-fast`,
+`workflow-lint`, and `review-verdict`. Never
 describe a check as non-blocking, or propose deleting it, on ruleset evidence
 alone.
 
 Two consequences worth knowing. `.github/rulesets/main-protection.json`
-declares a ruleset named `main-protection` that **does not exist live**, so the
-scheduled `ruleset-drift-check.yml` has been failing — the checked-in intent is
-currently aspiration, and the file's two required contexts are a subset of the
-five that classic protection really enforces. And a PR whose only red checks are
+declares a ruleset named `main-protection` that **does not exist live**; its
+required contexts are enforced by classic protection, and
+`ruleset-drift-check.yml` compares the two. And a PR whose only red checks are
 Vellum ones is genuinely **not mergeable**, even though nothing in the ruleset
 says so; arming auto-merge on it is safe but will simply wait.
 
@@ -12127,7 +12139,7 @@ its own tracking issue and artifact name. If you re-point a Linux lane at
 self-hosted runners, do NOT rely on it for ARM64 coverage under an x64 name —
 name the lane for what it builds.
 
-**Nightly cross-platform check (`.github/workflows/cross-platform-check.yml`):** Pulp's team develops and tests on macOS; Linux, Windows, and Android are advisory "tell us if it breaks" signal, and per-PR CI has been slimmed so those legs no longer run on every PR. This scheduled workflow is the backstop. Linux x64, Android and Windows run every day; the Linux ARM64 leg runs on Mondays only until it first passes (`cron: '17 7 * * 1'` runs all legs, `'17 7 * * 0,2-6'` skips it; a skipped leg leaves its tracking issue alone and such a run is not a last-green anchor; `workflow_dispatch` runs all legs) and builds + tests **Linux** (`ubuntu-latest`), **Windows** (`windows-latest`), and **Android** (NDK build on `ubuntu-latest`) as three independent jobs with `fail-fast: false` so one platform breaking never masks the others — catching ALL cross-platform breakage in one pass is the point. GitHub-hosted runners only: it must never consume the scarce self-hosted macOS capacity. A final `tracking-issues` job (`needs:` all three, `if: always()`) maintains **one tracking issue PER platform**, keyed by the EXACT titles `Cross-platform Linux check is broken` / `Cross-platform Windows check is broken` / `Cross-platform Android check is broken`. It reuses `auto-release-watchdog.yml`'s find-or-create / edit / reopen / close gh-api pattern: a failed platform job opens (or reopens + edits) its issue; a passing one closes its open issue. De-dup is by `gh issue list --search "in:title <title>" --state all` matching the exact title — never a fresh issue per night. Created issues carry `bug`, `ci`, `cross-platform`, and `platform:linux`/`platform:windows`/`platform:android` labels, and the body includes the run URL, tip SHA, per-job results, artifact name, and the commit range since the last green run (derived from the Actions API) so a regression can be bisected within a night's batch. Distinct from `nightly-full-build.yml`, which does the full macOS `make all` to catch test targets PR CI never compiles; this workflow is the *non-macOS* coverage PR CI no longer provides. If you slim or restore a per-PR advisory platform leg, keep this nightly in sync — it is the only thing keeping cross-platform debt visible.
+**Nightly cross-platform check (`.github/workflows/cross-platform-check.yml`):** Pulp's team develops and tests on macOS; Linux, Windows, and Android are advisory "tell us if it breaks" signal, and per-PR CI has been slimmed so those legs no longer run on every PR. This scheduled workflow is the backstop. Linux x64, Android and Windows run every day; the Linux ARM64 leg runs on Mondays only until it first passes (`cron: '17 7 * * 1'` runs all legs, `'17 7 * * 0,2-6'` skips it; a skipped leg leaves its tracking issue alone and such a run is not a last-green anchor; Windows skipped because its runner lookup failed counts as broken; `workflow_dispatch` runs all legs) and builds + tests **Linux** (`ubuntu-latest`), **Windows** (`windows-latest`), and **Android** (NDK build on `ubuntu-latest`) as three independent jobs with `fail-fast: false` so one platform breaking never masks the others — catching ALL cross-platform breakage in one pass is the point. GitHub-hosted runners only: it must never consume the scarce self-hosted macOS capacity. A final `tracking-issues` job (`needs:` all three, `if: always()`) maintains **one tracking issue PER platform**, keyed by the EXACT titles `Cross-platform Linux check is broken` / `Cross-platform Windows check is broken` / `Cross-platform Android check is broken`. It reuses `auto-release-watchdog.yml`'s find-or-create / edit / reopen / close gh-api pattern: a failed platform job opens (or reopens + edits) its issue; a passing one closes its open issue. De-dup is by `gh issue list --search "in:title <title>" --state all` matching the exact title — never a fresh issue per night. Created issues carry `bug`, `ci`, `cross-platform`, and `platform:linux`/`platform:windows`/`platform:android` labels, and the body includes the run URL, tip SHA, per-job results, artifact name, and the commit range since the last green run (derived from the Actions API) so a regression can be bisected within a night's batch. Distinct from `nightly-full-build.yml`, which does the full macOS `make all` to catch test targets PR CI never compiles; this workflow is the *non-macOS* coverage PR CI no longer provides. If you slim or restore a per-PR advisory platform leg, keep this nightly in sync — it is the only thing keeping cross-platform debt visible.
 
 **Dispatching it from a proof branch.** The concurrency group is per ref
 (`cross-platform-check-${{ github.ref }}`, `cancel-in-progress: false`), so
