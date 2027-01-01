@@ -577,8 +577,9 @@ fn do_bump(args: &BumpArgs, env: &Env, out: &mut impl Write) -> Result<i32> {
         if cli_triple.ok && bump::compare_semver(triple, cli_triple) == std::cmp::Ordering::Greater
         {
             return Err(CliError::Other(format!(
-                "pulp project bump: target SDK v{target} is newer than this pulp CLI v{cli}. \
-                 Run `pulp upgrade --install --to {target}` first, or pass --allow-cli-skew to proceed anyway.",
+                "pulp project bump: target SDK v{version} is newer than this pulp CLI v{cli}. \
+                 Run `pulp upgrade --install --to {version}` first, or pass --allow-cli-skew to proceed anyway.",
+                version = target.strip_prefix(['v', 'V']).unwrap_or(&target),
                 cli = env.cli_version,
             )));
         }
@@ -2150,7 +2151,7 @@ mod tests {
             cli_version: "0.40.0".to_owned(),
         };
         let args = BumpArgs {
-            to_version: "0.41.0".to_owned(), // NEWER than CLI
+            to_version: "v0.41.0".to_owned(), // NEWER than CLI
             ..BumpArgs::default()
         };
         let mut buf = Vec::new();

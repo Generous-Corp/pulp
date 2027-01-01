@@ -3852,7 +3852,7 @@ TEST_CASE("native upgrade reports cached versions and never replaces tools",
                 REQUIRE(r.exit_code == 2);
                 CHECK(r.stderr_output.find("https://www.generouscorp.com/pulp/install.sh") !=
                       std::string::npos);
-                CHECK(r.stderr_output.find("--version " + sdk) != std::string::npos);
+                CHECK(r.stderr_output.find("--version=" + sdk) != std::string::npos);
                 CHECK(r.stderr_output.find(" --dir=") != std::string::npos);
                 CHECK((fs::last_write_time(launcher) == modified));
                 CHECK(fs::file_size(launcher) == bytes);
