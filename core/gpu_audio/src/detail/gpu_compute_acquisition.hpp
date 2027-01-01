@@ -12,8 +12,10 @@ namespace pulp::gpu_audio::detail {
 ///
 /// With `leased` null it creates and initializes an owned standalone device.
 /// With `leased` non-null it borrows that device (a surface's or an
-/// application's) as given; the consumer's own device checks still apply. Either way a forced process gets no device,
-/// exactly as on a machine without one, and `reason` says why. On success
+/// application's) as given; the consumer's own device checks still apply. Either
+/// way a forced process gets no device, exactly as on a machine without one, and
+/// a device known to run on the CPU is refused; `reason` says why. A leased
+/// surface device does not say what it runs on, so it is taken. On success
 /// `device` is the usable device, `owned` holds it when it was created here,
 /// and `reason` is None. Host thread; may block on adapter and device
 /// requests. Every gpu_audio source that needs a GpuCompute calls this rather
@@ -63,6 +65,12 @@ std::uint64_t adapter_probe_count() noexcept;
 /// Query the adapter without creating a device. Implemented where GPU audio
 /// links Dawn directly; elsewhere it returns `queried == false`.
 GpuAdapterFacts probe_adapter_facts();
+
+/// Tests only: let acquire_compute() take a device that runs on the CPU, so the
+/// kernels are also tested where no machine has a GPU. Off unless a test calls
+/// it; this header is not installed.
+void allow_software_device_for_test(bool allowed) noexcept;
+bool software_device_allowed_for_test() noexcept;
 
 /// The guard behind ScopedGpuAudioForce: false, changing nothing, when a scope
 /// is already live. leave_force_scope() ends the live scope.
