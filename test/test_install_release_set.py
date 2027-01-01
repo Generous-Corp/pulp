@@ -65,7 +65,7 @@ class ReleaseInstall(unittest.TestCase):
         with tarfile.open(archive, "w:gz") as package:
             for entry in self.payload.iterdir():
                 package.add(entry, arcname=entry.name)
-        env = dict(HOME=str(self.home), PATH=f"{self.traps}:/usr/bin:/bin:/usr/sbin",
+        env = dict(HOME=str(self.home), TMPDIR=str(self.home), PATH=f"{self.traps}:/usr/bin:/bin:/usr/sbin",
                    PULP_INSTALL_DIR=str(self.dest), PULP_INSTALL_ARCHIVE=str(archive),
                    PULP_NO_MODIFY_PATH=str(int(not modify)), PULP_SKIP_SDK_INSTALL=str(int(state == "skip")),
                    PULP_VERSION=version, PULP_AUDIO_DEVICE="null", STATE=state, SHELL="/bin/sh")
@@ -154,10 +154,25 @@ class ReleaseInstall(unittest.TestCase):
         # receive it before it executes its next statement.
         self.executable(self.traps / "mv", r"""#!/bin/sh
 [ "$1" != -f ] || shift
+crash() {
+    [ "$(cat "$PULP_INSTALL_DIR/.pulp-install/pid")" = "pulp-v1 $PPID" ] || exit 75
+    /bin/mv "$@" || exit 72
+    kill -KILL "$PPID"
+    exit 0
+}
 case "$1" in
+    */done) [ "$FAULT" != committed ] || crash "$@" ;;
     */new/*)
         echo "$2" >> "$HOME/moves"
         if [ "$2" = "$PULP_INSTALL_DIR/$TOOL" ]; then
+            [ "$FAULT" != crash ] || crash "$@"
+            [ "$FAULT" != committed ] || exec /bin/mv "$@"
+            if [ "$FAULT" = foreign ]; then
+                for other in pulp pulp-cpp; do
+                    echo other > "$HOME/other"
+                    /bin/mv -f "$HOME/other" "$PULP_INSTALL_DIR/$other"
+                done
+            fi
             if [ "$FAULT" = interrupt ]; then
                 /bin/mv "$@" || exit 72
                 kill -TERM "$PPID"
@@ -179,6 +194,52 @@ exec /bin/mv "$@"
         self.assertIn(str(self.dest / "pulp"), attempts)
         self.assertEqual(attempts[-1], str(self.dest / tool))
         return p
+
+    def test_rollback_leaves_a_concurrent_writers_files(self):
+        (self.dest / "pulp-cpp").unlink()
+        p = self.fault_at_move("pulp-mcp", "foreign")
+        self.assertIn("Leaving changed file", p.stderr)
+        for tool in TOOLS[:2]:
+            self.assertEqual((self.dest / tool).read_bytes(), b"other\n")
+        self.assertEqual((self.dest / ".pulp-install/old/pulp").read_bytes(), self.before[0][2])
+
+    def test_killed_mid_swap_requires_manual_recovery(self):
+        (self.dest / "pulp-cpp").unlink()
+        self.assertEqual(self.fault_at_move("pulp-cpp", "crash").returncode, -9)
+        stage = self.dest / ".pulp-install"
+        self.assertTrue((stage / "state").is_file())
+        self.assertEqual((stage / "state").read_text().strip(), "swapping")
+        entries = (stage / "files").read_text().splitlines()
+        self.assertEqual([(e[0], e.split(" ", 1)[1]) for e in entries], list(zip("RAR", TOOLS)))
+        before = self.identities()
+        retry = self.install()
+        self.assertNotEqual(retry.returncode, 0)
+        self.assertIn("restore R", retry.stderr)
+        self.assertIn("delete A", retry.stderr)
+        self.assertEqual(self.identities(), before)
+        self.assertEqual((stage / "old/pulp").read_bytes(), self.before[0][2])
+
+    def test_killed_after_commit_allows_retry(self):
+        self.assertEqual(self.fault_at_move("pulp-mcp", "committed").returncode, -9)
+        stage = self.dest / ".pulp-install"
+        self.assertEqual((stage / "state").read_text().strip(), "committed")
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(sorted(f.name for f in self.dest.iterdir()), list(TOOLS))
+
+    def test_retry_requires_verified_inactive_writer(self):
+        stage = self.dest / ".pulp-install"
+        stage.mkdir()
+        for owner in (None, f"pulp-v1 {os.getpid()}"):
+            if owner:
+                (stage / "pid").write_text(owner)
+            p = self.install()
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("is running" if owner else "Cannot verify ownership", p.stderr)
+            self.assertTrue(stage.is_dir())
+            self.assertEqual(self.identities(), self.before)
+        (stage / "pid").write_text("pulp-v1 99999999")
+        self.assertEqual(self.install().returncode, 0)
+        self.assertFalse(stage.exists())
 
     def test_restore_after_a_late_failure_or_interrupt(self):
         (self.dest / "pulp").chmod(0o751)

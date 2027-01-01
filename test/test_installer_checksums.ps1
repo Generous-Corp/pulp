@@ -41,6 +41,7 @@ $server = Start-Job -ArgumentList $port, $work {
     }
 }
 Set-Content "$work\run.ps1" @'
+$env:TEMP = $env:TMP = $PSScriptRoot
 function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
     $port = if ($env:TEST_NO_SERVER -and $Uri -like '*/SHA256SUMS') { 1 } else { $env:TEST_PORT }
     $Uri = $Uri -replace '^https://github\.com', "http://localhost:$port"
@@ -112,6 +113,8 @@ function Test-Install($What, $Status, $Sums, $Allow, $Installs, $Message, $Exist
             if (!$present -or (Get-FileHash -LiteralPath $path).Hash -ne $expected) { $changed += $tool }
         } elseif (!$Installs -and $present) {
             $changed += $tool
+        } elseif ($Installs -and $env:PULP_VERSION -eq '1.310.0') {
+            if (!$present -or (Get-FileHash -LiteralPath $path).Hash -ne (Get-FileHash -LiteralPath "$work\payload\$tool").Hash) { $changed += $tool }
         } elseif ($Installs -and $tool -eq 'pulp.exe' -and !$present) {
             $changed += $tool
         }
@@ -200,6 +203,63 @@ class Fixture {
     }
     Test-Install 'locked final tool removes new launcher' 200 "$right  $name" 0 $false 'Cannot replace' $true 'pulp-mcp.exe' $true
     Test-Install 'running server keeps tools' 200 "$right  $name" 0 $false 'Close any running' $true -Running $true
+    # Interrupt only a child shell running a private copy of the installer.
+    $original = $env:TEST_INSTALLER
+    $body = Get-Content -Raw -LiteralPath $original
+    $env:PULP_INSTALL_DIR = "$work\retry"
+    $stage = "$env:PULP_INSTALL_DIR\.pulp-install"
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    foreach ($owner in 'unknown', "pulp-v1 $PID", 'pulp-v1 99999999') {
+        [IO.File]::WriteAllText("$stage\pid", $owner)
+        $ErrorActionPreference = 'Continue'
+        $retry = & $shell -NoProfile -ExecutionPolicy Bypass -File "$work\run.ps1" 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($owner -eq 'pulp-v1 99999999') {
+            if ($code -or (Test-Path -LiteralPath $stage)) { throw "Pre-swap retry failed. $retry" }
+        } elseif (!$code -or !(Test-Path -LiteralPath $stage)) {
+            throw "Unsafe retry with $owner. $retry"
+        }
+    }
+    foreach ($case in 'foreign', 'swapping', 'committed') {
+        $dir = "$work\$case"
+        $stage = "$dir\.pulp-install"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        [IO.File]::WriteAllText("$dir\pulp-cpp.exe", 'old')
+        $env:PULP_INSTALL_DIR = $dir
+        $point = '[IO.File]::Replace($Step.Staged, $Step.Path, $Step.Backup)'
+        $fault = '[Diagnostics.Process]::GetCurrentProcess().Kill()'
+        if ($case -eq 'committed') { $point = '[IO.File]::Replace("$Stage\done", "$Stage\state", "$Stage\prior-state")' }
+        if ($case -eq 'foreign') {
+            $fault = '[IO.File]::WriteAllText("$Destination\pulp.exe","other"); [IO.File]::WriteAllText($Step.Path,"other"); throw "stop"'
+        }
+        if (!$body.Contains($point)) { throw "Missing fault site for $case" }
+        $env:TEST_INSTALLER = "$dir\fault.ps1"
+        Set-Content -LiteralPath $env:TEST_INSTALLER -Value ($body.Replace($point, "$point; $fault")) -Encoding UTF8
+        $ErrorActionPreference = 'Continue'
+        $output = & $shell -NoProfile -ExecutionPolicy Bypass -File "$work\run.ps1" 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        $env:TEST_INSTALLER = $original
+        $plan = Get-Content -Raw -LiteralPath "$stage\plan.json" | ConvertFrom-Json
+        if (!$code -or $plan.Count -ne 3 -or $plan[0].Exists -or !$plan[1].Exists -or
+            [IO.File]::ReadAllText("$stage\old\pulp-cpp.exe") -ne 'old') { throw "Lost $case plan. $output" }
+        if ($case -eq 'foreign') {
+            foreach ($tool in 'pulp.exe', 'pulp-cpp.exe') {
+                if ([IO.File]::ReadAllText("$dir\$tool") -ne 'other') { throw "Changed foreign $tool" }
+            }
+        }
+        $ErrorActionPreference = 'Continue'
+        $retry = & $shell -NoProfile -ExecutionPolicy Bypass -File "$work\run.ps1" 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($case -eq 'committed') {
+            if ($code -or (Test-Path -LiteralPath $stage)) { throw "Retry failed. $retry" }
+        } elseif (!$code -or $retry -notmatch 'plan.json' -or [IO.File]::ReadAllText("$stage\state") -ne 'swapping') {
+            throw "Unsafe $case retry. $retry"
+        }
+        Write-Host "  PASS  $case recovery"
+    }
     foreach ($tool in 'pulp', 'pulp-cpp', 'pulp-mcp') {
         $env:PULP_TEST_OLD = $tool
         Test-Install "wrong $tool release" 200 "$right  $name" 0 $false "$tool.exe does not match"

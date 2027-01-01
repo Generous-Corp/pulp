@@ -179,8 +179,9 @@ a CLI that predates this fix, run `pulp upgrade` from PowerShell.
 
 For current releases the installer checks `pulp`, `pulp-cpp` and `pulp-mcp`
 before replacing any of them. Retry a refused archive with the complete
-release. Close running tools first. If a restore fails, preserve the printed
-`.pulp-install/old` directory and recover the remaining files before retrying.
+release. Close running tools first. If recovery stops, keep `.pulp-install`.
+Follow the printed plan. Restore owned replacements and remove only additions
+still matching this install. Preserve changes by another writer.
 On macOS and Linux, move only the incomplete SDK version directory
 aside before running the printed retry command. Set `PULP_SKIP_SDK_INSTALL=1`
 to skip the SDK. Windows installs only the CLI tools. Check the project pin

@@ -164,13 +164,34 @@ function Confirm-PulpReleaseSet($Folder, $Target) {
 
 # A fixed, exclusively created staging directory also protects the backups
 # from a concurrent install or a retry after an incomplete restore.
+function Remove-PulpStage($Stage) {
+    $Retired = "$Stage-$([Guid]::NewGuid())"
+    [IO.Directory]::Move($Stage, $Retired)
+    Remove-Item -LiteralPath $Retired -Recurse -Force
+}
+
 function Install-PulpFiles($Source, $Destination) {
     $Stage = Join-Path $Destination '.pulp-install'
-    try {
-        New-Item -ItemType Directory -Path $Stage -ErrorAction Stop | Out-Null
-    } catch {
-        throw "Cannot reserve $Stage. Check for another install or saved originals in $Stage\old. $_"
+    if (Test-Path -LiteralPath $Stage) {
+        if (([IO.File]::GetAttributes($Stage) -band [IO.FileAttributes]::ReparsePoint) -or
+            ![IO.File]::Exists("$Stage\pid") -or
+            ([IO.File]::GetAttributes("$Stage\pid") -band [IO.FileAttributes]::ReparsePoint) -or
+            [IO.File]::ReadAllText("$Stage\pid") -cnotmatch '^pulp-v1 ([1-9][0-9]*)\z') {
+            throw "Cannot verify ownership of $Stage. Preserve it and choose another PULP_INSTALL_DIR."
+        }
+        $OwnerId = [int]$Matches[1]
+        if (Get-Process -Id $OwnerId -ErrorAction SilentlyContinue) {
+            throw "Pulp installer $OwnerId is running. Wait before retrying."
+        }
+        if ([IO.File]::Exists("$Stage\state") -and [IO.File]::ReadAllText("$Stage\state") -cne 'committed') {
+            throw "Interrupted installation. Stop Pulp updates. Read $Stage\plan.json. For files missing from Staged whose live SHA256 still matches, restore Backup from old for Exists=true and delete additions for Exists=false. Keep changed files. Remove only empty new directories, then remove $Stage and retry."
+        }
+        New-Item -ItemType Directory -Path "$Stage\retiring" -ErrorAction Stop | Out-Null
+        if ([IO.File]::ReadAllText("$Stage\pid") -cne "pulp-v1 $OwnerId") { throw "Installer changed. Retry." }
+        Remove-PulpStage $Stage
     }
+    New-Item -ItemType Directory -Path $Stage -ErrorAction Stop | Out-Null
+    [IO.File]::WriteAllText("$Stage\pid", "pulp-v1 $PID")
     $Plan = @()
     $Swapping = $false
     $RestoreFailed = $false
@@ -198,7 +219,7 @@ function Install-PulpFiles($Source, $Destination) {
             if ($Live -eq $Stage -or ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
                 ($Previous -and (($Previous.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
                     $Previous.PSIsContainer -ne $Item.PSIsContainer))) {
-                throw "Unsafe destination $Live. No tools were replaced."
+                throw "Unsafe destination $Live. Move the link aside or choose another PULP_INSTALL_DIR."
             }
             if ($Item.PSIsContainer) {
                 if ($Previous) { continue }
@@ -217,8 +238,11 @@ function Install-PulpFiles($Source, $Destination) {
             $Plan += [pscustomobject]@{
                 Path = $Live; Staged = $New; Backup = $Old
                 Directory = $Item.PSIsContainer; Exists = [bool]$Previous
+                SHA256 = if (!$Item.PSIsContainer) { (Get-FileHash -LiteralPath $New -Algorithm SHA256).Hash }
             }
         }
+        ConvertTo-Json -InputObject $Plan | Set-Content -LiteralPath "$Stage\plan.json" -Encoding UTF8
+        [IO.File]::WriteAllText("$Stage\state", "swapping")
         $Swapping = $true
         foreach ($Step in $Plan) {
             try {
@@ -233,16 +257,23 @@ function Install-PulpFiles($Source, $Destination) {
                 throw "Cannot replace $($Step.Path). Close any running Pulp tools and retry. $_"
             }
         }
+        [IO.File]::WriteAllText("$Stage\done", "committed")
+        [IO.File]::Replace("$Stage\done", "$Stage\state", "$Stage\prior-state")
         $Swapping = $false
     } finally {
         # PowerShell runs finally on Ctrl+C. Use the actual rename results
         # so a stop just after a move cannot skip that file during rollback.
-        if ($Swapping) {
+        if ($Swapping -and [IO.File]::ReadAllText("$Stage\state") -ne "committed") {
             for ($Index = $Plan.Count - 1; $Index -ge 0; $Index--) {
                 $Step = $Plan[$Index]
                 try {
                     if ($Step.Directory) {
                         if ([IO.Directory]::Exists($Step.Path)) { [IO.Directory]::Delete($Step.Path) }
+                    } elseif ((![IO.File]::Exists($Step.Staged) -or
+                               ([IO.File]::Exists($Step.Backup) -and [IO.File]::Exists($Step.Path))) -and
+                              (([IO.File]::GetAttributes($Step.Path) -band [IO.FileAttributes]::ReparsePoint) -or
+                               (Get-FileHash -LiteralPath $Step.Path -Algorithm SHA256).Hash -ne $Step.SHA256)) {
+                        throw "Leaving changed file $($Step.Path) in place."
                     } elseif ([IO.File]::Exists($Step.Backup)) {
                         if ([IO.File]::Exists($Step.Path)) {
                             [IO.File]::Replace($Step.Backup, $Step.Path, $Step.Staged)
@@ -262,7 +293,7 @@ function Install-PulpFiles($Source, $Destination) {
         if ($RestoreFailed) {
             [Console]::Error.WriteLine("Restore incomplete. Recover remaining originals from $Stage\old.")
         } else {
-            Remove-Item -LiteralPath $Stage -Recurse -Force
+            Remove-PulpStage $Stage
         }
     }
 }

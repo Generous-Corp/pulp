@@ -3106,10 +3106,14 @@ the error, then retry with the complete archive for your platform.
 Close running Pulp tools before replacing them. The public installers
 stage files on the destination volume and check the paths first. If a
 replacement fails or you interrupt the installer, it tries to restore
-the previous files. If recovery fails, keep the printed `.pulp-install/old`
-directory. Close any process locking a file, then recover the saved files
-in their original locations before retrying. This protection covers file
-replacement. A later SDK or optional broker failure leaves the CLI installed.
+the previous files. Leave another active installer alone. If interrupted
+mid-swap, stop other updates and follow the recovery message. Keep
+`.pulp-install/old` and the plan (`files` and `undo-dirs` on Unix,
+`plan.json` on Windows). Only undo entries that were moved and still match
+the recorded identity. Restore replacements from `old`, remove additions
+and remove empty new directories last. Preserve anything another process
+changed. Remove the staging directory only after recovery, then retry.
+A later SDK or optional broker failure leaves the CLI installed.
 
 For older pins, the installer requires the engine from 0.78.0 and the server
 from 0.102.0. It checks the version of each companion in the archive even
