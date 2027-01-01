@@ -269,6 +269,135 @@ TEST_CASE("graph render writes two stereo stems whose sum is the mix",
     REQUIRE_FALSE(fs::exists(dir / "held.stem-1.wav"));
 }
 
+TEST_CASE("graph stems refuses each unsupported limit, layout and existing mix",
+          "[cli][shellout][graph][stems]") {
+    INFO("configured CLI: " << pulp_binary());
+    REQUIRE(fs::is_regular_file(pulp_binary()));
+    const auto dir = unique_temp_dir("pulp-graph-stem-refusals");
+    fs::create_directories(dir);
+    pulp::host::SignalGraph graph;
+    const auto input = graph.add_input_node(4, "tracks");
+    const auto output = graph.add_output_node(4, "stereo pairs");
+    REQUIRE(input != 0);
+    REQUIRE(output != 0);
+    for (int channel = 0; channel < 4; ++channel)
+        REQUIRE(graph.connect(input, channel, output, channel));
+    const auto patch = dir / "four-channels.pulpgraph";
+    std::ofstream(patch, std::ios::binary) << pulp::host::GraphSerializer::to_json(graph);
+    pulp::audio::AudioFileData source;
+    source.sample_rate = 48000;
+    source.channels.resize(4, std::vector<float>(1, 0.1f));
+    const auto input_wav = dir / "one-frame.wav";
+    REQUIRE(
+        pulp::audio::write_wav_file(input_wav.string(), source, pulp::audio::WavBitDepth::Float32));
+
+    SECTION("sample cap refuses before rendering") {
+        const auto mix = dir / "limit.wav";
+        const auto result =
+            run_pulp({"graph", "render", patch.string(), "--input", input_wav.string(), "--output",
+                      mix.string(), "--frames", "14400001", "--stems", "--json"});
+        INFO(result.stdout_output << result.stderr_output);
+        REQUIRE(result.exit_code == 2);
+        REQUIRE(result.stderr_output.empty());
+        REQUIRE(cli_code(result) == "output_limit");
+        REQUIRE_FALSE(fs::exists(mix));
+        REQUIRE_FALSE(fs::exists(dir / "limit.stem-1.wav"));
+    }
+    SECTION("two audio outputs refuse") {
+        pulp::host::SignalGraph two;
+        REQUIRE(two.add_output_node(4, "first") != 0);
+        REQUIRE(two.add_output_node(4, "second") != 0);
+        const auto file = dir / "two-outputs.pulpgraph";
+        std::ofstream(file, std::ios::binary) << pulp::host::GraphSerializer::to_json(two);
+        const auto result = run_pulp({"graph", "render", file.string(), "--output",
+                                      (dir / "two.wav").string(), "--stems", "--json"});
+        INFO(result.stdout_output << result.stderr_output);
+        REQUIRE(result.exit_code == 2);
+        REQUIRE(result.stderr_output.empty());
+        REQUIRE(cli_code(result) == "invalid_stem_layout");
+        REQUIRE_FALSE(fs::exists(dir / "two.wav"));
+    }
+    SECTION("stereo-only output refuses") {
+        pulp::host::SignalGraph stereo;
+        REQUIRE(stereo.add_output_node(2, "stereo") != 0);
+        const auto file = dir / "stereo.pulpgraph";
+        std::ofstream(file, std::ios::binary) << pulp::host::GraphSerializer::to_json(stereo);
+        const auto result = run_pulp({"graph", "render", file.string(), "--output",
+                                      (dir / "stereo.wav").string(), "--stems", "--json"});
+        INFO(result.stdout_output << result.stderr_output);
+        REQUIRE(result.exit_code == 2);
+        REQUIRE(result.stderr_output.empty());
+        REQUIRE(cli_code(result) == "invalid_stem_layout");
+        REQUIRE_FALSE(fs::exists(dir / "stereo.wav"));
+    }
+    SECTION("existing mix alone refuses without publishing stems") {
+        const auto mix = dir / "mix-only.wav";
+        std::ofstream(mix, std::ios::binary) << "preserve mix";
+        const auto result =
+            run_pulp({"graph", "render", patch.string(), "--input", input_wav.string(), "--output",
+                      mix.string(), "--frames", "1", "--stems", "--json"});
+        INFO(result.stdout_output << result.stderr_output);
+        REQUIRE(result.exit_code == 2);
+        REQUIRE(result.stderr_output.empty());
+        const auto report = choc::json::parse(result.stdout_output);
+        REQUIRE(report["code"].getString() == "output_exists");
+        REQUIRE_FALSE(report.hasObjectMember("published_paths"));
+        REQUIRE(read_file(mix) == "preserve mix");
+        REQUIRE_FALSE(fs::exists(dir / "mix-only.stem-1.wav"));
+        REQUIRE_FALSE(fs::exists(dir / "mix-only.stem-2.wav"));
+    }
+    SECTION("duplicate stems option refuses") {
+        const auto mix = dir / "duplicate.wav";
+        const auto result = run_pulp({"graph", "render", patch.string(), "--output", mix.string(),
+                                      "--stems", "--stems", "--json"});
+        INFO(result.stdout_output << result.stderr_output);
+        REQUIRE(result.exit_code == 2);
+        REQUIRE(result.stderr_output.empty());
+        REQUIRE(cli_code(result) == "invalid_option");
+        REQUIRE_FALSE(fs::exists(mix));
+    }
+}
+
+TEST_CASE("graph stems retain raw peak when the stereo mix cancels",
+          "[cli][shellout][graph][stems]") {
+    INFO("configured CLI: " << pulp_binary());
+    REQUIRE(fs::is_regular_file(pulp_binary()));
+    const auto dir = unique_temp_dir("pulp-graph-stem-cancellation");
+    fs::create_directories(dir);
+    pulp::host::SignalGraph graph;
+    const auto input = graph.add_input_node(4, "tracks");
+    const auto output = graph.add_output_node(4, "stereo pairs");
+    for (int channel = 0; channel < 4; ++channel)
+        REQUIRE(graph.connect(input, channel, output, channel));
+    const auto patch = dir / "cancel.pulpgraph";
+    std::ofstream(patch, std::ios::binary) << pulp::host::GraphSerializer::to_json(graph);
+    pulp::audio::AudioFileData source;
+    source.sample_rate = 48000;
+    source.channels = {{0.3f}, {-0.2f}, {-0.3f}, {0.2f}};
+    const auto input_wav = dir / "tracks.wav";
+    REQUIRE(
+        pulp::audio::write_wav_file(input_wav.string(), source, pulp::audio::WavBitDepth::Float32));
+    const auto mix_path = dir / "cancel.wav";
+    const auto result = run_pulp({"graph", "render", patch.string(), "--input", input_wav.string(),
+                                  "--output", mix_path.string(), "--stems", "--json"});
+    INFO(result.stdout_output << result.stderr_output);
+    REQUIRE(result.exit_code == 0);
+    REQUIRE(result.stderr_output.empty());
+    const auto report = choc::json::parse(result.stdout_output);
+    REQUIRE(std::abs(report["peak"].getFloat64() - 0.3) < 1.0e-6);
+    REQUIRE(std::abs(report["mix_peak"].getFloat64()) < 1.0e-6);
+    const auto first = pulp::audio::read_audio_file((dir / "cancel.stem-1.wav").string());
+    const auto second = pulp::audio::read_audio_file((dir / "cancel.stem-2.wav").string());
+    const auto mix = pulp::audio::read_audio_file(mix_path.string());
+    REQUIRE(first);
+    REQUIRE(second);
+    REQUIRE(mix);
+    REQUIRE(std::abs(first->channels[0][0]) > 0.29f);
+    REQUIRE(std::abs(second->channels[0][0]) > 0.29f);
+    REQUIRE(std::abs(mix->channels[0][0]) < 1.0e-6f);
+    REQUIRE(std::abs(mix->channels[1][0]) < 1.0e-6f);
+}
+
 TEST_CASE("late stem publication collision preserves another writer's replacement",
           "[cli][shellout][graph][stems]") {
     const auto dir = unique_temp_dir("pulp-graph-stem-collision");

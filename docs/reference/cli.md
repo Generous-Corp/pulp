@@ -1591,7 +1591,11 @@ render preconditions, and saving: `missing_option`, `invalid_option`,
 `graph_file_limit` (a probe graph file over 1 MiB; a missing or unreadable
 probe file is `FileUnreadable`), `graph_limit`, `unsupported_node`, `unresolved_node`,
 `ambiguous_node`, `prepare_failed`, `render_failed`, `non_finite_output`,
-`output_failed`, `subgraph_records_unsupported`, and `saved`. The probe adds `invalid_edge_kind`, `unknown_node`
+`output_failed`, `invalid_stem_layout`, `output_limit`,
+`subgraph_records_unsupported`, and `saved`. In stem mode,
+`invalid_stem_layout` exits 2 unless exactly one audio output has 4, 6, ... 16
+channels in stereo pairs; `output_limit` exits 2 before rendering when frames
+times raw output channels exceeds 57,600,000 samples. The probe adds `invalid_edge_kind`, `unknown_node`
 (a probe source or destination name that does not exist; distinct from the
 typed `UnknownNode`), `invalid_destination_param`, `event_injection_failed`,
 `non_finite_sample` and `unprepared_latency`. Probe attach refusals use the
@@ -1700,9 +1704,14 @@ publishes `MIX.stem-1.wav`, `MIX.stem-2.wav`, and `MIX.wav` without replacing
 existing names. This requires a destination filesystem that supports hard
 links; a filesystem that refuses them returns `output_failed` (exit 1). JSON
 success reports mix `channels: 2`, graph `raw_channels`, ordered `stems`, and
-`complete: true`.
+`complete: true`. In stem mode `peak` remains the largest absolute sample of
+any raw graph output channel; `mix_peak` separately measures the summed stereo
+mix, which can be silent when non-silent stems cancel.
 
-A late name collision returns `output_exists` (exit 2). Its text response names
+A name that already exists before rendering returns `output_exists` (exit 2)
+as a plain error object with `valid: false`, `code` and `message`; no files from
+that invocation are published. A late name collision also returns
+`output_exists` (exit 2). Its text response names
 each path successfully linked before the failure and the failed destination;
 JSON returns `valid: false`, `complete: false`, `published_paths`, and
 `failed_destination`. Another writer may replace a previously linked path, so

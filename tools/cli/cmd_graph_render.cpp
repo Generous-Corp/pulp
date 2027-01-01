@@ -281,6 +281,7 @@ int render_graph(pulp::host::SignalGraph& graph,
         }
     const auto sample_rate = static_cast<std::int64_t>(config.sample_rate);
     std::vector<std::string> stem_paths;
+    float mix_peak = 0.0f;
     if (options.stems) {
         if (rendered.audio.num_channels() != static_cast<std::size_t>(stem_channels))
             return fail("render_failed", "stem render returned the wrong channel count", 1);
@@ -312,7 +313,6 @@ int render_graph(pulp::host::SignalGraph& graph,
         pulp::audio::AudioFileData mix;
         mix.sample_rate = static_cast<std::uint32_t>(sample_rate);
         mix.channels.resize(2, std::vector<float>(static_cast<std::size_t>(frames), 0.0f));
-        peak = 0.0f;
         for (std::size_t frame = 0; frame < static_cast<std::size_t>(frames); ++frame)
             for (int channel = 0; channel < 2; ++channel) {
                 float sum = 0.0f;
@@ -322,7 +322,7 @@ int render_graph(pulp::host::SignalGraph& graph,
                 if (!std::isfinite(sum))
                     return fail("non_finite_output", "the stem sum produced non-finite samples", 1);
                 mix.channels[static_cast<std::size_t>(channel)][frame] = sum;
-                peak = std::max(peak, std::abs(sum));
+                mix_peak = std::max(mix_peak, std::abs(sum));
             }
 
         StagedGraphWavs staging;
@@ -439,6 +439,7 @@ int render_graph(pulp::host::SignalGraph& graph,
         if (options.stems) {
             result.addMember("raw_channels",
                              static_cast<std::int64_t>(rendered.audio.num_channels()));
+            result.addMember("mix_peak", static_cast<double>(mix_peak));
             result.addMember("output", options.output);
             auto paths = choc::value::createEmptyArray();
             for (const auto& path : stem_paths)
@@ -450,7 +451,8 @@ int render_graph(pulp::host::SignalGraph& graph,
         std::cout << "rendered " << frames << " frames at " << sample_rate << " Hz in "
                   << rendered.blocks_rendered << " blocks (peak " << peak << ")";
         if (options.stems)
-            std::cout << ", wrote " << stem_paths.size() << " stems and mix " << options.output;
+            std::cout << ", mix peak " << mix_peak << ", wrote " << stem_paths.size()
+                      << " stems and mix " << options.output;
         std::cout << '\n';
     }
     return 0;
