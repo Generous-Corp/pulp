@@ -12,6 +12,9 @@
 import { processorNameForUrl } from "./wam-runtime.mjs";
 
 let instanceCounter = 0;
+const MAX_STATE_BYTES = 16 * 1024 * 1024;
+const MAX_PENDING_REQUESTS = 32;
+const REQUEST_TIMEOUT_MS = 5000;
 
 // Resolve exactly the way audioWorklet.addModule() does, so the URL we hash
 // matches the `import.meta.url` the worklet module sees. A bare "./x.js" would
@@ -28,8 +31,8 @@ export default class PulpWAM {
   // processor module. Defaults assume both sit next to this file.
   static async createInstance(audioContext, initialState, urls) {
     const wam = new PulpWAM(audioContext, urls);
-    await wam.initialize(initialState);
-    return wam;
+    try { await wam.initialize(initialState); return wam; }
+    catch (error) { wam.destroy(); throw error; }
   }
 
   constructor(audioContext, urls = {}) {
@@ -41,8 +44,15 @@ export default class PulpWAM {
     this._dspUrl = urls.dsp || new URL("./PulpGainWorklet.js", import.meta.url).href;
     this._processorUrl = absoluteUrl(
       urls.processor || new URL("./wam-processor.js", import.meta.url).href);
-    this._pending = new Map(); // id -> resolver, for request/response over the port
+    // Web Audio fixes the physical bus width when the node is constructed.
+    // Preserve the legacy stereo route unless the caller knows a wider width.
+    this._channelCount = urls.channelCount ?? 2;
+    if (!Number.isInteger(this._channelCount) || this._channelCount < 1 || this._channelCount > 32) {
+      throw new RangeError("WAM channelCount must be between 1 and 32");
+    }
+    this._pending = new Map(); // id -> {kind, resolve, reject, timer}
     this._reqId = 0;
+    this._destroyed = false;
   }
 
   get isWebAudioModule() { return true; }
@@ -60,6 +70,7 @@ export default class PulpWAM {
     // (served alongside as ./wam-dsp.js) and awaits it at top level, so the
     // Module is ready before the AudioWorkletProcessor constructs.
     await this._audioContext.audioWorklet.addModule(this._processorUrl);
+    if (this._destroyed) throw new Error("PulpWAM was destroyed during initialization");
 
     // The worklet registered itself under a name derived from its module URL, so
     // a second, different plugin in this same AudioContext gets a different name
@@ -68,7 +79,10 @@ export default class PulpWAM {
     const node = new AudioWorkletNode(this._audioContext, processorName, {
       numberOfInputs: 1,
       numberOfOutputs: 1,
-      outputChannelCount: [2],
+      outputChannelCount: [this._channelCount],
+      channelCount: this._channelCount,
+      channelCountMode: "explicit",
+      processorOptions: { channelCount: this._channelCount },
     });
 
     // The worklet reports its descriptor (and answers state/param requests).
@@ -81,12 +95,15 @@ export default class PulpWAM {
     this._audioNode = node;
 
     await Promise.race([descriptorReady, new Promise((r) => setTimeout(r, 1500))]);
+    if (this._destroyed) throw new Error("PulpWAM was destroyed during initialization");
+    if (this._lastError) throw new Error(this._lastError);
     this._initialized = true;
     if (state) await this.setState(state);
     return this;
   }
 
   _onMessage(msg) {
+    if (this._destroyed || !msg || typeof msg !== "object") return;
     switch (msg?.type) {
       // MIDI the plugin produced. Subscribe with `wam.onMidiOut = (events) => …`
       // where each event is { offset, bytes }: route it to a WebMIDI output, a
@@ -96,6 +113,12 @@ export default class PulpWAM {
         break;
       case "descriptor":
         try { this._descriptor = JSON.parse(msg.json); } catch { this._descriptor = {}; }
+        if (this._descriptor.outputChannels > this._channelCount ||
+            this._descriptor.inputChannels > this._channelCount) {
+          this._lastError = "WAM declared bus exceeds channelCount; provide the declared width";
+          this.destroy();
+          break;
+        }
         this._resolveDescriptor?.(this._descriptor);
         break;
       case "parameters":
@@ -114,11 +137,27 @@ export default class PulpWAM {
         // Surface a worklet-side failure rather than silently timing out.
         console.error("PulpWAM worklet error:", msg.error);
         this._lastError = msg.error;
+        for (const request of this._pending.values()) {
+          clearTimeout(request.timer);
+          request.reject(new Error(String(msg.error || "PulpWAM worklet error")));
+        }
+        this._pending.clear();
         break;
       case "state":
       case "paramValue": {
-        const r = this._pending.get(msg.reqId);
-        if (r) { this._pending.delete(msg.reqId); r(msg.type === "state" ? msg.data : msg.value); }
+        const request = this._pending.get(msg.reqId);
+        if (!request || request.kind !== msg.type) break;
+        let value;
+        if (msg.type === "state") {
+          if (!(msg.data instanceof Uint8Array) || msg.data.byteLength > MAX_STATE_BYTES) break;
+          value = msg.data;
+        } else {
+          if (typeof msg.value !== "number" || !Number.isFinite(msg.value)) break;
+          value = msg.value;
+        }
+        clearTimeout(request.timer);
+        this._pending.delete(msg.reqId);
+        request.resolve(value);
         break;
       }
     }
@@ -127,10 +166,17 @@ export default class PulpWAM {
   // Request/response over the port. reqId correlates the reply; any other fields
   // (e.g. paramId) are payload and must not collide with reqId.
   _request(type, extra) {
+    if (this._destroyed || !this._audioNode) return Promise.reject(new Error("PulpWAM is not available"));
+    if (this._pending.size >= MAX_PENDING_REQUESTS) return Promise.reject(new Error("PulpWAM request limit reached"));
     const reqId = ++this._reqId;
-    return new Promise((resolve) => {
-      this._pending.set(reqId, resolve);
-      this._audioNode.port.postMessage({ type, reqId, ...extra });
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this._pending.delete(reqId);
+        reject(new Error(`PulpWAM ${type} timed out`));
+      }, REQUEST_TIMEOUT_MS);
+      this._pending.set(reqId, { kind: type === "getState" ? "state" : "paramValue", resolve, reject, timer });
+      try { this._audioNode.port.postMessage({ type, reqId, ...extra }); }
+      catch (error) { clearTimeout(timer); this._pending.delete(reqId); reject(error); }
     });
   }
 
@@ -149,7 +195,11 @@ export default class PulpWAM {
   }
 
   async getState() { return this._request("getState", {}); }
-  async setState(data) { this._audioNode?.port.postMessage({ type: "setState", data }); }
+  async setState(data) {
+    if (this._destroyed || !this._audioNode) throw new Error("PulpWAM is not available");
+    if (!(data instanceof Uint8Array) || data.byteLength > MAX_STATE_BYTES) throw new RangeError("invalid PulpWAM state payload");
+    this._audioNode.port.postMessage({ type: "setState", data });
+  }
 
   /** One-shot DSP-state reset: the plugin clears synced phase / delay history /
    *  held-note maps on the next processed block. Fire-and-forget over the port. */
@@ -244,5 +294,22 @@ export default class PulpWAM {
   }
   destroyGui(el) { el?.parentNode?.removeChild(el); }
 
-  destroy() { this._audioNode?.disconnect(); }
+  destroy() {
+    if (this._destroyed) return;
+    this._destroyed = true;
+    for (const request of this._pending.values()) {
+      clearTimeout(request.timer);
+      request.reject(new Error("PulpWAM was destroyed"));
+    }
+    this._pending.clear();
+    this._resolveDescriptor?.(null);
+    const node = this._audioNode;
+    if (node) {
+      node.port.onmessage = null;
+      try { node.port.postMessage({ type: "destroy" }); } catch {}
+      try { node.port.close?.(); } catch {}
+      try { node.disconnect(); } catch {}
+    }
+    this._audioNode = null;
+  }
 }

@@ -20,10 +20,13 @@
 // served next to this file as ./wam-dsp.js (an ES-module factory).
 
 import createDspModule from "./wam-dsp.js";
-import { makeBridge, makeWamAudioPorts, parseMidiOutRecords, processorNameForUrl } from "./wam-runtime.mjs";
+import { makeBridge, makeWamAudioPorts, parseMidiOutRecords, processorNameForUrl, queueWamControlMessage, validWamControlMessage } from "./wam-runtime.mjs";
 
 const MAX_FRAMES = 128;   // Web Audio render quantum is fixed at 128.
-const MAX_CHANNELS = 2;   // Stereo lane (see plan: wider bus support is later).
+// The caller supplies a physical width up to this browser limit. The processor
+// allocates only that many planar lanes; the default remains the legacy stereo
+// route and a wider descriptor is refused until the page requests its width.
+const MAX_CHANNELS = 32;
 const MIDI_OUT_CAP = 8192; // drain buffer; a full block of MIDI is far smaller.
 
 // Adapt the Emscripten Module (Module._name, Module.HEAPF32) to the raw-exports
@@ -57,14 +60,20 @@ function moduleExports(M) {
 }
 
 class PulpWamProcessor extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
+    this._channelCount = options?.processorOptions?.channelCount ?? 2;
+    if (!Number.isInteger(this._channelCount) || this._channelCount < 1 || this._channelCount > MAX_CHANNELS) {
+      throw new RangeError("invalid WAM channelCount");
+    }
     this._wam = null;        // set when the DSP module finishes loading
     this._pendingMsgs = [];  // control messages received before ready
+    this._destroyed = false;
     this.port.onmessage = (e) => this._handle(e.data);
 
     // Instantiate the DSP asynchronously; register stays synchronous (above).
     createDspModule().then((M) => {
+      if (this._destroyed) return;
       if (!M || typeof M._wam_init !== "function") {
         this.port.postMessage({ type: "error", error: "DSP module missing wam_* exports" });
         return;
@@ -74,7 +83,7 @@ class PulpWamProcessor extends AudioWorkletProcessor {
       wam.init(sampleRate, MAX_FRAMES); // sampleRate is an AudioWorklet global
       // Lifetime-persistent PLANAR audio ports (per-channel buffers + the two
       // wam_process pointer arrays), allocated once. No interleave scratch.
-      this._ports = makeWamAudioPorts(wam, MAX_CHANNELS, MAX_FRAMES);
+      this._ports = makeWamAudioPorts(wam, this._channelCount, MAX_FRAMES);
       // MIDI-out drain target, allocated once (never per block).
       this._midiOutPtr = wam.malloc(MIDI_OUT_CAP);
       // Bulk parameter snapshot target + the last epoch we reported. These
@@ -108,7 +117,13 @@ class PulpWamProcessor extends AudioWorkletProcessor {
       this._pendingMsgs.length = 0;
       // Hand the descriptor + parameter metadata to the main thread (it has no
       // DSP Module of its own) so the host can build generated controls.
-      this.port.postMessage({ type: "descriptor", json: wam.descriptorJson() });
+      const descriptorJson = wam.descriptorJson();
+      try {
+        const descriptor = JSON.parse(descriptorJson);
+        this._outputChannels = Math.max(0, Math.min(MAX_CHANNELS,
+          descriptor.outputChannels ?? (descriptor.hasAudioOutput ? 2 : 0)));
+      } catch { this._outputChannels = 0; }
+      this.port.postMessage({ type: "descriptor", json: descriptorJson });
       this.port.postMessage({ type: "parameters", json: wam.parametersJson() });
     }).catch((e) => {
       this.port.postMessage({ type: "error", error: String((e && e.stack) || e) });
@@ -116,7 +131,18 @@ class PulpWamProcessor extends AudioWorkletProcessor {
   }
 
   _handle(msg) {
-    if (!this._wam) { this._pendingMsgs.push(msg); return; } // queue until ready
+    if (!validWamControlMessage(msg) || this._destroyed) return;
+    if (msg.type === "destroy") {
+      this._destroyed = true;
+      this._pendingMsgs.length = 0;
+      this.port.onmessage = null;
+      this.port.close?.();
+      return;
+    }
+    if (!this._wam) {
+      queueWamControlMessage(this._pendingMsgs, msg);
+      return;
+    }
     switch (msg.type) {
       case "param": this._wam.setParam(String(msg.id), msg.value); break;
       case "midi":  this._wam.midi(msg.status, msg.data1, msg.data2, msg.offset | 0); break;
@@ -145,18 +171,19 @@ class PulpWamProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs, outputs) {
+    if (this._destroyed) return false;
     const input = inputs[0];
     const output = outputs[0];
     if (!output || output.length === 0) return true;
     if (!this._wam) return true; // DSP not ready yet — output stays silent
 
     const frames = Math.min(output[0].length, MAX_FRAMES);
-    const ch = Math.min(output.length, MAX_CHANNELS);
+    const ch = Math.min(output.length, this._channelCount);
 
     // Copy the planar input channels into the wasm channel buffers (straight
     // per-channel copy — Web Audio is already planar, so there is no interleave).
     // ONE process() call per block against the planar pointer arrays.
-    this._ports.writeInput(input, frames);
+    this._ports.writeInput(input, frames, ch);
     this._wam.process(this._ports.inPtr, this._ports.outPtr, ch, frames);
 
     // Drain whatever MIDI the plugin emitted this block. Only crosses to the
@@ -204,7 +231,11 @@ class PulpWamProcessor extends AudioWorkletProcessor {
     // Copy the planar wasm output channels back into the Web Audio output
     // (straight per-channel copy; readInto refetches the heap view in case it
     // grew). No de-interleave.
-    this._ports.readInto(output, frames);
+    this._ports.readInto(output, frames, Math.min(ch, this._outputChannels ?? ch));
+    // WAM's C++ bridge writes only the plug-in's declared width. Clear the
+    // reserved lanes so a wider AudioWorkletNode never leaks a previous block.
+    const used = this._outputChannels ?? output.length;
+    for (let c = used; c < output.length; c++) output[c].fill(0, 0, frames);
     return true;
   }
 

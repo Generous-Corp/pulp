@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import PulpWAM from "../src/vendor/pulp-wasm/wam-plugin.js";
+import { createWamAdapter } from "../src/adapters/wam.js";
+import { makeWamAudioPorts, queueWamControlMessage, validWamControlMessage } from "../src/vendor/pulp-wasm/wam-runtime.mjs";
+
+globalThis.self = { location: { href: "http://localhost/" } };
+let descriptor = { type: "descriptor", json: JSON.stringify({ inputChannels: 2, outputChannels: 2 }) };
+let lastNode;
+class Node {
+  constructor(_ctx, _name, options) {
+    this.options = options;
+    this.messages = [];
+    this.port = { postMessage: (message) => this.messages.push(message),
+      close: () => { this.closed = true; } };
+    lastNode = this;
+    queueMicrotask(() => this.port.onmessage?.({ data: descriptor }));
+  }
+  disconnect() { this.disconnected = true; }
+}
+globalThis.AudioWorkletNode = Node;
+const ctx = { audioWorklet: { addModule: async () => {} } };
+
+const wam = await PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js" });
+assert.equal(lastNode.options.outputChannelCount[0], 2, "legacy physical bus remains stereo");
+const state = wam.getState();
+const reqId = lastNode.messages.at(-1).reqId;
+wam._onMessage({ type: "paramValue", reqId, value: 8 });
+assert.equal(wam._pending.size, 1, "a parameter reply cannot resolve getState");
+wam._onMessage({ type: "state", reqId, data: new Uint8Array([1, 2]) });
+assert.deepEqual(await state, new Uint8Array([1, 2]));
+await assert.rejects(wam.setState(new Uint8Array(16 * 1024 * 1024 + 1)), /payload/);
+const pending = wam.getState();
+wam.destroy();
+await assert.rejects(pending, /destroyed/);
+assert.equal(wam._pending.size, 0);
+assert.equal(lastNode.port.onmessage, null);
+assert.equal(lastNode.closed, true);
+assert.equal(lastNode.disconnected, true);
+await assert.rejects(wam.getState(), /not available/);
+
+descriptor = { type: "descriptor", json: JSON.stringify({ inputChannels: 4, outputChannels: 4 }) };
+const wide = await PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js", channelCount: 4 });
+assert.equal(lastNode.options.outputChannelCount[0], 4);
+assert.equal(lastNode.options.processorOptions.channelCount, 4);
+wide.destroy();
+await assert.rejects(PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js" }),
+  /destroyed|declared bus exceeds/, "wider plug-in cannot silently render in stereo");
+
+assert.equal(validWamControlMessage({ type: "unknown" }), false);
+assert.equal(validWamControlMessage({ type: "getState", reqId: 1 }), true);
+assert.equal(validWamControlMessage({ type: "param", id: 1, value: NaN }), false);
+assert.equal(validWamControlMessage({ type: "setState", data: new Uint8Array(16 * 1024 * 1024 + 1) }), false);
+const queue = [];
+assert.equal(queueWamControlMessage(queue, { type: "unknown" }), false);
+assert.equal(queueWamControlMessage(queue, { type: "setState", data: new Uint8Array(16 * 1024 * 1024) }), true);
+assert.equal(queueWamControlMessage(queue, { type: "sysex", data: new Uint8Array([0xf0, 0xf7]) }), false);
+assert.equal(queue.length, 1, "pre-ready queue bounds total payload bytes");
+
+const memory = new ArrayBuffer(4096);
+let ptr = 4;
+const bridge = { exports: { memory: { buffer: memory } },
+  malloc(bytes) { const at = ptr; ptr += bytes; return at; },
+  f32: () => new Float32Array(memory) };
+const ports = makeWamAudioPorts(bridge, 2, 4);
+ports.writeInput([new Float32Array([0.25, 0.5])], 2, 2);
+assert.equal(bridge.f32()[1], 0.25);
+ports.setInputSample(1, 0, 1);
+ports.writeInput([new Float32Array([0.25, 0.5])], 2, 2);
+assert.equal(bridge.f32()[5], 0, "missing input lane is cleared");
+const output = [new Float32Array(2), new Float32Array(2)];
+ports.readInto(output, 2, 1);
+assert.deepEqual([...output[1]], [0, 0], "inactive output lane is not copied");
+
+const originalCreateInstance = PulpWAM.createInstance;
+try {
+  let passedUrls;
+  PulpWAM.createInstance = async (_ctx, _state, urls) => {
+    passedUrls = urls;
+    return { descriptor: {}, audioNode: {}, getParameterInfo: async () => [], destroy() {} };
+  };
+  const adapter = await createWamAdapter(ctx, { channelCount: 4 });
+  assert.equal(passedUrls.channelCount, 4, "package adapter forwards the selected physical width");
+  adapter.destroy();
+} finally { PulpWAM.createInstance = originalCreateInstance; }
+
+console.log("WAM core request, queue and bus controls: ok");

@@ -140,8 +140,7 @@ export function parseMidiOutRecords(bytes, len) {
 }
 
 // Wrap an instantiated module's exports with typed-array views and the wam_*
-// ABI. All heap access goes through fresh views because memory growth
-// invalidates old ArrayBuffer references.
+// ABI. Heap views refresh only when memory growth changes the backing buffer.
 export function makeBridge(exports) {
   const mem = () => exports.memory;
   // Cache the heap views instead of rebuilding a Uint8Array/Float32Array on
@@ -282,6 +281,33 @@ export function makeBridge(exports) {
 // Emscripten's malloc never relocates a live allocation, so the channel
 // addresses written into the pointer arrays here stay valid even if the heap
 // grows later; only the cached typed-array views (bridge.f32()) are refreshed.
+export function validWamControlMessage(msg) {
+  if (!msg || typeof msg !== "object") return false;
+  switch (msg.type) {
+    case "destroy": case "reset": return true;
+    case "param": return Number.isInteger(msg.id) && Number.isFinite(msg.value);
+    case "midi": return [msg.status, msg.data1, msg.data2].every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+    case "sysex": return msg.data instanceof Uint8Array && msg.data.byteLength <= 1024 * 1024;
+    case "getState": return Number.isSafeInteger(msg.reqId) && msg.reqId > 0;
+    case "getParam": return Number.isSafeInteger(msg.reqId) && msg.reqId > 0 && Number.isInteger(msg.paramId);
+    case "setState": return msg.data instanceof Uint8Array && msg.data.byteLength <= 16 * 1024 * 1024;
+    case "prepare": return Number.isFinite(msg.sampleRate) && msg.sampleRate > 0 && Number.isInteger(msg.blockSize) && msg.blockSize > 0 && msg.blockSize <= 128;
+    case "transport": return [msg.bpm, msg.positionBeats, msg.positionSamples,
+      msg.timeSigNumerator, msg.timeSigDenominator].every(Number.isFinite);
+    default: return false;
+  }
+}
+
+export function queueWamControlMessage(queue, msg) {
+  if (!validWamControlMessage(msg) || queue.length >= 128) return false;
+  const bytes = msg.data?.byteLength || 0;
+  let queuedBytes = 0;
+  for (const entry of queue) queuedBytes += entry.data?.byteLength || 0;
+  if (queuedBytes + bytes > 16 * 1024 * 1024) return false;
+  queue.push(msg);
+  return true;
+}
+
 export function makeWamAudioPorts(bridge, maxChannels, maxFrames) {
   const inBufs = [], outBufs = [];
   for (let c = 0; c < maxChannels; c++) {
@@ -304,23 +330,23 @@ export function makeWamAudioPorts(bridge, maxChannels, maxFrames) {
     // Copy each source channel (a Float32Array) into its wasm channel buffer.
     // A straight per-channel copy — no interleave. A missing source channel is
     // zero-filled so a stale block never leaks through.
-    writeInput(channels, frames) {
+    writeInput(channels, frames, activeChannels = maxChannels) {
       const h = bridge.f32();
-      for (let c = 0; c < maxChannels; c++) {
+      for (let c = 0; c < Math.min(activeChannels, maxChannels); c++) {
         const base = inBufs[c] >> 2;
         const src = channels && channels[c];
-        if (src) h.set(src.subarray(0, frames), base);
+        if (src) for (let f = 0; f < frames; f++) h[base + f] = src[f];
         else h.fill(0, base, base + frames);
       }
     },
     // Copy the wasm output channels back into the caller's per-channel
     // Float32Arrays (min of what the caller has and what we own).
-    readInto(channels, frames) {
+    readInto(channels, frames, activeChannels = maxChannels) {
       const h = bridge.f32();
-      const n = Math.min(channels.length, maxChannels);
+      const n = Math.min(channels.length, maxChannels, activeChannels);
       for (let c = 0; c < n; c++) {
         const base = outBufs[c] >> 2;
-        channels[c].set(h.subarray(base, base + frames));
+        for (let f = 0; f < frames; f++) channels[c][f] = h[base + f];
       }
     },
     // Random-access sample helpers (used by the deterministic Node runners).
