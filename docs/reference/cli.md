@@ -2507,14 +2507,14 @@ machine-readable option and MCP mapping.
 
 `audio validate gate` is CLI-only. Its `pulp.audio.render-gate.v1` report
 binds the offline WAV snapshot by SHA-256, not an inspected plug-in run.
+It checks WAV format, audio data and outer chunks, not descriptive metadata
+contents or bytes beyond the declared RIFF end.
 Pass exits 0, measured failure 1, and unavailable input or facts 2; syntax errors exit 1.
-Digital zero has a measured negative-infinity dB reading; its numeric field is omitted, and
-`facts.availability` gives the reason. Two zero tail windows are unavailable
-because their ratio is undefined. Missing or incomplete WAVs keep typed
-unavailable facts; a digest appears only after all encoded bytes are read.
-The launcher applies its general engine version check to `validate gate`.
-Its specialized validation report for explicit overrides covers `doctor` and
-`compare`; `gate` uses the general release identity path.
+Digital zero has a measured negative-infinity dB reading without a numeric field;
+`facts.availability` explains it. A zero/zero tail ratio is unavailable.
+Missing or incomplete WAVs keep typed unavailable facts; a digest means all bytes were read.
+The launcher checks engine version for `validate gate`; explicit override
+reports cover `doctor` and `compare`, while `gate` uses release identity.
 
 **`pulp audio formats --json`** prints one object with a `readers` array and a
 `writers` array, one entry per registered handler in registration order:
