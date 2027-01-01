@@ -201,7 +201,7 @@ class ParserEdgeTests(unittest.TestCase):
 
 
 class UpstreamStatusTests(unittest.TestCase):
-    def test_run_git_ls_remote_returns_stdout_and_swallows_failures(self) -> None:
+    def test_run_git_ls_remote_returns_stdout_and_raises_on_failure(self) -> None:
         completed = subprocess.CompletedProcess(
             args=["git"],
             returncode=0,
@@ -220,13 +220,15 @@ class UpstreamStatusTests(unittest.TestCase):
             "run",
             side_effect=subprocess.TimeoutExpired(["git"], 5),
         ):
-            self.assertEqual(audit.run_git_ls_remote("repo", "HEAD"), "")
+            with self.assertRaises(audit.GitLookupFailed):
+                audit.run_git_ls_remote("repo", "HEAD")
         with mock.patch.object(
             audit.subprocess,
             "run",
             side_effect=subprocess.CalledProcessError(1, ["git"]),
         ):
-            self.assertEqual(audit.run_git_ls_remote("repo", "HEAD"), "")
+            with self.assertRaises(audit.GitLookupFailed):
+                audit.run_git_ls_remote("repo", "HEAD")
 
     def test_semver_and_latest_tag_select_highest_parseable_tag(self) -> None:
         output = textwrap.dedent(
@@ -282,6 +284,17 @@ class UpstreamStatusTests(unittest.TestCase):
             self.assertEqual(audit.upstream_status(dep("git-tag", "v1.0.0")), "missing")
             self.assertEqual(audit.upstream_status(dep("git-tag", "v1.0.0")), "missing")
             self.assertEqual(audit.upstream_status(dep("other")), "unknown")
+
+
+    def test_commit_pin_that_is_no_longer_a_tip_is_not_missing(self) -> None:
+        dep = {"repository": "repo", "upstream": {"kind": "git-commit", "ref": "a" * 40}}
+        for output, expected in (
+            ("b" * 40 + "\tHEAD", "commit pin; age not compared"),
+            ("a" * 40 + "\tHEAD", "present"),
+            ("", "missing"),
+        ):
+            with mock.patch.object(audit, "run_git_ls_remote", return_value=output):
+                self.assertEqual(audit.upstream_status(dep), expected)
 
 
 class RenderingAndMainTests(unittest.TestCase):

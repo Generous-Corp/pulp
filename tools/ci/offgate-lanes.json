@@ -29,6 +29,16 @@
       "max_hours": 192
     },
     {
+      "lane": "dependency-drift",
+      "workflow": "deps-drift-check.yml",
+      "job": "offgate-report",
+      "severity": "advisory",
+      "platform": "any",
+      "area": "ci",
+      "max_hours": 36,
+      "event": "schedule"
+    },
+    {
       "lane": "linux-nightly",
       "workflow": "linux-nightly.yml",
       "job": "offgate-report",

@@ -528,6 +528,13 @@
       "timeout": 120.0
     },
     {
+      "name": "deps-drift-report-selftest",
+      "argv": [
+        "{repo}/tools/deps/test_drift_report.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "deps-license-texts-selftest",
       "argv": [
         "{repo}/tools/deps/test_license_texts.py"

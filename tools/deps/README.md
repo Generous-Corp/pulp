@@ -10,6 +10,7 @@ This directory is the machine-readable dependency inventory and update-validatio
 - `license_texts.py`: finds truncated license texts and classifies SDK libraries for the release verifier
 - `patches.json` — for each vendored or forked dependency, its upstream ref, the SHA-256 of each touched file at that ref, and the ordered patch files carried on top (`patches/<name>/*.patch`)
 - `check_patches.py` — copies the touched files to scratch, reverse-applies the patch series last to first, and requires the result to equal upstream byte for byte
+- `drift_report.py`: the daily upstream drift report (`collect`) and its one tracking issue (`publish`); see "Daily drift report" below
 - `v8_notices.py` — writes the list of third-party code inside the pinned V8 library to `NOTICE.md` from the release's legal manifests (`--write`); `audit.py --strict` fails when the list is for another V8 or was edited by hand
 - `validate_hosts.py` — runs outer-loop validation locally and on optional SSH targets
 - `wgpu_native_digests.py` — computes the `sha256` (archive) and `tree_sha256` (extracted tree) pinned for each wgpu-native release asset in the manifest's `artifacts` list
@@ -121,3 +122,23 @@ Remote validation is intended to be git-based:
 - ensure required build tools are installed on that machine
 
 If a remote checkout does not have an `origin` remote configured, the validator currently falls back to validating the current checkout (or a matching local branch if present) so personal machines still produce a useful result. That fallback is a convenience, not the preferred setup. If the configured path is not a real git checkout, validation fails clearly.
+
+## Daily drift report
+
+`.github/workflows/deps-drift-check.yml` runs `drift_report.py` every day. Each
+manifest row is `current`, `behind`, `lookup_failed` or `not_checked`, with the
+newest release in the pinned line (same major.minor; Node.js: same major) beside
+the newest overall. Rows with no upstream to compare (`none`, `url-snapshot`, a
+commit pin that is not the branch tip) are listed and counted as not checked.
+
+The tracking issue body holds the previous run's state in a hidden comment. A
+comment is posted only when a row becomes behind, gets a newer release in its
+pinned line (not for date-versioned projects), or its lookup starts failing.
+When every lookup fails the issue is left alone and the run is red, which the
+`dependency-drift` off-gate lane reports.
+
+To read the report locally without writing anything:
+
+```bash
+python3 tools/deps/drift_report.py collect --json /tmp/drift.json --markdown /tmp/drift.md
+```

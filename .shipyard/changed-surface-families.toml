@@ -13580,6 +13580,7 @@ tests = [
   "dead-test-guard",
   "dead-test-guard-selftest",
   "deps-audit-vellum-drift-selftest",
+  "deps-drift-report-selftest",
   "drift-fast-selftest",
   "dsp-capability-registry-selftest",
   "editor-ab-probe-fixture",
