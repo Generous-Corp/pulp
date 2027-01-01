@@ -12,7 +12,7 @@ The workflow builds the CLI targets with MSVC only when this classifier says the
 diff can reach them, so the hosted Windows runner is spent on a small fraction
 of changes rather than on every pull request. A path is relevant when it is:
 
-  * under tools/cli/ or tools/mcp/ (the CLI and MCP sources and their CMake);
+  * under tools/cli/, tools/mcp/ or tools/lv2-ttlgen/, or a loader header;
   * under tools/cmake/ (build inputs every target is configured from);
   * this classifier or the workflow that runs it;
   * a C/C++ source outside test/, examples/ and external/ whose path names a
@@ -50,6 +50,7 @@ from typing import Callable, Iterable, Optional
 ALWAYS_RELEVANT_PREFIXES = (
     "tools/cli/",
     "tools/mcp/",
+    "tools/lv2-ttlgen/",
     "tools/cmake/",
 )
 
@@ -57,6 +58,18 @@ ALWAYS_RELEVANT_FILES = frozenset(
     {
         ".github/workflows/windows-cli-compile.yml",
         "tools/scripts/windows_cli_compile_scope.py",
+    }
+)
+
+# Include deletions and edits that remove the last Windows marker.
+TTLGEN_HEADERS = frozenset(
+    {
+        "core/host/include/pulp/host/dl_shim.hpp",
+        "core/host/include/pulp/host/detail/plugin_path.hpp",
+        "core/runtime/include/pulp/runtime/log.hpp",
+        "core/runtime/include/pulp/runtime/exceptions.hpp",
+        "core/platform/include/pulp/platform/detect.hpp",
+        "core/platform/include/pulp/platform/win32_sane.hpp",
     }
 )
 
@@ -88,8 +101,8 @@ def relevance(path: str, read_text: Callable[[str], Optional[str]]) -> Optional[
     """
     if path in ALWAYS_RELEVANT_FILES:
         return "this lane's own workflow or classifier"
-    if path.startswith(ALWAYS_RELEVANT_PREFIXES):
-        return "CLI, MCP, or shared CMake input"
+    if path.startswith(ALWAYS_RELEVANT_PREFIXES) or path in TTLGEN_HEADERS:
+        return "CLI, MCP, LV2 generator or shared CMake input"
     if path.startswith(EXCLUDED_PREFIXES):
         return None
 

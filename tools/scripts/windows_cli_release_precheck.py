@@ -61,6 +61,7 @@ VERDICT_CHECK = "Windows CLI compile verdict"
 PUSH_PATHS = (
     "tools/cli",
     "tools/mcp",
+    "tools/lv2-ttlgen",
     "tools/cmake",
     "core",
     "inspect",
