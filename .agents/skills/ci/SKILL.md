@@ -2109,8 +2109,8 @@ What it does **not** cover is GCC *behavior* — nothing is executed, so a
 construct both compilers accept but implement differently is still only caught
 by the Clang test lanes.
 
-MSVC sees PR code in one place: `windows-cli-compile.yml`, scoped to the CLI and
-MCP targets (see "Windows is nightly-only" below). Everything else Windows-only is
+On pull requests, `windows-cli-compile.yml` runs MSVC for the CLI, MCP server
+and LV2 manifest generator (see "Windows is nightly-only" below). Other Windows code is
 compiled by the nightly `cross-platform-check.yml` and by the release legs.
 
 Release-path configurations use `PULP_ENABLE_INSPECTOR=ON` starting at the
@@ -6220,11 +6220,12 @@ tag: an MSVC-only error under `#ifdef _WIN32` (a helper defined twice in
 `tools/cli/kit_profile_verification.cpp`, C2668) failed the Windows legs of
 v0.897.3, v0.898.0 and v0.899.0 on 2026-10-03, and the nightly that should have
 caught it had been cancelled on both preceding nights.
-`windows-cli-compile.yml` compiles only `pulp-cli` and `pulp-mcp`, and only when
+
+`windows-cli-compile.yml` compiles `pulp-cli`, `pulp-mcp` and `pulp-lv2-ttlgen` when
 `tools/scripts/windows_cli_compile_scope.py` says the change can reach them
-(`tools/cli/`, `tools/mcp/`, `tools/cmake/`, or C/C++ carrying a Windows/MSVC
-marker) — ~3 merges a day, one hosted Windows job each, against the four jobs per
-PR this section removed. It is advisory. Its main-push runs post a
+(`tools/cli/`, `tools/mcp/`, `tools/lv2-ttlgen/`, its loader headers,
+`tools/cmake/`, or C/C++ carrying a Windows/MSVC marker). Each relevant change
+uses one hosted Windows job. It is advisory. Its main-push runs post a
 `Windows CLI compile verdict` check, which feeds a **blocking** pre-tag check in
 `auto-release.yml` (`windows_cli_release_precheck.py`): while the newest verdict
 for an ancestor of the tagged commit is a failure, the SDK tag is withheld and the

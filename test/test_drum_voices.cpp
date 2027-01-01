@@ -1815,3 +1815,58 @@ TEST_CASE("The tom clears its skin filter on reset",
     const auto second = hit(voice, 1.0f, 4000);
     REQUIRE(first == second);
 }
+
+TEST_CASE("Muted snare layers cannot resume an earlier strike",
+          "[signal][drum][snare][lifecycle]") {
+    for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        for (int layer : {0, 1}) {
+            SnareVoice voice;
+            voice.prepare(rate);
+            voice.set_tone_level(layer == 0 ? 1.0 : 0.0);
+            voice.set_noise_level(layer == 1 ? 1.0 : 0.0);
+            voice.set_snap_level(0.0);
+            voice.set_tone_decay_ms(50.0);
+            voice.set_noise_decay_ms(50.0);
+            voice.note_on(1.0f);
+            REQUIRE(peak(render(voice, 100)) > 1e-5);
+
+            voice.set_tone_level(0.0);
+            voice.set_noise_level(0.0);
+            (void)render(voice, static_cast<int>(rate));
+            voice.set_tone_level(layer == 0 ? 1.0 : 0.0);
+            voice.set_noise_level(layer == 1 ? 1.0 : 0.0);
+            INFO("rate=" << rate << " layer=" << layer);
+            CHECK_FALSE(voice.is_active());
+            CHECK(peak(render(voice, 1024)) == 0.0);
+
+            voice.note_on(1.0f);
+            CHECK(peak(render(voice, 1024)) > 1e-3);
+        }
+    }
+}
+
+TEST_CASE("Positive snare level updates preserve the running envelope",
+          "[signal][drum][snare][lifecycle]") {
+    for (int layer : {0, 1}) {
+        SnareVoice control;
+        SnareVoice changed;
+        for (auto* voice : {&control, &changed}) {
+            voice->prepare(kFs);
+            voice->set_tone_level(layer == 0 ? 1.0 : 0.0);
+            voice->set_noise_level(layer == 1 ? 1.0 : 0.0);
+            voice->set_snap_level(0.0);
+            voice->output().set_oversampling(OutputOversampling::bypass);
+            voice->note_on(1.0f);
+            (void)render(*voice, 100);
+        }
+        if (layer == 0)
+            changed.set_tone_level(0.5);
+        else
+            changed.set_noise_level(0.5);
+        const auto full = render(control, 1024);
+        const auto half = render(changed, 1024);
+        REQUIRE(peak(full) > 1e-3);
+        for (std::size_t i = 0; i < full.size(); ++i)
+            CHECK(half[i] == Catch::Approx(0.5f * full[i]).margin(1e-7));
+    }
+}

@@ -231,6 +231,55 @@ set_tests_properties(cmake-auv3-entitlements PROPERTIES
     LABELS "cmake;auv3;entitlements;security"
     TIMEOUT 30)
 
+# A plug-in that declares no PERMISSIONS gets the same plists and entitlements
+# as before. Configure-only, against stand-in SDK targets.
+if(APPLE)
+    add_test(NAME cmake-plugin-permissions-defaults
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin-permissions-defaults
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_permissions_defaults.cmake)
+    set_tests_properties(cmake-plugin-permissions-defaults PROPERTIES
+        LABELS "cmake;auv3;entitlements;security"
+        TIMEOUT 120)
+    add_test(NAME cmake-plugin-permissions-declared-formats
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin-permissions-declared-formats
+            -DPART=formats
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_permissions_declared.cmake)
+    set_tests_properties(cmake-plugin-permissions-declared-formats PROPERTIES
+        LABELS "cmake;auv3;entitlements;security"
+        TIMEOUT 120)
+    add_test(NAME cmake-plugin-permissions-declared-variants
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin-permissions-declared-variants
+            -DPART=variants
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_permissions_declared.cmake)
+    set_tests_properties(cmake-plugin-permissions-declared-variants PROPERTIES
+        LABELS "cmake;auv3;entitlements;security"
+        TIMEOUT 120)
+    add_test(NAME cmake-plugin-permissions-declared-refusals
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin-permissions-declared-refusals
+            -DPART=refusals
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_permissions_declared.cmake)
+    set_tests_properties(cmake-plugin-permissions-declared-refusals PROPERTIES
+        LABELS "cmake;auv3;entitlements;security"
+        TIMEOUT 120)
+    add_test(NAME cmake-plugin-permissions-declared-cleanup
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin-permissions-declared-cleanup
+            -DPART=cleanup
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_permissions_declared.cmake)
+    set_tests_properties(cmake-plugin-permissions-declared-cleanup PROPERTIES
+        LABELS "cmake;auv3;entitlements;security"
+        TIMEOUT 120)
+endif()
+
 # A sealed V8 provider's manifest consumer_defines reach v8::v8, and a manifest
 # that cannot supply them fails configure. Each case configures a throwaway
 # LANGUAGES NONE project against the real FindV8.cmake and a fixture provider,

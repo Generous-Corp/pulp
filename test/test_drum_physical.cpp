@@ -1487,3 +1487,50 @@ TEST_CASE("The string voice allocates nothing on the audio thread",
     }
     REQUIRE(allocations == 0);
 }
+
+TEST_CASE("String delay reads include the pending write sample", "[signal][string][timing]") {
+    for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        for (bool modulated : {false, true}) {
+            pulp::signal::KarplusStrong64 string;
+            string.prepare(rate);
+            string.set_frequency(rate / 120.0);
+            string.set_pluck_position(0.0);
+            string.set_stiffness(0.0);
+            if (modulated)
+                string.set_modulated_frequency(rate / 120.0);
+            string.pluck();
+            int onset = -1;
+            for (int i = 0; i < 128; ++i) {
+                const double sample = string.process(i == 0 ? 1.0 : 0.0);
+                if (sample != 0.0 && onset < 0)
+                    onset = i;
+            }
+            INFO("rate=" << rate << " modulated=" << modulated);
+            CHECK(onset == 120);
+        }
+    }
+}
+
+TEST_CASE("Cymbal comb delays preserve the requested first round trip",
+          "[signal][drum][cymbal][timing]") {
+    for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        CymbalVoice voice;
+        voice.prepare(rate);
+        voice.set_velocity_response({});
+        voice.set_output_oversampling(pulp::signal::drum::OutputOversampling::bypass);
+        voice.set_tune_hz(rate / 120.0);
+        voice.set_spread(0.0);
+        voice.set_inharmonicity(0.0);
+        voice.set_shift_hz(0.0);
+        voice.set_variation(0.0);
+        const auto output = hit(voice, 1.0f, 128);
+        int onset = -1;
+        for (int i = 0; i < 128; ++i) {
+            if (output[static_cast<std::size_t>(i)] != 0.0f && onset < 0)
+                onset = i;
+        }
+        INFO("rate=" << rate);
+        CHECK(onset == 120);
+        CHECK(peak(output) > 1e-5);
+    }
+}

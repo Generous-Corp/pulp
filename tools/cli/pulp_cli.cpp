@@ -561,14 +561,17 @@ int main(int argc, char* argv[]) {
     }
     init_color();
 
-    if (argc < 2) {
+    int first = 1;
+    while (first < argc && std::strcmp(argv[first], "--no-color") == 0)
+        ++first;
+    if (first >= argc) {
         print_usage();
         return 0;
     }
 
-    std::string command = argv[1];
+    std::string command = argv[first];
     std::vector<std::string> args;
-    for (int i = 2; i < argc; ++i) {
+    for (int i = first + 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--no-color") == 0)
             continue;
         args.push_back(argv[i]);
