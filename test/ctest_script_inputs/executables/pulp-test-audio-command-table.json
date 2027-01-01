@@ -9,14 +9,17 @@
    "tools/cli/audio"
   ],
   "kind": "compiled",
-  "runtime_targets": [],
+  "runtime_targets": [
+   "pulp-cli"
+  ],
   "sources": [
-   "test/test_audio_command_table.cpp"
+   "test/test_audio_command_table.cpp",
+   "tools/cli/audio/audio_command_table.cpp"
   ],
   "spawning_sources": [
    "test/test_audio_command_table.cpp"
   ],
-  "spawns": "none",
+  "spawns": "declared",
   "undeclared_sources": []
  },
  "scanned": true

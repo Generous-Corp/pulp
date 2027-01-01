@@ -190,7 +190,7 @@ pulp_add_test_suite(pulp-test-audio-command-table
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tools/cli
     COMPILE_DEFINITIONS PULP_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 pulp_test_data(pulp-test-audio-command-table PATHS tools/cli/audio)
-pulp_test_spawns(pulp-test-audio-command-table NONE REASON "compares two programs only when PULP_AUDIO_BASE_CLI names them, a normal run starts nothing the tree builds")
+pulp_test_spawns(pulp-test-audio-command-table pulp-cli)
 
 if(NOT ANDROID AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
     # MCP server protocol tests
