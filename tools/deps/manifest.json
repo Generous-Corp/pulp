@@ -457,12 +457,23 @@
       "name": "cpp-httplib",
       "category": "runtime",
       "license": "MIT",
-      "version": "vendored-snapshot",
+      "version": "v0.41.0 (vendored, with local changes)",
       "source_kind": "vendored",
       "repository": "https://github.com/yhirose/cpp-httplib.git",
       "upstream": {
-        "kind": "none"
+        "kind": "git-tag",
+        "ref": "v0.41.0"
       },
+      "notes": "external/cpp-httplib/httplib.h is v0.41.0 plus local changes, each marked 'Local change' in the file. They include upstream's security fixes for the client side; replacing the file with a release is a merge, and the security-tagged cases in test/test_http.cpp check that the fixes survive it.",
+      "advisories_reviewed": [
+        {"id": "CVE-2026-45352", "reason": "Fixed locally: chunk sizes accept hex digits only."},
+        {"id": "CVE-2026-54919", "reason": "Fixed locally: the certificate chain is checked for IP-address hosts."},
+        {"id": "CVE-2026-102944", "reason": "Fixed locally: cookies are dropped on a cross-origin redirect."},
+        {"id": "CVE-2026-103930", "reason": "Fixed locally: a request target with control characters is refused."},
+        {"id": "CVE-2026-45372", "reason": "Not reachable: affects the server, which Pulp uses only in tests."},
+        {"id": "CVE-2026-46527", "reason": "Not reachable: affects the server, which Pulp uses only in tests."},
+        {"id": "CVE-2026-77358", "reason": "Not reachable: affects the WebSocket client, which Pulp does not use."}
+      ],
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "link_targets": ["pulp-cpp-httplib"],
@@ -907,12 +918,12 @@
       "name": "Mbed TLS",
       "category": "runtime",
       "license": "Apache-2.0",
-      "version": "v3.6.2",
+      "version": "v3.6.8",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/Mbed-TLS/mbedtls.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "v3.6.2"
+        "ref": "v3.6.8"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -1486,7 +1497,7 @@
       "name": "Remotion",
       "category": "developer-tooling",
       "license": "Remotion License (source-available; free under Remotion's usage threshold, paid company license above it)",
-      "version": "4.0.513",
+      "version": "4.0.551",
       "source_kind": "developer-supplied",
       "repository": "https://github.com/remotion-dev/remotion",
       "upstream": {
@@ -1866,12 +1877,12 @@
       "source_kind": "fetchcontent",
       "repository": "https://github.com/mrdoob/three.js.git",
       "upstream": {
-        "kind": "git-branch",
-        "ref": "dev"
+        "kind": "git-tag",
+        "ref": "r183"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
-      "notes": "Pinned native WebGPU runtime for demos, tests, and installed-SDK consumers. Fetched or supplied through PULP_THREEJS_RUNTIME_DIR when PULP_ENABLE_THREEJS_RUNTIME is enabled (the default when GPU support is enabled), then staged under share/pulp/threejs.",
+      "notes": "Pinned native WebGPU runtime for demos, tests, and installed-SDK consumers. Fetched or supplied through PULP_THREEJS_RUNTIME_DIR when PULP_ENABLE_THREEJS_RUNTIME is enabled (the default when GPU support is enabled), then staged under share/pulp/threejs. Vellum vendors the same revision under assets/threejs, so move both together.",
       "source_files": [
         "CMakeLists.txt"
       ]

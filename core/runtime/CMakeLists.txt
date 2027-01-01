@@ -332,6 +332,7 @@ set(PULP_RUNTIME_UNIT_HEADERS
     include/pulp/runtime/interaction_router.hpp
     include/pulp/runtime/ip_address.hpp
     include/pulp/runtime/json_rpc.hpp
+    include/pulp/runtime/json_text.hpp
     include/pulp/runtime/license.hpp
     include/pulp/runtime/log.hpp
     include/pulp/runtime/log_sink.hpp

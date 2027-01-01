@@ -69,6 +69,8 @@ worked example is `examples/midi-learn-demo/`.
   range-limited in double first, because converting an out-of-range double is
   undefined behaviour. Do not cast before the check, and keep a test with a
   1e30 value next to any new numeric field.
+- `save_json()` throws `std::bad_alloc` when memory runs out, rather than return
+  part of the table. Catch it before you replace a saved file.
 
 ## Testing traps
 

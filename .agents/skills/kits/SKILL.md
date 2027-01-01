@@ -99,6 +99,9 @@ Developer notes:
   `pulp upgrade --install --to X.Y.Z` for the intended CLI release.
   A current `pulp-cpp upgrade --check-only --json` reads local data only.
   If the launcher cannot start, use the installer for that directory.
+- If another upgrade holds `.pulp-upgrade.lock`, wait for it to finish.
+  If it stopped, keep the backups and inspect the installation before
+  removing only an empty lock directory. Leave the kit and its SDK pin intact.
 - Signed `node-pack` kits must not claim iOS/AUv3 support.
 
 ## Agent Workflow

@@ -199,7 +199,7 @@ struct Pair {
 
 impl Pair {
     fn inspect(path: Option<&Path>, probe: bool) -> Self {
-        let launcher = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("pulp"));
+        let launcher = fallthrough::launcher_path().unwrap_or_else(|_| PathBuf::from("pulp"));
         let dir = launcher.parent().unwrap_or(Path::new("."));
         let companion = path.map_or_else(
             || {
@@ -277,6 +277,11 @@ impl Pair {
         if self.selection == "override" {
             return format!("{detail} Check or unset PULP_RS_CPP_BINARY and retry.");
         }
+        let detail = if code == "binary-missing" {
+            format!("{detail} Use PULP_RS_CPP_BINARY to name an engine outside the installation.")
+        } else {
+            detail
+        };
         let dir = self.launcher.parent().unwrap_or(Path::new("."));
         if self.selection == "checkout"
             || dir.join("CMakeCache.txt").is_file()
@@ -366,7 +371,7 @@ impl Pair {
 /// names. A `pulp-cpp` that is only on `PATH` belongs to another installation.
 fn selected(path: &Path) -> bool {
     std::env::var_os("PULP_RS_CPP_BINARY").is_some_and(|v| !v.is_empty())
-        || std::env::current_exe()
+        || fallthrough::launcher_path()
             .ok()
             .as_deref()
             .and_then(Path::parent)
@@ -380,7 +385,7 @@ pub(crate) fn warning() -> Option<String> {
     if fallthrough::is_fallthrough_disabled() || crate::build_info::baked_sdk_version().is_none() {
         return None;
     }
-    let launcher = std::env::current_exe().ok()?;
+    let launcher = fallthrough::launcher_path().ok()?;
     let path = fallthrough::SystemResolver.resolve(&fallthrough::configured_cpp_binary());
     // Version queries must not execute an incidental program from PATH.
     let dir = launcher.parent()?;

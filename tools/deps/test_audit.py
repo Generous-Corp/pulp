@@ -1113,5 +1113,18 @@ class UpstreamLatestDetectionTests(unittest.TestCase):
                 audit.github_latest_release("https://github.com/catchorg/Catch2.git")
 
 
+class VendoredHttplibPinTests(unittest.TestCase):
+    """A vendored file with no recorded version is never compared with upstream,
+    so the manifest has to name the release the file came from."""
+
+    def test_manifest_names_the_vendored_httplib_version(self) -> None:
+        header = (audit.ROOT / "external" / "cpp-httplib" / "httplib.h").read_text(encoding="utf-8")
+        match = re.search(r'^#define CPPHTTPLIB_VERSION "([0-9.]+)"$', header, re.MULTILINE)
+        self.assertIsNotNone(match)
+        row = next(dep for dep in audit.load_manifest() if dep["name"] == "cpp-httplib")
+        self.assertEqual(row["upstream"], {"kind": "git-tag", "ref": f"v{match.group(1)}"})
+        self.assertTrue(row["version"].startswith(f"v{match.group(1)} "), row["version"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,10 +27,10 @@ class Discovery(unittest.TestCase):
         self.server = self.bin / "pulp-mcp"
         shutil.copy2(CLI, self.cli)
         shutil.copy2(MCP, self.server)
-        self.env = dict(os.environ, PATH="", HOME=str(self.root), PULP_HOME=str(self.root),
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("PULP_")}
+        self.env.update(PATH="", HOME=str(self.root), PULP_HOME=str(self.root),
                         TMPDIR=str(self.root), PULP_DEBUG="1", PULP_UPDATE_CHECK_DISABLED="1",
                         PULP_SCAN_WORKER=str(self.bin / "pulp-scan-worker"))
-        self.env.pop("PULP_BUILD_DIR", None)
         self.wrapper = self.root / "tools/python-envs/audio-quality-lab/run.sh"
         for name in ("pulp-control-broker", "pulp-scan-worker", "pulp-clap-worker", "pulp"):
             self.trap(self.bin / name)
@@ -133,11 +133,26 @@ class Discovery(unittest.TestCase):
         managed.parent.mkdir(parents=True, exist_ok=True)
         managed.write_text("managed\n", encoding="utf-8")
         managed.chmod(0o600)
-        self.wrapper.parent.mkdir(parents=True, exist_ok=True)
         self.trap(self.wrapper)
         listing = self.listing()
         self.assertTrue(listing["delegate"]["installed"])
         self.assertEqual(listing, self.rpc(operation="list"))
+        result = self.compare()
+        self.assertEqual(result.returncode, 99, result.stderr)
+        self.assertEqual((self.root / "started").read_text(encoding="utf-8").strip(),
+                         str(self.wrapper))
+
+    def test_non_executable_wrapper_is_missing(self):
+        self.trap(self.wrapper)
+        self.wrapper.chmod(0o600)
+        result = self.compare()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Audio Quality Lab is not installed", result.stderr)
+        self.assertFalse((self.root / "started").exists())
+
+    def compare(self):
+        return subprocess.run([self.cli, "audio", "compare", "reference.wav", "candidate.wav"],
+                              cwd=self.root, env=self.env, capture_output=True, encoding="utf-8", timeout=15)
 
     def check_unavailable(self):
         report = self.rpc(operation="list")

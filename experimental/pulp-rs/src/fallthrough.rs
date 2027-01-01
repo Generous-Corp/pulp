@@ -148,6 +148,11 @@ pub trait BinaryResolver {
     fn resolve(&self, name: &str) -> Option<PathBuf>;
 }
 
+pub(crate) fn launcher_path() -> std::io::Result<PathBuf> {
+    let path = std::env::current_exe()?;
+    Ok(path.canonicalize().unwrap_or(path))
+}
+
 /// Production resolver — walks `PATH` env using the same logic
 /// `execvp` would.
 #[derive(Debug, Default, Clone, Copy)]
@@ -155,7 +160,7 @@ pub struct SystemResolver;
 
 impl BinaryResolver for SystemResolver {
     fn resolve(&self, name: &str) -> Option<PathBuf> {
-        if let Ok(self_exe) = std::env::current_exe() {
+        if let Ok(self_exe) = launcher_path() {
             if let Some(dir) = self_exe.parent() {
                 for sibling in executable_candidates(dir, name, cfg!(windows)) {
                     if is_file_executable(&sibling) {
