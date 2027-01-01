@@ -496,10 +496,30 @@ std::optional<PresetInfo> PresetManager::import_file(const fs::path& source) {
 
 // ── Discovery ────────────────────────────────────────────────────────────
 
+#if defined(PULP_TEST_DIRECTORY_ALLOCATION) && defined(__GLIBCXX__)
+// libstdc++ copies paths inside noexcept _Dir::advance. Defer an injected
+// allocation failure until the iterator returns to the caller.
+thread_local bool advancing_directory = false, deferred_failure = false;
+static void advance_directory(auto step) {
+    struct Guard {
+        Guard() { advancing_directory = true; }
+        ~Guard() { advancing_directory = deferred_failure = false; }
+    } guard;
+    step();
+    if (deferred_failure)
+        throw std::bad_alloc();
+}
+#else
+static void advance_directory(auto step) { step(); }
+#endif
+
 void PresetManager::scan_directory(const fs::path& dir, bool is_factory,
                                     std::vector<PresetInfo>& out) const {
     if (!fs::exists(dir)) return;
-    for (const auto& entry : fs::recursive_directory_iterator(dir)) {
+    fs::recursive_directory_iterator cursor;
+    advance_directory([&] { cursor = fs::recursive_directory_iterator(dir); });
+    for (; cursor != fs::recursive_directory_iterator{}; advance_directory([&] { ++cursor; })) {
+        const auto& entry = *cursor;
         if (!entry.is_regular_file()) continue;
         if (entry.path().extension() != ".json") continue;
 

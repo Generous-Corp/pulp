@@ -85,9 +85,10 @@ class PresetMetadataStore {
     std::vector<PresetRecord> records() const;
 
     /// Create or update the record for `key`, stamp it, and write the file.
-    /// `digest` is stored when non-empty. Returns false if the write failed
-    /// (the in-memory change is kept) or memory ran out (then, as for every edit
-    /// below, neither the file nor anything in memory has changed).
+    /// Store a non-empty digest. All edits below can throw std::bad_alloc
+    /// while copying arguments before commit. Allocation failure during commit
+    /// returns false. Both leave memory and disk unchanged. A disk write error
+    /// returns false but keeps the edit in memory.
     bool set_favourite(const std::string& key, bool favourite, const std::string& digest);
     bool set_display_name(const std::string& key, const std::string& name,
                           const std::string& digest);
