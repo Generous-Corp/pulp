@@ -15,14 +15,14 @@ from pathlib import Path
 from pathlib import PurePosixPath
 
 
-VERSION = "22.23.2"
+VERSION = "22.24.0"
 ARTIFACTS = {
-    "darwin-arm64": ("node-v22.23.2-darwin-arm64.tar.gz", "61130f394c1630d211dd50aecc4353d379480f36d3ac913cd85dbba1aed585c6"),
-    "darwin-x64": ("node-v22.23.2-darwin-x64.tar.gz", "58e99022c2ff89395576cc7fd4d98cea24bb68081475d5f88b801ee8729fb026"),
-    "linux-arm64": ("node-v22.23.2-linux-arm64.tar.gz", "013b59cfd2819703a6f4a14ab891fc46fc2a4e3f5bcd92de3fb4929b43e35b30"),
-    "linux-x64": ("node-v22.23.2-linux-x64.tar.gz", "b294a556e639d64338823920e5866c21c02741742d2e1529ee1a225c1ec9252a"),
-    "windows-arm64": ("node-v22.23.2-win-arm64.zip", "fec025a6da31757e3b6af84c5a1628e9d38442ca99a2161091d78f2fcfa35ef3"),
-    "windows-x64": ("node-v22.23.2-win-x64.zip", "1177b4137ba5adaa56354ae40f1080c7450e8ae09cecb47da459d1c52ac99f97"),
+    "darwin-arm64": ("node-v22.24.0-darwin-arm64.tar.gz", "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b"),
+    "darwin-x64": ("node-v22.24.0-darwin-x64.tar.gz", "c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741"),
+    "linux-arm64": ("node-v22.24.0-linux-arm64.tar.gz", "c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85"),
+    "linux-x64": ("node-v22.24.0-linux-x64.tar.gz", "041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463"),
+    "windows-arm64": ("node-v22.24.0-win-arm64.zip", "05f458a6f16a9f035b1ee8e007416892b081fc3e3ce89f8f60feba99a8efae61"),
+    "windows-x64": ("node-v22.24.0-win-x64.zip", "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366"),
 }
 
 
