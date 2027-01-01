@@ -237,22 +237,15 @@ fs::path vellum_archive_cache() {
     return home ? fs::path(home) / ".cache" / "pulp" / "vellum-sdk" : fs::path{};
 }
 
-// Stage the Vellum integrations beside the Vellum the install already placed in
-// the prefix, then prove that Vellum is pulp.lock's pinned release file by file
-// against the lock-verified archive: the release SDK's own two steps. The
-// comparison is what makes a Vellum taken from the caller's environment
-// impossible to publish under this profile.
-bool stage_and_verify_pinned_vellum(const fs::path& snapshot, const fs::path& prefix,
-                                    const local_sdk::Identity& identity) {
+// Only a new staging directory may be populated. Reuse and publication
+// races must check the existing tree without writing to it.
+bool stage_pinned_vellum(const fs::path& snapshot, const fs::path& prefix,
+                         const local_sdk::Identity& identity) {
     const auto cache = vellum_archive_cache();
     if (cache.empty()) {
         std::cerr << "Error: no Vellum archive cache (set HOME or PULP_VELLUM_SDK_CACHE).\n";
         return false;
     }
-    auto version = identity.vellum_tag;
-    if (!version.empty() && version.front() == 'v')
-        version.erase(version.begin());
-    const auto archive = cache / ("vellum-sdk-" + version + "-" + identity.platform + ".tar.gz");
     const auto lock = snapshot / "pulp.lock";
     const std::vector<std::string> bundle{
         "python3",
@@ -272,6 +265,27 @@ bool stage_and_verify_pinned_vellum(const fs::path& snapshot, const fs::path& pr
         std::cerr << "Error: could not stage the pinned Vellum integrations.\n";
         return false;
     }
+    return true;
+}
+
+bool verify_pinned_vellum(const fs::path& snapshot, const fs::path& prefix,
+                          const local_sdk::Identity& identity) {
+    const auto cache = vellum_archive_cache();
+    if (cache.empty()) {
+        std::cerr << "Error: no Vellum archive cache (set HOME or PULP_VELLUM_SDK_CACHE).\n";
+        return false;
+    }
+    auto version = identity.vellum_tag;
+    if (!version.empty() && version.front() == 'v')
+        version.erase(version.begin());
+    const auto archive = cache / ("vellum-sdk-" + version + "-" + identity.platform + ".tar.gz");
+    std::error_code ec;
+    if (!fs::is_regular_file(archive, ec)) {
+        std::cerr << "Error: restore the pinned Vellum archive for verification: "
+                  << archive.string() << "\n";
+        return false;
+    }
+    const auto lock = snapshot / "pulp.lock";
     const std::vector<std::string> check{
         "python3",
         (snapshot / "tools" / "scripts" / "check_vellum_sdk_staging.py").string(),
@@ -456,10 +470,14 @@ fs::path ensure_dev_profile_sdk(const fs::path& repo_root, local_sdk::Profile se
         return {};
     }
     const auto paths = local_sdk::profile_paths(home, identity);
+    const auto validate_prefix = [&](const fs::path& prefix) {
+        return local_sdk::validate_published_install(
+            prefix, identity, [&](const fs::path& installed) {
+                return verify_pinned_vellum(snapshot.path(), installed, identity);
+            });
+    };
     const auto capability_handoff = [&](const fs::path& prefix, bool stamp) {
-        // A profile without a handoff (see requires_capability_handoff) is
-        // bound by its validated provenance alone, at every call site: the
-        // stamp, the reuse of an existing prefix, and the publish race.
+        // Profiles without an importer still require the pinned-tree check above.
         if (!local_sdk::requires_capability_handoff(identity.profile))
             return true;
         const auto script = snapshot.path() / "tools/scripts/sdk_capability_handoff.py";
@@ -484,7 +502,7 @@ fs::path ensure_dev_profile_sdk(const fs::path& repo_root, local_sdk::Profile se
     };
 
     if (fs::exists(paths.install_prefix)) {
-        const auto existing = local_sdk::validate_published_install(paths.install_prefix, identity);
+        const auto existing = validate_prefix(paths.install_prefix);
         if (existing.ok && capability_handoff(paths.install_prefix, false))
             return paths.install_prefix;
         if (!existing.ok)
@@ -604,7 +622,7 @@ fs::path ensure_dev_profile_sdk(const fs::path& repo_root, local_sdk::Profile se
         return {};
     }
 
-    if (vellum && !stage_and_verify_pinned_vellum(snapshot.path(), staging_prefix, identity)) {
+    if (vellum && !stage_pinned_vellum(snapshot.path(), staging_prefix, identity)) {
         remove_staging(staging_prefix, active_build_dir);
         return {};
     }
@@ -624,17 +642,16 @@ fs::path ensure_dev_profile_sdk(const fs::path& repo_root, local_sdk::Profile se
         remove_staging(staging_prefix, active_build_dir);
         return {};
     }
-    const auto published = local_sdk::validate_published_install(staging_prefix, identity);
+    const auto published = validate_prefix(staging_prefix);
     if (!published.ok) {
-        print_validation_errors(published, profile + " provenance failed validation");
+        print_validation_errors(published, profile + " SDK failed validation");
         remove_staging(staging_prefix, active_build_dir);
         return {};
     }
 
     fs::rename(staging_prefix, paths.install_prefix, ec);
     if (ec) {
-        if (fs::exists(paths.install_prefix) &&
-            local_sdk::validate_published_install(paths.install_prefix, identity).ok &&
+        if (fs::exists(paths.install_prefix) && validate_prefix(paths.install_prefix).ok &&
             capability_handoff(paths.install_prefix, false)) {
             remove_staging(staging_prefix, active_build_dir);
             return paths.install_prefix;

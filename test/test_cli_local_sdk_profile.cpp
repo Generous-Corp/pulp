@@ -830,6 +830,40 @@ TEST_CASE("Vellum-mode SDK validation accepts a build that really serves UI from
     REQUIRE(staged.ok);
 }
 
+TEST_CASE("published Vellum SDKs must pass a fresh comparison on every use",
+          "[cli][sdk][forge-dev-vellum]") {
+    TempDir tmp;
+    const auto expected = vellum_identity();
+    const auto prefix = tmp.path / "prefix";
+    const auto build = tmp.path / "build";
+    plant_install(prefix, build, expected);
+    plant_vellum_evidence(prefix, build);
+    const auto provenance = prefix / "sdk-provenance.json";
+    write_file(provenance,
+               local_sdk::serialize_provenance(expected, local_sdk::input_fingerprint(expected)));
+    const auto relative = fs::path("share/pulp/vellum-sdk/0.2.5/web/view/lib/test.a");
+    write_file(prefix / relative, "pinned");
+    int checks = 0;
+    const auto verify = [&](const fs::path& installed) {
+        ++checks;
+        CHECK(installed == prefix);
+        std::ifstream stream(installed / relative, std::ios::binary);
+        std::string contents;
+        return std::getline(stream, contents) && contents == "pinned";
+    };
+    REQUIRE_FALSE(local_sdk::validate_published_install(prefix, expected).ok);
+    REQUIRE(local_sdk::validate_published_install(prefix, expected, verify).ok);
+    write_file(prefix / relative, "pinned!");
+    const auto invalid = local_sdk::validate_published_install(prefix, expected, verify);
+    REQUIRE_FALSE(invalid.ok);
+    CHECK(says(invalid, "pinned SDK archive"));
+    CHECK(checks == 2);
+
+    write_file(provenance, "{}");
+    REQUIRE_FALSE(local_sdk::validate_published_install(prefix, expected, verify).ok);
+    CHECK(checks == 2);
+}
+
 TEST_CASE("Vellum-mode SDK validation rejects a default-mode build wearing the profile",
           "[cli][sdk][forge-dev-vellum]") {
     TempDir tmp;

@@ -565,12 +565,16 @@ Validation validate_staged_install(const fs::path& prefix, const fs::path& build
     return out;
 }
 
-Validation validate_published_install(const fs::path& prefix, const Identity& expected) {
+Validation validate_published_install(const fs::path& prefix, const Identity& expected,
+                                      const std::function<bool(const fs::path&)>& verify_vellum) {
     auto out = validate_common(prefix, expected);
     check_installed_ui_mode(prefix, expected, out);
     const auto provenance = read_file(prefix / "sdk-provenance.json");
     require(provenance == serialize_provenance(expected, input_fingerprint(expected)),
             "SDK provenance does not exactly match the requested immutable profile", out);
+    if (out.errors.empty() && vellum_mode(expected))
+        require(verify_vellum && verify_vellum(prefix),
+                "bundled Vellum does not match the pinned SDK archive", out);
     out.ok = out.errors.empty();
     return out;
 }

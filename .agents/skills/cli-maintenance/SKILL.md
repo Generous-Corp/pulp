@@ -4041,7 +4041,9 @@ Gotchas:
   profile also bundles WebAssembly libraries under the pinned Vellum
   version's `web/view/lib`. Only archives containing exclusively WebAssembly
   objects skip `lipo`. Inspect each object and keep the mandatory byte
-  comparison with the release archive. The profile also validates WebView,
+  comparison with the release archive on publication and on every reuse,
+  including a concurrent publication. Leave an existing prefix untouched
+  when its archive is missing or the check fails. The profile also validates WebView,
   and records `features.webview=true` in `sdk-provenance.json`, so imported
   WebView-backed designs can be built by downstream forge consumers without
   silently relying on the source checkout.

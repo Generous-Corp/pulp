@@ -2,6 +2,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -138,7 +139,11 @@ std::vector<std::string> configure_arguments(const fs::path& source, const fs::p
 std::map<std::string, std::string> parse_cmake_cache(const fs::path& cache_path);
 Validation validate_staged_install(const fs::path& prefix, const fs::path& build_dir,
                                    const Identity& expected, const fs::path& expected_skia_dir);
-Validation validate_published_install(const fs::path& prefix, const Identity& expected);
+// Vellum prefixes need a successful comparison to the locked tree even on
+// reuse. No other profile runs the verifier.
+Validation
+validate_published_install(const fs::path& prefix, const Identity& expected,
+                           const std::function<bool(const fs::path&)>& verify_vellum = {});
 std::string serialize_provenance(const Identity& identity, const std::string& fingerprint);
 bool write_file_atomically(const fs::path& destination, const std::string& contents,
                            std::string& error);
