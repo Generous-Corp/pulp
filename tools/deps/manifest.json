@@ -469,7 +469,7 @@
         {"id": "CVE-2026-45352", "reason": "Fixed locally: chunk sizes accept hex digits only."},
         {"id": "CVE-2026-54919", "reason": "Fixed locally: the certificate chain is checked for IP-address hosts."},
         {"id": "CVE-2026-102944", "reason": "Fixed locally: cookies are dropped on a cross-origin redirect."},
-        {"id": "CVE-2026-103930", "reason": "Fixed locally: a request target with control characters is refused."},
+        {"id": "CVE-2026-103930", "reason": "Fixed locally: a request target with line breaks and other control characters except tab is refused."},
         {"id": "CVE-2026-45372", "reason": "Not reachable: affects the server, which Pulp uses only in tests."},
         {"id": "CVE-2026-46527", "reason": "Not reachable: affects the server, which Pulp uses only in tests."},
         {"id": "CVE-2026-77358", "reason": "Not reachable: affects the WebSocket client, which Pulp does not use."}
