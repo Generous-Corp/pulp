@@ -1134,8 +1134,10 @@ is accepted only if the playhead lies in the bar it starts, so a stale or
 unfilled downbeat is left unavailable.
 
 REAPER (measured in 7.86) sends AU v2 plug-ins a wrong downbeat after any bar that is not counted in
-quarter notes, such as 7/8 or 2/2. One block cannot show whether it is right, so
-AU v2 leaves the bar start unavailable in REAPER.
+quarter notes, such as 7/8 or 2/2. One block cannot show whether it is right, but playing on can. AU v2
+uses the host's value at once and drops it when it contradicts itself. It is then unavailable until the
+song next starts. So a wrong bar start can show for up to about a bar: if it disappears while the song
+plays on, don't trust a bar line that no later bar start confirmed. A correct value is never dropped.
 
 | Format | Source |
 |--------|--------|

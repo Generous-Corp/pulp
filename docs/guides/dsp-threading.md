@@ -211,6 +211,16 @@ You don't usually call `pump_listeners()` yourself — `pulp::view`'s
 editor tick does it. But it's the right hook if you embed the
 StateStore in a non-Pulp host.
 
+`store.set_value()` from any other thread behaves the same way for
+`ListenerThread::Main` listeners: without an installed `EventLoop` it
+posts them to the main thread, and each changed parameter arrives once,
+with the value it has at that moment. They run when the main loop
+runs, or at the next `pump_listeners()`, so a program whose main loop
+does not run must pump. Posting allocates; the audio thread still has
+to use `set_value_rt()`. Where nothing identifies the main thread (no
+`MainThreadDispatcher` backend, as in a headless tool), Main listeners
+run inline on the thread that wrote.
+
 ## Block-level vs sample-level changes
 
 If you want the parameter change to take effect *within* a block

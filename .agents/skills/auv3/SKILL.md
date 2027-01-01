@@ -433,6 +433,25 @@ when the package is not a target, when it needs shared runtime libraries, or
 extension for a UI that was asked for. `test/cmake/test_ios_auv3_ui_package.cmake`
 covers each case and that omitting `UI` changes nothing.
 
+`UI_ENGINE vellum` generates that package from the plug-in's parameters. With a
+package of either kind:
+
+- Every target of the extension, `<target>_Core` included, links
+  `pulp-format-core` and not `pulp::format`. The full target puts Pulp's own
+  `pulp/view` headers and definitions beside the package's, and the first sign
+  is a missing `vellum/view/audio_widgets.hpp`.
+- `PULP_AUV3_VIEW_EDITOR=0` removes the ViewBridge editor from
+  `au_view_controller_ios.mm`. Anything there that uses `_bridge` or `_viewHost`
+  belongs inside that guard. The early returns of `rebuildEditorIfReady` stay
+  outside it: the host may set the audio unit before or after the view loads.
+- The generated editor has no maximum size and no fixed aspect on iOS, because the
+  host fixes the area. An editor with its own `max_width` or aspect stays at that
+  size and leaves the rest of the pane black.
+- Configure refuses a Vellum package below iOS 16.3, the minimum that the Vellum
+  libraries are built for.
+- The iOS Vellum SDK's Skia Dawn provider is a static library. Only a shared
+  provider is copied beside a binary.
+
 ### iOS AUv3 spawn-chain gotchas
 
 iOS AUv3 was historically "scaffolded but never actually loaded" — the

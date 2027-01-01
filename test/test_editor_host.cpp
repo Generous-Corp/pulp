@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -32,6 +33,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -420,6 +422,28 @@ TEST_CASE("a disconnected ParamPort outlives its store", "[editor-host][param-po
     port.release_all();
     subscription.reset();
     REQUIRE(port.open_gestures(kGain) == 0);
+}
+
+TEST_CASE("editor aspect constraints stay bounded at extreme ratios and dimensions",
+          "[editor-host][resize][bounds]") {
+    using pulp::format::detail::constrain_to_hints;
+    const auto max = std::numeric_limits<std::uint32_t>::max();
+    for (const auto [ratio, expected_width, expected_height] :
+         {std::tuple{1.0e-6, std::uint32_t{4295}, max},
+          std::tuple{1.0e6, max, std::uint32_t{4295}}}) {
+        const ViewSize hints{400, 300, 1, 1, max, max, ratio};
+        std::uint32_t width = max;
+        std::uint32_t height = max;
+        REQUIRE(constrain_to_hints(hints, width, height));
+        REQUIRE(width > 0);
+        REQUIRE(height > 0);
+        REQUIRE(width <= max);
+        REQUIRE(height <= max);
+        REQUIRE(width == expected_width);
+        REQUIRE(height == expected_height);
+        const double measured = static_cast<double>(width) / static_cast<double>(height);
+        REQUIRE(std::abs(measured - ratio) / ratio < 1.0e-5);
+    }
 }
 
 TEST_CASE("ParamSubscription cancels exactly once and moves its ownership", "[editor-host]") {
