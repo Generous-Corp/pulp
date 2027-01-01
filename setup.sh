@@ -1873,16 +1873,16 @@ if [ -n "$WGPU_RUNTIME_NAME" ] && [ "$PULP_UI" != "none" ]; then
 fi
 
 ensure_shared_git_source_with_retry "SDL3" "https://github.com/libsdl-org/SDL.git" \
-    "release-3.4.18" "$(fetchcontent_cache_dir_name "sdl3" "release-3.4.18")"
+    "release-3.4.22" "$(fetchcontent_cache_dir_name "sdl3" "release-3.4.22")"
 
 ensure_shared_git_source_with_retry "CLAP" "https://github.com/free-audio/clap.git" \
-    "1.2.10" "$(fetchcontent_cache_dir_name "clap" "1.2.10")"
+    "1.2.11" "$(fetchcontent_cache_dir_name "clap" "1.2.11")"
 
 ensure_shared_git_source_with_retry "LV2" "https://github.com/lv2/lv2.git" \
     "v1.18.10" "$(fetchcontent_cache_dir_name "lv2" "v1.18.10")"
 
 ensure_shared_git_source_with_retry "Yoga" "https://github.com/facebook/yoga.git" \
-    "v3.2.1" "$(fetchcontent_cache_dir_name "yoga" "v3.2.1")"
+    "v3.2.2" "$(fetchcontent_cache_dir_name "yoga" "v3.2.2")"
 
 ensure_shared_git_source_with_retry "Catch2" "https://github.com/catchorg/Catch2.git" \
     "v3.16.1" "$(fetchcontent_cache_dir_name "catch2" "v3.16.1")"

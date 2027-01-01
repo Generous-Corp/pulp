@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20270101-small-dependency-updates-watch",
+  "created_at": "2027-01-01T13:11:41Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-source-ingest",
+    "visual-proof-harness"
+  ],
+  "rationale": "The bundled Node.js runtime pin moves from 22.23.2 to 22.24.0 with new archive hashes, and the Yoga pin moves from 3.2.1 to 3.2.2 with the supported-value oracle's version string. The other edits are dependency version records. No design-import, rendering or packaging code or authority moves.",
+  "tests": [
+    "python3 tools/scripts/test_release_cache_isolation.py",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
