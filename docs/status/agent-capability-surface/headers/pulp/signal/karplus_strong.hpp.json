@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/karplus_strong.hpp",
-  "fingerprint": "sha256:081a56e41a69cb9a8d7b32b8cee1833b1a985731c74ca0cca3a85fe6e0e16218",
+  "fingerprint": "sha256:340dcafb3826fe82ac55b407367bc47591290f3bfeeb43803f143fda4746354c",
   "include": "pulp/signal/karplus_strong.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Existing physical string primitive; static and modulated delay taps account for read-before-write timing without replacing the lossless tuning allpass or damping filters."
 }
