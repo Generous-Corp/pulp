@@ -15,6 +15,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "support/unique_temp_dir.hpp"
+
 #include "../tools/cli/cli_common.hpp"
 #include "../tools/cli/cli_doctor.hpp"
 
@@ -156,15 +158,16 @@ TEST_CASE("exec_output runs a quoted program with a redirect", "[cli][shell-quot
     // The special characters make cmd.exe drop the outer quotes, so without
     // shell_command_line this runs a program named after the text up to the
     // first space and gives no output.
-    const auto dir = std::filesystem::temp_directory_path() / "pulp quoted (program)";
-    std::filesystem::create_directories(dir);
-    const auto script = dir / "say.cmd";
-    std::ofstream(script) << "@echo [%~1] [%~2]\n";
+    const pulp::test::ScopedTempDir dir{"pulp quoted (program)"};
+    const auto script = dir.path / "say.cmd";
+    std::ofstream output(script);
+    output << "@echo [%~1] [%~2]\n";
+    output.close();
+    REQUIRE(output.good());
     CHECK(exec_output(shell_quote(script) + " \"one two\" three 2>nul") == "[one two] [three]");
     CHECK(exec_output(shell_quote(script) + " \"one two\" \"three\"") == "[one two] [three]");
     CHECK(exec_output(shell_quote(script)) == "[] []");
     CHECK(exec_output("echo plain 2>nul").rfind("plain", 0) == 0);
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("the doctor's Visual Studio query answers", "[cli][shell-quote][doctor]") {
