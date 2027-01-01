@@ -1610,6 +1610,11 @@ that MIDI to `SkippedReleases::keep()`. The next block that runs gets the
 note-offs, pedal up, all notes off and all sound off first, at frame 0. Skipped
 note-ons, other controllers and SysEx are dropped.
 
+MIDI sent while the unit is not initialized is refused with
+`kAudioUnitErr_Uninitialized`, and `Initialize()` empties the inbound queues, so
+nothing from outside a render session sounds later. Keep the check in every
+`Handle*` override: overriding them skips the SDK's own.
+
 If you add a new AU v2 class, give it a gate and pass it to
 `restore_pulp_state()`; the parameter is not optional.
 

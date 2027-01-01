@@ -492,6 +492,11 @@ OSStatus PulpAUInstrument::Initialize()
     midi_in_.reserve(kMaxEventsPerBlock + SkippedReleases::kMaxEvents, kMaxSysexPerBlock,
                      kMaxSysexPayloadBytes);
     skipped_releases_.clear();
+    // MIDI queued in an earlier render session must not sound in this one.
+    while (midi_in_queue_.try_pop()) {
+    }
+    while (sysex_in_queue_.try_pop()) {
+    }
     midi_out_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
     midi_in_.set_realtime_capacity_limit(true);
     midi_out_.set_realtime_capacity_limit(true);
@@ -592,6 +597,8 @@ bool PulpAUInstrument::CanScheduleParameters() const noexcept
 OSStatus PulpAUInstrument::HandleNoteOn(UInt8 inChannel, UInt8 inNoteNumber,
                                         UInt8 inVelocity, UInt32 inStartFrame)
 {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     auto me = midi::MidiEvent::note_on(inChannel, inNoteNumber, inVelocity);
     me.sample_offset = static_cast<int32_t>(inStartFrame);
     midi_in_queue_.try_push(me); // lock-free; dropped if full (flood backstop)
@@ -601,6 +608,8 @@ OSStatus PulpAUInstrument::HandleNoteOn(UInt8 inChannel, UInt8 inNoteNumber,
 OSStatus PulpAUInstrument::HandleNoteOff(UInt8 inChannel, UInt8 inNoteNumber,
                                          UInt8 inVelocity, UInt32 inStartFrame)
 {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     auto me = midi::MidiEvent::note_off(inChannel, inNoteNumber, inVelocity);
     me.sample_offset = static_cast<int32_t>(inStartFrame);
     midi_in_queue_.try_push(me);
@@ -609,6 +618,8 @@ OSStatus PulpAUInstrument::HandleNoteOff(UInt8 inChannel, UInt8 inNoteNumber,
 
 OSStatus PulpAUInstrument::HandleNonNoteEvent(UInt8 inStatus, UInt8 inChannel, UInt8 inData1,
                                               UInt8 inData2, UInt32 inStartFrame) {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     auto me = decode_midi_event(static_cast<uint8_t>(inStatus), static_cast<uint8_t>(inChannel),
                                 static_cast<uint8_t>(inData1), static_cast<uint8_t>(inData2));
     me.sample_offset = static_cast<int32_t>(inStartFrame);
@@ -617,6 +628,8 @@ OSStatus PulpAUInstrument::HandleNonNoteEvent(UInt8 inStatus, UInt8 inChannel, U
 }
 
 OSStatus PulpAUInstrument::HandleSysEx(const UInt8* inData, UInt32 inLength) {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     if (!inData || inLength == 0)
         return noErr;
     SysexChunk chunk;

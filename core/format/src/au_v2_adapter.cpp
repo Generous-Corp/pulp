@@ -866,6 +866,11 @@ OSStatus PulpAUEffect::Initialize()
     midi_in_.reserve(kMaxEventsPerBlock + SkippedReleases::kMaxEvents, kMaxSysexPerBlock,
                      kMaxSysexPayloadBytes);
     skipped_releases_.clear();
+    // MIDI queued in an earlier render session must not sound in this one.
+    while (midi_in_queue_.try_pop()) {
+    }
+    while (sysex_in_queue_.try_pop()) {
+    }
     midi_out_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
     midi_in_.set_realtime_capacity_limit(true);
     midi_out_.set_realtime_capacity_limit(true);
@@ -1056,6 +1061,8 @@ OSStatus PulpAUEffect::HandleMIDIEvent(UInt8 inStatus, UInt8 inChannel,
                                        UInt8 inData1, UInt8 inData2,
                                        UInt32 inStartFrame)
 {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     auto ev = decode_midi_event(static_cast<uint8_t>(inStatus),
                                 static_cast<uint8_t>(inChannel),
                                 static_cast<uint8_t>(inData1),
@@ -1067,6 +1074,8 @@ OSStatus PulpAUEffect::HandleMIDIEvent(UInt8 inStatus, UInt8 inChannel,
 
 OSStatus PulpAUEffect::HandleSysEx(const UInt8* inData, UInt32 inLength)
 {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     if (!inData || inLength == 0) return noErr;
     // Lock-free, bounded copy. AU v2 SysEx carries no per-event sample offset at
     // this SDK layer; it is delivered at block start. A SysEx that does not fit

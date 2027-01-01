@@ -437,7 +437,8 @@ void add_grain(const Buffer<float>& source, const StretchZone& zone, Buffer<floa
                std::size_t channel, std::size_t input_anchor, std::size_t output_anchor,
                std::size_t grain_frames, std::size_t crossfade_frames) {
     const auto first = output_anchor == 0;
-    const auto last = output_anchor + grain_frames >= zone.output_frames;
+    const auto hop_frames = grain_frames - crossfade_frames;
+    const auto last = hop_frames >= zone.output_frames - output_anchor;
     const auto count = std::min(grain_frames, zone.output_frames - output_anchor);
     for (std::size_t frame = 0; frame < count; ++frame) {
         double weight = 1.0;
