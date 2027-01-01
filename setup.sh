@@ -1919,7 +1919,7 @@ ensure_shared_git_source_with_retry "Highway" "https://github.com/google/highway
     "2607d3b5b0113992fe84d3848859eae13b3b52c1" "$(fetchcontent_cache_dir_name "highway" "1.4.0")"
 
 ensure_shared_git_source_with_retry "Mbed TLS" "https://github.com/Mbed-TLS/mbedtls.git" \
-    "107ea89daaefb9867ea9121002fbbdf926780e98" "$(fetchcontent_cache_dir_name "mbedtls" "107ea89daaefb9867ea9121002fbbdf926780e98")"
+    "82e69999f91126589a28b70dd75b69fbcabe2711" "$(fetchcontent_cache_dir_name "mbedtls" "82e69999f91126589a28b70dd75b69fbcabe2711")"
 
 ensure_shared_git_source_with_retry "SheenBidi" "https://github.com/Tehreer/SheenBidi.git" \
     "c0aa79da5b5ff44bd2cbd9ce92963f81e4de6b1e" "$(fetchcontent_cache_dir_name "sheenbidi" "v3.0.0")"
