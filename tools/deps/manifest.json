@@ -1252,12 +1252,12 @@
       "name": "Oboe",
       "category": "audio",
       "license": "Apache-2.0",
-      "version": "1.11.0",
+      "version": "1.11.2",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/google/oboe.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "1.11.0"
+        "ref": "1.11.2"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
