@@ -1,6 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <pulp/view/waveform_editor.hpp>
+#include <pulp/view/overlay_dismissal.hpp>
+#include <pulp/view/pointer_dispatch.hpp>
+#include <memory>
 #include <pulp/view/waveform_file_loader.hpp>
 #include <pulp/audio/audio_file.hpp>
 #include <pulp/canvas/canvas.hpp>
@@ -122,6 +125,7 @@ TEST_CASE("WaveformFileLoader reports unreadable input and cancels a bounded rea
     REQUIRE(editor.selection_end() == 200);
     REQUIRE(editor.regions()[0].start_sample == 300);
     REQUIRE(loader.pump(512) == WaveformLoadState::loading);
+    CHECK(editor.load_error().empty());
 
     WaveformFileLoader replacement(editor);
     REQUIRE(replacement.open(path.string(), 0));
@@ -221,38 +225,97 @@ TEST_CASE("WaveformEditor zoom in/out", "[view][waveform_editor]") {
 }
 
 TEST_CASE("WaveformEditor zoom keeps the sample under the pointer", "[view][waveform_editor]") {
-    WaveformEditor editor;
+    View root;
+    root.set_bounds({0, 0, 800, 200});
+    auto child = std::make_unique<WaveformEditor>();
+    auto& editor = *child;
+    root.add_child(std::move(child));
     auto data = make_sine(1000);
     editor.set_audio_data(data.data(), 1000, 100.0f);
-    editor.set_bounds({0, 0, 400, 100});
+    editor.set_bounds({180, 20, 400, 100});
     editor.set_visible_range(100, 800);
 
-    MouseEvent wheel;
-    wheel.is_wheel = true;
-    wheel.position = {100, 50};
-    wheel.scroll_delta_y = -60;
-    editor.on_mouse_event(wheel);
-
+    SECTION("wheel") {
+        deliver_mouse_wheel(root, {280, 70}, 0, -1, {});
+    }
+    SECTION("pinch") {
+        GestureEvent pinch;
+        pinch.phase = GesturePhase::changed;
+        pinch.position = {280, 70};
+        pinch.delta_scale = 0.25f;
+        auto* target = route_passive_pointer(root, pinch.position).target;
+        REQUIRE(target == &editor);
+        target->on_gesture_event(pinch);
+    }
     REQUIRE(editor.visible_length() < 800);
-    const auto anchored = editor.visible_start() + editor.visible_length() / 4;
-    REQUIRE(anchored == Catch::Approx(300).margin(2));
-
-    const auto before_pinch = editor.visible_length();
-    const auto pinch_anchor = editor.visible_start() + before_pinch * 3 / 4;
-    GestureEvent pinch;
-    pinch.phase = GesturePhase::changed;
-    pinch.position = {300, 50};
-    pinch.delta_scale = 0.25f;
-    editor.on_gesture_event(pinch);
-    REQUIRE(editor.visible_length() < before_pinch);
-    REQUIRE(editor.visible_start() + editor.visible_length() * 3 / 4 ==
-            Catch::Approx(pinch_anchor).margin(2));
+    REQUIRE(editor.visible_start() + editor.visible_length() / 4.0 == Catch::Approx(300).margin(1));
 
     const auto stable_start = editor.visible_start();
     const auto stable_length = editor.visible_length();
     editor.zoom_at(std::numeric_limits<float>::quiet_NaN(), 2.0f);
     REQUIRE(editor.visible_start() == stable_start);
     REQUIRE(editor.visible_length() == stable_length);
+}
+
+TEST_CASE("WaveformEditor small zoom steps leave the minimum", "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 100, 40});
+    auto data = make_sine(1000);
+    editor.set_audio_data(data.data(), 1000, 100.0f);
+    editor.set_visible_range(0, 16);
+    for (int length : {17, 18}) {
+        editor.zoom_at(0, 0.97f);
+        CHECK(editor.visible_length() == length);
+    }
+    editor.set_sample_detail_enabled(true);
+    editor.set_visible_range(0, 2);
+    editor.zoom_at(0, 0.97f);
+    CHECK(editor.visible_length() == 3);
+    editor.zoom_at(0, 1.01f);
+    CHECK(editor.visible_length() == 2);
+}
+
+TEST_CASE("WaveformEditor waits for movement and chooses the nearest edge",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 100, 40});
+    auto data = make_sine(1000);
+    editor.set_audio_data(data.data(), 1000, 100.0f);
+    editor.set_selection(100, 200);
+    editor.add_region({400, 440, "Short"});
+    editor.add_region({440, 550, "Next"});
+    editor.add_marker(750);
+    int changes = 0;
+    editor.on_selection_changed = [&](int, int) { ++changes; };
+    editor.on_regions_changed = [&] { ++changes; };
+    auto send = [&](MousePhase phase, float x) {
+        MouseEvent event;
+        event.phase = phase;
+        event.position = {x, 20};
+        editor.on_mouse_event(event);
+    };
+    for (float x : {13.f, 38.f, 78.f}) {
+        send(MousePhase::press, x);
+        send(MousePhase::release, x);
+        send(MousePhase::press, x);
+        send(MousePhase::drag, x + 1);
+        send(MousePhase::release, x + 1);
+    }
+    CHECK(changes == 0);
+    CHECK(editor.selection_start() == 100);
+    CHECK(editor.regions()[0].start_sample == 400);
+    CHECK(editor.regions()[2].start_sample == 750);
+    SECTION("right drag extends the left slice") {
+        send(MousePhase::press, 43);
+        send(MousePhase::release, 50);
+        CHECK(editor.regions()[0].end_sample == 500);
+    }
+    SECTION("left drag extends the right slice") {
+        send(MousePhase::press, 44);
+        send(MousePhase::release, 39);
+        CHECK(editor.regions()[1].start_sample == 390);
+    }
+    CHECK(changes == 1);
 }
 
 TEST_CASE("WaveformEditor zoom to fit", "[view][waveform_editor]") {

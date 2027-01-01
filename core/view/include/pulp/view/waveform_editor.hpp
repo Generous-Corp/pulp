@@ -5,6 +5,7 @@
 
 #include <pulp/view/view.hpp>
 #include <pulp/view/input_events.hpp>
+#include <pulp/view/pointer_dispatch.hpp>
 #include <pulp/view/waveform_editor_primitives.hpp>
 #include <pulp/canvas/canvas.hpp>
 #include <vector>
@@ -118,8 +119,10 @@ public:
             ++peak.count;
             ++loaded_samples_;
         }
-        if (accepted > 0)
+        if (accepted > 0) {
+            load_error_.clear();
             request_repaint();
+        }
     }
 
     void finish_loading() {
@@ -128,6 +131,8 @@ public:
                                                             : WaveformLoadState::error;
         if (load_state_ == WaveformLoadState::error)
             load_error_ = "Audio file ended early";
+        else if (load_state_ == WaveformLoadState::complete)
+            load_error_.clear();
         request_repaint();
     }
     void cancel_loading() {
@@ -553,7 +558,7 @@ public:
         if (event.is_wheel) {
             if (std::isfinite(event.scroll_delta_y) && event.scroll_delta_y != 0.0f) {
                 const float gain = event.scroll_precise ? 0.01f : 0.2f;
-                zoom_at(event.position.x,
+                zoom_at(local_zoom_x(event.position),
                         std::exp(std::clamp(-event.scroll_delta_y * gain, -2.0f, 2.0f)));
             }
             return;
@@ -575,7 +580,14 @@ public:
         int sample = x_to_sample(event.position.x, b);
 
         if (is_press) {
-            drag_target_ = hit_edge(event.position.x, b);
+            if (loaded_samples() > 0 && load_state_ != WaveformLoadState::error &&
+                !load_error_.empty()) {
+                load_error_.clear();
+                request_repaint();
+            }
+            edge_press_x_ = event.position.x;
+            edge_moved_ = false;
+            drag_target_ = hit_edge(edge_press_x_, b);
             if (drag_target_ != DragTarget::none) {
                 dragging_ = true;
                 return;
@@ -583,24 +595,29 @@ public:
             drag_anchor_ = (event.isShiftDown() && has_selection()) ? selection_start() : sample;
             set_selection_impl(drag_anchor_, sample, true);
             dragging_ = true;
-        } else if (is_drag && dragging_) {
-            if (drag_target_ == DragTarget::none)
+        } else if (dragging_) {
+            if (drag_target_ == DragTarget::none) {
                 set_selection_impl(drag_anchor_, sample, true);
-            else
-                move_edge(sample);
-        } else if (is_release && dragging_) {
-            if (drag_target_ == DragTarget::none)
-                set_selection_impl(drag_anchor_, sample, true);
-            else
-                move_edge(sample);
-            dragging_ = false;
-            drag_target_ = DragTarget::none;
+            } else {
+                const float dx = event.position.x - edge_press_x_;
+                if (!edge_moved_ && std::abs(dx) >= 3.0f) {
+                    drag_target_ = hit_edge(edge_press_x_, b, dx);
+                    edge_moved_ = true;
+                }
+                if (edge_moved_)
+                    move_edge(sample);
+            }
+            if (is_release) {
+                dragging_ = false;
+                drag_target_ = DragTarget::none;
+            }
         }
     }
 
     void on_gesture_event(const GestureEvent& event) override {
         if (event.phase == GesturePhase::changed && std::isfinite(event.delta_scale)) {
-            zoom_at(event.position.x, std::exp(std::clamp(event.delta_scale * 3.0f, -2.0f, 2.0f)));
+            zoom_at(local_zoom_x(event.position),
+                    std::exp(std::clamp(event.delta_scale * 3.0f, -2.0f, 2.0f)));
         }
         View::on_gesture_event(event);
     }
@@ -658,6 +675,8 @@ public:
     bool dragging_ = false;
     DragTarget drag_target_ = DragTarget::none;
     size_t drag_region_ = 0;
+    float edge_press_x_ = 0;
+    bool edge_moved_ = false;
     bool follow_playhead_ = false;
     bool time_ruler_visible_ = false;
     bool loudness_body_visible_ = false;
@@ -671,27 +690,46 @@ public:
                                  : audio_data_[index];
     }
 
-    DragTarget hit_edge(float x, const Rect& b) {
-        constexpr float tolerance = 6.0f;
-        if (has_selection() && std::abs(x - sample_to_x(selection_start_, b)) <= tolerance)
-            return DragTarget::selection_start;
-        if (has_selection() && std::abs(x - sample_to_x(selection_end_, b)) <= tolerance)
-            return DragTarget::selection_end;
+    // Wheel and magnify arrive in window coordinates. Press and drag are already local.
+    float local_zoom_x(Point position) {
+        View* root = this;
+        while (root->parent())
+            root = root->parent();
+        return point_to_local(position, this, root).x;
+    }
+
+    DragTarget hit_edge(float x, const Rect& b, float dx = 0) {
+        float nearest = 6.0f;
+        DragTarget best = DragTarget::none;
+        auto consider = [&](int sample, DragTarget target, size_t index = 0) {
+            const float distance = std::abs(x - sample_to_x(sample, b));
+            const bool start =
+                target == DragTarget::selection_start || target == DragTarget::region_start;
+            const bool end =
+                target == DragTarget::selection_end || target == DragTarget::region_end;
+            // On a shared boundary extend the slice in the direction of the drag.
+            if (distance > nearest || (distance == nearest && best != DragTarget::none &&
+                                       !(start && dx < 0) && !(end && dx > 0)))
+                return;
+            best = target;
+            nearest = distance;
+            drag_region_ = index;
+        };
+        if (has_selection()) {
+            consider(selection_start_, DragTarget::selection_start);
+            consider(selection_end_, DragTarget::selection_end);
+        }
         for (size_t i = 0; i < regions_.size(); ++i) {
             const auto& region = regions_[i];
-            if (region.start_sample == region.end_sample && !markers_visible_)
-                continue;
-            if (std::abs(x - sample_to_x(region.start_sample, b)) <= tolerance) {
-                drag_region_ = i;
-                return region.start_sample == region.end_sample ? DragTarget::marker
-                                                                : DragTarget::region_start;
-            }
-            if (std::abs(x - sample_to_x(region.end_sample, b)) <= tolerance) {
-                drag_region_ = i;
-                return DragTarget::region_end;
+            if (region.start_sample == region.end_sample) {
+                if (markers_visible_)
+                    consider(region.start_sample, DragTarget::marker, i);
+            } else {
+                consider(region.start_sample, DragTarget::region_start, i);
+                consider(region.end_sample, DragTarget::region_end, i);
             }
         }
-        return DragTarget::none;
+        return best;
     }
 
     void move_edge(int sample) {
@@ -751,6 +789,7 @@ public:
         playhead_ = std::clamp(playhead_, 0, total_samples_);
         drag_anchor_ = std::clamp(drag_anchor_, 0, total_samples_);
         dragging_ = false;
+        drag_target_ = DragTarget::none;
         for (auto& region : regions_) {
             region.start_sample = std::clamp(region.start_sample, 0, total_samples_);
             region.end_sample = std::clamp(region.end_sample, 0, total_samples_);

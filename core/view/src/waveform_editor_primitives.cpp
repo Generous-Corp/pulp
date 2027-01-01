@@ -180,7 +180,8 @@ void WaveformViewport::zoom_at(float x, double factor) {
         std::clamp(static_cast<double>(x - bounds.x) / static_cast<double>(bounds.width), 0.0, 1.0);
     const auto anchor =
         static_cast<double>(visible_start) + fraction * static_cast<double>(visible_length);
-    const auto proposed = std::round(static_cast<double>(visible_length) / factor);
+    const double scaled = static_cast<double>(visible_length) / factor;
+    const auto proposed = factor < 1.0 ? std::ceil(scaled) : std::floor(scaled);
     const auto min_length =
         std::clamp(std::max<int64_t>(1, min_visible_length), int64_t{1}, total_samples);
     const auto new_length = static_cast<int64_t>(
