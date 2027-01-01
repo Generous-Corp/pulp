@@ -434,7 +434,10 @@ impl InstallPlan {
     /// Propagates [`current_executable_path`] failures.
     pub fn from_version(version: &str) -> Result<Self> {
         let (asset, url) = upgrade_url_for(version, current_platform(), current_arch());
-        let self_path = current_executable_path()?;
+        // A writer must never fall back to the unresolved launcher alias.
+        let self_path = current_executable_path()?
+            .canonicalize()
+            .map_err(|e| CliError::Other(format!("could not resolve installation: {e}")))?;
         let cpp_path = sibling_cpp_path(&self_path);
         let mcp_path = sibling_mcp_path(&self_path);
         Ok(Self {
@@ -850,6 +853,43 @@ fn rollback_install_published(published: &mut Vec<PublishedInstallPath>) -> bool
     rollback_failed
 }
 
+// Reserve one installation, including rollback. Never retire another
+// process's reservation or guess whether an interrupted swap committed.
+struct UpgradeReservation(PathBuf);
+
+impl Drop for UpgradeReservation {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+fn reserve_installation(root: &Path, plan: &InstallPlan) -> Result<UpgradeReservation> {
+    let lock = root.join(".pulp-upgrade.lock");
+    fs::create_dir(&lock).map_err(|error| CliError::Other(format!(
+        "Cannot reserve {}: {error}. Wait for any active upgrade. If it stopped, preserve the transaction backups, inspect the installed tools, then remove only the empty lock directory and retry.",
+        lock.display()
+    )))?;
+    let guard = UpgradeReservation(lock);
+    for tool in [
+        Some(&plan.self_path),
+        plan.cpp_path.as_ref(),
+        plan.mcp_path.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        match fs::symlink_metadata(tool) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Ok(meta) if meta.is_file() => continue,
+            _ => return Err(CliError::Other(format!(
+                "Unsafe tool destination {}. No tools were replaced. Move the conflicting entry aside and retry.",
+                tool.display()
+            ))),
+        }
+    }
+    Ok(guard)
+}
+
 fn install_extracted_with_observer<F>(
     plan: &InstallPlan,
     archive: &ExtractedArchive,
@@ -865,6 +905,7 @@ where
             plan.self_path.display()
         ))
     })?;
+    let _reservation = reserve_installation(install_dir, plan)?;
     let transaction = create_unique_install_transaction(install_dir)?;
     let staged_root = transaction.join("payloads");
     let backup_root = transaction.join("backups");

@@ -292,7 +292,7 @@ struct UpgradeArgs {
     /// Emit JSON output where applicable.
     #[arg(long)]
     json: bool,
-    /// Verify and install pulp, pulp-cpp and pulp-mcp together. Without this flag, only check.
+    /// Verify and install pulp, pulp-cpp and pulp-mcp beside the resolved launcher. Run one updater at a time.
     #[arg(long)]
     install: bool,
     /// Override the installed-version probe.

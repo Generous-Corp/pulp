@@ -3547,6 +3547,16 @@ pulp upgrade --install --to X.Y.Z                 # replace X.Y.Z with the relea
 pulp doctor --versions --json                     # verify the selected tools and project pin
 ```
 
+When the Rust launcher is a symlink, an upgrade follows it to the actual
+installation. The link and tools beside the link stay in place. A directory
+or symlink in a companion slot stops replacement. Inspect that entry before
+moving it aside. A failed probe can name a missing runtime library.
+
+Run one updater at a time. A second Rust upgrade to the same installation
+stops immediately. If a prior attempt left `.pulp-upgrade.lock`, confirm no
+updater is active, keep any transaction backups and inspect the installed
+tools. Remove only the empty lock directory before retrying.
+
 An upgrade checks the incoming `pulp`, `pulp-cpp` and `pulp-mcp` before
 replacing an installed tool. Missing, unusable or mixed current tools stop
 the upgrade. Retry with a complete archive for the host. The native engine

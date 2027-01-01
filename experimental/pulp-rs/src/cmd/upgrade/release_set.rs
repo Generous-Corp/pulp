@@ -46,7 +46,7 @@ fn probe(tool: &Path, flag: &str, home: &Path, timeout: Duration) -> io::Result<
         .env_remove("PULP_UPGRADE_INSTALL_TARBALL_DIR")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .group_spawn()?;
 
     // Read and wait together. A hung tool, excess output, or a child
@@ -65,15 +65,35 @@ fn probe(tool: &Path, flag: &str, home: &Path, timeout: Duration) -> io::Result<
             }
             Ok(data)
         })?;
+        // Drain even a noisy loader. Retain only a bounded single-line
+        // diagnostic so that a failed probe can name a missing library.
+        let mut errors = child
+            .inner()
+            .stderr
+            .take()
+            .ok_or_else(|| io::Error::other("no stderr"))?;
+        let detail = std::thread::Builder::new().spawn(move || {
+            let mut prefix = Vec::new();
+            errors.by_ref().take(1200).read_to_end(&mut prefix)?;
+            io::copy(&mut errors, &mut io::sink())?;
+            Ok::<_, io::Error>(
+                String::from_utf8_lossy(&prefix)
+                    .chars()
+                    .take(300)
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect::<String>(),
+            )
+        })?;
         let start = Instant::now();
         while start.elapsed() < timeout {
             if let Some(status) = child.try_wait()? {
-                if !status.success() {
-                    return Err(io::Error::other(format!(
-                        "version query exited with {status}"
-                    )));
-                }
-                if reader.is_finished() {
+                if reader.is_finished() && detail.is_finished() {
+                    if !status.success() {
+                        let message = detail.join().ok().and_then(|r| r.ok()).unwrap_or_default();
+                        return Err(io::Error::other(format!(
+                            "version query exited with {status} {message}"
+                        )));
+                    }
                     return reader
                         .join()
                         .map_err(|_| io::Error::other("version reader stopped"))?;

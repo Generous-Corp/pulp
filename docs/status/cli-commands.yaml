@@ -826,7 +826,7 @@ commands:
     args:
       - name: --install
         kind: flag
-        description: Verify the release archive and tool versions, then install. Omit --to to request the latest release.
+        description: Verify the archive and tool versions, then install in the resolved launcher directory. Run one updater at a time. Omit --to to request the latest release.
       - name: --check-only
         kind: flag
         description: Use a fresh cache when available. A stale or missing cache can trigger a network query.

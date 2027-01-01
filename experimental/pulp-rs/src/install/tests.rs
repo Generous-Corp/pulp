@@ -1261,6 +1261,42 @@ fn runtime_plan(bin_dir: &Path) -> InstallPlan {
 }
 
 #[test]
+fn another_upgrade_cannot_publish_between_siblings() {
+    let bin = tempfile::tempdir().unwrap();
+    let plan = runtime_plan(bin.path());
+    let make = |dir: &Path, bytes: &[u8]| {
+        fs::write(dir.join(pulp_basename()), bytes).unwrap();
+        fs::write(dir.join(cpp_basename()), bytes).unwrap();
+        locate_binaries_in_archive(dir).unwrap()
+    };
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let first = make(a.path(), b"first");
+    let second = make(b.path(), b"second");
+    let mut seen = 0;
+    install_extracted_with_observer(&plan, &first, |_| {
+        let error = install_extracted(&plan, &second).unwrap_err().to_string();
+        assert!(error.contains(".pulp-upgrade.lock"), "{error}");
+        assert!(
+            error.contains("remove only the empty lock directory"),
+            "{error}"
+        );
+        seen += 1;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(seen, 2);
+    let pair = [&plan.self_path, plan.cpp_path.as_ref().unwrap()];
+    for tool in pair {
+        assert_eq!(fs::read(tool).unwrap(), b"first");
+    }
+    install_extracted(&plan, &second).unwrap();
+    for tool in pair {
+        assert_eq!(fs::read(tool).unwrap(), b"second");
+    }
+}
+
+#[test]
 fn install_extracted_installs_the_shared_runtime_beside_its_binaries() {
     let bin_dir = tempfile::tempdir().unwrap();
     let arch_dir = tempfile::tempdir().unwrap();

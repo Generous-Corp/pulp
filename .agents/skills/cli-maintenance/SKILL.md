@@ -3272,6 +3272,9 @@ explicit `PULP_USE_CPP` rollback. `--install` uses
 before replacing any of them. Test with a copied launcher and a private
 `PULP_UPGRADE_INSTALL_TARBALL_DIR`. Always supply `--to X.Y.Z` in that test
 to avoid a release lookup. `PULP_UPDATE_CHECK_DISABLED=1` skips the install.
+Test a symlink to a disposable launcher with independent neighbors. Upgrades
+resolve it strictly, reserve the real installation and refuse unsafe tool
+slots. Keep a readable input stream on the parent to exercise probe isolation.
 
 The older C++ path lives in `tools/cli/cmd_upgrade.cpp` and
 calls `pulp::cli::pulp_upgrade_url_for()` from

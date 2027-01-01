@@ -19,7 +19,12 @@ fn identities(bin: &Path) -> Vec<(u64, Vec<u8>)> {
         .iter()
         .map(|name| {
             let path = bin.join(name);
-            (fs::metadata(&path).unwrap().ino(), fs::read(path).unwrap())
+            let file = if path.is_dir() {
+                path.join("user-data")
+            } else {
+                path.clone()
+            };
+            (fs::metadata(&path).unwrap().ino(), fs::read(file).unwrap())
         })
         .collect()
 }
@@ -35,6 +40,22 @@ fn exercise(version: &str, fault: &str) {
     fs::copy(env!("CARGO_BIN_EXE_pulp"), &launcher).unwrap();
     for name in &TOOLS[1..] {
         script(&active.join(name), "exit 21");
+    }
+    let alias_dir = root.join("links");
+    let alias = alias_dir.join("pulp");
+    let via_link = fault.starts_with("alias");
+    if via_link {
+        fs::create_dir(&alias_dir).unwrap();
+        symlink(&launcher, &alias).unwrap();
+        for name in &TOOLS[1..] {
+            fs::write(alias_dir.join(name), b"neighbor").unwrap();
+        }
+    }
+    if fault == "directory" {
+        let dir = active.join("pulp-mcp");
+        fs::remove_file(&dir).unwrap();
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("user-data"), b"keep").unwrap();
     }
     let before = identities(&active);
     let check = r#"test -z "${PULP_RS_CLI_VERSION:-}${PULP_RS_CPP_BINARY:-}"
@@ -53,7 +74,11 @@ if read -r _; then exit 57; fi"#;
     let cpp = incoming.join("pulp-cpp");
     let server = incoming.join("pulp-mcp");
     match fault {
-        "mixed" => script(&cpp, "echo 'Pulp SDK version: 1.329.0'"),
+        "mixed" | "alias-mixed" => script(&cpp, "echo 'Pulp SDK version: 1.329.0'"),
+        "loader" => script(
+            &cpp,
+            r"printf 'missing libexample.so\n\033[31m%09000d' 0 >&2; exit 127",
+        ),
         "wrong-launcher" => script(&incoming.join("pulp"), "echo 1.329.0"),
         "wrong-server" => script(&server, "echo 'pulp-mcp 1.329.0'"),
         "empty" => fs::write(&server, "").unwrap(),
@@ -84,12 +109,15 @@ if read -r _; then exit 57; fi"#;
             fs::remove_file(&cpp).unwrap();
             script(&incoming.join("pulp"), "exit 42");
         }
-        "complete" => {}
+        "complete" | "alias" | "directory" => {}
         _ => unreachable!(),
     }
     let marker = root.join("pending-upgrade");
     fs::write(&marker, "sentinel").unwrap();
-    let output = Command::new(&launcher)
+    let input = root.join("input");
+    fs::write(&input, b"a probe must not consume launcher input\n").unwrap();
+    let output = Command::new(if via_link { &alias } else { &launcher })
+        .stdin(fs::File::open(input).unwrap())
         .env_clear()
         .env("PATH", &active)
         .env("HOME", root)
@@ -105,9 +133,26 @@ if read -r _; then exit 57; fi"#;
         .unwrap();
     let err = String::from_utf8_lossy(&output.stderr);
     let out = String::from_utf8_lossy(&output.stdout);
+    if via_link {
+        assert_eq!(fs::read_link(&alias).unwrap(), launcher);
+        for name in &TOOLS[1..] {
+            assert_eq!(fs::read(alias_dir.join(name)).unwrap(), b"neighbor");
+        }
+    }
+    if fault == "loader" {
+        assert!(
+            err.contains("127") && err.contains("missing libexample.so"),
+            "{err}"
+        );
+        assert!(!err.contains('\u{1b}') && err.len() < 600, "{err}");
+    }
+    if fault == "directory" {
+        assert!(active.join("pulp-mcp").is_dir());
+        assert!(err.contains("Unsafe tool destination"), "{err}");
+    }
     let good = matches!(
         fault,
-        "complete" | "before-version-flag" | "legacy" | "dual"
+        "complete" | "alias" | "before-version-flag" | "legacy" | "dual"
     );
     assert_eq!(
         output.status.code(),
@@ -172,6 +217,22 @@ fn verifies_unexpected_companions_in_an_old_archive() {
     exercise("0.77.0", "mixed");
     exercise("0.77.0", "wrong-server");
     exercise("0.101.0", "wrong-server");
+}
+
+#[test]
+fn launcher_link_changes_only_the_real_installation() {
+    exercise("1.330.0", "alias");
+    exercise("1.330.0", "alias-mixed");
+}
+
+#[test]
+fn refuses_a_directory_in_a_tool_slot() {
+    exercise("1.330.0", "directory");
+}
+
+#[test]
+fn reports_a_bounded_loader_failure() {
+    exercise("1.330.0", "loader");
 }
 
 #[test]
