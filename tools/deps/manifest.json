@@ -1866,12 +1866,12 @@
       "source_kind": "fetchcontent",
       "repository": "https://github.com/mrdoob/three.js.git",
       "upstream": {
-        "kind": "git-branch",
-        "ref": "dev"
+        "kind": "git-tag",
+        "ref": "r183"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
-      "notes": "Pinned native WebGPU runtime for demos, tests, and installed-SDK consumers. Fetched or supplied through PULP_THREEJS_RUNTIME_DIR when PULP_ENABLE_THREEJS_RUNTIME is enabled (the default when GPU support is enabled), then staged under share/pulp/threejs.",
+      "notes": "Pinned native WebGPU runtime for demos, tests, and installed-SDK consumers. Fetched or supplied through PULP_THREEJS_RUNTIME_DIR when PULP_ENABLE_THREEJS_RUNTIME is enabled (the default when GPU support is enabled), then staged under share/pulp/threejs. Vellum vendors the same revision under assets/threejs, so move both together.",
       "source_files": [
         "CMakeLists.txt"
       ]
