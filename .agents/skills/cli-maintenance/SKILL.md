@@ -289,6 +289,13 @@ for a validated completed measurement: recipe runtime exceptions, invalid
 internal results, and artifact-publication failures are typed `unverified`
 results with exit 2 when `--json` is requested.
 
+For STFT, distinguish software adapter refusal from a forced policy before
+interpreting exit 2. A refused software renderer such as Windows WARP reports
+`stft_software_adapter_refused` and `unverified` on all four stages. Forced
+policy returns `stft_forced_software` or `stft_forced_unavailable` with
+`unavailable` before adapter selection. Check that no stage completed work.
+Neither case measures GPU performance.
+
 The Rust front delegates to its matched `pulp-cpp` sibling. The
 `pulp_gpu_probe` MCP tool must spawn that sibling with an argv API rather than a
 shell string, preserve typed exit 0/1/2 evidence, bind a requested negative
