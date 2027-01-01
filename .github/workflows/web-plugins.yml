@@ -482,6 +482,9 @@ jobs:
       - name: web-player unit tests (incl. gpu-ring byte-identity + inertness)
         run: npm --prefix packages/pulp-web-player test
 
+      - name: WAM browser glue byte parity
+        run: python3 tools/web/sync_glue.py
+
       - name: gpu-ring semantics (drops, expiries, stale wets, Engine flip)
         run: node examples/web-demos/gpu-audio/js/gpu-ring.test.mjs
 
