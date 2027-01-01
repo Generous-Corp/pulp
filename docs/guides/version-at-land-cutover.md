@@ -417,7 +417,12 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     `PULP_BUMP_COALESCE_MINUTES` old (default 120; `0` disables), measured from
     the bump commit's time. A surface that now needs a higher version than the
     head carries (a new surface, or patch to minor) updates at once, as does a
-    `release_now: true` dispatch. The `*/15` scheduled drain acts on the window
+    `release_now: true` dispatch. If main leaves a capability counter pending,
+    the drain refreshes the open SDK bump immediately, even if the original
+    cut needed no counter edits. It checks the queue again before pushing
+    and leaves a queued PR alone. Admission can still happen between that
+    read and the push because the Git lease checks only the branch tip.
+    The `*/15` scheduled drain acts on the window
     ending. A head that lands before its update is still correct for
     everything up to its cut; the drain after its merge bumps the rest.
   - **Dead-end bump PR.** A standing bump PR that was ejected from the merge

@@ -1708,6 +1708,87 @@ class StandingBumpPrTest(unittest.TestCase):
         self.assertEqual(status, "pr-updated")
         self.assertNotEqual(self._tip(), carried)
 
+    def _merge_header_after_cut(self):
+        cfg = replace(self._cfg(), writer_allowed_globs=CONFIG.writer_allowed_globs)
+        self._cfg = lambda: cfg
+        work = self.root / "header"
+        _git(self.origin, "clone", "-q", str(self.origin), str(work))
+        self._config(work)
+        script = work / val.CAPABILITY_SCRIPT
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("""
+import json, sys
+from pathlib import Path
+header = Path("core/runtime/include/pulp/api.hpp")
+record = Path("docs/status/agent-capabilities.json")
+inventory = 274 if "new_api" in header.read_text(encoding="utf-8") else 273
+if "--assign-pending" in sys.argv:
+    record.write_text(str(inventory), encoding="utf-8")
+value = int(record.read_text(encoding="utf-8"))
+state = "assigned" if value == inventory else "pending"
+if "--status" in sys.argv:
+    print(json.dumps({"inventory_version": {"state": state, "value": value},
+                      "manifest_revision": {"state": "assigned", "value": 103}}))
+elif "--require-assigned" in sys.argv:
+    sys.exit(int(state == "pending"))
+""", encoding="utf-8")
+        header = work / "core/runtime/include/pulp/api.hpp"
+        header.parent.mkdir(parents=True, exist_ok=True)
+        header.write_text("void api();\n", encoding="utf-8")
+        record = work / "docs/status/agent-capabilities.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text("273", encoding="utf-8")
+        _git(work, "add", "--", str(script), str(header), str(record))
+        _git(work, "commit", "-qm", "feat: expose public API")
+        _git(work, "push", "-q", "origin", "HEAD:main")
+        self.assertEqual(self._drain(_FakeGh())[0], "pr-opened")
+        tip = self._tip()
+        self.assertEqual(_git(self.origin, "rev-parse", f"{tip}^"), _git(work, "rev-parse", "HEAD"))
+        _git(work, "fetch", "-q", "origin", val.BUMP_BRANCH)
+        _git(work, "checkout", "-q", "--detach", tip)
+        self._check_assignment(work, 0)
+        _git(work, "checkout", "-qb", "header", "main")
+        header.write_text("void api();\nvoid new_api();\n", encoding="utf-8")
+        _git(work, "commit", "-qam", "feat: extend public API")
+        _git(work, "checkout", "-q", "main")
+        _git(work, "merge", "-q", "--no-ff", "header", "-m", "Merge public API change")
+        _git(work, "push", "-q", "origin", "HEAD:main")
+        _git(work, "merge", "-q", "--no-ff", tip, "-m", "Preview standing bump")
+        self._check_assignment(work, 1)
+        return work, tip
+
+    def _check_assignment(self, work, expected):
+        result = subprocess.run([sys.executable, val.CAPABILITY_SCRIPT, "--require-assigned"],
+                                cwd=work, capture_output=True)
+        self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_header_merge_refreshes_assigned_bump_inside_window(self):
+        work, tip = self._merge_header_after_cut()
+        fake = _FakeGh(open_prs=1, covers=False)
+        status, _ = self._drain(fake, coalesce_window=120, now=self._tip_time() + 60)
+        self.assertEqual(status, "pr-updated")
+        self.assertNotEqual(self._tip(), tip)
+        _git(work, "fetch", "-q", "origin", val.BUMP_BRANCH)
+        _git(work, "checkout", "-q", "--detach", "FETCH_HEAD")
+        self._check_assignment(work, 0)
+        self.assertEqual(self._branch_cmake_version(val.BUMP_BRANCH), "0.2.0")
+
+    def test_queued_during_rebuild_keeps_head_and_body(self):
+        _, tip = self._merge_header_after_cut()
+        fake = _FakeGh(open_prs=1, covers=False)
+        with unittest.mock.patch.object(val, "_bump_pr_liveness", side_effect=[
+                ("progressing", "pending"), ("queued", "the bump PR is in the merge queue")]):
+            self.assertEqual(self._drain(fake)[0], "stale-wait")
+        self.assertEqual(self._tip(), tip)
+        self.assertFalse(fake.did("api", "--method", "PATCH"))
+
+    def test_unusable_head_or_failed_ancestry_is_unknown(self):
+        head = _git(self.clone, "rev-parse", "HEAD")
+        for oid in ("HEAD", head[:12], 123, "f" * len(head)):
+            reply = subprocess.CompletedProcess([], 0, stdout=json.dumps({"headRefOid": oid}))
+            with self.subTest(oid=oid), unittest.mock.patch.object(val, "_gh", return_value=reply):
+                self.assertIsNone(val._bump_pr_covers(self.clone, "1", head))
+
     def test_a_capability_landing_leaves_a_head_without_an_assignment_held(self) -> None:
         """Control: the same landing cannot doom a bump that assigns no
         capability counter, so the window still spaces its updates."""
