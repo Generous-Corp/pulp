@@ -111,3 +111,24 @@ fn version_human_lane_prints_cli_and_plugin() {
     assert!(s.contains("pulp v0.37.0"));
     assert!(s.contains("Claude plugin: v0.12.0"));
 }
+
+// tools/install/install.sh and install.ps1 print "Installed: pulp <this>".
+#[test]
+fn version_flag_prints_only_the_number() {
+    let tmp_home = tempfile::tempdir().unwrap();
+    for flag in ["--version", "-V"] {
+        let output = assert_cmd::Command::cargo_bin("pulp")
+            .unwrap()
+            .arg(flag)
+            .current_dir(tmp_home.path())
+            .env("PULP_HOME", tmp_home.path())
+            .env("HOME", tmp_home.path())
+            .env("PULP_RS_NO_FALLTHROUGH", "1")
+            .env("PULP_RS_CLI_VERSION", "0.37.0")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flag}");
+        let printed = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(printed.trim_end(), "0.37.0");
+    }
+}

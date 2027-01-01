@@ -189,6 +189,15 @@ boundary::HostTransport decode_clap_transport(const clap_event_transport_t* tr,
         transport.time_sig_denominator = static_cast<int>(tr->tsig_denom);
     }
 
+    // CLAP has no flag for `bar_start`, and a host without a meter leaves it
+    // zero, so it needs both timelines. The shared mapper also refuses a value
+    // the playhead does not lie in.
+    if ((flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE) &&
+        (flags & CLAP_TRANSPORT_HAS_TIME_SIGNATURE)) {
+        transport.validity.set(TransportField::BarStart);
+        transport.bar_start_beats = static_cast<double>(tr->bar_start) / CLAP_BEATTIME_FACTOR;
+    }
+
     // Cycle / loop range. CLAP gates this on CLAP_TRANSPORT_IS_LOOP_ACTIVE;
     // loop_start_beats / loop_end_beats are CLAP fixed-point `clap_beattime` so
     // they convert through the same factor as song_pos_beats. Mark the range
@@ -304,6 +313,9 @@ bool clap_init(const clap_plugin_t* plugin) {
         state::ListenerThread::Audio);
     self->processor->set_state_store(&self->store);
     self->processor->define_parameters(self->store);
+    // The host discovers initial labels in its first parameter enumeration.
+    self->reported_display_revision.store(self->store.parameter_display_revision(),
+                                          std::memory_order_relaxed);
     self->editor_factory = self->processor->editor_factory();
     request_editor_prewarm(*self->processor);
 
@@ -415,12 +427,22 @@ bool clap_init(const clap_plugin_t* plugin) {
         runtime::log_info("CLAP: UMP sidecar enabled for '{}'", desc.name);
     }
 
+    // Last, so a flag raised while the processor was being built or wired up is
+    // not reported to the host as an edit. request_callback is thread-safe in
+    // CLAP; mark_dirty then happens in clap_on_main_thread.
+    self->state_keeper.start();
+    self->state_dirty.start(*self->processor, [self] {
+        if (self->host && self->host->request_callback)
+            self->host->request_callback(self->host);
+    });
+
     runtime::log_debug("CLAP: initialized '{}'", desc.name);
     return true;
 }
 
 void clap_destroy(const clap_plugin_t* plugin) {
     auto* self = get_self(plugin);
+    self->state_dirty.stop();
     if (self->processor)
         self->param_events_monitor.report(*self->processor);
     self->owner_alive.retire();
@@ -1379,6 +1401,9 @@ static void clap_phase_run_processor(
         } else {
             self->processor->process(process_buffers, midi_in, midi_out, ctx);
         }
+        // Tracking must use the same sample-ordered stream that is emitted
+        // below. A processor may append events in a different order.
+        midi_out.sort();
         if (self->panic_state)
             self->panic_state->observe_midi_out(midi_out);
         if (!native_f64 && main_output_f64 && process->audio_outputs_count > 0 &&
@@ -1784,9 +1809,10 @@ static void clap_phase_request_callback(PulpClapPlugin* self) {
     // RT-safe by contract and defaults to false, so plugins that don't need it
     // pay one non-virtual-dispatch-free false per block.
     if (self->host && self->host->request_callback && self->processor &&
-        (self->processor->latency_change_pending() || self->processor->tail_change_pending() ||
-         self->processor->note_names_change_pending() ||
-         self->processor->non_realtime_tick_pending() || self->program_router.has_pending())) {
+        (self->request_display_callback() || self->processor->latency_change_pending() ||
+         self->processor->tail_change_pending() || self->processor->note_names_change_pending() ||
+         self->processor->non_realtime_tick_pending() || self->processor->state_dirty_pending() ||
+         self->program_router.has_pending())) {
         self->host->request_callback(self->host);
     }
 }
@@ -2021,10 +2047,17 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
     // Build one ProcessBusBufferView per routed output bus. Index 0 is the
     // main output (already wired into output_view above); each subsequent entry
     // wires the host's aux output channel pointers into per-bus storage.
+    // A processor that declares no output bus (a MIDI effect) still gets an
+    // active main output with no channels: the default ProcessBuffers process()
+    // returns when main_output() is null, so without it the processor would
+    // never run. Same shape as the AU v2 MIDI processor.
+    const bool no_declared_output = self->declared_output_bus_count == 0;
+    const bool main_output_active = process->audio_outputs_count > 0 || no_declared_output;
+    const uint32_t processor_output_buses = no_declared_output ? 1u : routed_output_buses;
     auto& output_buses = self->rt_output_buses;
     output_buses[0] = {
-        .info = {"Main Out", 0, BusDirection::Output, BusRole::Main,
-                 out_channels, false, process->audio_outputs_count > 0},
+        .info = {"Main Out", 0, BusDirection::Output, BusRole::Main, out_channels, false,
+                 main_output_active},
         .buffer = output_view,
     };
     for (uint32_t b = 1; b < routed_output_buses; ++b) {
@@ -2071,8 +2104,8 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
     }
     ProcessBuffers process_buffers{
         .inputs = ProcessBusBufferSet<const float>(input_buses),
-        .outputs = ProcessBusBufferSet<float>(
-            std::span(output_buses.data(), routed_output_buses)),
+        .outputs =
+            ProcessBusBufferSet<float>(std::span(output_buses.data(), processor_output_buses)),
     };
     bool has_host_f64 = main_input_f64 || main_output_f64 || sidechain_f64;
     bool all_active_routed_buses_are_f64 = true;
@@ -2106,8 +2139,8 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
     }};
     auto& output64_buses = self->rt_output64_buses;
     output64_buses[0] = {
-        .info = {"Main Out", 0, BusDirection::Output, BusRole::Main,
-                 out_channels, false, process->audio_outputs_count > 0},
+        .info = {"Main Out", 0, BusDirection::Output, BusRole::Main, out_channels, false,
+                 main_output_active},
         .buffer = output64_view,
     };
     for (uint32_t b = 1; b < routed_output_buses; ++b) {
@@ -2138,8 +2171,8 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
     }
     ProcessBuffers64 process_buffers64{
         .inputs = ProcessBusBufferSet<const double>(input64_buses),
-        .outputs = ProcessBusBufferSet<double>(
-            std::span(output64_buses.data(), routed_output_buses)),
+        .outputs =
+            ProcessBusBufferSet<double>(std::span(output64_buses.data(), processor_output_buses)),
     };
     const bool native_f64 =
         self->native_f64_enabled && has_host_f64 && all_active_routed_buses_are_f64;
@@ -2230,6 +2263,7 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
     // observe this block. In particular, a reset request retained across
     // bypass must keep tracker and allocator at the same boundary.
     if (render_lock && !bypassed) {
+        self->state_keeper.rendering();
         if (self->sidecar_reconcile_requested) {
             self->mpe.reset();
             self->sidecar_reconcile_requested = false;
@@ -2267,6 +2301,10 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
         clap_phase_bypass_passthrough(self, process, in_channels, out_channels,
                                       main_output_f64, original_num_samples);
         self->timing_block_skipped = true;
+        // The processor cannot end what it left sounding while it is bypassed.
+        // Not on a block merely held up by a state restore.
+        if (bypassed && self->panic_state)
+            self->panic_state->release_held(self->midi_out);
     } else {
         clap_phase_run_processor(self, process, process_buffers, process_buffers64,
                                  ctx, native_f64, out_channels, main_output_f64,
@@ -2493,10 +2531,19 @@ void clap_on_main_thread(const clap_plugin_t* plugin) {
         if (ext && ext->changed) ext->changed(self->host);
     }
 
+    if (self->state_dirty.take()) {
+        self->state_keeper.change_reported(true);
+        const auto* ext = static_cast<const clap_host_state_t*>(
+            self->host->get_extension(self->host, CLAP_EXT_STATE));
+        if (ext && ext->mark_dirty)
+            ext->mark_dirty(self->host);
+    }
+
     // This IS the control thread. Give a worker-less processor its non-RT pass
     // (SuperConvolver rebuilds the impulse response its `Size` parameter asked
     // for). Default no-op, so nothing changes for processors that don't opt in.
     self->processor->on_non_realtime_tick();
+    self->rescan_parameters_on_main_thread();
 }
 
 } // namespace pulp::format::clap_adapter
@@ -2518,7 +2565,9 @@ void clap_on_main_thread(const clap_plugin_t* plugin) {
 #include <pulp/runtime/log.hpp>
 
 #include <chrono>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 
 namespace pulp::format::clap_adapter {
@@ -2540,6 +2589,55 @@ LegacyClapGui& legacy_gui(PulpClapPlugin& plugin) {
 namespace pulp::format::clap_generic {
 
 using clap_adapter::legacy_gui;
+
+namespace {
+
+double gui_scale(const clap_adapter::LegacyClapGui& gui) noexcept {
+#if defined(__linux__)
+    return gui.scale_factor > 0.0 && std::isfinite(gui.scale_factor) ? gui.scale_factor : 1.0;
+#else
+    (void)gui;
+    return 1.0;
+#endif
+}
+
+uint32_t scale_size(uint32_t value, double scale) noexcept {
+    if (value == 0)
+        return 0;
+    const auto scaled = std::llround(static_cast<double>(value) * scale);
+    if (scaled <= 0)
+        return 1;
+    const auto max = static_cast<long long>(std::numeric_limits<uint32_t>::max());
+    return static_cast<uint32_t>(scaled > max ? max : scaled);
+}
+
+uint32_t unscale_size(uint32_t value, double scale) noexcept {
+    if (value == 0)
+        return 0;
+    const auto unscaled = std::llround(static_cast<double>(value) / scale);
+    if (unscaled <= 0)
+        return 1;
+    const auto max = static_cast<long long>(std::numeric_limits<uint32_t>::max());
+    return static_cast<uint32_t>(unscaled > max ? max : unscaled);
+}
+
+uint32_t host_width(const clap_adapter::LegacyClapGui& gui, uint32_t width) noexcept {
+    return scale_size(width, gui_scale(gui));
+}
+
+uint32_t host_height(const clap_adapter::LegacyClapGui& gui, uint32_t height) noexcept {
+    return scale_size(height, gui_scale(gui));
+}
+
+uint32_t view_width(const clap_adapter::LegacyClapGui& gui, uint32_t width) noexcept {
+    return unscale_size(width, gui_scale(gui));
+}
+
+uint32_t view_height(const clap_adapter::LegacyClapGui& gui, uint32_t height) noexcept {
+    return unscale_size(height, gui_scale(gui));
+}
+
+} // namespace
 
 bool gui_is_api_supported(const clap_plugin_t*, const char* api, bool is_floating) {
     if (pulp::format::detail::editor_launch_blocked_by_environment())
@@ -2581,7 +2679,9 @@ static bool request_host_resize(clap_adapter::PulpClapPlugin& plugin, uint32_t w
         gui = static_cast<const clap_host_gui_t*>(
             plugin.host->get_extension(plugin.host, CLAP_EXT_GUI));
     }
-    return gui && gui->request_resize && gui->request_resize(plugin.host, width, height);
+    const auto& state = legacy_gui(plugin);
+    return gui && gui->request_resize &&
+           gui->request_resize(plugin.host, host_width(state, width), host_height(state, height));
 }
 
 void install_editor_resize_handler(clap_adapter::PulpClapPlugin& plugin) {
@@ -2674,12 +2774,14 @@ bool gui_create(const clap_plugin_t* plugin, const char*, bool) {
     if (!p->processor || !p->processor->has_editor())
         return false;
 
+    p->state_keeper.window_probing(p->store, *p->processor);
     std::string editor_error;
     legacy_gui(*p).bridge = std::make_unique<ViewBridge>(
         *p->processor, p->store, p->owner_alive.capture(), ViewBridge::Options::hosted_editor());
     if (!legacy_gui(*p).bridge->open(&editor_error)) {
         runtime::log_error("CLAP editor: bridge->open failed ({})", editor_error);
         legacy_gui(*p).bridge.reset();
+        p->state_keeper.window_probe_cancel();
         return false;
     }
 
@@ -2690,6 +2792,14 @@ bool gui_create(const clap_plugin_t* plugin, const char*, bool) {
 
     legacy_gui(*p).editor_host = view::PluginViewHost::create(*legacy_gui(*p).bridge->view(), opts);
     if (legacy_gui(*p).editor_host) {
+        p->state_keeper.window_opened();
+#if defined(__linux__)
+        if (legacy_gui(*p).scale_stated)
+            legacy_gui(*p).editor_host->set_scale_factor(
+                static_cast<float>(legacy_gui(*p).scale_factor));
+        else
+            legacy_gui(*p).scale_factor = legacy_gui(*p).editor_host->scale_factor();
+#endif
         // Run editor automation, restore/reload, and scripted work per vsync.
         legacy_gui(*p).editor_host->set_idle_callback(
             make_editor_idle_pump(*legacy_gui(*p).bridge));
@@ -2726,6 +2836,7 @@ bool gui_create(const clap_plugin_t* plugin, const char*, bool) {
         runtime::log_error("CLAP editor: failed to create host");
         legacy_gui(*p).bridge->close();
         legacy_gui(*p).bridge.reset();
+        p->state_keeper.window_probe_cancel();
     }
     return legacy_gui(*p).editor_host != nullptr;
 }
@@ -2741,6 +2852,7 @@ void gui_destroy(const clap_plugin_t* plugin) {
     stop_native_gui_timer(*p);
     legacy_gui(*p).editor_parent_attached = false;
     legacy_gui(*p).gpu_surface_binding.reset();
+    legacy_gui(*p).fill.reset();
     legacy_gui(*p).editor_host.reset();
     if (legacy_gui(*p).bridge) {
         legacy_gui(*p).bridge->close();
@@ -2749,22 +2861,43 @@ void gui_destroy(const clap_plugin_t* plugin) {
     legacy_gui(*p).editor_visible = false;
 }
 
-bool gui_set_scale(const clap_plugin_t*, double) {
-    return false; // Cocoa uses logical pixels, no explicit scaling needed
+bool gui_set_scale(const clap_plugin_t* plugin, double scale) {
+#if defined(__linux__)
+    if (!plugin || !(scale > 0.0) || !std::isfinite(scale))
+        return false;
+    auto* p = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
+    if (!p || !p->processor)
+        return false;
+    auto& state = legacy_gui(*p);
+    state.scale_factor = scale;
+    state.scale_stated = true;
+    if (state.editor_host) {
+        state.editor_host->set_scale_factor(static_cast<float>(scale));
+        const auto size = state.editor_host->get_size();
+        if (size.width > 0 && size.height > 0)
+            (void)request_host_resize(*p, size.width, size.height);
+    }
+    return true;
+#else
+    (void)plugin;
+    (void)scale;
+    return false; // Apple and Windows retain their existing logical-pixel contract.
+#endif
 }
 
 bool gui_get_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* height) {
     auto* p = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
-    if (!p->processor)
+    if (!p || !p->processor || !width || !height)
         return false;
+    auto& state = legacy_gui(*p);
     if (legacy_gui(*p).bridge) {
         const auto& h = legacy_gui(*p).bridge->size_hints();
-        *width = h.preferred_width;
-        *height = h.preferred_height;
+        *width = host_width(state, h.preferred_width);
+        *height = host_height(state, h.preferred_height);
     } else {
         auto [w, ht] = p->processor->editor_size();
-        *width = w;
-        *height = ht;
+        *width = host_width(state, w);
+        *height = host_height(state, ht);
     }
     return true;
 }
@@ -2803,8 +2936,8 @@ bool gui_get_resize_hints(const clap_plugin_t* plugin, clap_gui_resize_hints_t* 
     const bool resizable = size_hints.min_width > 0 && size_hints.min_height > 0;
     const bool free_resize = resizable && size_hints.aspect_ratio <= 0.0;
     hints->preserve_aspect_ratio = !free_resize;
-    hints->aspect_ratio_width = size_hints.preferred_width;
-    hints->aspect_ratio_height = size_hints.preferred_height;
+    hints->aspect_ratio_width = host_width(legacy_gui(*p), size_hints.preferred_width);
+    hints->aspect_ratio_height = host_height(legacy_gui(*p), size_hints.preferred_height);
     return true;
 }
 
@@ -2818,6 +2951,9 @@ bool gui_adjust_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* hei
     if (size_hints.preferred_width == 0 || size_hints.preferred_height == 0) {
         return false;
     }
+    auto& state = legacy_gui(*p);
+    *width = view_width(state, *width);
+    *height = view_height(state, *height);
     // Free-resize contract: resizable (min>0) with aspect_ratio==0 means "any
     // ratio; drag freely within [min,max]". Clamp each axis independently, with NO
     // aspect snap, matching gui_get_resize_hints.preserve_aspect_ratio=false.
@@ -2832,6 +2968,8 @@ bool gui_adjust_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* hei
             *width = size_hints.max_width;
         if (size_hints.max_height > 0 && *height > size_hints.max_height)
             *height = size_hints.max_height;
+        *width = host_width(state, *width);
+        *height = host_height(state, *height);
         return true;
     }
     // Snap to the design aspect ratio, pick the largest box with the
@@ -2880,15 +3018,24 @@ bool gui_adjust_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* hei
         *height = size_hints.max_height;
         resnap();
     }
+    *width = host_width(state, *width);
+    *height = host_height(state, *height);
     return true;
 }
 
 bool gui_set_size(const clap_plugin_t* plugin, uint32_t width, uint32_t height) {
     auto* p = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
+    if (!p)
+        return false;
+    auto& state = legacy_gui(*p);
+    width = view_width(state, width);
+    height = view_height(state, height);
     if (legacy_gui(*p).bridge)
         legacy_gui(*p).bridge->resize(width, height);
     if (legacy_gui(*p).editor_host) {
         legacy_gui(*p).editor_host->set_size(width, height);
+        if (legacy_gui(*p).fill)
+            legacy_gui(*p).fill->set_host_size(width, height, width, height);
         return true;
     }
     return false;
@@ -2923,6 +3070,9 @@ bool gui_set_parent(const clap_plugin_t* plugin, const clap_window_t* window) {
 #endif
     if (attached && legacy_gui(*p).bridge) {
         legacy_gui(*p).editor_parent_attached = true;
+        // CLAP states sizes through set_size.
+        legacy_gui(*p).fill =
+            platform::fill_superview_on_resize(legacy_gui(*p).editor_host->native_handle());
         legacy_gui(*p).bridge->notify_attached();
         // Content-first: the first frame the host composites is the mounted
         // document (ViewBridge::prepare_first_frame()).

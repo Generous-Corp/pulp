@@ -6,6 +6,7 @@
    ".claude/commands/inspect.md",
    ".claude/commands/trace.md",
    ".github/workflows",
+   "CMakeLists.txt",
    "docs/status/cli-commands.yaml",
    "experimental/pulp-rs/src/cmd",
    "experimental/pulp-rs/src/cmd/trace.rs",

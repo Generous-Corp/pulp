@@ -29,6 +29,13 @@ unset(_pulp_core_format_group_libs)
 pulp_add_test_suite(pulp-test-wav-metadata GROUP pulp-test-group-cap-audio
     LIBRARIES pulp::audio)
 
+# Direct numeric coverage for the shared RIFF/RF64 chunk walk. Decoder and
+# layout-report tests exercise this code indirectly; this target pins the
+# cursor bounds, truncation warning and RF64 size resolution itself.
+pulp_add_test_suite(pulp-test-wave-layout GROUP pulp-test-group-cap-audio
+    SOURCES test_wave_layout.cpp
+    LIBRARIES pulp::audio)
+
 pulp_add_test_suite(pulp-test-offline-processor-edges GROUP pulp-test-group-cap-audio
     LIBRARIES pulp::audio)
 
@@ -61,6 +68,11 @@ pulp_test_data(pulp-test-audio-reader PATHS test/fixtures/fuzz/audio-decoder)
 pulp_add_test_suite(pulp-test-choc-wav-reader-patches
     LIBRARIES pulp::audio)
 pulp_test_data(pulp-test-choc-wav-reader-patches PATHS test/fixtures/fuzz/audio-decoder)
+
+# CHOC's JSON parser as the configure-time patches leave it: a string_view is
+# read only as far as its length.
+pulp_add_test_suite(pulp-test-choc-json-bounds-patch GROUP pulp-test-group-cap-audio
+    LIBRARIES pulp::audio)
 
 # System codec writer: AAC, ALAC and PCM written through ExtAudioFile (Apple)
 # or Media Foundation (Windows) read back as the source signal.
@@ -386,7 +398,9 @@ pulp_add_test_suite(pulp-test-headless GROUP pulp-test-group-cap-format
 if(APPLE AND NOT PULP_IOS)
     pulp_add_test_suite(pulp-test-standalone-persistence-mac
         SOURCES test_standalone_persistence_mac.mm
-        LIBRARIES ${PULP_TEST_STANDALONE})
+        LIBRARIES ${PULP_TEST_STANDALONE}
+        # Each case removes the shared user-defaults keys when it ends.
+        PROPERTIES RESOURCE_LOCK pulp_appkit_restoration_defaults)
 endif()
 pulp_add_test_suite(pulp-test-format-hardening GROUP pulp-test-group-cap-format
     LIBRARIES pulp::format)
@@ -558,6 +572,22 @@ if(PULP_HAS_CLAP)
         pulp::format-clap-core clap Catch2::Catch2WithMain)
     catch_discover_tests(pulp-test-clap-contract-editor)
 
+    # A real .clap module that a test loads, uses and closes at once.
+    if(APPLE)
+        add_library(pulp-test-clap-unload-module MODULE fixtures/clap_unload_module.cpp)
+        target_link_libraries(pulp-test-clap-unload-module PRIVATE pulp::format-clap-core clap)
+        add_library(pulp-test-unload-control-module MODULE fixtures/unload_control_module.cpp)
+        add_executable(pulp-test-clap-unload test_clap_unload.cpp)
+        target_link_libraries(pulp-test-clap-unload PRIVATE
+            clap Catch2::Catch2WithMain "-framework CoreFoundation")
+        target_compile_definitions(pulp-test-clap-unload PRIVATE
+            PULP_CLAP_UNLOAD_MODULE="$<TARGET_FILE:pulp-test-clap-unload-module>"
+            PULP_UNLOAD_CONTROL_MODULE="$<TARGET_FILE:pulp-test-unload-control-module>")
+        add_dependencies(pulp-test-clap-unload
+            pulp-test-clap-unload-module pulp-test-unload-control-module)
+        catch_discover_tests(pulp-test-clap-unload)
+    endif()
+
     # The same source built with the opt-in editor-automation extension, which
     # the plain executable above proves absent.
     add_executable(pulp-test-clap-contract-editor-automation test_clap_contract_editor.cpp)
@@ -707,7 +737,9 @@ if(PULP_HAS_CLAP)
             # the full matrix is a slow lane; the robustness test below is the
             # fast per-PR proof of the checker's own deadline and JSON output.
             set_tests_properties(clap-conformance-checker PROPERTIES
-                LABELS "format;clap;tools;slow" TIMEOUT 120)
+                LABELS "format;clap;tools;slow" TIMEOUT 120
+                # A virtual Mac cannot count instructions; see the script.
+                SKIP_RETURN_CODE 77)
             add_test(NAME clap-conformance-checker-robustness
                 COMMAND ${Python3_EXECUTABLE}
                     "${CMAKE_SOURCE_DIR}/tools/audio/clap-conformance/test_clap_conformance.py"
@@ -795,6 +827,18 @@ if(PULP_HAS_CLAP)
     # library's single translation unit.
     pulp_add_test_suite(pulp-test-adapter-boundary-parity GROUP pulp-test-group-cap-clap
         LIBRARIES pulp::format clap)
+endif()
+
+# Includes the legacy view's header first, which builds without the old view
+# layer do not have. PulpVellumUiInTreeTests.cmake retires it when the UI comes
+# from Vellum, so this site must ask there too.
+if(PULP_HAS_VST3 AND NOT PULP_ANDROID_UI_OFF)
+    add_executable(pulp-test-vst3-plug-view-header test_vst3_plug_view_header.cpp)
+    target_link_libraries(pulp-test-vst3-plug-view-header PRIVATE
+        pulp::format Catch2::Catch2WithMain)
+    target_compile_definitions(pulp-test-vst3-plug-view-header PRIVATE
+        PULP_VST3_GUI=1)
+    catch_discover_tests(pulp-test-vst3-plug-view-header)
 endif()
 
 if(PULP_HAS_VST3)

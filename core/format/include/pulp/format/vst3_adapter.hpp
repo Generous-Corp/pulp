@@ -28,6 +28,7 @@
 #include <pluginterfaces/base/ibstream.h>
 
 #include <pulp/events/plugin_main_thread.hpp>
+#include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/host_parameter_edit.hpp>
 #include <pulp/format/state_restore_gate.hpp>
@@ -81,9 +82,16 @@ class ContractPlugView;
 // the two must agree: a GUI-capable adapter linked against a non-GUI
 // vst3_plug_view.cpp leaves this symbol undefined at link time rather than
 // silently losing the editor.
-Steinberg::IPlugView* make_plug_view(Processor& processor,
-                                     state::StateStore& store,
-                                     runtime::AliveToken::Handle owner_alive);
+/// The size the host last gave an instance's editor, so that a view opened
+/// again takes it. Zero until a host has sized one.
+struct RememberedEditorSize {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
+Steinberg::IPlugView* make_plug_view(Processor& processor, state::StateStore& store,
+                                     runtime::AliveToken::Handle owner_alive,
+                                     std::shared_ptr<RememberedEditorSize> remembered = nullptr);
 
 // The process-context fields this adapter's decoder actually consumes,
 // as an IProcessContextRequirements flag mask.
@@ -102,9 +110,8 @@ Steinberg::IPlugView* make_plug_view(Processor& processor,
 //
 // Each flag below is here because build_process_context() reads the
 // matching kXxxValid bit. Continuous time samples feed the neutral
-// `ProcessContext::timing` steady clock. Fields the decoder ignores (bar
-// position -- derived from beats + time signature instead --
-// samples-to-next-clock, chord) are deliberately NOT requested, because
+// `ProcessContext::timing` steady clock. Fields the decoder ignores
+// (samples-to-next-clock, chord) are deliberately NOT requested, because
 // the point of the mask is to let the host skip work nobody consumes.
 // The host latches this once between initialize() and setActive().
 inline constexpr Steinberg::uint32 kProcessContextRequirements =
@@ -112,6 +119,7 @@ inline constexpr Steinberg::uint32 kProcessContextRequirements =
     Steinberg::Vst::IProcessContextRequirements::kNeedTimeSignature |
     Steinberg::Vst::IProcessContextRequirements::kNeedTransportState |
     Steinberg::Vst::IProcessContextRequirements::kNeedProjectTimeMusic |
+    Steinberg::Vst::IProcessContextRequirements::kNeedBarPositionMusic |
     Steinberg::Vst::IProcessContextRequirements::kNeedCycleMusic |
     Steinberg::Vst::IProcessContextRequirements::kNeedSystemTime |
     Steinberg::Vst::IProcessContextRequirements::kNeedFrameRate |
@@ -333,6 +341,11 @@ class PulpVst3Processor : public Steinberg::Vst::SingleComponentEffect,
     /// destroyed, so the adapter stops tracking it.
     void forget_contract_view(ContractPlugView* view);
 
+    /// Shared with this instance's views, which may outlive it.
+    const std::shared_ptr<RememberedEditorSize>& remembered_editor_size() const {
+        return remembered_editor_size_;
+    }
+
   private:
     // Tell every live contract view that the processor is going away, so each
     // invalidates and destroys its editor while the processor that owns the
@@ -384,11 +397,15 @@ class PulpVst3Processor : public Steinberg::Vst::SingleComponentEffect,
     // Keeps a host setState() off the processor while process() is inside it.
     // Declared after processor_ so it outlives every render that consults it.
     StateRestoreGate state_restore_gate_;
+    // Keeps saved work from being replaced by less than it was.
+    plugin_state_io::StateKeeper state_keeper_;
     // Declared after processor_ so reverse member destruction retires retained
     // editor handles before either referenced object is released.
     runtime::AliveToken owner_alive_;
     // Contract views the host still holds (not owned: the host releases them).
     std::vector<ContractPlugView*> contract_views_;
+    std::shared_ptr<RememberedEditorSize> remembered_editor_size_ =
+        std::make_shared<RememberedEditorSize>();
 
     // Working buffers
     std::vector<float*> input_ptrs_;

@@ -490,6 +490,30 @@ TEST_CASE("Boundary report distinguishes processor / boundary / device faults",
         REQUIRE(report.text.find("output buffer not copied") != std::string::npos);
     }
 
+    SECTION("standalone silence without a processor snapshot stays silent") {
+        for (const bool have_device : {false, true}) {
+            BoundaryReportInputs in;
+            in.standalone_boundary =
+                make_snap(AudioProbeStage::kStandaloneOutputBoundary, 0.0f, 38);
+            if (have_device)
+                in.device = DeviceStatsView{};
+            const auto report = build_boundary_report(in);
+            REQUIRE(report.diagnosis == BoundaryDiagnosis::kStandaloneBoundarySilent);
+            REQUIRE(report.text.find("Processor output: no probe") != std::string::npos);
+            REQUIRE(report.text.find("standalone boundary is silent") != std::string::npos);
+            REQUIRE(report.text.find("output buffer not copied") == std::string::npos);
+            REQUIRE(report.text.find("signal present") == std::string::npos);
+        }
+    }
+
+    SECTION("standalone signal does not require a processor snapshot") {
+        BoundaryReportInputs in;
+        in.standalone_boundary = make_snap(AudioProbeStage::kStandaloneOutputBoundary, 0.3f, 0);
+        REQUIRE(build_boundary_report(in).diagnosis == BoundaryDiagnosis::kSignalPresent);
+        in.device = DeviceStatsView{};
+        REQUIRE(build_boundary_report(in).diagnosis == BoundaryDiagnosis::kDeviceProblem);
+    }
+
     SECTION("signal present but device xruns → device diagnosis") {
         BoundaryReportInputs in;
         in.processor_output =
@@ -705,6 +729,18 @@ TEST_CASE("AudioScope acquisition reports edge cases honestly",
     REQUIRE(acq.window_start == 2);
     REQUIRE(acq.samples == std::vector<float>({0.3f, 0.4f}));
     REQUIRE(acq.warnings == std::vector<std::string>{"trigger_not_found"});
+}
+
+TEST_CASE("AudioScope rejects a view with a null channel pointer", "[audio][scope][safety]") {
+    float* channels[] = {nullptr};
+    BufferView<const float> invalid(channels, 1, 4);
+    AudioScopeAcquisitionConfig config;
+    config.window_samples = 4;
+
+    const auto acquisition = acquire_audio_scope_window(invalid, config);
+
+    REQUIRE_FALSE(acquisition.ok);
+    REQUIRE(acquisition.warnings == std::vector<std::string>{"invalid_source_channels"});
 }
 
 TEST_CASE("AudioScope measurements cover silence DC periodic and nonfinite cases",

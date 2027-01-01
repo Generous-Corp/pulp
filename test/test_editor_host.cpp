@@ -30,9 +30,9 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
-#include <thread>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -293,8 +293,11 @@ TEST_CASE("a host may destroy a ParamPort from inside any of its edit callbacks"
           "[editor-host][param-port]") {
     const char at = GENERATE('B', 'V', 'E');
     const bool with_plugin = GENERATE(false, true);
+    // A plug-in disconnects the editors that are open when it goes. One that the
+    // host closed just before is not among them.
+    const bool closed_first = GENERATE(false, true);
     const bool one_shot = GENERATE(false, true);
-    CAPTURE(at, with_plugin, one_shot);
+    CAPTURE(at, with_plugin, closed_first, one_shot);
 
     auto store = std::make_unique<StateStore>();
     add_unit_param(*store, kGain, "Gain");
@@ -305,7 +308,7 @@ TEST_CASE("a host may destroy a ParamPort from inside any of its edit callbacks"
         heard += callback;
         if (callback != at || !port)
             return;
-        if (with_plugin)
+        if (with_plugin && !closed_first)
             port->disconnect();
         port.reset();
         if (with_plugin) {
@@ -1161,10 +1164,33 @@ TEST_CASE("an end callback may disconnect the ParamPort that is ending its gestu
     }
 }
 
+TEST_CASE("a closing ParamPort's first end callback may end the store",
+          "[editor-host][param-port]") {
+    auto store = std::make_unique<StateStore>();
+    add_unit_param(*store, kGain, "Gain");
+    add_unit_param(*store, kMix, "Mix");
+    auto port = std::make_unique<StateStoreParamPort>(*store);
+    int ends = 0;
+    store->set_gesture_callbacks({}, [&](ParamID) {
+        ++ends;
+        store.reset();
+    });
+    port->begin(kGain);
+    port->begin(kMix);
+    port.reset();
+    CHECK(ends == 1);
+    CHECK(store == nullptr);
+}
+
 TEST_CASE("the queued end before a new gesture may close the editor", "[editor-host][param-port]") {
     const bool destroy = GENERATE(false, true);
+    const bool closed_first = GENERATE(false, true);
     const bool one_shot = GENERATE(false, true);
-    CAPTURE(destroy, one_shot);
+    // Out of its window, but not closed.
+    const bool detached = GENERATE(false, true);
+    if (detached && (destroy || closed_first))
+        return;
+    CAPTURE(destroy, closed_first, one_shot, detached);
     auto store = std::make_unique<StateStore>();
     add_unit_param(*store, kGain, "Gain");
     auto port = std::make_unique<StateStoreParamPort>(*store);
@@ -1174,7 +1200,9 @@ TEST_CASE("the queued end before a new gesture may close the editor", "[editor-h
                                  [&](ParamID) {
                                      if (++ends > 1)
                                          return;
-                                     if (destroy)
+                                     if (detached)
+                                         return port->refuse_edits(true);
+                                     if (destroy && !closed_first)
                                          port->disconnect();
                                      port.reset();
                                      if (destroy)
@@ -1190,12 +1218,46 @@ TEST_CASE("the queued end before a new gesture may close the editor", "[editor-h
         port->set(kGain, 0.75f);
     else
         port->begin(kGain);
-    CHECK(port == nullptr);
-    CHECK(begins == ends);
-    if (destroy || !one_shot)
-        CHECK(begins == 1);
+    CHECK((port != nullptr) == detached);
+    CHECK(begins == 1);
+    CHECK(ends == 1);
     if (!destroy)
         CHECK(store->open_gesture_count() == 0);
+}
+
+TEST_CASE("the end of a gesture may destroy the store that sends it", "[editor-host][param-port]") {
+    const int route = GENERATE(0, 1, 2);
+    CAPTURE(route);
+    auto store = std::make_unique<StateStore>();
+    add_unit_param(*store, kGain, "Gain");
+    add_unit_param(*store, kGain + 100, "Mix");
+    int begins = 0;
+    int ends = 0;
+    store->set_gesture_callbacks([&](ParamID) { ++begins; },
+                                 [&](ParamID) {
+                                     ++ends;
+                                     store.reset();
+                                 });
+    for (const ParamID id : {kGain, ParamID{kGain + 100}}) {
+        if (route == 1) {
+            store->begin_gesture(id);
+            continue;
+        }
+        store->acquire_gesture(id);
+        store->defer_gesture_release(id);
+    }
+    REQUIRE(begins == 2);
+    REQUIRE(ends == 0);
+
+    if (route == 0)
+        store->flush_deferred_gesture_releases();
+    else if (route == 1)
+        store->release_open_gestures();
+    else
+        store->begin_gesture(kGain);
+    CHECK(store == nullptr);
+    CHECK(ends == 1);
+    CHECK(begins == 2);
 }
 
 namespace {
@@ -1215,6 +1277,68 @@ class PortFactory final : public EditorFactory {
 };
 
 } // namespace
+
+TEST_CASE("a detached editor edits nothing until it is attached again", "[editor-host]") {
+    // The host closes the editor by itself, or in the begin or the value callback
+    // of an edit the editor makes, with a gesture or without one.
+    const char at = GENERATE('h', 'B', 'V');
+    const bool gesture = GENERATE(false, true);
+    CAPTURE(at, gesture);
+    StateStore store;
+    add_unit_param(store, kGain, "Gain");
+    add_unit_param(store, kMix, "Mix");
+    std::string heard;
+    char close_at = at;
+    std::unique_ptr<ContractEditorSession> session;
+    const auto hear = [&](char event) {
+        // The bridge repeats the last value before an end.
+        if (event != 'V' || !heard.ends_with('V'))
+            heard += event;
+        if (event != close_at)
+            return;
+        close_at = 0;
+        session->detach();
+    };
+    HostParameterEditBridge bridge(store, {[&](ParamID) { hear('B'); },
+                                           [&](ParamID, float, float) { hear('V'); },
+                                           [&](ParamID) { hear('E'); }});
+    GainProcessor processor;
+    PortFactory factory;
+    session = ContractEditorSession::create(processor, store, factory, {},
+                                            ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    int parent = 0;
+    const NativeParent native{NativeParentKind::cocoa_view, &parent, 0};
+    REQUIRE(session->attach(native));
+    const auto edit = [&](ParamID id, float value) {
+        if (gesture)
+            factory.port->begin(id);
+        factory.port->set(id, value);
+        if (gesture)
+            factory.port->end(id);
+    };
+    edit(kGain, 0.75f);
+    if (at == 'h')
+        session->detach();
+    REQUIRE_FALSE(session->is_attached());
+    // The edit that was running is whole. A gesture ends in detach(), so a value
+    // that comes after its begin callback has closed the editor is dropped.
+    CHECK(heard == "BVE");
+    CHECK(store.get_value(kGain) == (at == 'B' && gesture ? 0.5f : 0.75f));
+
+    // Input that the window had queued.
+    heard.clear();
+    const float before = store.get_value(kMix);
+    edit(kMix, 0.75f);
+    CHECK(heard.empty());
+    CHECK(store.get_value(kMix) == before);
+
+    REQUIRE(session->attach(native));
+    edit(kMix, 0.75f);
+    CHECK(heard == "BVE");
+    CHECK(store.get_value(kMix) == 0.75f);
+    session->close_for_owner();
+}
 
 TEST_CASE("the end of a gesture may destroy the session that is closing", "[editor-host]") {
     const char how = GENERATE('d', 'c', 'i');
@@ -1248,6 +1372,96 @@ TEST_CASE("the end of a gesture may destroy the session that is closing", "[edit
         raw->invalidate();
     CHECK(session == nullptr);
     CHECK(ends == 2);
+}
+
+namespace {
+
+// Asks its host for a size when it is shown, as a script may.
+class AskingEditor final : public Editor {
+  public:
+    explicit AskingEditor(EditorContext& context) : context_(context) {}
+    bool supports_parent(NativeParentKind) const override {
+        return true;
+    }
+    bool attach(const NativeParent&) override {
+        return true;
+    }
+    void detach() override {}
+    void invalidate() override {}
+    EditorSize size() const override {
+        return {100, 100, 1.0};
+    }
+    bool set_size(const EditorSize&) override {
+        return true;
+    }
+    void visibility_changed(bool visible) override {
+        if (visible)
+            accepted = context_.request_resize({200, 200, 1.0});
+    }
+    static inline bool accepted = true;
+
+  private:
+    EditorContext& context_;
+};
+
+class AskingFactory final : public EditorFactory {
+  public:
+    bool supports(EditorRole role) const override {
+        return role == EditorRole::editor;
+    }
+    std::unique_ptr<Editor> create(Processor&, EditorContext& context, EditorRole) override {
+        return std::make_unique<AskingEditor>(context);
+    }
+};
+
+} // namespace
+
+TEST_CASE("a host may end the session in the resize that its editor asks for", "[editor-host]") {
+    Fixture f;
+    GainProcessor processor;
+    AskingFactory factory;
+    std::unique_ptr<ContractEditorSession> session;
+    ContractEditorSession::HostHooks hooks;
+    hooks.request_resize = [&](const EditorSize&) {
+        session.reset();
+        return true;
+    };
+    session = ContractEditorSession::create(processor, f.store, factory, std::move(hooks),
+                                            ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    int parent = 0;
+    REQUIRE(session->attach({NativeParentKind::cocoa_view, &parent, 0}));
+    session->visibility_changed(false);
+    AskingEditor::accepted = true;
+    session->visibility_changed(true);
+    CHECK(session == nullptr);
+    CHECK_FALSE(AskingEditor::accepted);
+}
+
+TEST_CASE("a plug-in may go in the resize that its editor asks for while the session stays",
+          "[editor-host]") {
+    Fixture f;
+    GainProcessor processor;
+    AskingFactory factory;
+    pulp::format::ContractSessionRegistry registry;
+    const bool answer = GENERATE(false, true);
+    ContractEditorSession::HostHooks hooks;
+    hooks.request_resize = [&](const EditorSize&) {
+        registry.close_all();
+        return answer;
+    };
+    const std::shared_ptr<ContractEditorSession> session =
+        ContractEditorSession::create(processor, f.store, factory, std::move(hooks),
+                                      ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    session->register_with(registry);
+    int parent = 0;
+    REQUIRE(session->attach({NativeParentKind::cocoa_view, &parent, 0}));
+    session->visibility_changed(false);
+    AskingEditor::accepted = true;
+    session->visibility_changed(true);
+    CHECK(session->editor() == nullptr);
+    CHECK_FALSE(AskingEditor::accepted);
 }
 
 TEST_CASE("a parameter listener may close the contract session whose tick delivers it",
@@ -1629,6 +1843,47 @@ TEST_CASE("the contract session's other extension ids stay null", "[editor-host]
     REQUIRE(factory.v2 == nullptr);
     REQUIRE(factory.near_miss == nullptr);
     REQUIRE(factory.other == nullptr);
+}
+
+TEST_CASE("a contract session asks its host for the extensions it does not have itself",
+          "[editor-host]") {
+    pulp::state::StateStore store;
+    SilentProcessor processor;
+    struct ContextGrab final : public EditorFactory {
+        bool supports(EditorRole role) const override {
+            return role == EditorRole::editor;
+        }
+        std::unique_ptr<Editor> create(Processor&, EditorContext& given, EditorRole) override {
+            context = &given;
+            return std::make_unique<ProbeEditor>(given);
+        }
+        EditorContext* context = nullptr;
+    } factory;
+    int host_object = 0;
+    std::vector<std::string> asked;
+    ContractEditorSession::HostHooks hooks;
+    hooks.extension = [&](std::string_view id) -> void* {
+        asked.emplace_back(id);
+        return id == "dev.pulp.test.example/1" ? &host_object : nullptr;
+    };
+    auto session = ContractEditorSession::create(processor, store, factory, std::move(hooks),
+                                                 ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    REQUIRE(factory.context->query_extension("dev.pulp.test.example/1") == &host_object);
+    REQUIRE(factory.context->query_extension("dev.pulp.test.example/2") == nullptr);
+    REQUIRE(asked ==
+            std::vector<std::string>{"dev.pulp.test.example/1", "dev.pulp.test.example/2"});
+
+    // The session's own ids are never the hook's, not even one it declines.
+    REQUIRE(factory.context->query_extension(native_surface_extension_id) != nullptr);
+    REQUIRE(factory.context->query_extension(editor_offscreen_extension_id) == nullptr);
+    REQUIRE(factory.context->query_extension(editor_keys_after_native_pass_extension_id) ==
+            nullptr);
+    REQUIRE(asked.size() == 2);
+
+    session->disconnect_owner();
+    REQUIRE(factory.context->query_extension("dev.pulp.test.example/1") == nullptr);
+    REQUIRE(asked.size() == 2);
 }
 
 TEST_CASE("a contract session answers the offscreen extension only when its host asks",

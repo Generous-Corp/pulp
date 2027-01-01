@@ -84,6 +84,19 @@ class LintBlockTests(unittest.TestCase):
             with self.subTest(var):
                 self.assertEqual(run_block(block, var, "true"), "fail=0")
 
+    def test_the_quick_families_prediction_runs_before_every_other_check(self) -> None:
+        text = GATES.read_text(encoding="utf-8")
+        checks = text[text.index('echo "gates: base = $BASE"'):]
+        self.assertTrue(re.search(r'stage_begin "([^"]+)"', checks)[1].startswith("changed-surface families"))
+        start = checks.index('if [ -f "$SURFACE_FAMILIES" ]; then')
+        block = checks[start:checks.index("\nfi\n", start) + 3]
+        for code, verdict in ((0, "fail=0"), (1, "fail=1"), (2, "fail=0")):
+            with self.subTest(code), tempfile.TemporaryDirectory() as directory:
+                python = pathlib.Path(directory) / "python"
+                python.write_text(f"#!/bin/sh\nexit {code}\n", encoding="utf-8")
+                python.chmod(0o755)
+                self.assertEqual(run_block(block, "SURFACE_FAMILIES", str(python)), verdict)
+
     def test_a_dropped_fail_assignment_is_caught(self) -> None:
         # Negative control: a block whose fail=1 went missing in a merge must
         # not read as a gate failure.

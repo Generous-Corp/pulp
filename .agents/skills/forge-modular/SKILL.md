@@ -53,6 +53,11 @@ Change the engine in Forge, and test the app-to-generator boundary there
 against these tools. A stub generator in a Forge test must read
 `--prompt-file`, not `sys.argv[2]`, once the engine passes it.
 
+The `tools/rack/test_patch.py` corpus is part of the Forge Modular contract.
+When a fixture changes the installed-plugin inventory or fetch plan, update the
+corpus and this note together so the skill-sync gate records the behavioral
+assumption. Keep both accepting and rejecting cases for the changed rule.
+
 ## Automatic plugin downloads can be held for consent
 
 `ensure_named_installed()` (modules a prompt names) and the lint gap-fill both
@@ -138,6 +143,11 @@ Consequences to keep in step when touching this:
   the number of LINES it takes to say so — naming installed jacks adds lines,
   and ranking on those would rate a patch worse for every jack we managed to
   name.
+- A preflight rejection reserves an evidence directory before any model call.
+  In `test_acid_preflight.py`, use `_generate` for fixture calls. It sets a
+  temporary `FORGE_ATTEMPT_DIR` for just that call. To check isolation, point
+  the outer variable at a regular file and run the suite. A direct call would
+  fail at directory creation or write test attempts into the user's library.
 - `keep_attempt` is **not** gated on `FORGE_ATTEMPT_DIR` any more. It was, and
   nothing but `prove_idioms.sh` ever set it, so every app build kept nothing
   while the log claimed otherwise. The default is a stamped per-pid directory
@@ -281,13 +291,23 @@ Rack-saved file with `json.load()` therefore reports a misleading UTF-8 error;
 moving or renaming the file is unrelated.
 
 `rack_open.py` distinguishes the two formats from the immutable input bytes.
-Archived patches are decoded only by the adjacent `rack_patch_decode` helper,
-built from the pinned vendored zstd decoder. The helper parses the tar in
-memory, accepts exactly one regular root `patch.json` plus Rack's zero-byte root
-directory entry, caps both input and expanded data, and rejects traversal,
-links, nested directories, duplicates, bad checksums and trailing ambiguity.
-It never extracts a member and never depends at runtime on Homebrew, `tar`,
-`zstd`, Python extensions, or Rack itself.
+Check a compressed save against the actual selected toolchain. A loose or
+installed script uses its adjacent `rack_patch_decode`. Inside a signed app or
+plug-in the decoder lives at `Contents/Resources/build/rack_patch_decode`.
+Testing only an installed copy hides a broken first launch from the bundle.
+
+The decoder reads one regular root `patch.json` in memory. Rack's stock
+template also contains a zero-byte `modules/` directory and numeric module
+directories with a `wavetable.wav`. The helper skips that data after checking
+its container and length. The identity must still hash the whole archive.
+Other assets are unsupported. Keep the size limits, metadata-only AppleDouble
+checks and rejection of traversal, links, duplicates, bad checksums and
+trailing ambiguity. Never extract these files to preview a patch.
+
+Stage that executable with a fixed basename in a unique directory. With a
+random output filename, the Apple linker changes the Mach-O UUID even for
+identical inputs. Signing-independent content checks then report false drift
+between fresh builds.
 
 Build the helper on the maintainer/package path with
 `tools/rack/build_rack_patch_decode.sh build/rack_patch_decode`. The signed app
@@ -345,6 +365,13 @@ quotes, so a `#` inside either is not a comment.
   silence however hard its envelope fires — and the gate's advice used to say
   "its CV never rose", which sent five attempts to re-trigger an envelope that
   had been firing the whole time.
+- On `Fundamental/VCA`, channel 1 uses CV inputs 0 and 1, signal input 2
+  and output 0. Channel 2 uses CV inputs 3 and 4, signal input 5 and
+  output 1. With both signal inputs empty, `signal_path.py` can move one
+  audio carrier from CV when the inventory confirms this layout and the
+  only cabled output selects that same channel. Splitting one output
+  between two interface inputs still selects one channel. Check stereo
+  separately on the rendered audio.
 
 ## Audibility has three answers, and `sounds()` no longer exists
 
@@ -501,6 +528,30 @@ for presence and instance-count checks. Prove this offline with
 identity and an identity-only mutation control, before spending another model
 call.
 
+Repair a missing or invalid generic module identity only when exactly one
+allowed installed candidate fits the parameter values and has measured Cartog
+jacks for every connected endpoint. Keep explicitly requested identities
+intact. If zero or multiple candidates fit, leave the identity for lint and
+retry.
+
+Before a Cartog scan, pass one installed pack and model names from that
+pack. Bare model slugs and matching `Pack/Model` names work. A mixed pack,
+an absent model or selectors after `--all` stop before Rack opens.
+Generation reports every unavailable pair. Retry suggestions come from
+the visible, permitted installed choices. Similar spelling alone never
+authorizes moving the cables to a different model.
+
+“Only this oscillator for the carrier” leaves room for a mixer. A closed list
+of model slugs still permits repeated instances. A closed list of individual
+modules requires one of each. For fresh generations, an exact repeated cable
+with a distinct ID can be collapsed before lint. Preserve the raw reply,
+leave contested inputs to lint and never apply this repair to a user's edit.
+
+Rack parameter IDs and physical jack indices are separate. If a cable targets
+an invalid input index and that index names a `<control> CV` parameter, remap
+it only when exactly one measured input jack has the matching control label.
+Keep valid jack indices and leave ambiguous endpoints for lint.
+
 Rack response replay accepts `patch` and `why` labels on the opening JSON
 fence or on the next line. The retained response remains byte-identical and
 the decoded patch still goes through normal lint and runtime checks. An
@@ -581,6 +632,19 @@ view is a child of an outer chrome. Wrap the shell's view in a parent, or the
 broken arrangement is indistinguishable from the working one.
 
 ## The idiom checker rejects correct patches, and it fails intermittently
+
+AudibleInstruments 2.0.0 Shelves exposes two sets of high-pass, band-pass
+and low-pass taps before the main mix. All seven carry audio. To verify,
+connect a Fundamental 2.6.4 VCO sine to input 12, route outputs 0 through 6
+to separate Core AudioInterface inputs and run the offline patch gate with
+`PATCH_GATE_CHECKPOINTS=0,6`. Set the VCO pitch (parameter 2) to 0 for
+C4 and 12 for C5. Inspect every cable in both six-second windows. One
+audible cable is enough for the overall verdict. Each of the seven must
+track 261.63 Hz then 523.28 Hz within 5% and have mean absolute voltage
+above 0.0001 V. Disconnect the sine and verify that all seven drop below
+0.0001 V in both windows. Keep the inference specific to this version
+and port order. Preserve explicit roles and the inferred evidence flag. Run `check_shelves_output_roles()` in
+`tools/rack/test_idioms.py` when changing this rule.
 
 The snare check recognizes the measured Fundamental 2.6.4 Noise → VCF
 low-pass → VCA path when an ADSR shapes the same VCA and a clocked SEQ3
@@ -1678,6 +1742,15 @@ generated DSP and provide actionable retry context.
 using as `FORGE_MODULAR_TOOLCHAIN_ROOT` — CMake refuses a dirty toolchain and
 the next Forge configure fails.
 
+### Repair the carrier before checking gain
+
+In `patch.prepare_and_lint`, route the carrier before calling
+`signal_path.open_gain_stages`. A VCO on the CV jack of Fundamental VCA-1
+with Level at zero needs both repairs in a single pass. Checking gain first
+can leave the corrected audio path silent. When a separate control source
+still feeds CV, preserve the existing abstention for unknown gain laws.
+Run `python3 -B tools/rack/test_signal_path.py` to check both cases.
+
 ### A cable into a CV input carries nothing while its depth control is zero
 
 The patch-side twin of the inert-input case above, and it is worse, because
@@ -1708,6 +1781,14 @@ evidence:
   prompt authored is left exactly as written, *including a deliberate zero*.
   Opening a control is benign, so a nominated association is good enough to
   act on.
+- On Fundamental Delay, the Mix input is jack 3 and the Mix CV depth is
+  parameter 7. The measured panel has a separate Audio input. A bare “Mix”
+  label can otherwise look like audio. Omitting depth gave different values
+  in the preview and in a Rack 2.6.6 load. Check the actual mix against dry
+  and wet taps with depth zero and enabled. A moving LFO alone proves
+  nothing about the sound. Preserve explicit depth and measured port roles.
+  A fresh generation can correct an out-of-range CV cable index only when
+  its exact bipolar control identifies one free, measured CV input.
 - **`dead_edge_errors`** is the report, and it can reject a patch, so it only
   does that where a witness receipt rendered audio
   (`cv-depth-receipts.json`). Everything else reaches the reader through
@@ -2139,6 +2220,14 @@ gone. Anything that embeds a snapshot of the library in the token — the count,
 the slug it happened to come from — silently stops resolving the first time the
 index is rebuilt.
 
+The catalogue contains a maker named T. Keep the suffix of `don't` and
+`doesn’t` out of the candidate list before interpreting sourcing verbs.
+“Make a drone that doesn’t clip” must leave T unselected, while “don’t use
+@T” must exclude it. Test both spellings with `test_maker_intent.py`.
+The model stub in `test_prompt_fidelity.py` writes actual attempt records.
+Keep them in the test's temporary directory even if a developer has enabled
+prompt recording in their shell.
+
 ## A window-root key hook cannot have the arrows while somebody is typing
 
 AppKit offers every key-down to `performKeyEquivalent:` before `keyDown:`, and
@@ -2158,6 +2247,13 @@ has eaten arrives **only** as `is_down=false` (the key-up), while letters and
 Tab arrive with `is_down=true`. And the give-away symptom is that clicking a row
 makes the arrows start working, because that moves focus off the field — which
 reads as the arrows being intermittent rather than as the field eating them.
+
+## A wheel delta is pixels or lines, and the view must scale it
+
+A view that pans or scrolls by `scroll_delta_x` or `scroll_delta_y` has to read
+`MouseEvent::scroll_precise` first: a precise (trackpad) delta is pixels, and a
+classic mouse wheel's delta is lines of 40 pixels each, so using it unscaled
+moves the view a pixel per notch.
 
 ## Showing a view is a layout change, and render_to_png hides it
 
@@ -2369,3 +2465,9 @@ holder frees it.
 ## Commit IDs are 40 or 64 hex
 
 `release-package.sh`, `release_inputs.py` and `qualify_scenes.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 for a Pulp ref.
+
+## Rack catalogue bounds follow the running architecture
+
+Catalogue-bound tests must count only non-premium rows whose architecture
+matches `rack_arch()`. Exercise both mocked `x86_64` and `arm64` hosts so an
+arm64-only fixture cannot hide an x86_64 eligibility regression.

@@ -44,7 +44,7 @@ store.add_parameter({
 
 Fields:
 - `id` — unique stable identifier
-- `name` — display name for host and UI
+- `name` — registered name and default display name
 - `unit` — display unit string ("dB", "Hz", "%", "ms")
 - `range` — min/max/default/step
 - `group_id` — for hierarchical organization (0 = ungrouped)
@@ -95,6 +95,28 @@ gain.set(-6.0f);
 Why relaxed ordering is safe: each parameter is independent. There is no dependency between reading param A and param B. For coherent multi-field reads (e.g., transport state), use `SeqLock<T>` instead.
 
 ## StateStore
+
+### Changing the label of a fixed macro
+
+An instrument can expose a fixed set of automatable macros while each preset
+assigns them to different controls. Keep the registered ID and scripting key
+stable. Set the display name when installing the preset on the control thread.
+
+```cpp
+store.set_parameter_display_name(kMacro4, "Wow Depth");
+auto label = store.parameter_display_name(kMacro4);
+store.set_parameter_display_name(kMacro4, "");  // Restore the registered name.
+```
+
+The overlay leaves the value, range, order and automation ID unchanged.
+Reapply it when restoring the preset. CLAP hosts read it through
+`clap_plugin_params.get_info`. A successful state load requests a value
+refresh and includes an information refresh if any labels changed. During
+playback the next processing block requests a main-thread callback for
+pending names. The callback asks the host to refresh parameter information.
+With playback stopped, a direct query returns the current label. A host
+that caches metadata can keep the old label until the next callback or
+state load.
 
 Centralized parameter storage. Owns all `ParamValue` instances and provides the thread-safe access API.
 

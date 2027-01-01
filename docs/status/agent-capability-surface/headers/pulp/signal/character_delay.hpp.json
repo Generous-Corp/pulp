@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/character_delay.hpp",
-  "fingerprint": "sha256:29f335794f366ad74721c563f866cba8f088dccf5c824e4f1c1b8b5f91dd217f",
+  "fingerprint": "sha256:c84b0b1138dfadf6d945bb9ea204fc4237f14b4602e56b2fe1b69a44e1e0d1f5",
   "include": "pulp/signal/character_delay.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Character delay engine shared by delay effects. Input samples that are not finite enter the loop as silence; the header advertises no generator capability."
 }

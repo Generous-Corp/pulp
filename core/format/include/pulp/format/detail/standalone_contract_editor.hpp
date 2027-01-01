@@ -29,6 +29,7 @@ class StateStore;
 }
 
 namespace pulp::format {
+class AudioMidiSettings;
 class EditorFactory;
 class Processor;
 class StandalonePanel;
@@ -73,6 +74,12 @@ struct StandaloneContractEditorOptions {
     /// an editor's `HostAction::open_settings` request is answered by its
     /// result. Unset: the action is declined and no menu item is added.
     std::function<bool()> on_open_settings;
+    /// The Audio/MIDI settings form to open in a second window, and the
+    /// settings it gets (audio_midi_settings.hpp). Both or neither. Only the
+    /// Windows and Linux window reads them; there they replace
+    /// `on_open_settings`.
+    EditorFactory* settings_form = nullptr;
+    AudioMidiSettings* settings_form_host = nullptr;
     /// "Check for Updates…": when set, a non-headless window's app menu gets
     /// the item, first, which calls it (the standalone passes
     /// check_for_app_updates() when its updater plan offers the command).

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "event_id": "20261225-pulp-windows-links-and-dialogs",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-25T05:00:00Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/platform/include/pulp/platform/file_dialog.hpp",
+    "core/platform/include/pulp/platform/open_url.hpp",
+    "core/platform/src/dialog_worker.hpp",
+    "core/platform/src/file_dialog_async.cpp",
+    "core/platform/src/platform_dialogs_stub.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Pulp now opens links and shows asynchronous file dialogs from a plug-in on Windows. Vellum has the same gaps in its own copy and ports the fix under its own issue rather than through a re-export.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1603",
+  "covers_commits": [
+    "f90fd15307033bdba872c18dcb3e396975ec6143"
+  ]
+}

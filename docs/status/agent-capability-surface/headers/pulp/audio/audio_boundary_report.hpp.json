@@ -1,9 +1,9 @@
 {
   "domain": "audio",
   "source": "core/audio/include/pulp/audio/audio_boundary_report.hpp",
-  "fingerprint": "sha256:45c6b48d154b28a714f220c5f27e5b7f201ea8b3540b6f1fdf2eca44de99307e",
+  "fingerprint": "sha256:c67aa3c67cccb76511675269f39d10ed56012c3dd803a37ef948704ea2202725",
   "include": "pulp/audio/audio_boundary_report.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Report of where standalone audio was lost, built from probe and device readings; a developer diagnosis, not a generator-facing DSP capability."
 }

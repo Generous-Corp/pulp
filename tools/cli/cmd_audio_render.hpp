@@ -21,7 +21,27 @@ namespace pulp::cli {
 // out of silence, and a tone whose period is a whole number of samples is
 // ambiguous (delays one period apart look identical). Broadband, aperiodic
 // stimuli are what the probe policies need.
-enum class AudioRenderInputKind { Silence, Sine, Wav, Noise, Impulse };
+enum class AudioRenderInputKind {
+    Silence,
+    Sine,
+    Wav,
+    Noise,
+    Impulse,
+    Step,
+    Burst,
+    SteppedLevels,
+    LogSweep,
+    Multitone,
+    PinkNoise
+};
+
+struct AudioRenderStimulus {
+    std::uint64_t seed = 0;
+    int onset = 0;
+    int length = 0;
+    std::vector<double> hz;
+    std::vector<float> amplitudes;
+};
 enum class AudioRenderWavFormat { Int16, Int24, Float32 };
 
 /// How `--latency-report` turns the render into a delay measurement.
@@ -70,12 +90,14 @@ struct ParseAudioRenderResult {
     double sample_rate = 48000.0;
     std::uint32_t block = 512;
     std::uint32_t in_channels = 2;
+    bool in_channels_explicit = false;
     std::uint32_t out_channels = 2;
     std::uint64_t duration_frames = 0;  ///< Resolved from --duration-ms / --duration-frames.
     std::uint64_t tail_frames = 0;      ///< Additional silent-input capture after duration.
 
     AudioRenderInputKind input_kind = AudioRenderInputKind::Silence;
     std::string input_wav;
+    AudioRenderStimulus stimulus;
     double sine_hz = 0.0;
     double sine_dbfs = -6.0;
     std::uint64_t noise_seed = 1;      ///< `--input-signal noise[:<seed>]`.
@@ -109,6 +131,15 @@ struct ParseAudioRenderResult {
     std::string out_wav;
     std::string manifest_path;
     bool json = false;
+
+    // Only replace the implicit silent stereo bus. Explicit layouts and
+    // real input signals must still be validated against the plug-in.
+    std::uint32_t clap_input_width(bool declares_no_audio_inputs) const {
+        if (!in_channels_explicit && input_kind == AudioRenderInputKind::Silence &&
+            declares_no_audio_inputs)
+            return 0;
+        return in_channels;
+    }
 };
 
 // Parse `pulp audio render` arguments. Never touches the filesystem or loads a

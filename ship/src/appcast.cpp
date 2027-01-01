@@ -189,6 +189,32 @@ std::optional<Appcast> Appcast::from_xml(const std::string& xml) {
     return feed;
 }
 
+namespace {
+
+bool valid_profile_token(const std::string& value) {
+    if (value.empty())
+        return false;
+    return std::all_of(value.begin(), value.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '-' || c == '_' || c == '.';
+    });
+}
+
+} // namespace
+
+std::optional<std::string> validate_sparkle_signing_profile(const SparkleSigningProfile& profile) {
+    if (!valid_profile_token(profile.identifier))
+        return "profile identifier must contain only letters, digits, '-', '_' or '.'";
+    if (profile.algorithm != "ed25519")
+        return "unsupported Sparkle signing algorithm: " + profile.algorithm;
+    if (!valid_profile_token(profile.key_id))
+        return "key identifier must contain only letters, digits, '-', '_' or '.'";
+
+    auto key = pulp::runtime::base64_decode(profile.public_key_b64);
+    if (!key || key->size() != pulp::runtime::ed25519_public_key_size)
+        return "public key must be a base64-encoded 32-byte Ed25519 key";
+    return std::nullopt;
+}
+
 std::string sparkle_installation_type_for(const std::string& artifact_path) {
     auto lower = artifact_path;
     // Ignore a query string or fragment on a URL-shaped path.

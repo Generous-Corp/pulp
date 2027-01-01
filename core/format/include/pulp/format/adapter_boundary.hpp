@@ -148,6 +148,10 @@ struct HostTransport {
     /// otherwise the mapper derives it from valid beats and time signature.
     std::int64_t host_bar = 0;
 
+    /// Host-reported start of the current bar, in quarter notes. Set
+    /// `TransportField::BarStart` only when the host supplied it.
+    double bar_start_beats = 0.0;
+
     std::int64_t host_time_ns = 0;
     FrameRate frame_rate = FrameRate::unknown;
 };
@@ -189,6 +193,9 @@ inline void apply_host_transport(ProcessContext& ctx, const HostTransport& trans
         ctx.host_time_ns = transport.host_time_ns;
     if (transport.validity.has(TransportField::FrameRate))
         ctx.frame_rate = transport.frame_rate;
+    ctx.transport_validity.set(TransportField::BarStart, false);
+    if (transport.validity.has(TransportField::BarStart))
+        detail::set_host_bar_start(ctx, transport.bar_start_beats);
     if (transport.validity.has(TransportField::Bar)) {
         ctx.bar = transport.host_bar;
     } else if (transport.validity.has(TransportField::BeatPosition) &&

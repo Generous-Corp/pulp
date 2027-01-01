@@ -28,20 +28,24 @@
 #include <mach/mach_time.h>
 #include <pulp/format/au_factory_presets.hpp>
 #include <pulp/format/detail/host_sample_position.hpp>
+#include <pulp/format/host_type.hpp>
 
-#include <pulp/format/processor.hpp>
-#include <pulp/format/state_restore_gate.hpp>
 #include <pulp/format/detail/midi_out_offset.hpp>
 #include <pulp/format/detail/playhead_diff.hpp>
+#include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/process_timing.hpp>
+#include <pulp/format/processor.hpp>
+#include <pulp/format/state_restore_gate.hpp>
 #include <pulp/midi/buffer.hpp>
 #include <pulp/midi/message.hpp>
 #include <pulp/state/listener_token.hpp>
 #include <pulp/state/store.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -76,6 +80,8 @@ struct PulpEditorContext {
     /// Contract editors register here (contract_editor_session.hpp) so the AU
     /// instance invalidates them before its processor goes.
     pulp::format::ContractSessionRegistry* contract_sessions = nullptr;
+    /// Told by the view factory when an editor really opened.
+    pulp::format::plugin_state_io::StateKeeper* state_keeper = nullptr;
 };
 
 /// Cross-TU Cocoa-view hook. The AU adapter classes are compiled into the
@@ -223,8 +229,12 @@ private:
 /// is known) before the playhead diff runs; a stopped transport stays where the
 /// host left it. An effect that splits a render into scheduled-parameter
 /// slices therefore reports each slice as following the one before it.
+///
+/// REAPER's downbeat is not used, so `bar_start_beats` stays unavailable when
+/// `host` is REAPER.
 inline void apply_host_callbacks_to_process_context(ProcessContext& ctx, const ausdk::AUBase& unit,
                                                     detail::PlayheadSnapshot& previous,
+                                                    HostType host,
                                                     UInt32 slice_offset = 0) noexcept {
     Float64 beat = 0.0;
     Float64 tempo = 0.0;
@@ -245,7 +255,9 @@ inline void apply_host_callbacks_to_process_context(ProcessContext& ctx, const a
     UInt32 delta_samples = 0;
     Float32 ts_num = 0.0f;
     UInt32 ts_denom = 0;
-    Float64 current_measure_downbeat = 0.0;
+    // NaN, not zero: a host that reports success without writing the downbeat
+    // must not look like a bar starting at the origin.
+    Float64 current_measure_downbeat = std::numeric_limits<Float64>::quiet_NaN();
     if (unit.CallHostMusicalTimeLocation(&delta_samples, &ts_num, &ts_denom,
                                          &current_measure_downbeat) == noErr) {
         if (ts_num > 0.0f && ts_denom > 0) {
@@ -253,6 +265,12 @@ inline void apply_host_callbacks_to_process_context(ProcessContext& ctx, const a
             ctx.time_sig_denominator = static_cast<int>(ts_denom);
             ctx.transport_validity.set(TransportField::TimeSignature);
         }
+        // REAPER adds the meter's numerator, taken as quarter notes, for every
+        // bar since the start of the song. After any bar of 7/8 or 2/2 its
+        // downbeat is off, in later 4/4 bars too, and it can still fall inside
+        // the current bar. One block cannot tell a right value from a wrong one.
+        if (host != HostType::Reaper)
+            detail::set_host_bar_start(ctx, current_measure_downbeat);
     }
 
     Boolean is_playing = false;
@@ -287,6 +305,7 @@ inline void apply_host_callbacks_to_process_context(ProcessContext& ctx, const a
             else
                 ctx.transport_validity.set(TransportField::SamplePosition, false);
         }
+        bool beat_advanced = false;
         if (ctx.has_transport(TransportField::BeatPosition) &&
             ctx.has_transport(TransportField::Tempo) && ctx.sample_rate > 0.0) {
             // A finite beat and tempo can still overflow the advance to
@@ -295,10 +314,26 @@ inline void apply_host_callbacks_to_process_context(ProcessContext& ctx, const a
             const double advanced = ctx.position_beats + static_cast<double>(slice_offset) *
                                                              ctx.tempo_bpm /
                                                              (60.0 * ctx.sample_rate);
-            if (std::isfinite(advanced))
+            if (std::isfinite(advanced)) {
                 ctx.position_beats = advanced;
-            else
+                beat_advanced = true;
+            } else {
                 ctx.transport_validity.set(TransportField::BeatPosition, false);
+            }
+        }
+        // The host's downbeat describes the render's first frame. Keep it only
+        // when the slice is provably still inside that bar and has not wrapped
+        // the cycle.
+        if (ctx.has_transport(TransportField::BarStart)) {
+            const bool same_bar =
+                beat_advanced && ctx.has_transport(TransportField::TimeSignature) &&
+                ctx.position_beats - ctx.bar_start_beats <
+                    4.0 * ctx.time_sig_numerator / ctx.time_sig_denominator - 1.0e-9 &&
+                !(ctx.is_looping && ctx.position_beats >= ctx.loop_end_beats);
+            if (!same_bar) {
+                ctx.bar_start_beats = 0.0;
+                ctx.transport_validity.set(TransportField::BarStart, false);
+            }
         }
     }
 
@@ -432,12 +467,17 @@ inline Float64 tail_samples_to_seconds(int tail_samples,
 ///
 /// Short channel-voice / system messages (1–3 bytes) and the Processor's output
 /// SysEx are merged into a single ascending-`sample_offset` order before being
-/// appended via the CoreMIDI packet-list builders (which write into the caller's
-/// buffer). CoreMIDI packet lists are expected time-ordered, so the merge
+/// written into the list. CoreMIDI packet lists are expected time-ordered, so the merge
 /// guarantees a SysEx at offset 0 is delivered before a note at offset 64 even
 /// though they live in separate sidecars. Each packet carries the Processor's
 /// per-event `sample_offset`, clamped to the current block, as its timestamp —
 /// the offset semantics `kAudioUnitProperty_MIDIOutputCallback` documents.
+///
+/// No packet is longer than `kMaxPacketBytes`. CoreMIDI allows longer ones, but
+/// a consumer that copies the declared struct holds only 256 bytes of data and
+/// reads whatever lies behind its copy. A longer SysEx continues in the packets
+/// directly after its first, as CoreMIDI allows for SysEx only; short messages
+/// at one offset share packets and are never parted.
 //
 // The per-block MIDI event budget shared by every AU v2 adapter's
 // `kMaxEventsPerBlock` and the output packet builder's `kMaxOutputEvents`.
@@ -446,16 +486,21 @@ inline Float64 tail_samples_to_seconds(int tail_samples,
 // arp/generator block. Reference this constant, never re-spell the literal.
 inline constexpr std::size_t kMaxMidiEventsPerBlock = 2048;
 
+/// Longest host SysEx every AU v2 adapter takes in. A longer one is refused
+/// whole: cut short, it would reach the Processor as a different message
+/// without its closing F7.
+inline constexpr std::size_t kMaxSysexInputBytes = 1024;
+
 struct MidiOutputPacketBuilder {
     // Bound the per-block output by the same event budget the MIDI input path
     // reserves, so a dense arp/generator block is delivered in full rather than
-    // silently truncated. Short messages are at most 3 wire bytes; the CoreMIDI
-    // packet header + per-packet overhead is small, so a budget of
-    // (events * ~16 bytes) comfortably covers the worst case. SysEx shares the
-    // same buffer and yields to the byte bound. Events past the buffer bound are
-    // dropped (counted in `dropped`) rather than overflowing.
+    // silently truncated. A short message in a packet of its own takes 16 bytes
+    // at most, so half the buffer holds the whole budget, which normally leaves
+    // the other half for SysEx. A message that no longer fits is dropped whole
+    // (counted in `dropped`).
     static constexpr std::size_t kMaxOutputEvents = kMaxMidiEventsPerBlock;
-    static constexpr std::size_t kBufferBytes = kMaxOutputEvents * 16;
+    static constexpr std::size_t kBufferBytes = kMaxOutputEvents * 32;
+    static constexpr std::size_t kMaxPacketBytes = sizeof(MIDIPacket::data);
     alignas(MIDIPacketList) std::array<std::uint8_t, kBufferBytes> storage{};
 
     // Number of events dropped on the most recent build() because the packet
@@ -533,36 +578,67 @@ struct MidiOutputPacketBuilder {
             refs[j] = key;
         }
 
+        // Written by hand rather than with MIDIPacketListAdd, which joins
+        // same-time messages into one packet without a length limit.
         auto* list = reinterpret_cast<MIDIPacketList*>(storage.data());
-        MIDIPacket* cur = MIDIPacketListInit(list);
-        bool wrote = false;
+        list->numPackets = 0;
+        MIDIPacket* next = &list->packet[0];
+        MIDIPacket* open = nullptr; // the last packet, while short messages may join it
+        const auto room = [&](const std::uint8_t* from) {
+            return static_cast<std::size_t>(storage.data() + storage.size() - from);
+        };
+        // A packet's size in the list, with the padding MIDIPacketNext may skip.
+        const auto packet_bytes = [](std::size_t length) {
+            return (offsetof(MIDIPacket, data) + length + 3) & ~std::size_t{3};
+        };
+        const auto append = [&](MIDITimeStamp ts, const std::uint8_t* bytes, std::size_t length) {
+            next->timeStamp = ts;
+            next->length = static_cast<UInt16>(length);
+            std::memcpy(next->data, bytes, length);
+            ++list->numPackets;
+            open = next;
+            next = MIDIPacketNext(next);
+        };
 
         for (std::size_t i = 0; i < n_refs; ++i) {
             const Ref& r = refs[i];
             const auto ts = static_cast<MIDITimeStamp>(r.offset);
-            MIDIPacket* next = nullptr;
             if (r.is_sysex) {
-                const auto& sx = sysex[r.index];
-                next = MIDIPacketListAdd(list, kBufferBytes, cur, ts,
-                                         sx.data.size(), sx.data.data());
+                const auto& payload = sysex[r.index].data;
+                const std::size_t size = payload.size();
+                const std::size_t rest = size % kMaxPacketBytes;
+                const std::size_t needed = size / kMaxPacketBytes * packet_bytes(kMaxPacketBytes) +
+                                           (rest != 0 ? packet_bytes(rest) : 0);
+                // Whole or not at all: half a SysEx is a different message.
+                if (needed > room(reinterpret_cast<const std::uint8_t*>(next))) {
+                    ++dropped;
+                    continue;
+                }
+                for (std::size_t at = 0; at < size; at += kMaxPacketBytes)
+                    append(ts, payload.data() + at, std::min(kMaxPacketBytes, size - at));
+                open = nullptr; // a SysEx packet carries nothing else
+                continue;
+            }
+            // Random-access the short event by its buffer index.
+            const midi::MidiEvent& e = midi_out[r.index];
+            const std::size_t length = e.message.length();
+            if (open != nullptr && open->timeStamp == ts &&
+                open->length + length <= kMaxPacketBytes) {
+                if (length + 3 > room(open->data + open->length)) {
+                    ++dropped;
+                    continue;
+                }
+                std::memcpy(open->data + open->length, e.data(), length);
+                open->length = static_cast<UInt16>(open->length + length);
+                next = MIDIPacketNext(open);
+            } else if (packet_bytes(length) <= room(reinterpret_cast<const std::uint8_t*>(next))) {
+                append(ts, e.data(), length);
             } else {
-                // Random-access the short event by its buffer index.
-                const midi::MidiEvent& e = midi_out[r.index];
-                const std::uint32_t len = e.message.length();
-                std::uint8_t bytes[3] = {0, 0, 0};
-                const auto* d = e.data();
-                for (std::uint32_t b = 0; b < len; ++b) bytes[b] = d[b];
-                next = MIDIPacketListAdd(list, kBufferBytes, cur, ts, len, bytes);
+                ++dropped;
             }
-            if (next == nullptr) {  // buffer full — drop the rest
-                dropped += (n_refs - i);
-                break;
-            }
-            cur = next;
-            wrote = true;
         }
 
-        return wrote ? list : nullptr;
+        return list->numPackets != 0 ? list : nullptr;
     }
 };
 
@@ -841,6 +917,13 @@ OSStatus save_pulp_state(state::StateStore& store,
                          Processor& processor,
                          CFPropertyListRef* out_data);
 
+/// save_pulp_state() with @p keeper's rules (see plugin_state_io::StateKeeper).
+/// A refused state goes back under the key it came from. A processor that opted
+/// into `class_info_owns_plugin_state()` keeps its bytes under a key the keeper
+/// cannot see, so for it this is the plain save.
+OSStatus save_pulp_state(state::StateStore& store, Processor& processor,
+                         plugin_state_io::StateKeeper& keeper, CFPropertyListRef* out_data);
+
 /// Read Pulp's state blob back out of an AU class-info dictionary: the compact
 /// blob when present, else the legacy `pulp-state` envelope written by earlier
 /// versions. A dictionary with neither key restores nothing and succeeds (an AU
@@ -856,6 +939,13 @@ OSStatus save_pulp_state(state::StateStore& store,
 OSStatus restore_pulp_state(state::StateStore& store,
                             Processor& processor,
                             StateRestoreGate& gate,
+                            CFPropertyListRef plist);
+
+/// restore_pulp_state() with @p keeper's rules. @p loading was begun before
+/// `AUBase::RestoreState` ran, which already writes to the instance.
+OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
+                            plugin_state_io::StateKeeper& keeper,
+                            const plugin_state_io::StateKeeper::Loading& loading,
                             CFPropertyListRef plist);
 
 // ── MIDI output callback publishing ──────────────────────────────────────

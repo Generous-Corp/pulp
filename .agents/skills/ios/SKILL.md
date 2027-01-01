@@ -146,6 +146,11 @@ An AUv3 plugin on iOS ships as an **App Extension** bundled inside a **host app*
 > multi-minute iOS build. Regression test:
 > `test/cmake/test_ios_hostapp_bundle_guard.sh`.
 
+Both helpers put `ThirdPartyNotices.{json,txt}` at the root of their bundle. The
+app links none of the plug-in's code, so `pulp_add_ios_host_app()` names the
+extension in the target's `PULP_NOTICES_EMBEDS` property; the app's list then
+covers it. `test_ios_auv3_configure.sh` checks both lists.
+
 Minimal structure:
 
 ```
@@ -786,6 +791,13 @@ Touched here because `integrations/legacy-platform-hosts/ios/src/au_view_control
 On the no-`audioUnit` preview path `_fallbackView` *is* the View `_viewHost->root_`
 references, so the host then cleared a back-pointer into a freed View. Declaring
 `_viewHost` LAST (so it destroys first) fixes both paths. Don't reorder back.
+
+### Tell the state keeper when the editor opened
+
+`au_view_controller_ios.mm` creates a `plugin_state_io::WindowAttempt` before it
+builds either editor kind and calls `opened()` only after the editor exists.
+Keep both paths in step with `core/format/src/au_view_controller_mac.mm`. The
+iOS path is compiled by the iOS lanes only; the macOS tests do not cover it.
 
 ### AUv3 headless guard must not create a fallback host
 

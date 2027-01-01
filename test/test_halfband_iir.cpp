@@ -538,3 +538,89 @@ TEST_CASE("Half-band upsampler and downsampler decay to exact zero without flush
         REQUIRE(subnormal == 0);
     }
 }
+
+TEST_CASE("Half-band stages admit only bounded stable coefficient designs",
+          "[signal][halfband][admission]") {
+    for (const double coefficient : {0.0, -0.75, 0.75}) {
+        HalfBandIirDesign design;
+        design.count = 1;
+        design.coefficients[0] = coefficient;
+        REQUIRE(design.valid());
+        HalfBandIirStage64 stage;
+        stage.configure(design);
+        REQUIRE(stage.configured());
+    }
+    for (const double coefficient : {1.0, -1.0, 1.5, std::numeric_limits<double>::infinity(),
+                                     std::numeric_limits<double>::quiet_NaN()}) {
+        HalfBandIirDesign design;
+        design.count = 1;
+        design.coefficients[0] = coefficient;
+        CHECK_FALSE(design.valid());
+        HalfBandIirStage64 stage;
+        stage.configure(design);
+        REQUIRE_FALSE(stage.configured());
+        const double input = 0.25;
+        std::array<double, 2> output{9.0, 9.0};
+        stage.upsample(&input, output.data(), 1);
+        CHECK(output == std::array<double, 2>{0.0, 0.0});
+        CHECK(std::isnan(halfband_iir_magnitude_db(design, 0.1)));
+        CHECK(std::isnan(halfband_iir_group_delay(design, 0.1)));
+    }
+    HalfBandIirDesign oversized;
+    oversized.count = kHalfBandIirMaxCoefficients + 1;
+    REQUIRE_FALSE(oversized.valid());
+    HalfBandIirStage64 stage;
+    stage.configure(oversized);
+    CHECK_FALSE(stage.configured());
+    CHECK(stage.coefficient_count() == 0);
+    CHECK(std::isnan(halfband_iir_magnitude_db(oversized, 0.1)));
+    CHECK(std::isnan(halfband_iir_group_delay(oversized, 0.1)));
+}
+
+TEST_CASE("Half-band input faults advance as silence without changing later samples",
+          "[signal][halfband][finite-input]") {
+    const auto exercise = []<typename Sample>() {
+        for (const Sample fault :
+             {std::numeric_limits<Sample>::quiet_NaN(), std::numeric_limits<Sample>::infinity(),
+              -std::numeric_limits<Sample>::infinity()}) {
+            std::array<Sample, 65> input{}, clean{}, actual{}, expected{};
+            for (std::size_t i = 0; i < input.size(); ++i)
+                clean[i] = input[i] = static_cast<Sample>(0.25 * std::sin(0.17 * i));
+            input[17] = fault;
+            clean[17] = Sample{0};
+            HalfBandAllpassSectionT<Sample> section(Sample{0.5}), reference(Sample{0.5});
+            for (std::size_t i = 0; i < input.size(); ++i)
+                CHECK(section.process(input[i]) == reference.process(clean[i]));
+            for (const std::size_t block : {1u, 7u, 65u}) {
+                HalfBandIirStageT<Sample> stage, control;
+                const auto design = design_halfband_iir(6, 0.21);
+                stage.configure(design);
+                control.configure(design);
+                std::array<Sample, 130> up{}, up_reference{};
+                for (std::size_t offset = 0; offset < input.size(); offset += block) {
+                    const auto n = std::min(block, input.size() - offset);
+                    stage.upsample(input.data() + offset, up.data() + 2 * offset, n);
+                    control.upsample(clean.data() + offset, up_reference.data() + 2 * offset, n);
+                }
+                CHECK(up == up_reference);
+                up = up_reference;
+                up[35] = fault;
+                up_reference[35] = Sample{0};
+                for (std::size_t offset = 0; offset < input.size(); offset += block) {
+                    const auto n = std::min(block, input.size() - offset);
+                    stage.downsample(up.data() + 2 * offset, actual.data() + offset, n);
+                    control.downsample(up_reference.data() + 2 * offset, expected.data() + offset,
+                                       n);
+                }
+                CHECK(actual == expected);
+                stage.reset();
+                control.reset();
+                stage.upsample(clean.data(), up.data(), clean.size());
+                control.upsample(clean.data(), up_reference.data(), clean.size());
+                CHECK(up == up_reference);
+            }
+        }
+    };
+    exercise.template operator()<float>();
+    exercise.template operator()<double>();
+}

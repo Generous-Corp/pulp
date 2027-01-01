@@ -4,6 +4,7 @@
 // Implements the CLAP plugin entry point wrapping pulp::format::Processor
 // Built from CLAP specification headers (MIT license)
 
+#include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/trace_session.hpp>
 #include <pulp/format/state_restore_gate.hpp>
@@ -11,6 +12,7 @@
 #include <pulp/format/ara.hpp>
 #include <pulp/format/host_parameter_edit.hpp>
 #include <pulp/format/host_quirks.hpp>
+#include <pulp/format/detail/main_thread_timer.hpp>
 #include <pulp/format/detail/playhead_diff.hpp>
 #include <pulp/events/plugin_main_thread.hpp>
 #include <pulp/runtime/alive_token.hpp>
@@ -98,6 +100,11 @@ struct PulpClapPlugin {
     // Keeps a host state.load off the processor while clap_process() is inside
     // it. Declared after processor so it outlives every render that consults it.
     StateRestoreGate state_restore_gate;
+    // Reports Processor::flag_state_dirty() through clap_host_state. Declared
+    // after processor so it stops before the Processor dies.
+    detail::StateDirtyWatch state_dirty;
+    // Keeps saved work from being replaced by less than it was.
+    plugin_state_io::StateKeeper state_keeper;
     // Declared after processor so reverse member destruction retires retained
     // editor handles before either referenced object is released.
     runtime::AliveToken owner_alive;
@@ -137,6 +144,36 @@ struct PulpClapPlugin {
     // changes on the main thread.
     const clap_host_t* host = nullptr;
     const clap_host_params_t* host_params = nullptr;
+
+    // The audio thread only compares revision numbers. StateStore publishes
+    // the actual label independently, so the acknowledgement needs no fence.
+    std::atomic<std::uint64_t> reported_display_revision{0};
+    std::uint64_t requested_display_revision = 0; // audio thread only
+
+    bool request_display_callback() noexcept {
+        if (!host_params || !host_params->rescan)
+            return false;
+        const auto revision = store.parameter_display_revision();
+        if (revision == requested_display_revision ||
+            revision == reported_display_revision.load(std::memory_order_relaxed))
+            return false;
+        requested_display_revision = revision;
+        return true;
+    }
+
+    // Only the main thread may notify a CLAP host. Acknowledge first in
+    // case the host re-enters while refreshing its list.
+    void rescan_parameters_on_main_thread(clap_param_rescan_flags flags = 0) {
+        if (!host || !host_params || !host_params->rescan)
+            return;
+        const auto revision = store.parameter_display_revision();
+        if (revision != reported_display_revision.load(std::memory_order_relaxed)) {
+            reported_display_revision.store(revision, std::memory_order_relaxed);
+            flags |= CLAP_PARAM_RESCAN_INFO;
+        }
+        if (flags)
+            host_params->rescan(host, flags);
+    }
 
     // Main-thread state. The latency extension and bypass share the last
     // activation's latency. An active change requires a new activation.

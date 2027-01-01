@@ -19,6 +19,8 @@
 
 #include "audio_metrics.hpp"
 
+#include <cstddef>
+
 namespace pulp::test::audio {
 
 /// Outcome of one signal assertion. `message` always describes what was
@@ -59,6 +61,21 @@ CheckResult assert_rms_between(const BufferMetrics& metrics,
 CheckResult assert_frequency_near(std::span<const float> samples,
                                   double sample_rate, double expected_hz,
                                   double tolerance_cents = 5.0);
+
+/// The peak and its zero-based location are meaningful for matching shapes.
+/// A non-finite sample in either buffer fails the check: the peak is then
+/// infinite and the location is the first such sample.
+struct NullComparisonResult {
+    CheckResult check;
+    double peak_dbfs = kSilenceFloorDb;
+    std::size_t worst_channel = 0;
+    std::size_t worst_frame = 0;
+};
+
+/// Return the null assertion and the exact reading used to decide it.
+NullComparisonResult compare_null(const pulp::audio::BufferView<const float>& a,
+                                  const pulp::audio::BufferView<const float>& b,
+                                  double tolerance_dbfs);
 
 /// Null test: fails if the per-sample residual |a−b| peak is at or above
 /// `tolerance_dbfs`. Buffers must have identical shape.

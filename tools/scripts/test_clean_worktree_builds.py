@@ -27,10 +27,13 @@ from __future__ import annotations
 import os
 import pathlib
 import selectors
+import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+
+import parallel_unittest
 
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
@@ -56,16 +59,32 @@ def git(cwd: pathlib.Path, *args: str) -> str:
 class Fixture:
     """A bare origin, a main checkout holding the script, and worktrees."""
 
+    _template: tempfile.TemporaryDirectory | None = None
+
     def __init__(self, tmp: pathlib.Path) -> None:
         # Match Git's physical spelling on macOS (/private/var, not /var).
-        self.tmp = tmp.resolve()
+        self._paths(tmp.resolve())
+        # Every test starts from the same two commits, so they are made once
+        # and copied. The copy gets its own origin URL and a fresh index.
+        if Fixture._template is None:
+            Fixture._template = tempfile.TemporaryDirectory()
+            Fixture.__new__(Fixture)._build(pathlib.Path(Fixture._template.name).resolve())
+        shutil.copytree(Fixture._template.name, self.tmp, symlinks=True, dirs_exist_ok=True)
+        git(self.main, "remote", "set-url", "origin", str(self.origin))
+        git(self.main, "update-index", "-q", "--refresh")
+
+    def _paths(self, tmp: pathlib.Path) -> None:
+        self.tmp = tmp
         # Spelled so the reconciler can derive OWNER/REPO from the origin URL:
         # it matches `github.com/<owner>/<name>` at the end of the URL, so a
         # purely local path satisfies it with no network and no production change.
         self.origin = self.tmp / "github.com" / "acme" / "widget.git"
-        self.origin.parent.mkdir(parents=True, exist_ok=True)
         self.main = self.tmp / "main-checkout"
         self.wts = self.tmp / "wts"
+
+    def _build(self, tmp: pathlib.Path) -> None:
+        self._paths(tmp)
+        self.origin.parent.mkdir(parents=True, exist_ok=True)
         self.wts.mkdir()
 
         subprocess.run(
@@ -90,6 +109,7 @@ class Fixture:
         scripts = self.main / "tools" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "clean_worktree_builds.sh").write_text(SCRIPT.read_text())
+        shutil.copy(REPO_ROOT / "tools" / "scripts" / "build_hand_made.py", scripts)
         # The reaper reconciles lineage before deciding, so the fixture carries
         # the reconciler too. Without it the reconcile step is a silent no-op and
         # the squash assertion below would pass for the wrong reason.
@@ -853,6 +873,43 @@ class DeletionTests(FixtureTestCase):
         self.assertEqual(probe.stderr, "")
         self.assertEqual(list(self.root.glob("*.ready*")), [])
 
+    def test_a_hand_made_file_keeps_the_build_and_is_named(self) -> None:
+        wt = self.fx.add_worktree("wt-notes")
+        self.fx.merge_and_mark(wt)
+        note = wt / "build" / "design.md"
+        note.write_text("the only copy\n", encoding="utf-8")
+        old = time.time() - 86_400  # clock-ok: the script compares file ages with now
+        for path in (note, wt / "build"):
+            os.utime(path, (old, old))
+        for args in ((), ("--yes",)):
+            r = run_script(self.fx, *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("holds a hand-made file: design.md", r.stdout)
+            self.assertEqual(note.read_text(encoding="utf-8"), "the only copy\n")
+
+    def test_a_build_that_cannot_be_searched_is_kept(self) -> None:
+        wt = self.fx.add_worktree("wt-no-search")
+        self.fx.merge_and_mark(wt)
+        self.fx.script.with_name("build_hand_made.py").unlink()
+        r = run_script(self.fx, "--yes")
+        self.assertIn("could not be searched for hand-made files", r.stdout)
+        self.assertTrue((wt / "build" / "CMakeCache.txt").exists())
+
+    def test_the_last_check_before_removal_sees_a_hand_made_file(self) -> None:
+        # The first search passed; the file arrived with an old date after it.
+        wt = self.fx.add_worktree("wt-late-note")
+        self.fx.merge_and_mark(wt)
+        search = self.fx.script.with_name("build_hand_made.py")
+        search.write_text(
+            "import os, sys\n"
+            f"mark = {str(self.fx.tmp / 'searched')!r}\n"
+            "if os.path.exists(mark):\n"
+            "    print('late.md'); sys.exit(1)\n"
+            "open(mark, 'w').close()\n", encoding="utf-8")
+        r = run_script(self.fx, "--yes", "--verbose")
+        self.assertIn("final safety gate 21 refused deletion", r.stdout)
+        self.assertTrue((wt / "build" / "CMakeCache.txt").exists())
+
     def test_dry_run_deletes_nothing(self) -> None:
         wt = self.fx.add_worktree("wt-dry")
         self.fx.merge_and_mark(wt)
@@ -1224,4 +1281,4 @@ class FailureModeTests(FixtureTestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    parallel_unittest.main(__file__)

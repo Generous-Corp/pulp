@@ -14,8 +14,10 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import importlib.util
 import json
 import os
+import posixpath
 import re
 import struct
 import subprocess
@@ -48,6 +50,7 @@ GPU_RECIPE_CATALOG_MEMBERS = (
     "pulp-sdk/share/pulp/gpu-recipes.schema.json",
 )
 LEGACY_CLI_BINARY_STEMS = frozenset({"pulp", "pulp-cpp", "pulp-mcp"})
+SDK_LICENSE_TEXTS_FLOOR = "1.312.0"
 IMPORT_DESIGN_CLI_FLOOR = "0.764.0"
 PRE_DECLARATIVE_IMPORT_DESIGN_CLI_BINARY_STEMS = LEGACY_CLI_BINARY_STEMS | {
     "pulp-import-design"
@@ -461,12 +464,16 @@ class ProductMatrix:
     # Platforms whose release builds their UI from Vellum. Matrices from
     # before that mode list none.
     ui_from_vellum_platforms: tuple[str, ...] = ()
+    ui_from_vellum_platform_library_stems: dict[str, frozenset[str]] = field(default_factory=dict)
     # The first release whose CLI archive records its own UI mode. Matrices
     # from before the record never require it.
     cli_ui_mode_floor: str = "999999.0.0"
+    # The first release whose SDK must carry a whole license text for every
+    # third-party library in it.
+    sdk_license_texts_floor: str | None = None
 
     @classmethod
-    def load(cls, path: Path) -> ProductMatrix:
+    def load(cls, path: Path, version: str | None = None) -> ProductMatrix:
         try:
             doc = json.loads(
                 path.read_text(encoding="utf-8"),
@@ -509,6 +516,9 @@ class ProductMatrix:
                     doc.get("control_broker_floor", "999999.0.0")
                 ),
                 cli_ui_mode_floor=str(doc.get("cli_ui_mode_floor", "999999.0.0")),
+                sdk_license_texts_floor=(
+                    str(doc["sdk_license_texts_floor"]) if "sdk_license_texts_floor" in doc else None
+                ),
                 control_standalone_host_floor=str(
                     doc.get("control_standalone_host_floor", "999999.0.0")
                 ),
@@ -593,12 +603,17 @@ class ProductMatrix:
                 ui_from_vellum_absent_library_stems=frozenset(
                     doc.get("ui_from_vellum_absent_library_stems", ())
                 ),
+                ui_from_vellum_platform_library_stems=platform_member_map(
+                    doc.get("ui_from_vellum_platform_library_stems", {}),
+                    "ui_from_vellum_platform_library_stems", platforms,
+                ),
                 ui_from_vellum_platforms=tuple(
                     doc.get("ui_from_vellum_platforms", ())
                 ),
             )
         except (KeyError, TypeError, ValueError, OSError) as exc:
             raise ContentError(f"invalid release product matrix {path}: {exc}") from exc
+        sdk_license_texts_required(matrix, version)
         if (
             not matrix.platforms
             or not matrix.cli_binary_stems
@@ -662,6 +677,16 @@ class ProductMatrix:
         version_tuple(matrix.control_broker_floor)
         version_tuple(matrix.control_standalone_host_floor)
         return matrix
+
+
+def sdk_license_texts_required(matrix: ProductMatrix, version: str | None) -> bool:
+    floor = matrix.sdk_license_texts_floor
+    if floor is not None and version_tuple(floor) <= version_tuple(SDK_LICENSE_TEXTS_FLOOR):
+        return version is not None and version_tuple(version) >= version_tuple(floor)
+    if floor is not None or (version is not None
+                             and version_tuple(version) >= version_tuple(SDK_LICENSE_TEXTS_FLOOR)):
+        raise ContentError(f"invalid or missing sdk_license_texts_floor (expected at most {SDK_LICENSE_TEXTS_FLOOR})")
+    return False
 
 
 DEFAULT_MATRIX = ProductMatrix.load(DEFAULT_MATRIX_PATH)
@@ -1792,6 +1817,9 @@ def expected_pulp_libraries(
     expected.update(matrix.platform_library_stems.get(platform_family(platform), ()))
     expected.update(matrix.platform_library_stems.get(platform, ()))
     if ui_from_vellum:
+        additions = matrix.ui_from_vellum_platform_library_stems
+        expected.update(additions.get(platform_family(platform), ()))
+        expected.update(additions.get(platform, ()))
         expected -= matrix.ui_from_vellum_absent_library_stems
     return frozenset(expected)
 
@@ -1854,6 +1882,9 @@ def required_sdk_members(
         if platform.startswith("windows-")
         else "pulp-sdk/lib/libvst3-sdk.a"
     )
+    if sdk_license_texts_required(matrix, version):
+        required |= {"pulp-sdk/NOTICE.md", "pulp-sdk/share/pulp/notices/notices.json",
+                     "pulp-sdk/share/pulp/notices/licenses/vst3-sdk.txt"}
     if control_standalone_host_required(platform, matrix, version):
         required.add(CONTROL_STANDALONE_HOST_SDK_MANIFEST)
     if (
@@ -2075,6 +2106,123 @@ def require_member_modes(archive: Archive, platform: str) -> None:
             )
 
 
+_MACHO_MAGICS = {0xFEEDFACE, 0xFEEDFACF, 0xCEFAEDFE, 0xCFFAEDFE}
+_MACHO_FAT_MAGICS = {0xCAFEBABE, 0xCAFEBABF, 0xBEBAFECA, 0xBFBAFECA}
+_LC_RPATH = 0x1C | 0x80000000
+_LC_DYLIB_COMMANDS = {0xC, 0x8000001F, 0x80000023, 0x20}
+
+
+def _macho_load_paths(data: bytes) -> list[tuple[set[str], set[str]]]:
+    """Read dylib and rpath load commands without executing the Mach-O."""
+
+    def slice_paths(offset: int) -> tuple[set[str], set[str]]:
+        if offset + 4 > len(data):
+            raise ContentError("truncated Mach-O header")
+        magic = struct.unpack_from("<I", data, offset)[0]
+        if magic not in _MACHO_MAGICS:
+            return set(), set()
+        is64 = magic in (0xFEEDFACF, 0xCFFAEDFE)
+        endian = "<" if magic in (0xFEEDFACE, 0xFEEDFACF) else ">"
+        header_size = 32 if is64 else 28
+        if offset + header_size > len(data):
+            raise ContentError("truncated Mach-O header")
+        _, _, _, _, ncmds, sizeofcmds, _ = struct.unpack_from(
+            endian + "IIIIIII", data, offset
+        )
+        cursor = offset + header_size
+        end = cursor + sizeofcmds
+        if end > len(data):
+            raise ContentError("truncated Mach-O load commands")
+        deps: set[str] = set()
+        rpaths: set[str] = set()
+        for _ in range(ncmds):
+            if cursor + 8 > end:
+                raise ContentError("truncated Mach-O load command")
+            cmd, cmdsize = struct.unpack_from(endian + "II", data, cursor)
+            if cmdsize < 8 or cursor + cmdsize > end:
+                raise ContentError("malformed Mach-O load command")
+            if cmd in _LC_DYLIB_COMMANDS or cmd == _LC_RPATH:
+                if cmdsize < 12:
+                    raise ContentError("malformed Mach-O path command")
+                name_offset = struct.unpack_from(endian + "I", data, cursor + 8)[0]
+                start = cursor + name_offset
+                if not cursor <= start < cursor + cmdsize:
+                    raise ContentError("malformed Mach-O path command")
+                finish = data.find(b"\0", start, cursor + cmdsize)
+                if finish < 0:
+                    raise ContentError("unterminated Mach-O path command")
+                value = data[start:finish].decode("utf-8", "replace")
+                (rpaths if cmd == _LC_RPATH else deps).add(value)
+            cursor += cmdsize
+        return deps, rpaths
+
+    magic = struct.unpack_from(">I", data, 0)[0] if len(data) >= 4 else 0
+    if magic in _MACHO_FAT_MAGICS:
+        endian = ">" if magic in (0xCAFEBABE, 0xCAFEBABF) else "<"
+        is64 = magic in (0xCAFEBABF, 0xBFBAFECA)
+        if len(data) < 8:
+            raise ContentError("truncated Mach-O fat header")
+        count = struct.unpack_from(endian + "I", data, 4)[0]
+        entry_size = 32 if is64 else 20
+        slices = []
+        for index in range(min(count, 64)):
+            at = 8 + index * entry_size
+            if at + entry_size > len(data):
+                raise ContentError("truncated Mach-O fat header")
+            offset = struct.unpack_from(endian + ("Q" if is64 else "I"), data, at + 8)[0]
+            if offset >= len(data):
+                raise ContentError("truncated Mach-O fat slice")
+            slices.append(slice_paths(offset))
+        if count > 64:
+            raise ContentError("too many Mach-O fat slices")
+        return slices
+    if magic in _MACHO_MAGICS:
+        return [slice_paths(0)]
+    return []
+
+
+def require_sdk_rpath_closure(archive: Archive, platform: str) -> None:
+    """Ensure every SDK executable and its bundled @rpath dylib closure is in-tree."""
+    if not platform.startswith("darwin-"):
+        return
+    names = set(archive.members)
+    roots = sorted(name for name in names if name.startswith(("pulp-sdk/bin/", "pulp-sdk/libexec/")))
+    pending = [(member, member, ()) for member in roots]
+    seen = set()
+    failures = []
+    while pending:
+        member, executable, inherited = pending.pop()
+        if (member, executable, inherited) in seen:
+            continue
+        seen.add((member, executable, inherited))
+        slices = _macho_load_paths(archive.read(member, limit=256 * 1024 * 1024))
+        for deps, own_rpaths in slices:
+            rpaths = inherited + tuple(sorted(own_rpaths))
+            for dep in sorted(dep for dep in deps if dep.startswith("@rpath/")):
+                library = dep.removeprefix("@rpath/")
+                resolved = None
+                for rpath in rpaths:
+                    if rpath.startswith("@executable_path/"):
+                        base = PurePosixPath(executable).parent / rpath.split("/", 1)[1]
+                    elif rpath.startswith("@loader_path/"):
+                        base = PurePosixPath(member).parent / rpath.split("/", 1)[1]
+                    else:
+                        continue
+                    candidate = posixpath.normpath(str(PurePosixPath(base, library)))
+                    if candidate in names:
+                        resolved = candidate
+                        break
+                if resolved is None:
+                    failures.append(
+                        f"{archive.path.name}:{member}: {dep} has no rpath resolving inside the archive"
+                    )
+                    continue
+                if resolved.endswith(".dylib"):
+                    pending.append((resolved, executable, rpaths))
+    if failures:
+        raise ContentError("\n".join(failures))
+
+
 def bundled_runtime_members(expected: frozenset[str] | set[str]) -> frozenset[str]:
     """The bundled Node runtimes among an archive's required members; they ship
     as executables, so they take the same mode checks as the product binaries."""
@@ -2173,6 +2321,144 @@ def _control_registry_digest() -> str:
     if match is None:
         raise ContentError(f"invalid frozen control registry digest: {path}")
     return match.group(1)
+
+
+def _load_notice_helper(checkout: Path, name: str):
+    path = checkout / "tools/deps" / f"{name}.py"
+    if not path.is_file():
+        raise ContentError(f"could not load {name}.py from {path}: file is missing")
+    try:
+        spec = importlib.util.spec_from_file_location(f"_release_{name}", path)
+        if spec is None or spec.loader is None:
+            raise ContentError(f"could not load {name}.py from {path}: no source loader")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except (OSError, ImportError, SyntaxError) as exc:
+        raise ContentError(f"could not load {name}.py from {path}: {exc}") from exc
+    return module
+
+
+def _notice_checkout(source_root: Path | None) -> Path:
+    if source_root is not None:
+        return source_root.resolve()
+    script = Path(__file__).resolve()
+    if script.parent.name == "scripts" and script.parent.parent.name == "tools":
+        return script.parents[2]
+    workspace = os.environ.get("GITHUB_WORKSPACE")
+    if not workspace:
+        raise ContentError("relocated SDK notice verifier needs --source-dir or GITHUB_WORKSPACE")
+    return Path(workspace).resolve()
+
+
+def _vellum_notice_members(archive: Archive, checkout: Path, platform: str
+                           ) -> tuple[set[str], bytes]:
+    namespace = "pulp-sdk/share/pulp/vellum-sdk/"
+    if not any(name.startswith(namespace) for name in archive.folded_names):
+        return set(), b""
+    receipt = "pulp-sdk/share/pulp/vellum-sdk-manifest.txt"
+    lock = json.loads((checkout / "pulp.lock").read_bytes(),
+                      object_pairs_hook=_object_without_duplicate_keys)["vellum"]
+    pin = lock["sdk"][platform]
+    root = namespace + lock["tag"].removeprefix("v") + "/"
+    payload = archive.read(receipt)
+    require_product_access(archive, platform, frozenset({receipt}), readable=True)
+    if hashlib.sha256(payload).hexdigest() != pin["manifest_digest"]:
+        raise ContentError(f"{receipt} differs from the release lock")
+    header, _, rows = payload.decode().partition("\n")
+    if header != f"pulp.vellum-sdk-manifest.v3\t{pin['digest']}":
+        raise ContentError(f"invalid Vellum inventory header in {receipt}")
+    covered = set()
+    notices = {}
+    for row in rows.splitlines():
+        kind, recorded, relative = row.split("\t")
+        member = root + relative
+        covered.add(fold_member_path(member))
+        path = PurePosixPath(relative)
+        if kind in {"file", "exec"} and (
+            "licenses" in path.parts
+            or re.fullmatch(r"(?:licen[cs]e|notices?|copyright)(?:[.-].*)?", path.name, re.I)
+        ):
+            notices[member] = recorded
+    notice = root + "sdk/share/doc/Vellum/NOTICE.md"
+    if notice not in notices or len(notices) > 128:
+        raise ContentError(f"{receipt} omits the Vellum NOTICE or exceeds the notice count limit")
+    remaining = 4 * 1024 * 1024
+    overview = b""
+    for member, recorded in notices.items():
+        text = archive.read(member, limit=min(remaining, 1024 * 1024))
+        remaining -= len(text)
+        if hashlib.sha256(text).hexdigest() != recorded:
+            raise ContentError(f"{member} differs from the pinned Vellum notice")
+        if member == notice:
+            overview = text.decode().strip().encode()
+    require_product_access(archive, platform, frozenset(notices), readable=True)
+    return covered, overview
+
+
+def verify_sdk_notices(archive: Archive, checkout: Path, platform: str, version: str,
+                       first_party: set[str]) -> None:
+    helper = _load_notice_helper(checkout, "license_texts")
+    generator = _load_notice_helper(checkout, "notices")
+    manifest = helper.NOTICES + "notices.json"
+    notice = "pulp-sdk/NOTICE.md"
+    try:
+        source_notice = (checkout / "NOTICE.md").read_text(encoding="utf-8")
+        deps = json.loads((checkout / "tools/deps/manifest.json").read_bytes(),
+                          object_pairs_hook=_object_without_duplicate_keys)["dependencies"]
+        expected, texts, errors = generator.build_manifest(
+            deps, generator.notice_sections(source_notice), version, checkout
+        )
+        if errors:
+            raise ContentError(f"cannot derive SDK notices: {errors}")
+        entries = expected["entries"]
+        names = [entry["name"].casefold() for entry in entries]
+        paths = [entry["license_text"] for entry in entries]
+        targets = [
+            (entry["name"].casefold(), target.casefold())
+            for entry in entries
+            for target in entry["required_by"]
+        ]
+        if (len(entries) > 128 or len(texts) != len(entries)
+                or len(set(names)) != len(names)
+                or len(set(paths)) != len(paths)
+                or len(set(targets)) != len(targets)):
+            raise ContentError("SDK notice source has too many entries or duplicate identities")
+        if sum(len(text.encode()) for text in texts.values()) > 1024 * 1024:
+            raise ContentError("SDK notice texts exceed total read limit")
+        actual = json.loads(archive.read(manifest, limit=64 * 1024),
+                            object_pairs_hook=_object_without_duplicate_keys)
+        if actual != expected:
+            raise ContentError(f"{manifest} differs from the release checkout")
+        covered, vellum_notice = _vellum_notice_members(archive, checkout, platform)
+        expected_notice = source_notice.encode()
+        if vellum_notice:
+            if not expected_notice.endswith(b"\n"):
+                expected_notice += b"\n"
+            expected_notice += b"\n## Vellum SDK\n\n" + vellum_notice + b"\n"
+        if archive.read(notice).replace(b"\r\n", b"\n") != expected_notice:
+            raise ContentError(f"{notice} differs from the release checkout")
+        required = frozenset(helper.NOTICES + path for path in texts)
+        if missing := required - archive.members.keys():
+            raise ContentError(f"missing notice member(s): {sorted(missing)}")
+        require_product_access(archive, platform, required, readable=True)
+        for entry in entries:
+            text = texts[entry["license_text"]]
+            member = helper.NOTICES + entry["license_text"]
+            encoded = text.encode()
+            require_product_access(archive, platform, frozenset({member}), readable=True)
+            if archive.read(member, limit=len(encoded)) != encoded:
+                raise ContentError(f"{member} differs from the release checkout")
+            if problems := helper.missing_licenses(entry["license"], text, source_notice):
+                declared, *differences = problems
+                detail = f" ({'; '.join(differences)})" if differences else ""
+                raise ContentError(f"{member} lacks its declared {declared} text{detail}")
+        unknown = next(helper.uncovered_libraries(
+            archive.folded_names - covered, first_party, platform, entries
+        ), None)
+        if unknown is not None:
+            raise ContentError(f"{unknown}: no trusted license attribution for this library")
+    except (ContentError, KeyError, OSError, TypeError, ValueError, RecursionError) as exc:
+        raise ContentError(f"{archive.path.name}: incomplete license texts: {exc}") from exc
 
 
 def _canonical_standalone_manifest(document: dict[str, object]) -> bytes:
@@ -2357,6 +2643,7 @@ def verify_sdk_archive(
     matrix: ProductMatrix = DEFAULT_MATRIX,
     expected_registry_digest: str | None = None,
     *,
+    source_root: Path | None = None,
     _archive: Archive | None = None,
 ) -> None:
     context = nullcontext(_archive) if _archive is not None else Archive(
@@ -2588,6 +2875,7 @@ def verify_sdk_archive(
                 sdk_executable_members(platform, matrix, version, names)
                 | bundled_runtime_members(names),
             )
+            require_sdk_rpath_closure(archive, platform)
         if control_standalone_host_required(platform, matrix, version):
             require_mode(archive, CONTROL_STANDALONE_HOST_SDK_MEMBER, 0o700)
             require_mode(archive, CONTROL_STANDALONE_HOST_SDK_MANIFEST, 0o600)
@@ -2598,6 +2886,13 @@ def verify_sdk_archive(
                 expected_registry_digest,
                 ui_from_vellum=sdk_ui_from_vellum(archive),
             )
+
+        if sdk_license_texts_required(matrix, version):
+            first_party = {
+                fold_member_path(sdk_library_member(stem, platform))
+                for stem in expected_pulp_libraries(platform, matrix, ui_from_vellum)
+            }
+            verify_sdk_notices(archive, _notice_checkout(source_root), platform, version, first_party)
 
         if not platform.startswith("darwin-"):
             apple_libraries = {fold_member_path(name) for name in (
@@ -2708,7 +3003,7 @@ def verify_platform(
         )
         verify_sdk_archive(
             sdk, platform, version, source_sha, matrix, expected_registry_digest,
-            _archive=archives[sdk.name],
+            source_root=source_root, _archive=archives[sdk.name],
         )
         if native_signatures:
             verify_native_macos_signatures(
@@ -2734,7 +3029,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--source-dir",
         type=Path,
-        help="source checkout used to verify source-owned CLI runtime bytes",
+        help="source checkout used to verify CLI runtime bytes and SDK notices",
     )
     parser.add_argument("--native-signatures", action="store_true")
     return parser
@@ -2743,7 +3038,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        matrix = ProductMatrix.load(args.matrix)
+        matrix = ProductMatrix.load(args.matrix, args.version)
         # --all-platforms means "everything this release SHIPS", which is the
         # active subset — the full `platforms` inventory keeps serving
         # per-platform verification of any era's archives.

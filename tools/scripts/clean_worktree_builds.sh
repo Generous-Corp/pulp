@@ -35,11 +35,14 @@
 #      not move HEAD, so the merge proof above cannot see one.
 #   4. IDLE — nothing under the build directory modified in the last
 #      PULP_WORKTREE_BUILD_IDLE_HOURS hours (default 2).
+#   4b. HAND-MADE: no document or other file in it that no build can make
+#      again (build_hand_made.py). An ignore rule hides such a file from git.
+#      The kept directory and the file are listed, so commit or move the file.
 #   5. QUIET — the shared build-directory exclusion lock is held by this
 #      reaper, and no other live process names, holds open, or has its cwd in
 #      the worktree.
 #
-# Each condition is individually imperfect; requiring all five is what makes the
+# Each condition is individually imperfect; requiring all of them makes the
 # combination safe. It is conservative in one direction only: a directory that
 # cannot be proven finished is kept.
 #
@@ -264,7 +267,7 @@ a_live_process_is_using() {
 }
 
 capture_process_snapshot() {
-    local target="$1" raw="${1}.raw" lsof_raw="${LSOF_SNAPSHOT}.raw"
+    local target="$1" raw="${1}.raw"
     local lsof_errors="${LSOF_SNAPSHOT}.errors" subshell_pid="${BASHPID:-$$}"
     local lock_pid="${BUILD_LOCK_PID:-0}" shell_pid
     shell_pid="$(sh -c 'echo "$PPID"')"
@@ -283,14 +286,17 @@ capture_process_snapshot() {
     rm -f "${raw}"
     [ -s "${target}" ] || return 1
     command -v lsof >/dev/null 2>&1 || return 1
-    if ! (cd -P "${REPO_ROOT}" && lsof -n -P -Fn) \
-            > "${lsof_raw}" 2> "${lsof_errors}"; then
+    # Keep each open path once: a busy host lists 300,000 lines for 50,000
+    # paths, and every activity check reads this file again. `pipefail` is on,
+    # so a failed lsof still fails the snapshot. Both programs run from
+    # REPO_ROOT: in the pinned worktree they would count as its activity.
+    if ! (cd -P "${REPO_ROOT}" && lsof -n -P -Fn 2> "${lsof_errors}" | \
+            awk -v self="$$" -v child="${subshell_pid}" -v shell="${shell_pid}" -v lock="${lock_pid}" '
+        /^p/ { skip=(substr($0, 2) == self || substr($0, 2) == child || substr($0, 2) == shell || substr($0, 2) == lock) }
+        !skip && /^n/ && !seen[$0]++ { print }
+    ' > "${LSOF_SNAPSHOT}"); then
         return 1
     fi
-    awk -v self="$$" -v child="${subshell_pid}" -v shell="${shell_pid}" -v lock="${lock_pid}" '
-        /^p/ { skip=(substr($0, 2) == self || substr($0, 2) == child || substr($0, 2) == shell || substr($0, 2) == lock) }
-        !skip { print }
-    ' "${lsof_raw}" > "${LSOF_SNAPSHOT}"
     [ -s "${LSOF_SNAPSHOT}" ] && [ ! -s "${lsof_errors}" ]
 }
 
@@ -353,6 +359,20 @@ build_is_idle() {
     [ ! -s "${errors}" ] || return 2
     [ ! -s "${found}" ] || return 1
     return 0
+}
+
+# A document saved in an ignored build directory is work, and no other gate sees
+# it. Prints the reason to keep the directory and returns 1, or returns 0. A
+# search that fails for any reason keeps it.
+holds_no_hand_made_file() {
+    local build="$1" worktree="$2" hand rc=0
+    hand="$(python3 "${SCRIPT_DIR}/build_hand_made.py" "${build}" "${worktree}" 2>/dev/null)" || rc=$?
+    case "${rc}" in
+        0) return 0 ;;
+        1) echo "holds a hand-made file: ${hand}" ;;
+        *) echo "could not be searched for hand-made files" ;;
+    esac
+    return 1
 }
 
 path_identity() {
@@ -507,6 +527,7 @@ reap_pinned_build() (
     pinned_worktree_is_safe "${wt}" "${expected_identity}" "${roots_file}" \
         "${expected_head}" "${expected_branch}" "${expected_tip}" || return 13
     build_is_idle "${ARTIFACT_NAME}" || return 14
+    holds_no_hand_made_file "${wt}/${ARTIFACT_NAME}" "${wt}" >/dev/null || return 21
     capture_process_snapshot "${PS_SNAPSHOT}" || return 15
     activity_is_quiet_for "${wt}" || return 16
     [ ! -e "${quarantine}" ] || return 17
@@ -970,6 +991,14 @@ while IFS= read -r artifact_row; do
             continue
         fi
         note_skip "modified within ${IDLE_HOURS}h" "${build}"
+        continue
+    fi
+
+    # 4b. HAND-MADE.
+    if ! hand_made="$(holds_no_hand_made_file "${build}" "${wt}")"; then
+        # Said without --verbose: somebody has to commit or move that file.
+        [ "${VERBOSE}" -eq 1 ] || echo "  keeping (${hand_made})	${build}"
+        note_skip "${hand_made}" "${build}"
         continue
     fi
 

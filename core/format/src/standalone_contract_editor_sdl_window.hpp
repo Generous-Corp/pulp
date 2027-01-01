@@ -24,6 +24,11 @@ struct SdlStandaloneSeams {
     std::string video_driver;
     /// The window as an editor's parent. Empty: its HWND or X11 window.
     std::function<NativeParent(SDL_Window*)> native_parent;
+    /// Synchronize the SDL window before exposing it as a native parent.
+    std::function<bool(SDL_Window*)> sync_window = SDL_SyncWindow;
+    std::function<SDL_WindowFlags(SDL_Window*)> window_flags = SDL_GetWindowFlags;
+    std::function<bool(SDL_Window*)> restore_window = SDL_RestoreWindow;
+    std::function<bool(SDL_Window*)> raise_window = SDL_RaiseWindow;
     /// SDL window units per editor unit. Empty: the window's DPI on Windows,
     /// where SDL measures in pixels and an editor in logical units, else 1.
     std::function<double(SDL_Window*)> window_scale;
@@ -33,6 +38,6 @@ struct SdlStandaloneSeams {
 /// the `SDL_Window*`.
 bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, EditorFactory& factory,
                              const StandaloneContractEditorOptions& options,
-                             const SdlStandaloneSeams& seams = {});
+                             const SdlStandaloneSeams& seams);
 
 } // namespace pulp::format::detail

@@ -2,7 +2,7 @@
 
 Complete these checks for `windows-x64`, `windows-arm64`, `linux-x64`, and
 `linux-arm64` before adding the corresponding platform to
-`ui_from_vellum_platforms`. The list currently contains only `darwin-arm64`.
+`ui_from_vellum_platforms`. The list contains `darwin-arm64` and `darwin-x64`. Both macOS SDKs use the Vellum UI seam.
 Use [the release workflow](../../.github/workflows/release-cli.yml) and
 [the release pipeline guide](release-pipeline.md) for the build and publication
 steps.
@@ -10,14 +10,11 @@ steps.
 ## Source selection and SDK staging
 
 - [ ] **Resolve the Vellum SDK for the exact platform.** The release build
-  matrix currently gives Windows and Linux an OFF policy. The workflow checks
-  that policy against the source matrix. The configure and bundling helpers
-  also need a platform-specific Vellum URL, archive digest, and manifest
-  digest. The [bundler](../../tools/scripts/bundle_vellum_sdk.py)
-  selects any platform that has a lock entry, and the checked-in lock
-  supplies only `darwin-arm64`, so activating another platform needs its
-  lock entry first. Exercise the flipped leg with a missing or
-  invalid lock entry and require a configure failure.
+  matrix requires a recipe, a source-matrix entry, and a platform lock entry.
+  Both Linux legs have the recipe and ship with Pulp UI. The shared recipe
+  downloads the archive through the configure resolver and checks the installed
+  tree against the same lock and archive. Policy fixtures cover a missing Linux
+  pin. Rehearse the Linux configure with the real pins before cutover.
 - [ ] **Make the SDK configure, install, and staging checks agree.** Linux
   uses a separate `build-sdk/` configure with WebView enabled. Windows
   installs from the CLI's `build/` tree and its archive step still requires
@@ -75,27 +72,25 @@ steps.
 
 ## Linux x64 and arm64
 
-- [ ] **Check the ELF dependency chain and loader paths.** The CLI packager
-  stages `libwgpu_native.so` and rewrites the staged executables to
-  `$ORIGIN` using `patchelf`. It has no general Vellum shared-library
-  collection. If a CLI binary needs Vellum, stage its shared-library
-  closure alongside it. Use `readelf -d` to verify each executable and
-  shared object has a relocatable lookup path for its own direct
-  dependencies. `DT_RUNPATH` on the executable does not cover indirect
-  dependencies. Verify the SONAME filenames and links survive archive
-  creation, extraction, install, and upgrade. Check the SDK's exported CMake
-  paths and linked consumer separately. Keep the verified upstream SDK tree
-  byte-for-byte, including its links, so fixes to that tree's ELF binaries
-  belong upstream.
+- [ ] **Check the ELF dependency chain and loader paths.** The Vellum SDK
+  recipe checks each staged ELF for its architecture, direct dependencies,
+  SONAME entries, relocatable loader paths, and glibc limit. It repeats
+  the checks after extraction and links a headless consumer against the
+  relocated SDK. Fixtures cover a missing shared object and a removed SONAME
+  link. Run the [hosted trial](../../tools/scripts/trial_linux_vellum_sdk.sh)
+  on both architectures to confirm the observed dependency inventory.
+  The x64 SDK that `pulp.lock` pins needs glibc 2.38. The x64 leg builds with
+  2.35, so the check refuses that SDK. An x64 SDK built on Ubuntu 22.04 needs 2.35
+  and passes, so x64 waits for a Vellum release built there.
+  Keep the verified upstream tree byte-for-byte. A CLI that needs Vellum
+  shared libraries will need its own closure beside its executables.
 - [ ] **Run a clean-machine smoke on both architectures.** Check the CLI
   and SDK consumer against the release glibc floor. Start from a relocated
   archive and then install with [install.sh](../../tools/install/install.sh).
-  Use neither the build tree nor a custom `LD_LIBRARY_PATH`. The existing
-  installed rpath checker covers Mach-O, so add ELF coverage alongside the
-  Linux launch test. Exercise the actual UI or delegate command and check
-  which system libraries it loads, including any WebKitGTK dependency
-  inherited from the legacy host. Test a missing shared object and a
-  removed SONAME link as negative controls.
+  Use the relocated SDK and the normal loader search. Exercise the actual UI
+  or delegate command and check which system libraries it loads, including
+  any WebKitGTK dependency inherited from the legacy host. Repeat the ELF
+  negative controls against the native archives.
 
 ## Archive verification and release rehearsal
 
@@ -108,7 +103,9 @@ steps.
   CLI member set exactly and checks required SDK members. Add only files
   that the corresponding product actually ships. Use the pinned staging
   and installed-consumer checks to cover links, loader behavior, and the
-  full Vellum tree. Exercise a successful artifact pair and repeat with
+  full Vellum tree. The matrix requires the Linux bridge archives only in
+  Vellum mode. Confirm the inventory against the hosted artifacts.
+  Exercise a successful artifact pair and repeat with
   a required file removed. Verify an older source matrix in a backfill so
   the current platform requirements do not leak into historical archives.
 - [ ] **Rehearse the CLI's own mode record on every platform.** The packager
@@ -124,3 +121,34 @@ steps.
   configure options for the other legs with their existing release
   contracts. Retain the build, verification, and GPU-audio dispatch results
   for each architecture.
+
+## Check for remaining UI consumers
+
+Run the [UI inventory](../../tools/scripts/pulp_ui_deletion_inventory.py)
+from a tracked checkout before proposing a removal.
+
+```sh
+python3 tools/scripts/core_ui_ownership.py --list
+python3 tools/scripts/pulp_ui_deletion_inventory.py --summary
+python3 tools/scripts/pulp_ui_deletion_inventory.py --check-canvas-removal
+python3 tools/scripts/pulp_ui_deletion_inventory.py --check-view-removal
+```
+
+Pass a repository-relative view file or directory after `--check-view-removal`
+to include callers in the rest of the view tree. The report separates
+Pulp-owned files, including editor attachments, from removal candidates.
+Retained files still count as callers. A local CMake source or quoted
+include takes precedence over a matching filename elsewhere. If a private
+include could name more than one file, resolve the entry in
+`ambiguous_references` before removal.
+Both checks reject platform dependencies, legacy release modes, and CMake
+files the scanner could not read. They also reject workflow flags that
+request the old UI or leave the choice to an unresolved variable. Both
+verify the export receipt against its pinned digest. The canvas check
+requires the exported 2D sources to be present and pinned and checks
+ownership separately to catch tracked sources missing from the receipt.
+
+Use `--census` to inspect callers across the UI, tools, build options and
+renderer dependencies. Use `--check-zero` to require an empty census. These
+checks read tracked sources. Verify generated consumers, installed packages
+and native behavior separately.

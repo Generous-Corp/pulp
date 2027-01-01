@@ -4,6 +4,7 @@
 #include "standalone_contract_editor_sdl_events.hpp"
 #include "standalone_contract_editor_sdl_platform.hpp"
 
+#include <pulp/format/audio_midi_settings.hpp>
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/editor_drop_target.hpp>
 #include <pulp/format/processor.hpp>
@@ -67,7 +68,7 @@ class SdlEditorWindow {
         SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
         // The editor may look the window up over a display connection of its own,
         // so the display must have it, at its size, by now.
-        SDL_SyncWindow(window_);
+        seams_.sync_window(window_);
         parent_ = seams_.native_parent ? seams_.native_parent(window_) : sdl_native_parent(window_);
         if (!session_->attach(parent_)) {
             runtime::log_error("Standalone: the editor did not attach to its window");
@@ -164,21 +165,26 @@ class SdlEditorWindow {
             return;
         switch (event.type) {
         case SDL_EVENT_DROP_BEGIN:
-            // Nothing of an earlier drag whose end never came.
-            drop_ = {};
+            end_drag();
             break;
         case SDL_EVENT_DROP_POSITION:
             dragging_ = true;
             target->drag_moved(event.x, event.y);
             break;
         case SDL_EVENT_DROP_FILE:
-            if (event.data != nullptr)
+            if (event.data != nullptr) {
+                // If a backend mixes kinds, the most recent kind owns the drop.
+                drop_.text.clear();
                 drop_.files.emplace_back(event.data);
+            }
             break;
         case SDL_EVENT_DROP_TEXT:
             // SDL sends dropped text one line at a time.
-            if (event.data != nullptr)
+            if (event.data != nullptr) {
+                // If a backend mixes kinds, the most recent kind owns the drop.
+                drop_.files.clear();
                 drop_.text += (drop_.text.empty() ? "" : "\n") + std::string(event.data);
+            }
             break;
         case SDL_EVENT_DROP_COMPLETE: {
             const auto drop = std::exchange(drop_, {});
@@ -211,9 +217,9 @@ class SdlEditorWindow {
             return;
         // Raising alone leaves a minimized window where it is. Restoring any
         // other would undo a maximized one.
-        if ((SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) != 0)
-            SDL_RestoreWindow(window_);
-        SDL_RaiseWindow(window_);
+        if ((seams_.window_flags(window_) & SDL_WINDOW_MINIMIZED) != 0)
+            seams_.restore_window(window_);
+        seams_.raise_window(window_);
     }
 
     /// The editor's session, or null while there is none to call.
@@ -340,18 +346,18 @@ class SdlEditorWindow {
     bool closing_ = false;
 };
 
-/// The plug-in's own settings (EditorRole::settings) in a second window. The
-/// app's loop opens, ticks and closes it. Whatever asks for one of these, an
-/// editor's callback included, only leaves a note for that loop, so no session
-/// is destroyed inside a call it made.
-class SdlPluginSettings {
+/// A settings window beside the main one: the plug-in's own settings, or the
+/// app's Audio/MIDI form. The app's loop opens, ticks and closes it. Whatever
+/// asks for one of these, an editor's callback included, only leaves a note for
+/// that loop, so no session is destroyed inside a call it made.
+class SdlSettingsWindow {
   public:
-    using MakeSession = std::function<std::unique_ptr<ContractEditorSession>(
-        ContractEditorSession::HostHooks, EditorRole)>;
+    using MakeSession =
+        std::function<std::unique_ptr<ContractEditorSession>(ContractEditorSession::HostHooks)>;
 
-    /// `hooks` are the main window's; the two that act on a window are
-    /// replaced with this window's own.
-    SdlPluginSettings(const SdlStandaloneSeams& seams,
+    /// `hooks` are the main window's, and `make_session` may add to them; the
+    /// two that act on a window are replaced with this window's own.
+    SdlSettingsWindow(const SdlStandaloneSeams& seams,
                       const StandaloneContractEditorOptions& options, std::string title,
                       ContractEditorSession::HostHooks hooks, MakeSession make_session,
                       const bool& app_closed)
@@ -411,9 +417,9 @@ class SdlPluginSettings {
             request_close();
             return true;
         };
-        auto session = make_session_(std::move(hooks), EditorRole::settings);
+        auto session = make_session_(std::move(hooks));
         if (!session) {
-            runtime::log_error("Standalone: the editor factory built no settings editor");
+            runtime::log_error("Standalone: no editor was built for \"{}\"", title_);
             return false;
         }
         if (app_closed_ || !window_.open(std::move(session), title_, options_.screen_visible_width,
@@ -434,42 +440,12 @@ class SdlPluginSettings {
     SdlEditorWindow window_;
 };
 
-/// Runs frames while the user holds a window's edge or title bar on Windows.
-/// The system then keeps the thread in a loop of its own and SDL returns no
-/// events, but it tells event watches, at timer rate, that the window wants
-/// drawing. Without this the editor stands still until the button is let go.
-/// SDL does the same while a popup menu owned by the window is open, so an
-/// editor that shows one is ticked from inside its own menu call, as a plug-in
-/// host's timer does too.
-class SdlLiveFrames {
-  public:
-    explicit SdlLiveFrames(std::function<void(SDL_WindowID)> frame) : frame_(std::move(frame)) {
-        SDL_AddEventWatch(&SdlLiveFrames::seen, this);
-    }
-    ~SdlLiveFrames() {
-        SDL_RemoveEventWatch(&SdlLiveFrames::seen, this);
-    }
-    SdlLiveFrames(const SdlLiveFrames&) = delete;
-    SdlLiveFrames& operator=(const SdlLiveFrames&) = delete;
-
-  private:
-    static bool SDLCALL seen(void* self, SDL_Event* event) {
-        const auto& live = *static_cast<SdlLiveFrames*>(self);
-        // `data1` is 1 only inside that loop. A watch runs on whichever thread
-        // sends the event.
-        if (event->type == SDL_EVENT_WINDOW_EXPOSED && event->window.data1 == 1 &&
-            SDL_IsMainThread())
-            live.frame_(event->window.windowID);
-        return true;
-    }
-    std::function<void(SDL_WindowID)> frame_;
-};
-
 } // namespace
 
 bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, EditorFactory& factory,
-                             const StandaloneContractEditorOptions& options,
+                             const StandaloneContractEditorOptions& given,
                              const SdlStandaloneSeams& seams) {
+    auto options = given;
     if (options.headless && options.screenshot_path.empty() && !options.on_headless_dump) {
         runtime::log_error("Standalone: a headless contract editor needs a screenshot path");
         return false;
@@ -520,15 +496,45 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
         return true;
     };
     // The windows drive the ticks, so there is no second clock to stop.
-    const auto make_session = [&](ContractEditorSession::HostHooks session_hooks, EditorRole role) {
-        return ContractEditorSession::create(processor, store, factory, std::move(session_hooks),
+    const auto make_session = [&](EditorFactory& from, EditorRole role,
+                                  ContractEditorSession::HostHooks session_hooks) {
+        return ContractEditorSession::create(processor, store, from, std::move(session_hooks),
                                              ContractEditorSession::IdleSource::host_driven, role);
     };
-    std::optional<SdlPluginSettings> settings;
+    std::optional<SdlSettingsWindow> plugin_settings, audio_settings;
     if (factory.supports(EditorRole::settings))
-        settings.emplace(seams, options, processor.descriptor().name + " Settings", hooks,
-                         make_session, closed);
-    auto session = make_session(std::move(hooks), EditorRole::editor);
+        plugin_settings.emplace(
+            seams, options, processor.descriptor().name + " Settings", hooks,
+            [&](ContractEditorSession::HostHooks its_hooks) {
+                return make_session(factory, EditorRole::settings, std::move(its_hooks));
+            },
+            closed);
+    if (auto* form = options.settings_form; form && options.settings_form_host) {
+        // The form is given the app's processor because the contract asks for
+        // one. It must not touch it: what it needs is in AudioMidiSettings,
+        // which no other editor gets.
+        audio_settings.emplace(
+            seams, options, "Audio/MIDI Settings", hooks,
+            [&, form,
+             settings = options.settings_form_host](ContractEditorSession::HostHooks its_hooks) {
+                its_hooks.extension = [settings](std::string_view id) -> void* {
+                    return id == audio_midi_settings_extension_id ? settings : nullptr;
+                };
+                settings->refresh();
+                return make_session(*form, EditorRole::editor, std::move(its_hooks));
+            },
+            closed);
+        options.on_open_settings = [&audio_settings] {
+            audio_settings->request_open();
+            return true;
+        };
+    }
+    const auto each_settings = [&](const auto& call) {
+        for (auto* window : {&plugin_settings, &audio_settings})
+            if (*window)
+                call(**window);
+    };
+    auto session = make_session(factory, EditorRole::editor, std::move(hooks));
     if (!session) {
         runtime::log_error("Standalone: the editor factory built no editor");
         return false;
@@ -536,9 +542,10 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
 
     // There is no menu bar; the model still names every item and its shortcut.
     SdlAppKeys keys(
-        build_standalone_menu(options, settings.has_value(), processor.descriptor().name,
-                              {.open_plugin_settings = [&settings] { settings->request_open(); },
-                               .close_window = [&closed] { closed = true; }}),
+        build_standalone_menu(
+            options, plugin_settings.has_value(), processor.descriptor().name,
+            {.open_plugin_settings = [&plugin_settings] { plugin_settings->request_open(); },
+             .close_window = [&closed] { closed = true; }}),
         options.on_transport_key);
     if (options.test_on_app_menu)
         options.test_on_app_menu(keys.items());
@@ -547,9 +554,6 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
                      options.screen_visible_height))
         return false;
     auto* editor = window.session();
-#if defined(_WIN32)
-    SdlChildKeyHook key_hook(window.parent().handle, [&window] { return window.session(); }, keys);
-#endif
     for (auto* panel : options.panels)
         panel->set_primary_window(sdl_panel_window(window.parent()));
     if (options.on_window_ready)
@@ -563,26 +567,48 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
     // True only while the loop waits for events: a frame run from inside one of
     // the editor's own calls would enter the editor twice.
     bool waiting = false;
-    const auto settings_id = [&]() -> SDL_WindowID {
-        SDL_Window* w = settings ? settings->window().window() : nullptr;
-        return w != nullptr ? SDL_GetWindowID(w) : 0;
+#if defined(_WIN32)
+    SdlChildKeyHook key_hook(
+        [&](void* child) {
+            const auto owns = [child](const SdlEditorWindow& w) {
+                return w.window() != nullptr &&
+                       IsChild(static_cast<HWND>(w.parent().handle), static_cast<HWND>(child)) != 0;
+            };
+            SdlChildKeyHook::Target target;
+            if (owns(window))
+                target = {window.session(), true};
+            each_settings([&](SdlSettingsWindow& settings) {
+                if (owns(settings.window()))
+                    target = {settings.window().session(), false};
+            });
+            return target;
+        },
+        keys, waiting);
+#endif
+    // The open settings window with this id, or null.
+    const auto settings_window = [&](SDL_WindowID id) {
+        SdlSettingsWindow* found = nullptr;
+        each_settings([&](SdlSettingsWindow& settings) {
+            SDL_Window* w = settings.window().window();
+            if (w != nullptr && id != 0 && SDL_GetWindowID(w) == id)
+                found = &settings;
+        });
+        return found;
     };
-    const SdlLiveFrames live_frames([&](SDL_WindowID moved) {
+    const SdlLiveFrames live_frames(waiting, [&](SDL_WindowID moved) {
         const auto now = Clock::now();
-        if (!waiting || closed || options.headless || now < frame_end || moved == 0 ||
-            (moved != SDL_GetWindowID(window.window()) && moved != settings_id()))
+        if (closed || options.headless || now < frame_end || moved == 0 ||
+            (moved != SDL_GetWindowID(window.window()) && settings_window(moved) == nullptr))
             return;
         waiting = false;
         frame_end = now + kFrame;
         window.follow_window();
-        if (settings)
-            settings->window().follow_window();
+        each_settings([](SdlSettingsWindow& settings) { settings.window().follow_window(); });
         tasks.run_due();
         if (!closed) {
             editor->tick();
             // No window opens or closes in here: the system is using one.
-            if (settings)
-                settings->tick();
+            each_settings([](SdlSettingsWindow& settings) { settings.tick(); });
             if (options.on_idle)
                 options.on_idle();
         }
@@ -597,22 +623,20 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
             closed = true;
         else if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
             if (event.key.windowID == id)
-                sdl_window_key(*editor, keys, event.key);
-            // The app's keys belong to its main window, as Space does on macOS.
-            else if (event.key.windowID != 0 && event.key.windowID == settings_id())
-                settings->window().session()->offer_key(sdl_contract_key_event(event.key));
+                sdl_window_key(*editor, true, keys, event.key);
+            // Space plays only from the main window, as on macOS.
+            else if (auto* settings = settings_window(event.key.windowID))
+                sdl_window_key(*settings->window().session(), false, keys, event.key);
         } else if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) {
             window.handle(event);
-            if (settings) {
-                settings->window().handle(event);
-                if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
-                    event.window.windowID == settings_id())
-                    settings->request_close();
-            }
+            each_settings([&](SdlSettingsWindow& settings) { settings.window().handle(event); });
+            if (auto* settings = settings_window(event.window.windowID);
+                settings != nullptr && event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+                settings->request_close();
         } else if (event.type >= SDL_EVENT_DROP_FILE && event.type <= SDL_EVENT_DROP_POSITION) {
             window.handle_drop(event.drop);
-            if (settings)
-                settings->window().handle_drop(event.drop);
+            each_settings(
+                [&](SdlSettingsWindow& settings) { settings.window().handle_drop(event.drop); });
         }
         waiting = true;
     };
@@ -633,11 +657,12 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
         if (closed)
             break;
         editor->tick();
-        if (settings && !closed) {
-            if (frame == options.test_open_plugin_settings_frame)
-                settings->request_open();
-            settings->run_frame();
-        }
+        if (plugin_settings && frame == options.test_open_plugin_settings_frame)
+            plugin_settings->request_open();
+        each_settings([&](SdlSettingsWindow& settings) {
+            if (!closed)
+                settings.run_frame();
+        });
         if (options.on_idle)
             options.on_idle();
         ++frame;
@@ -654,15 +679,19 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
         break;
     }
 
-    // The settings editor goes first, while the main editor is still attached.
+    // The settings editors go first, while the main editor is still attached.
     // Tool windows are told while the window they sit beside still exists.
     closed = true;
-    if (settings)
-        settings->close();
+    each_settings([](SdlSettingsWindow& settings) { settings.close(); });
     for (auto* panel : options.panels)
         panel->set_primary_window(nullptr);
     window.close();
     return ok;
+}
+
+bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, EditorFactory& factory,
+                             const StandaloneContractEditorOptions& options) {
+    return run_sdl_contract_editor(processor, store, factory, options, SdlStandaloneSeams{});
 }
 
 } // namespace pulp::format::detail

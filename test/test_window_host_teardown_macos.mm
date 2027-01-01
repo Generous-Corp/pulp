@@ -398,6 +398,9 @@ std::atomic<int> g_drawables{0};
 std::atomic<int> g_presented_handlers{0};
 std::atomic<int> g_presented_flushes{0};
 thread_local bool g_in_presented_handler = false;
+// The calling thread's own flushes, and the last presented handler registered.
+thread_local int t_flushes = 0;
+MTLDrawablePresentedHandler g_last_presented_handler = nil;
 
 // Counts every drawable a CAMetalLayer hands out and every presented handler a
 // drawable registers, by wrapping the two methods for this object's lifetime.
@@ -426,6 +429,7 @@ class DrawableCounters {
         auto flush = reinterpret_cast<FlushFn>(original_flush_);
         add_block_ = imp_implementationWithBlock(^(id self, MTLDrawablePresentedHandler handler) {
           ++g_presented_handlers;
+          g_last_presented_handler = [handler copy];
           MTLDrawablePresentedHandler observed = ^(id drawable) {
             g_in_presented_handler = true;
             handler(drawable);
@@ -440,6 +444,7 @@ class DrawableCounters {
           return drawable;
         });
         flush_block_ = imp_implementationWithBlock(^(id self) {
+          ++t_flushes;
           if (g_in_presented_handler)
               ++g_presented_flushes;
           flush(self, @selector(flush));
@@ -455,6 +460,7 @@ class DrawableCounters {
             method_setImplementation(next_, original_next_);
         if (original_flush_)
             method_setImplementation(flush_, original_flush_);
+        g_last_presented_handler = nil;
         // The wrapper IMPs are deliberately never freed: a Metal worker can
         // still be inside one after the originals are back, and freeing it
         // would pull the code out from under that call.
@@ -514,6 +520,41 @@ TEST_CASE("GPU window host: every drawable it presents flushes Core Animation wh
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     CHECK(g_presented_flushes.load() > 0);
+}
+
+TEST_CASE("GPU window host: a presented handler does not flush Core Animation on the main thread",
+          "[window-host][resize][macos][gpu]") {
+    // Metal can run the handler on the main thread; flushing there can crash the
+    // host during a resize. Worker threads have no run loop to commit for them.
+    [NSApplication sharedApplication];
+    if (MTLCreateSystemDefaultDevice() == nil)
+        SKIP("no Metal device in this process");
+    DrawableCounters counters;
+    REQUIRE(counters.installed());
+    View root;
+    auto host = WindowHost::create(root, hidden_options(true));
+    REQUIRE(host);
+    // With a Metal device the window must get its GPU host.
+    REQUIRE(host->is_gpu_backed());
+    CAMetalLayer* layer =
+        (CAMetalLayer*)((__bridge NSView*)host->native_content_view_handle()).layer;
+    REQUIRE([layer isKindOfClass:[CAMetalLayer class]]);
+    g_last_presented_handler = nil;
+    @autoreleasepool {
+        REQUIRE([layer nextDrawable] != nil);
+    }
+    MTLDrawablePresentedHandler handler = g_last_presented_handler;
+    REQUIRE(handler != nil);
+
+    t_flushes = 0;
+    handler(nil);
+    CHECK(t_flushes == 0);
+    int on_worker = 0;
+    std::thread([&] {
+        handler(nil);
+        on_worker = t_flushes;
+    }).join();
+    CHECK(on_worker == 1);
 }
 
 namespace {

@@ -434,8 +434,8 @@ endfunction()
 # and PULP_BRIDGE_EXEC_ENABLED (the compile definitions, when a configure sets
 # them tree-wide), with PULP_DEV_BUILD / PULP_DEV_BRIDGE_EXEC as the
 # profile-level fallbacks where tools/cmake/PulpProfiles.cmake defines them.
-# An explicit definition wins over its fallback, so -DPULP_RELOAD_DEV_WATCHER=1
-# under a release profile does not forbid the watcher it just enabled. Only
+# PulpProfiles rewrites the effective watcher every configure. Older caches
+# without it still use PULP_DEV_BUILD as the watcher fallback. Only
 # gates whose governing variable is defined contribute, so a tree that
 # predates a gate's option scans nothing it cannot know. `control-stripped`
 # is per-artifact (the control-shipping manifest decides) and never derived.
@@ -560,15 +560,20 @@ if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
     endif()
     foreach(_script_bin IN LISTS _script_bins)
         set(_script_args ARTIFACT "${_script_bin}" ${_script_common})
-        # The loader table, when a native scanner for it exists. A static
-        # archive has none; otool/readelf exit non-zero on it, which is a
-        # skip (dependency markers reported UNCHECKED), not a fail.
+        # Static archives have no loader table.
         set(_deps "")
         if(_pra_otool)
-            execute_process(COMMAND "${_pra_otool}" -L "${_script_bin}" OUTPUT_VARIABLE _deps
-                RESULT_VARIABLE _rc ERROR_QUIET)
-            if(NOT _rc EQUAL 0)
-                set(_deps "")
+            file(READ "${_script_bin}" _magic LIMIT 4 HEX)
+            if(_magic MATCHES "^(feedfac[ef]|cefaedfe|cffaedfe|cafebab[ef]|bebafeca|bfbafeca)$")
+                execute_process(COMMAND "${_pra_otool}" -m -L "${_script_bin}"
+                    OUTPUT_VARIABLE _deps RESULT_VARIABLE _rc ERROR_VARIABLE _err)
+                string(FIND "${_deps}" "${_script_bin}:\n" _thin_header)
+                string(FIND "${_deps}" "${_script_bin} (architecture " _fat_header)
+                if(NOT _rc STREQUAL "0" OR NOT _err STREQUAL ""
+                   OR (NOT _thin_header EQUAL 0 AND NOT _fat_header EQUAL 0))
+                    message(FATAL_ERROR
+                        "otool -L failed for ${_script_bin} (exit ${_rc}): ${_err}${_deps}")
+                endif()
             endif()
         elseif(_pra_readelf)
             execute_process(COMMAND "${_pra_readelf}" -d "${_script_bin}" OUTPUT_VARIABLE _deps

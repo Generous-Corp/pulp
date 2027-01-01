@@ -28,7 +28,8 @@ What must hold:
 - WHOLE_CHECKOUT records an executable whose verdict can depend on any file
   in the checkout, and refuses paths beside it;
 - every executable in the tree is indexed, flagged `under_test` when it is
-  defined under test/, so a test program defined beside its tool is seen;
+  defined under test/, so a test program defined beside its tool is seen,
+  and not when it is the AUv3 extension or container app of a fixture plug-in;
 - NOT_RUN records a reviewed name the test does not run and refuses an edge
   to the same target; runtime-targets.json indexes every built program by
   its artifact name with its own runtime targets.
@@ -86,9 +87,12 @@ class PulpTestDataCMakeTests(unittest.TestCase):
         write(src, "fixtures/other.json", "{}\n")
         return src
 
-    def configure(self, src: Path, build: Path) -> subprocess.CompletedProcess[str]:
-        proc = subprocess.run(["cmake", "-G", "Unix Makefiles", "-S", str(src), "-B", str(build)],
-                              capture_output=True, text=True, timeout=180)
+    def configure(self, src: Path, build: Path, outside: Path | None = None) -> subprocess.CompletedProcess[str]:
+        command = ["cmake", "-G", "Unix Makefiles", "-S", str(src), "-B", str(build)]
+        if outside is not None:
+            command.append(f"-DOUTSIDE_SOURCE={outside}")
+        proc = subprocess.run(command,
+                              capture_output=True, text=True, encoding="utf-8", timeout=180)
         # CMake wraps messages at 80 columns; compare on single spaces.
         proc.stderr = " ".join(proc.stderr.split())
         return proc
@@ -123,6 +127,27 @@ class PulpTestDataCMakeTests(unittest.TestCase):
             self.assertIn("PULP_SOURCE_DIR=", g1[1].splitlines()[0])
             self.assertNotIn("g2.c.o_DEFINES", group_flags)  # the neighbour gets no definition
 
+    def test_generated_sources_use_a_stable_binary_token_in_tree_and_out_of_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            outside = tmp / "outside.c"
+            outside.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            extra = ("file(WRITE \"${CMAKE_BINARY_DIR}/generated.c\" "
+                     "\"int main(void) { return 0; }\\n\")\n"
+                     "add_executable(generated \"${CMAKE_BINARY_DIR}/generated.c\" "
+                     "\"${OUTSIDE_SOURCE}\")\n")
+            src = self.project(tmp, extra=extra)
+            for build in (src / "build" / "nested", tmp / "out-of-tree" / "nested"):
+                with self.subTest(build=build):
+                    proc = self.configure(src, build, outside)
+                    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                    index = json.loads(
+                        (build / "test" / "test-data" / "executables.json").read_text(encoding="utf-8")
+                    )["executables"]
+                    self.assertEqual(index["generated"]["sources"],
+                                     ["${CMAKE_BINARY_DIR}/generated.c"])
+                    self.assertNotIn(str(outside), index["generated"]["sources"])
+
     def test_whole_checkout_is_recorded_and_takes_no_paths(self) -> None:
         with tempfile.TemporaryDirectory() as t:
             src = self.project(Path(t), extra="pulp_test_data(quiet WHOLE_CHECKOUT)")
@@ -145,6 +170,18 @@ class PulpTestDataCMakeTests(unittest.TestCase):
             ex = index["executables"]
             self.assertEqual((ex["tool"]["under_test"], ex["tool"]["sources"]), (False, ["tool.c"]))
             self.assertTrue(ex["solo"]["under_test"])
+
+    def test_a_fixture_plugins_auv3_bundles_are_not_tests(self) -> None:
+        extra = ("add_executable(fx_AUv3 q.c)\nadd_executable(fx_AUv3Host q.c)\nadd_executable(fx_Standalone q.c)\n"
+                 + "".join(f"set_property(TARGET fx_{f} PROPERTY PULP_NOTICES_FORMAT {f})\n"
+                           for f in ("AUv3", "AUv3Host", "Standalone")))
+        with tempfile.TemporaryDirectory() as tmp:
+            src, build = self.project(Path(tmp), extra), Path(tmp) / "build"
+            r = self.configure(src, build)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            ex = json.loads((build / "test/test-data/executables.json").read_text(encoding="utf-8"))["executables"]
+            self.assertEqual({t: ex[t]["under_test"] for t in ("fx_AUv3", "fx_AUv3Host", "fx_Standalone", "solo")},
+                             {"fx_AUv3": False, "fx_AUv3Host": False, "fx_Standalone": True, "solo": True})
 
     def test_a_path_that_matches_nothing_fails_configure(self) -> None:
         with tempfile.TemporaryDirectory() as t:

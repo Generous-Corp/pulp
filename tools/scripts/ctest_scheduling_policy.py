@@ -88,9 +88,8 @@ BROWSER_TESTS = (
 
 # Tests over 40 s on the required gate's merge-group runs, longest first: a
 # COST so ctest starts them first, and at most MAX_LONG_TEST_PROCESSORS slots.
-# gpu-first-visible-role-producers-selftest does serial work (46 sealed-build
-# invocations one after another; user+sys tracks wall), so two slots declare it;
-# co-scheduled on the gate it runs 52-57 s against a 300 s budget.
+# gpu-first-visible-role-producers-selftest makes 51 sealed-build runs, three at
+# a time, and uses about 1.6 cores, so two slots declare it.
 LONG_TESTS = (
     # A per-change proof (104-174 s) that ran in its own step after the suite,
     # alone on a VM it uses two cores of. It needs no isolation beyond the

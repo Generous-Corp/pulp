@@ -5,6 +5,15 @@ description: The measurement surface for ALL Pulp DSP and audio-pipeline work �
 
 # Audio harness (observability + validation)
 
+| Agent question | First command | Limit |
+|---|---|---|
+| How do I excite a plug-in? | `pulp audio render --help` → `--input-signal stepped-levels:1000,-36,-6,-36` (MCP `input_signal`) | Use equal frame counts per level. For pink noise always supply a seed. |
+| What is the programme loudness? | `pulp audio validate doctor capture.wav --loudness --json` or `pulp_audio_validate` with `{"operation":"loudness","file":"capture.wav"}` | Integrated LUFS needs at least 400 ms and four rounded 100 ms hops of real audio. LRA needs at least 3 s and thirty rounded hops. Zero padding completes a final partial hop for measurement and never grants eligibility. Add `--lra-max 15` or MCP `lra_max: 15` to fail a complete measurement above 15 LU. |
+| Does the filter delay different frequencies? | `pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json` (MCP `pulp_audio_validate`, operation `phase`) | Use aligned impulse captures. Check `availability` for phase and delay separately. Add `--group-delay-expect 7` to test seven samples of lag. |
+| Is the plugin's reported latency real? | `pulp audio validate doctor wet.wav --latency --reference dry.wav --reported-samples 13 --json` (MCP `pulp_audio_validate`, operation `latency`) | Use matched offline WAVs. `delayed-null` needs a broadband passthrough capture, `marker` needs one known onset. A pair cannot prove host-report stability. Exit 2 can retain a measured delay if the host report is missing. |
+| How do I gate aliasing or modulation sidebands? | `pulp audio validate doctor tone.wav --aliasing --fundamental 4100 --harmonics 20 --json` or `--sidebands --carrier 1000 --modulation 64 --json` | Aliasing gates modeled orders only and keeps residual/model-limit evidence. Sideband limits and model-limited examples are in [the CLI reference](../../docs/reference/cli.md). |
+| Did the spectrum change even if phase shifted? | `pulp audio validate compare reference.wav candidate.wav --mode spectral --tolerance -60 --json` (MCP `pulp_audio_validate`, operation `compare`) | Match rates, channels and lengths. Complete tails matter. Use `null` to catch timing and polarity. |
+
 ## Paired plugin measurements
 
 `pulp bench ab|fairness|report|env|controls` supplies an experimental coordinator
@@ -44,9 +53,9 @@ It lives in **two** places, and the split is load-bearing:
   assertions, artifacts, and the FFT spectrum analyzers. It knows nothing about
   `Processor`, so the shipped `pulp audio validate …` CLI links it directly
   without pulling in any `test/` library.
-- **`test/support/`** — the layers that need a `Processor`: signal generators,
-  `RenderScenario`, contracts, and the scenario-driven Doctor wiring. Test-only;
-  links the lib above.
+- **`test/support/`** holds event scripts, `RenderScenario`, contracts and
+  scenario-driven Doctor tests that need a `Processor`. They link the analysis
+  library above.
 
 The analysis target also owns the deterministic modal-extraction compiler
 (`modal_extraction.hpp`). It is offline-only: validate finite,
@@ -89,7 +98,7 @@ signal generators → scenarios → contracts → doctor
 | Doctor artifacts | `<pulp/audio/analysis/audio_doctor_artifacts.hpp>` | lib | `write_response_artifact()` / `write_thd_artifact()` / `write_phase_artifact()` + the JSON serializers (`phase_curve_to_json`); `kDoctorCurveSchemaVersion`. |
 | Latency evidence | `<pulp/audio/analysis/latency_evidence.hpp>` | lib | Delayed-null + impulse-marker latency policies as pure functions (see *Proving reported latency*). |
 | Images | `<pulp/audio/analysis/spectrogram_raster.hpp>`, `<pulp/audio/analysis/waveform_raster.hpp>` | lib | **Display only, never a gate.** Streaming peak-hold STFT grid → RGBA (linear/log/HTK-mel axis, fixed palette, ticks, 5x7 footer font) and `WaveformOverview` level → columns with clip flags; what `pulp audio spectrogram` / `pulp audio waveform` draw and the Quality Lab attaches under `advisory.artifacts`. Every stage is a pure function; nothing reads pixels back into a verdict. |
-| Generators | `"support/audio_test_signals.hpp"`, `"support/audio_signal_generators.hpp"` | test | Deterministic stimulus: sine/square/saw, impulse(+train), step, DC, multi-sine, swept sine, seeded white/pink/brown noise, stepped automation + MIDI note scripts. No clocks, no `random_device`. |
+| Generators | `<pulp/audio/analysis/audio_signal_generators.hpp>` | lib | Step, burst, stepped levels, swept sine, multi-sine, impulse train, square, saw and seeded noise. Test support adds sine helpers, MIDI and parameter event scripts. |
 | Reverb | `"support/reverb_metrics.hpp"` | test | `t60_schroeder` / `band_t60` (Schroeder backward integration, T20-extrapolated), `echo_density_curve` / `mixing_time_seconds` (Abel & Huang), `range_rms`, `band_energy`. Header-only; measures a reverberant DECAY, which is why it is not in the analysis lib (see *Measuring a reverb* below). |
 | Scenarios | `"support/render_scenario.hpp"` | test | `RenderScenario` builder over HeadlessHost (factory, sample rate, block size, channels, duration, input/MIDI/param scripts); `render()` → `ScenarioResult`. `run_matrix()` (SR × block sweeps) + `assert_block_partition_invariant()`. |
 | Contracts | `"support/audio_contracts.hpp"` | test | `AudioContract` — a named claim + scenario + accumulated `CheckResult`s; failures read `contract '<name>': ...`. Family helpers `expect_{passthrough,silence_preserved,tone,finite_and_unclipped}`. |
@@ -831,12 +840,22 @@ pulp audio validate summarize out.wav [--json]
 pulp audio validate doctor out.wav --thd [--fundamental 1000]
 pulp audio validate doctor out.wav --response 100,1000,8000
 
-# Null/spectral diff verdict (exits nonzero past tolerance)
-pulp audio validate compare before.wav after.wav [--mode null|spectral] [--tolerance -120]
+# Peak sample difference, then whole-record magnitude RMS. Equality fails.
+pulp audio validate compare before.wav after.wav --mode null --tolerance -120 --json
+pulp audio validate compare before.wav after.wav --mode spectral --tolerance -60 --json
 
 # Re-check a stored assertions.json (or an audio-run dir holding one); nonzero on failure
 pulp audio validate assert audio-run/assertions.json
 ```
+
+Use `pulp_audio_validate` with `operation` set to `compare`, `reference` set to
+the baseline, `file` set to the candidate, `mode` and a numeric `tolerance` in
+dBFS. Spectral uses a rectangular FFT over 1 to 4,194,304 frames. It preserves
+gain and scores the worst channel with RMS normalized to the original length.
+Use limits above −200 through 0 dBFS. Exit 1 retains a measured failure.
+On exit 2 check `reason` and `availability`. If every pair is silent, supply
+a capture above −200 dBFS RMS. For controlled renders, use host-writable
+parameter IDs and plain values. Private processor controls are unavailable.
 
 `validate summarize --json` is `pulp.audio.summarize.v1`: the document carries
 a `schema` string next to the older `schema_version` integer, and its
@@ -874,10 +893,10 @@ offline render path below.
 --duration-frames <n>)` is the scenario-driven counterpart to `validate`: it
 loads an explicit plugin bundle through `pulp::host::PluginSlot` (the generic CLI
 has no registered factory, so a bundle is the only offline render source),
-drives it block-by-block from declarative flags, writes an int16 WAV, and emits
+drives it block-by-block from declarative flags, writes a WAV (default int16), and emits
 the same `pulp::audio-analysis` metrics JSON as `validate summarize --json`
 (`--manifest <file>` / `--json`). No DAW, no audio device. Drive it with
-`--input-signal silence|sine:<hz>[,<dbfs>]` or `--input <file.wav>` (used as-is
+`--input-signal <spec>` or `--input <file.wav>` (used as-is
 at `--sample-rate` — no resampling), `--param <id>=<value>[@frame]`, and
 `--midi note:<note>,<vel>,<on>[,<off>]`.
 
@@ -1063,9 +1082,14 @@ harness or `ctest`.
     first.
 - **MIR structural oracle** (`mir.py`, opt-in, license-fenced): aubio (`PULP_AUBIO_BIN`,
   GPL-3.0) — a *feature extractor*, NOT a quality metric, so it is a SEPARATE layer from
-  `perceptual.py`. Gives an independent onset-count cross-check under
-  `report["advisory"]["mir_oracles"]` to non-circularly validate `onset_drift`. ADVISORY,
-  never a gate/baseline. **License fence for both layers:** GPL tools (PEAQ/AQUA-Tk/aubio)
+  `perceptual.py`. Gives an independent onset-COUNT cross-check under
+  `report["advisory"]["mir_oracles"]`: it can hint at lost, doubled or merged hits, but hits
+  that move by a few ms leave the count unchanged, so it does not validate `onset_drift`.
+  `skipped` means not installed, `error` means it ran and gave no usable answer; only `ok`
+  carries a delta, so never read a missing delta as agreement. Any env-path adapter must
+  check the exit code and refuse output it does not recognise. The parser has only been
+  checked against stubs, not a real aubio. ADVISORY, never a
+  gate/baseline. **License fence for both layers:** GPL tools (PEAQ/AQUA-Tk/aubio)
   are reached ONLY via a developer-set env-path over a process boundary, never bundled,
   fetched, linked, or added to `tool-registry.json` — so no copyleft obligation attaches
   and no runtime warning is needed (consistent with how the lab already treats PEAQ).
@@ -1122,6 +1146,14 @@ harness or `ctest`.
   `not_applicable`); self-aligns
   per onset so `--align` is a no-op and the global sample-domain advisory is suppressed. That takes
   compare to **6 of the lab's 7 detectors** reachable from the agent-facing surface (up from 2).
+  Compare a render to itself and to a second unchanged render before trusting a transient
+  verdict. For sustained material, verify that detected onsets represent actual attacks.
+  Local alignment compares differences between adjacent samples inside both windows. Including
+  the artificial jump from zero at the start of each window once shifted an identical tone
+  by 453 samples and reported an attack loss. Keep a dropped-hit control alongside identity.
+  Record `provenance.quality_lab_version` from file comparisons (0.1.3 and later) with both
+  input hashes. A registry pin alone cannot identify the evaluator that ran.
+
   `compare.STEREO_PROFILES` / `ONSET_PROFILES` mark the capability-specific axes, and
   `NET_DEFAULT_PROFILES` (the regression net's default) excludes them so they don't emit spurious
   `not_applicable` rows on the wrong material — a suite opts in. `compare.MONO_PROFILES` /
@@ -1417,6 +1449,9 @@ moves. The first consumer was Spectr's Bank LFO, which read -8 dB of residual
 re a 1 kHz carrier at 1/256 beat before its spectral targets took the
 interval mean.
 
+The CLI and MCP aliasing and sideband details, limits, and examples are in the
+offline Audio Doctor section of `docs/reference/cli.md`.
+
 ## Proving reported latency
 
 `expect_reported_latency(result)` measures the delay actually present in a
@@ -1450,6 +1485,15 @@ true. Through the CLI a refusal is exit 2, distinct from a failed check.
 
 Every one of those paths previously returned a confident number that passed a
 gate. If a refusal surprises you, the input is usually wrong — not the tool.
+
+## A comparison must refuse non-finite samples
+
+A NaN difference never compares greater than anything, so a "largest difference"
+loop skips it: an output full of NaN used to pass `assert_null_near` as silence.
+`compare_null` now fails on the first NaN or infinite sample on either side, also
+when both sides hold the same one, and reports its channel and frame. The peak is
+then infinite, so do not write it into JSON; report the reading as unavailable.
+Give any new peak or worst-case loop the same check, with a NaN test.
 
 ## Comparing two FFT implementations
 

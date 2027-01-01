@@ -8,14 +8,15 @@
 // Falls back to a single filename-derived entry if clap_entry can't be loaded
 // (missing symbol, deinit failure, etc.) so scan() stays best-effort.
 
+#include <pulp/host/detail/plugin_path.hpp>
 #include <pulp/host/scanner.hpp>
+#include "clap_descriptor_metadata.hpp"
 #include "plugin_identity_internal.hpp"
 #include <pulp/runtime/log.hpp>
 
 #include <clap/clap.h>
 
 #include <pulp/host/dl_shim.hpp>
-#include <cstring>
 #include <filesystem>
 #include <vector>
 
@@ -55,7 +56,7 @@ PluginInfo make_filename_fallback(const std::string& path) {
     PluginInfo info;
     info.path = path;
     info.format = PluginFormat::CLAP;
-    info.name = fs::path(path).stem().string();
+    info.name = detail::plugin_path_to_utf8(detail::plugin_path_from_utf8(path).stem());
     info.unique_id = info.name;
     return info;
 }
@@ -194,7 +195,9 @@ std::vector<PluginInfo> scan_clap_bundle_descriptors(const std::string& path) {
         PluginInfo info;
         info.path = path;
         info.format = PluginFormat::CLAP;
-        info.name = desc->name ? desc->name : fs::path(path).stem().string();
+        info.name = desc->name
+                        ? desc->name
+                        : detail::plugin_path_to_utf8(detail::plugin_path_from_utf8(path).stem());
         info.manufacturer = desc->vendor ? desc->vendor : "";
         info.version = desc->version ? desc->version : "";
         info.unique_id = desc->id ? desc->id : info.name;
@@ -207,50 +210,7 @@ std::vector<PluginInfo> scan_clap_bundle_descriptors(const std::string& path) {
                 {"clap", std::get<std::string>(std::move(id))}, std::move(provenance), false);
         }
 
-        // Classify from `features` if present — CLAP declares category strings
-        // like "instrument", "audio-effect", "note-effect".
-        //
-        // Category assignment runs in two passes so a plugin advertising
-        // both `audio-effect` and `analyzer` gets the more specific
-        // Analyzer label regardless of feature string order.
-        info.is_instrument = false;
-        info.is_effect = true;
-        bool has_audio_effect_tag = false;
-        bool has_analyzer_tag = false;
-        if (desc->features) {
-            for (const char* const* f = desc->features; *f; ++f) {
-                info.features.emplace_back(*f);
-                if (std::strcmp(*f, CLAP_PLUGIN_FEATURE_INSTRUMENT) == 0) {
-                    info.is_instrument = true;
-                    info.is_effect = false;
-                    info.category = "Instrument";
-                } else if (std::strcmp(*f, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT) == 0) {
-                    has_audio_effect_tag = true;
-                } else if (std::strcmp(*f, CLAP_PLUGIN_FEATURE_NOTE_EFFECT) == 0) {
-                    info.category = "MidiEffect";
-                    // Note-effects are still effects: they process MIDI, just
-                    // with no audio output. Keep them in existing filters that
-                    // group by is_effect.
-                    info.is_effect = true;
-                    info.is_instrument = false;
-                    info.supports_midi_in = true;
-                    info.supports_midi_out = true;
-                } else if (std::strcmp(*f, CLAP_PLUGIN_FEATURE_ANALYZER) == 0) {
-                    has_analyzer_tag = true;
-                }
-            }
-        }
-        // Deterministic fallback category. Analyzer takes precedence over
-        // Fx when a plugin advertises both tags (matches the narrower
-        // user expectation for spectrum/level-meter tools). Instrument /
-        // MidiEffect already assigned above win over both.
-        if (info.category.empty()) {
-            if (has_analyzer_tag)          info.category = "Analyzer";
-            else if (has_audio_effect_tag) info.category = "Fx";
-        }
-        // CLAP plugins that declare the note-ports extension produce MIDI.
-        // Without extension probing we infer conservatively from features.
-        info.description = desc->description ? desc->description : "";
+        detail::apply_clap_descriptor(info, *desc);
         results.push_back(std::move(info));
     }
 

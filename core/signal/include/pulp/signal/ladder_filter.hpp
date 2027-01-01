@@ -23,8 +23,11 @@ namespace pulp::signal {
 // output.
 template <typename SampleType = float>
 class LadderFilterT {
-public:
-    void set_sample_rate(SampleType sr) { sample_rate_ = sr; }
+  public:
+    void set_sample_rate(SampleType sr) {
+        sample_rate_ = sr;
+        update();
+    }
     void set_frequency(SampleType hz) { cutoff_ = hz; update(); }
     void set_resonance(SampleType r) {
         resonance_ = std::clamp(r, SampleType{0.0f}, SampleType{1.0f});

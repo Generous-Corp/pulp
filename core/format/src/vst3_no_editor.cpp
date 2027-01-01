@@ -7,7 +7,8 @@
 
 namespace pulp::format::vst3 {
 
-Steinberg::IPlugView* make_plug_view(Processor&, state::StateStore&, runtime::AliveToken::Handle) {
+Steinberg::IPlugView* make_plug_view(Processor&, state::StateStore&, runtime::AliveToken::Handle,
+                                     std::shared_ptr<RememberedEditorSize>) {
     return nullptr;
 }
 

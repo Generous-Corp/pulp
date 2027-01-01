@@ -6,12 +6,6 @@
 # GLOBAL: the imported Vellum targets must resolve outside this directory too,
 # where the plug-in link-floor checks walk pulp-vellum's link closure.
 find_package(Vellum CONFIG REQUIRED GLOBAL)
-# Vellum's view libraries load the Skia Dawn provider at runtime. Register it
-# with Pulp's Mach-O staging registry so every macOS image that actually links
-# the provider carries the dylib in its bundle.
-if(APPLE AND TARGET Vellum::SkiaDawnProvider)
-    pulp_register_macho_linked_runtime_dependency_target(Vellum::SkiaDawnProvider)
-endif()
 # Recorded for the installed PulpConfig, which requires this exact version, and,
 # for an SDK installed from a tree whose UI comes from Vellum, the package it
 # stages beside the Pulp archives (PulpInstallRules.cmake).
@@ -40,6 +34,9 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
         EXPORT_PROPERTIES PULP_VELLUM_SDK_VERSION)
 endif()
 include("${PULP_ROOT_DIR}/integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake")
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    _pulp_vellum_check_msvc_runtime(pulp-vellum)
+endif()
 
 # Vellum owns PluginViewHost::create(), its factory registry, and the GPU
 # editor host. Pulp must not provide a competing static definition: the linker

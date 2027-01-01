@@ -8,6 +8,7 @@
 #include "cli_common.hpp"
 
 #include <pulp/platform/child_process.hpp>
+#include "design_file_io.hpp"
 #include "git_lock_health.hpp"
 #include "package_registry.hpp"
 
@@ -22,6 +23,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -31,8 +33,10 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -154,6 +158,168 @@ DoctorCheck control_broker_check() {
     return check;
 }
 }  // namespace
+
+namespace {
+
+// The validator writes counts as strings of digits; integers are accepted too.
+std::optional<std::int64_t> validator_count(const choc::value::ValueView& value) {
+    if (value.isInt64())
+        return value.getInt64();
+    if (!value.isString())
+        return std::nullopt;
+    const auto text = value.getString();
+    if (text.empty() || text.find_first_not_of("0123456789") != std::string_view::npos)
+        return std::nullopt;
+    std::int64_t count = 0;
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), count);
+    if (parsed.ec != std::errc{})
+        return std::nullopt;
+    return count;
+}
+
+} // namespace
+
+std::string aax_validator_result_error(const std::string& json) {
+    const auto result = pulp::cli::design::parse_json_document(json);
+    if (!result || !result->isObject())
+        return "result file is not a JSON object";
+    const auto status = (*result)["result_status"];
+    if (!status.isString())
+        return "result has no status";
+    if (status.getString() != "E_COMPLETED_PASS")
+        return "result status is " + std::string(status.getString());
+    const auto summary = (*result)["summary"];
+    if (!summary.isObject())
+        return "result has no summary";
+    const auto total = validator_count(summary["total"]);
+    const auto successful = validator_count(summary["successful"]);
+    if (!total || !successful)
+        return "result counts are not whole numbers";
+    if (*total <= 0)
+        return "result reports no tests";
+    if (*successful != *total)
+        return "not every test was successful";
+    return {};
+}
+
+namespace {
+
+struct ValidatorRunDirectory {
+    fs::path path;
+
+    ~ValidatorRunDirectory() {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+    }
+};
+
+// Paths are written unquoted into a `{key: value, ...}` command line, so a
+// character that ends the value or the line cannot be sent.
+bool safe_for_validator_command(const std::string& path) {
+    for (const unsigned char c : path) {
+        if (c < 0x20 || c == 0x7f || std::string_view("{}[],").find(c) != std::string_view::npos)
+            return false;
+    }
+    return path.find(": ") == std::string::npos && path.find(" #") == std::string::npos;
+}
+
+std::string validator_result_file_error(const fs::path& result_file) {
+    std::error_code ec;
+    const auto status = fs::symlink_status(result_file, ec);
+    if (status.type() == fs::file_type::not_found)
+        return "validator wrote no result file";
+    if (ec || !fs::is_regular_file(status))
+        return "result is not a regular file";
+    std::string contents;
+    if (!pulp::cli::design::read_text_file_checked(result_file, contents))
+        return "cannot read the result file";
+    return aax_validator_result_error(contents);
+}
+
+AaxValidatorResult run_aax_validator_test(const fs::path& executable, const std::string& bundle,
+                                          const std::string& test_id, int timeout_ms) {
+    AaxValidatorResult result;
+    std::error_code ec;
+    const auto temp = fs::temp_directory_path(ec);
+    if (ec) {
+        result.summary = "cannot locate temporary directory";
+        return result;
+    }
+    const auto run_dir =
+        temp / ("pulp-aax-validator-" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto result_file = run_dir / "result.json";
+    if (!safe_for_validator_command(result_file.generic_string())) {
+        result.summary = "temporary directory path cannot be sent to the validator";
+        return result;
+    }
+    if (!fs::create_directory(run_dir, ec)) {
+        result.summary = "cannot create validator result directory";
+        return result;
+    }
+    const ValidatorRunDirectory cleanup{run_dir};
+    // Without `quit` the validator shell does not exit at end of input.
+    const auto script = "load_dish [aaxval]\nruntest {test: test." + test_id + ", path: " + bundle +
+                        ", detail: all, stringformat: yaml, runmode: serial}\n"
+                        "saveresult {result_ref: r1, result_path: " +
+                        result_file.generic_string() + ", stringformat: json}\nquit\n";
+    pulp::platform::ProcessOptions options;
+    options.working_directory = executable.parent_path().string();
+    options.timeout_ms = timeout_ms;
+    const auto input = std::vector<std::uint8_t>(script.begin(), script.end());
+    pulp::platform::ChildProcess child;
+    if (!child.start_with_standard_input(executable.string(), {}, input, options)) {
+        result.summary = "cannot start validator";
+        return result;
+    }
+
+    const auto process = child.wait();
+    result.exit_code = process.exit_code;
+    result.timed_out = process.timed_out;
+    if (process.timed_out)
+        result.summary = "validator timed out";
+    else if (process.exit_code != 0)
+        result.summary = "validator exited with code " + std::to_string(process.exit_code);
+    else
+        result.summary = validator_result_file_error(result_file);
+    result.passed = result.summary.empty();
+    return result;
+}
+
+} // namespace
+
+AaxValidatorResult run_aax_validator(const fs::path& validator_root, const fs::path& plugin_path,
+                                     bool run_all, int timeout_ms) {
+    std::error_code ec;
+    const auto tool_dir = aax_validator_commandline_dir(validator_root);
+    if (tool_dir.empty())
+        return {.summary = "validator executable not found"};
+    const auto executable = platform_executable(fs::absolute(tool_dir, ec) / "dsh");
+    if (ec || !fs::is_regular_file(executable, ec))
+        return {.summary = "validator executable not found"};
+    auto bundle = fs::absolute(plugin_path, ec).lexically_normal().generic_string();
+    if (ec)
+        return {.summary = "cannot resolve bundle path"};
+    if (!bundle.ends_with('/'))
+        bundle += '/';
+    if (!safe_for_validator_command(bundle))
+        return {.summary = "bundle path has characters the validator command cannot carry"};
+
+    const std::vector<std::string> tests =
+        run_all ? std::vector<std::string>{"describe_validation", "load_unload", "parameters",
+                                           "data_model", "parameter_traversal.random.fast"}
+                : std::vector<std::string>{"describe_validation"};
+    AaxValidatorResult aggregate{.passed = true, .exit_code = 0, .summary = {}};
+    for (const auto& test : tests) {
+        const auto current = run_aax_validator_test(executable, bundle, test, timeout_ms);
+        if (!current.passed && aggregate.passed) {
+            aggregate = current;
+            aggregate.summary = test + ": " + current.summary;
+        }
+        aggregate.timed_out = aggregate.timed_out || current.timed_out;
+    }
+    return aggregate;
+}
 
 // -- Doctor checks -------------------------------------------------------------
 
@@ -292,6 +458,9 @@ std::vector<DoctorCheck> run_doctor_checks(const fs::path& active_root, bool sta
     // 4. git-lfs
     if (doctor_check_matches_only_filter(only_filter, "git-lfs")) {
         DoctorCheck c{"git-lfs", false, {}, {}};
+        // Only a Pulp source checkout can hold LFS files. A project built from
+        // an installed SDK has none, so a missing git-lfs must not stop it.
+        c.optional = repo_root.empty();
         auto ver = first_line(exec_output("git lfs version 2>&1"));
 #if !defined(_WIN32)
         if (ver.empty() || ver.find("git-lfs") == std::string::npos) {
@@ -590,24 +759,50 @@ std::vector<DoctorCheck> run_doctor_checks(const fs::path& active_root, bool sta
 #endif
 
 #ifdef __linux__
-    if (doctor_check_matches_only_filter(only_filter, "ALSA dev headers")) {
-        DoctorCheck c{"ALSA dev headers", false, {}, {}};
-        int rc = std::system("pkg-config --exists alsa 2>/dev/null");
-        if (rc == 0) {
+    // What building against the SDK needs besides a compiler. The Linux guide
+    // (docs/guides/platforms/linux.md) lists the same packages, and CI builds
+    // a plug-in on a machine with only those.
+    struct DevPackages {
+        const char* check;
+        const char* includes; // preprocessed, because pkg-config may be absent
+        const char* detail;
+        const char* apt;
+        const char* dnf;
+        const char* pacman;
+        const char* zypper;
+    };
+    static constexpr DevPackages kDevPackages[] = {
+        {"ALSA dev headers", "#include <alsa/asoundlib.h>", "alsa/asoundlib.h", "libasound2-dev",
+         "alsa-lib-devel", "alsa-lib", "alsa-devel"},
+        {"X11 and fontconfig dev headers",
+         "#include <X11/Xlib.h>\\n#include <fontconfig/fontconfig.h>",
+         "for plug-ins with an editor", "libx11-dev libfontconfig-dev",
+         "libX11-devel fontconfig-devel", "libx11 fontconfig", "libX11-devel fontconfig-devel"},
+    };
+    for (const auto& need : kDevPackages) {
+        if (!doctor_check_matches_only_filter(only_filter, need.check))
+            continue;
+        DoctorCheck c{need.check, false, {}, {}};
+        const std::string probe = std::string("printf '") + need.includes +
+                                  "\\n' | ${CXX:-c++} -E -x c++ - >/dev/null 2>&1";
+        if (std::system(probe.c_str()) == 0) {
             c.passed = true;
-            c.detail = "libasound2-dev";
+            c.detail = need.detail;
         } else {
-            auto distro_id = exec_output("grep '^ID=' /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '\"'");
-            if (distro_id == "ubuntu" || distro_id == "debian" || distro_id == "pop" || distro_id == "mint")
-                c.fix = "sudo apt install libasound2-dev";
-            else if (distro_id == "fedora" || distro_id == "rhel" || distro_id == "centos")
-                c.fix = "sudo dnf install alsa-lib-devel";
-            else if (distro_id == "arch" || distro_id == "manjaro")
-                c.fix = "sudo pacman -S alsa-lib";
-            else if (distro_id == "opensuse" || distro_id == "sles")
-                c.fix = "sudo zypper install alsa-devel";
+            const auto distro =
+                exec_output("grep '^ID=' /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '\"'");
+            if (distro == "ubuntu" || distro == "debian" || distro == "pop" ||
+                distro == "linuxmint")
+                c.fix = std::string("sudo apt install ") + need.apt;
+            else if (distro == "fedora" || distro == "rhel" || distro == "centos")
+                c.fix = std::string("sudo dnf install ") + need.dnf;
+            else if (distro == "arch" || distro == "manjaro")
+                c.fix = std::string("sudo pacman -S ") + need.pacman;
+            else if (distro.starts_with("opensuse") || distro == "sles")
+                c.fix = std::string("sudo zypper install ") + need.zypper;
             else
-                c.fix = "Install ALSA development headers (check your distro's package manager)";
+                c.fix = std::string("Install the development packages for ") + need.check +
+                        " (Debian names: " + need.apt + ")";
         }
         checks.push_back(c);
     }

@@ -676,7 +676,8 @@ const GPU_SRC = resolve(REPO, "examples/web-demos/gpu-audio/js");
 // navigator.gpu nor spawn a Worker, so the worker is not optional — and
 // gpu-ring.mjs is the SharedArrayBuffer both of them (and the worklet) map. All
 // three must be same-origin, hence the copy into the page dir.
-const GPU_BRIDGE_FILES = ["gpu-bridge.mjs", "gpu-worker.mjs", "gpu-ring.mjs", "adaptive-depth.mjs"];
+const GPU_BRIDGE_FILES = ["gpu-bridge.mjs", "gpu-worker.mjs", "gpu-ring.mjs", "adaptive-depth.mjs",
+                          "self-test.mjs"];
 // The Skia-free WebGPU DSP module the worker instantiates (examples/web-demos/
 // gpu-audio, target pulp-gpu-dsp). Built with emcmake into its own tree.
 const GPU_DSP_BUILD = resolve(HERE, arg("--gpu-build", "../../gpu-audio/build-gpu-dsp"));
@@ -777,7 +778,7 @@ ${ogUrlAndImage(pageUrl, hasOgImage)}
   import { mountDemo } from "../vendor-player/shell.js?v=${v}";
   import { createWclapAdapter } from "../vendor-player/adapters/wclap.js?v=${v}";
   import { mountPulpUi } from "./pulp-ui.js?v=${v}";
-  import { probe, startGpuLane } from "./gpu-bridge.mjs";
+  import { startGpuLane } from "./gpu-bridge.mjs";
   import { DepthController } from "./adaptive-depth.mjs";
   import { irFileUpload } from "./ir-source.js?v=${v}";
   // The plugin-state container is how the editor's own IR loader (the "SOURCE" chip) writes a
@@ -804,22 +805,9 @@ ${ogUrlAndImage(pageUrl, hasOgImage)}
   // a unit-impulse self-test. Only an "ok" from all of that loads the GPU-capable
   // module. A page that loaded it and then missed every block would just be a
   // worse CPU demo with a lying toggle on top.
-  let lane = null;
-  let handshake = probe();
-
-  // The IR is the PLUGIN's, and the worker is what convolves with it. Without it the
-  // GPU lane would still be convolving with the unit impulse it was self-tested with
-  // — i.e. passing the dry signal through — which is a GPU engine that appears to work
-  // and does nothing.
-  //
-  // The IR cannot be supplied HERE, though, and that is not a defect: the plugin does
-  // not exist yet. It is instantiated inside the worklet by createAdapter() below, and
-  // only then does it build its IR. So the lane starts with no kernel, the plugin
-  // publishes its IR when it has one (pulp_ir_* exports → worklet → adapter), and the
-  // page forwards it with lane.setIr(). Until that lands, the Engine toggle is not
-  // rendered — see irReady.
-  if (handshake.ok) {
-    lane = await startGpuLane({
+  async function prepareLane() {
+    // The worklet publishes its own impulse response after activation.
+    const lane = await startGpuLane({
       workerUrl: "./gpu-worker.mjs",
       moduleUrl: "./pulp-gpu-dsp.js",
       ir: null,
@@ -833,18 +821,19 @@ ${ogUrlAndImage(pageUrl, hasOgImage)}
         console.warn("WebGPU device lost:", info && info.reason);
       },
     });
-    handshake = lane.ok ? lane : { ok: false, reason: lane.reason };
+    window.__gpuProbe = lane.ok
+      ? { ok: true, adapterInfo: lane.adapterInfo, features: lane.features,
+          limits: lane.limits, timestampQuery: lane.timestampQuery }
+      : { ok: false, reason: lane.reason };
+    return lane;
   }
-  const gpuOk = !!(handshake && handshake.ok);
-  window.__gpuProbe = gpuOk
-    ? { ok: true, adapterInfo: lane.adapterInfo, features: lane.features,
-        limits: lane.limits, timestampQuery: lane.timestampQuery }
-    : { ok: false, reason: handshake.reason };
 
-  const info = gpuOk ? (lane.adapterInfo || {}) : {};
-  const backend = [info.vendor, info.architecture].filter(Boolean).join(" / ");
+  // Preflight once for the initial page. Each later audio session gets a
+  // new ring and worker, even if the previous session fell back to the CPU.
+  let prepared = await prepareLane();
+  const sessions = new WeakMap();
+  const dspModule = gpuOk => gpuOk ? "./${GPU_TARGET}.wasm" : "./SuperConvolver.wasm";
 
-  let audioContext = null;
   let engineIsGpu = false;   // is the GPU the engine that is EMITTING? (see the status poll)
 
   // For the READOUT only. Whether the GPU does any work is decided by the plugin's Engine
@@ -861,11 +850,14 @@ ${ogUrlAndImage(pageUrl, hasOgImage)}
     hostDocsHref: "https://github.com/free-audio/clap",
     galleryHref: "../super-convolver/index.html",
     sourceHref: "${attr(SC_SRC)}",
-    dspUrl: gpuOk ? "./${GPU_TARGET}.wasm" : "./SuperConvolver.wasm",
+    dspUrl: dspModule(prepared.ok),
     processorUrl: "${WORKLET}",
 ${Object.entries(SC_CFG).map(([k, val]) => `    ${k}: ${JSON.stringify(val)},`).join("\n")}
     customUi: (container, adapter) => {
-      // The Engine control is DOM, not a knob: it is a page-level engine switch.
+      const lane = sessions.get(adapter);
+      const audioContext = adapter.audioNode.context;
+      const gpuOk = lane.ok;
+      let disposed = false;
       // Where the handshake failed it is NOT RENDERED AT ALL — an inert control
       // is exactly the "inert and misleading" failure the PULP_WASM compile-out
       // already fixed once. It is also gated on descriptor.gpuLane, which is true
@@ -896,7 +888,7 @@ ${Object.entries(SC_CFG).map(([k, val]) => `    ${k}: ${JSON.stringify(val)},`).
       // the handler below replays it synchronously) or it may be seconds away. Both
       // paths land here.
       const mountEngineToggle = () => {
-        if (laneAttached) return;      // already up
+        if (disposed || laneAttached) return;
         laneAttached = true;
         // The GPU lane is live. Swap the transient "starting…" line for the steady CPU
         // note; the poll loop replaces it with the GPU metrics whenever the shader is the
@@ -911,7 +903,7 @@ ${Object.entries(SC_CFG).map(([k, val]) => `    ${k}: ${JSON.stringify(val)},`).
       // named reason, never a generic "unavailable". Once the lane attaches,
       // mountEngineToggle() swaps it for the steady CPU note.
       const cpuStatusText = !gpuOk
-        ? "GPU unavailable (" + handshake.reason + ") — convolving on the CPU."
+        ? "GPU unavailable (" + lane.reason + ") — convolving on the CPU."
         : !ringAttached
           ? "GPU unavailable (no-gpu-lane-in-worklet) — convolving on the CPU."
           : "Starting the GPU engine — convolving on the CPU meanwhile.";
@@ -1018,7 +1010,7 @@ ${Object.entries(SC_CFG).map(([k, val]) => `    ${k}: ${JSON.stringify(val)},`).
       // a fast device stays here; a jittery one deepens toward GPU_MAX_LATENCY_BLOCKS.
       const depthCtl = new DepthController(GPU_LATENCY_BLOCKS, { hold: 4 });
       pending.then((ui) => {
-        if (!ui) return;
+        if (!ui || disposed) return;
         timer = setInterval(() => {
           const stats = laneAttached && lane ? lane.pollStats() : null;
           // No lane, no stats — and nothing to say. The engine is named by the <select>
@@ -1113,20 +1105,38 @@ ${Object.entries(SC_CFG).map(([k, val]) => `    ${k}: ${JSON.stringify(val)},`).
       return {
         ready: pending,
         destroy: () => {
+          disposed = true;
           if (timer) clearInterval(timer);
-          if (lane && lane.ok) lane.shutdown();
           pending.then((ui) => ui && ui.destroy(), () => {});
         },
       };
     },
     createAdapter: async (ctx, urls) => {
-      audioContext = ctx;
-      // The SAB is handed to the worklet at construction; it is the only way the
-      // audio thread can reach the worker that owns the WebGPU device.
-      return createWclapAdapter(ctx, urls, gpuOk
-        ? { gpuSab: lane.sab, gpuLatencyBlocks: lane.latencyBlocks }
-        : {});
+      const lane = prepared ?? await prepareLane();
+      prepared = null;
+      window.__gpuStats = null;
+      try {
+        const adapter = await createWclapAdapter(ctx, { ...urls, dsp: dspModule(lane.ok) }, lane.ok
+          ? { gpuSab: lane.sab, gpuLatencyBlocks: lane.latencyBlocks }
+          : {});
+        sessions.set(adapter, lane);
+        return adapter;
+      } catch (err) {
+        if (lane.ok) lane.shutdown();
+        throw err;
+      }
     },
+    // The worker belongs to audio, including when the player replaces the
+    // custom editor with generated controls.
+    onReady: ({ adapter }) => ({
+      destroy() {
+        const lane = sessions.get(adapter);
+        adapter.onIrChanged = null;
+        if (lane?.ok) lane.shutdown();
+        sessions.delete(adapter);
+        window.__gpuStats = null;
+      },
+    }),
     // NO separate upload area on the GPU page: the fancy editor's own "SOURCE" chip opens the
     // file dialog (see the pluginState wiring above), and it does the full live thing — the
     // plugin republishes its rebuilt IR (pulp_ir_*), the page forwards it with lane.setIr(),
@@ -1143,9 +1153,13 @@ ${Object.entries(SC_CFG).map(([k, val]) => `    ${k}: ${JSON.stringify(val)},`).
 `;
 }
 
-// The Pulp UI module trio (.js/.wasm/.data — the .data carries icudtl.dat, which
-// SkUnicode needs or every Label shapes to zero width).
-const UI_FILES = [`${UI_MODULE}.js`, `${UI_MODULE}.wasm`, `${UI_MODULE}.data`];
+// The Pulp UI module. A build on Pulp's own Skia also has a .data file, which carries
+// icudtl.dat: without it every Label shapes to zero width. A build on a Vellum SDK has
+// none. The module's script names the file when it will ask for it.
+const UI_JS = join(UI_BUILD, `${UI_MODULE}.js`);
+const UI_FILES = [`${UI_MODULE}.js`, `${UI_MODULE}.wasm`];
+if (existsSync(UI_JS) && (await readFile(UI_JS, "utf8")).includes(`${UI_MODULE}.data`))
+  UI_FILES.push(`${UI_MODULE}.data`);
 
 
 // Copy one Pulp-UI file into a page dir, PRE-COMPRESSING the .data MEMFS image.
@@ -1230,9 +1244,7 @@ async function emitSuperConvolver() {
                  `${BUILD} AND SuperConvolverWorklet.js in ${WAM_BUILD} (--wam-build).`);
     return 0;
   }
-  // The Pulp UI module: <module>.js + .wasm + the .data MEMFS image (it carries
-  // icudtl.dat, which SkUnicode needs for text shaping — a page without it draws
-  // no text). All three, or the pages fall back to the generated grid.
+  // Every file the Pulp UI module needs, or the pages fall back to the generated grid.
   const uiFiles = UI_FILES;
   const withUi = !UI_OFF && uiFiles.every((f) => existsSync(join(UI_BUILD, f)));
   if (!withUi && !UI_OFF)

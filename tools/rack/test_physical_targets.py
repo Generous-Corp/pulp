@@ -137,6 +137,8 @@ def test_inventory_tells_the_model_the_physical_form() -> int:
     contract = open(P.CONTRACT).read()
     bad += check('"physical": 40' in contract and '"unit": "Hz"' in contract,
                  "the model contract names the physical target shape")
+    bad += check("Never invent a `physical` or `unit` field" in contract,
+                 "the model contract forbids invented physical units")
     return bad
 
 
@@ -153,6 +155,62 @@ def test_physical_and_structural_errors_arrive_in_one_retry() -> int:
     bad += check(any("not installed" in error for error in errs),
                  "the same retry also receives the independent lint fault",
                  str(errs))
+    return bad
+
+
+def test_missing_plugin_diagnostics_keep_every_model_pair() -> int:
+    """A retry must see each invalid Rack identity, not just its owner.
+
+    A model response commonly repeats one invented plugin with several model
+    slugs.  Reporting only ``plugin is not installed`` lets a retry fix the
+    owner while retaining every invalid model.  The pair-level diagnostics are
+    the smallest useful correction and remain independent of Rack execution.
+    """
+    inv = inventory()
+    patch = {"modules": [
+        {"id": 1, "plugin": "VCV", "model": "VCO-1", "pos": [0, 0]},
+        {"id": 2, "plugin": "VCV", "model": "VCF-1", "pos": [10, 0]},
+        {"id": 3, "plugin": "VCV", "model": "LFO-1", "pos": [20, 0]},
+    ], "cables": []}
+    _, errors = P.prepare_and_lint(patch, inv)
+    text = "\n".join(errors)
+    bad = 0
+    for pair in ("VCV/VCO-1", "VCV/VCF-1", "VCV/LFO-1"):
+        bad += check(pair in text,
+                     f"retry diagnostics name invalid identity {pair}", text)
+    bad += check(text.count("is unavailable") == 3,
+                 "one diagnostic is retained for each invalid pair", text)
+    missing = {"modules": [
+        {"plugin": "VCV", "model": "LFO-1"},
+        {"plugin": "VCV", "model": "LFO-1"},
+        {"plugin": "Fundamental", "model": "VCF-1"},
+    ]}
+    installed = {
+        "Other": {"modules": {"LFO": {}}},
+        "Fundamental": {"modules": {"LFO": {}, "VCF": {}}},
+    }
+    advice = P.module_retry_hints(missing, installed, installed, set(installed), None, set())
+    bad += check(len(advice) == 2 and "Other/LFO" in advice[0]
+                 and "Fundamental/LFO" in advice[0]
+                 and advice[1].endswith("installed alternatives: Fundamental/VCF")
+                 and "VCV/LFO" not in advice[0].split("installed alternatives: ")[-1]
+                 and missing["modules"][0]["model"] == "LFO-1",
+                 "ambiguous slugs produce bounded installed hints, never an alias rewrite",
+                 repr(advice))
+    allowed = {("Fundamental", "LFO"), ("Other", "LFO")}
+    scoped = P.module_retry_hints(missing, installed, installed,
+                                {"Fundamental"}, allowed, set())
+    bad += check(len(scoped) == 1 and scoped[0].endswith("installed alternatives: Fundamental/LFO")
+                 and not any("Other" in line for line in scoped),
+                 "a retry may only point to makers and pairs in the plan", repr(scoped))
+    bad += check(not P.module_retry_hints(missing, installed, {"Other": installed["Other"]},
+                                        {"Fundamental"}, allowed, set())
+                 and not P.module_retry_hints(missing, installed, installed,
+                                              {"Fundamental"}, allowed, {("Fundamental", "LFO")}),
+                 "a hidden or explicitly excluded alternative is not suggested")
+    bad += check(not any("alternatives:" in line or "has:" in line
+                         for line in P.module_identity_errors(missing, installed)),
+                 "structural errors cannot leak suggestions from the unrestricted library")
     return bad
 
 
@@ -213,6 +271,7 @@ def main() -> int:
                test_cello_rate_uses_our_manifest_shape_and_round_trips,
                test_inventory_tells_the_model_the_physical_form,
                test_physical_and_structural_errors_arrive_in_one_retry,
+               test_missing_plugin_diagnostics_keep_every_model_pair,
                test_unknown_model_fails_before_measurement_lookup,
                test_rounded_measured_endpoint_is_accepted_without_broad_clamping):
         print(f"{fn.__name__}:")

@@ -39,6 +39,7 @@ Exit codes: 0 = relocatable (or warn-only), 1 = findings in --strict mode,
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 
@@ -130,8 +131,35 @@ def unsafe_dependency_paths(deps, rpaths, binary_dir, exe_dir, bundle_root, exis
 
 # ── otool front-end (macOS) ──────────────────────────────────────────────────
 
+_MACHO_MAGICS = {
+    bytes.fromhex(magic) for magic in (
+        "feedface", "feedfacf", "cefaedfe", "cffaedfe",
+        "cafebabe", "cafebabf", "bebafeca", "bfbafeca",
+    )
+}
+
+
+def _is_macho(binary):
+    with open(binary, "rb") as handle:
+        return handle.read(4) in _MACHO_MAGICS
+
+
+def _otool(option, binary):
+    # Apple otool treats a trailing "(...)" as an archive member by default.
+    result = subprocess.run(
+        ["otool", "-m", option, binary], capture_output=True, encoding="utf-8", errors="replace"
+    )
+    header = result.stdout.partition("\n")[0]
+    if (result.returncode or result.stderr or
+            not (header == f"{binary}:" or
+                 header.startswith(f"{binary} (architecture "))):
+        detail = result.stderr.strip() or result.stdout.strip() or "no output"
+        raise OSError(f"otool {option} failed for {binary} (exit {result.returncode}): {detail}")
+    return result.stdout
+
+
 def _otool_rpaths(binary):
-    out = subprocess.run(["otool", "-l", binary], capture_output=True, text=True).stdout
+    out = _otool("-l", binary)
     rpaths, lines = [], out.splitlines()
     for i, ln in enumerate(lines):
         if "cmd LC_RPATH" in ln:
@@ -144,7 +172,7 @@ def _otool_rpaths(binary):
 
 
 def _otool_deps(binary):
-    out = subprocess.run(["otool", "-L", binary], capture_output=True, text=True).stdout
+    out = _otool("-L", binary)
     deps = []
     for ln in out.splitlines()[1:]:  # first line is the binary path itself
         ln = ln.strip()
@@ -234,7 +262,7 @@ def main():
     if not os.path.exists(target):
         print(f"check_bundle_relocatable: not found: {args.target}", file=sys.stderr)
         return 2
-    if subprocess.run(["which", "otool"], capture_output=True).returncode != 0:
+    if shutil.which("otool") is None:
         print("check_bundle_relocatable: otool not found (macOS only)", file=sys.stderr)
         return 2
 
@@ -247,9 +275,15 @@ def main():
     hard, soft = [], []
     bundled_names = bundle_file_names(bundle_root)
     for binary in _macho_binaries(target):
-        ext, unres, toolchain = check_binary(
-            binary, bundle_root, args.allow_toolchain_runtime
-        )
+        try:
+            if not _is_macho(binary):
+                continue
+            ext, unres, toolchain = check_binary(
+                binary, bundle_root, args.allow_toolchain_runtime
+            )
+        except OSError as exc:
+            print(f"check_bundle_relocatable: {exc}", file=sys.stderr)
+            return 2
         rel = os.path.relpath(binary, target) if os.path.isdir(target) else binary
         for dep in toolchain:
             soft.append(

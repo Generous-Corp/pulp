@@ -955,6 +955,22 @@ class ArtifactUploadResilienceTest(unittest.TestCase):
         # Consumers rely on the artifact: a job that never published it fails.
         self.assertNotIn("continue-on-error", retry_step)
 
+    def test_who_publishes_the_sdk_when_a_pull_request_does_not_build(self) -> None:
+        # Most heads build nothing (tools/ci/macos_pr_lane.py), so the merge
+        # group must publish, and so must a dispatch of the branch, which is how
+        # a consumer gets an unmerged SDK. A `pr_number` dispatch publishes none.
+        full = {"runner.os": "macOS", "matrix.key": "macos", "matrix.lane": "full",
+                "needs.classify.outputs.agent_capability_installed_sdk_required": "true",
+                "inputs.pr_number": ""}
+        condition = self.steps[self.SDK]["if"]
+        for event in ("merge_group", "workflow_dispatch", "pull_request"):
+            with self.subTest(event=event):
+                self.assertTrue(_evaluate_if(condition, {**full, "github.event_name": event}))
+        for change in ({"github.event_name": "workflow_dispatch", "inputs.pr_number": "42"},
+                       {"github.event_name": "pull_request", "matrix.lane": "contract"}):
+            with self.subTest(change=change):
+                self.assertFalse(_evaluate_if(condition, {**full, **change}))
+
     def test_unread_uploads_never_red_the_gate(self) -> None:
         # Nothing gates on these: the plugin bundles are a human download and
         # a lost iOS marker only costs a later rebuild.
@@ -1116,6 +1132,19 @@ class MacosApprovalGateTest(unittest.TestCase):
             self.steps["Test merge-queue ejection guards (pull request head)"]["if"],
             {**self.CONTRACT, "runner.os": "Linux", "matrix.key": "linux"}))
 
+    def test_the_contract_lane_runs_the_script_tests_the_diff_reaches(self) -> None:
+        step = self.steps["Test the scripts this pull request reaches (contract lane)"]
+        ready = {**self.CONTRACT, "steps.configure.outcome": "success", "cancelled()": False}
+        self.assertTrue(_evaluate_if(step["if"], ready))
+        for off in ({"matrix.lane": "full"}, {"steps.configure.outcome": "failure"},
+                    {"github.event_name": "merge_group"}, {"matrix.key": "linux"}):
+            with self.subTest(off=off):
+                self.assertFalse(_evaluate_if(step["if"], {**ready, **off}))
+        self.assertEqual(self.steps["Configure"]["id"], "configure")
+        self.assertIn("pr_head_affected_tests.py --configured-only", step["run"])
+        self.assertIn("--budget-secs 180", step["run"])
+        self.assertNotIn("continue-on-error", step)
+
     def test_the_contract_lanes_green_is_marked_deferred(self) -> None:
         body = self.steps["Test fast deterministic tier (pull request head)"]["run"]
         self.assertIn('label_exclude="${label_exclude}|^needs-build$"', body)
@@ -1253,8 +1282,10 @@ class CleanMergeLaneTest(unittest.TestCase):
                 self.assertIn(self.CONDITION, sites[name])
         self.assertNotIn("clean_merge", sites[self.PREBUILD_DRIFT])
         self.assertNotIn("clean_merge", sites[self.FLAKE_QUARANTINE])
-        # The contract lane's own arm refusal is the only other reader.
-        self.assertEqual(set(sites) - gated, {"Refuse a head armed before approval (contract lane)"})
+        # The contract lane's own steps are the only other readers.
+        self.assertEqual(set(sites) - gated, {
+            "Refuse a head armed before approval (contract lane)",
+            "Test the scripts this pull request reaches (contract lane)"})
 
     def test_the_clean_merge_lane_skips_the_build_and_what_it_feeds(self) -> None:
         for name in (*MacosApprovalGateTest.BUILD_FED, "Intel canary — lint + x86_64 GPU-off compile"):

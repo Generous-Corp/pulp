@@ -6,8 +6,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -275,6 +279,211 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
     return current
 
 
+# Keep the proof inventory independent of the executable being tested. Review
+# changes together with the cases in test/test_gpu_dawn_shared_io_a2.cpp.
+# Successful assertions per section run, sorted because Catch2 may shuffle
+# cases. Keep this independent of the report being verified.
+A2_PROOF_CASES = {
+    "Dawn A2 provider executes parallel blocks with ordered causal history": (316, 316),
+    "Dawn pops all reset scopes before waiting and caps sleep at the deadline": (20,),
+    "Dawn A2 encoder failures pop every scope within the original reset budget": (28, 28, 29, 29),
+    "Dawn A2 host scope-storage failure is separate from device OOM": (13,),
+    "Dawn A2 refuses unavailable map storage before enqueuing a diagnostic copy": (13,),
+    "Dawn A2 zero-budget position map stays pinned until drain": (22,),
+    "Dawn A2 matches immutable independent Lite vectors across two tiles": (280, 280),
+    "Dawn A2 matches immutable independent Full vectors across two tiles": (280, 280),
+    "Dawn A2 preserves the first convolution history independently across blocks": (280, 280, 280, 280),
+    "A Dawn A2 program outlives its provider without using it": (13, 13, 14, 14),
+    "Dawn A2 fresh epoch clears history and restarts the stream": (43, 43),
+    "Dawn A2 reset submit errors cannot publish a fresh epoch": (23, 26, 26, 26, 28, 30),
+    "Dawn A2 history fence failure is exercised and fails closed": (11,),
+    "Dawn A2 failure reporting includes a validation scope without queue failure": (26,),
+    "Dawn A2 failure closes admission before deferred scope consumption": (35,),
+    "Dawn A2 drain retires reverse physical slots within one budget": (75,),
+    "Dawn A2 closes admission on delivered queue and map failures before refresh": (48, 48, 48, 50),
+    "Dawn A2 failed first drain closes admission while retry retires accepted work": (36, 46),
+    "A2 expiry cannot publish clean staged work after the callback deadline": (33,),
+    "An ordinary staged terminal cannot publish cached success after device loss": (23,),
+    "Dawn A2 device loss after registration closes admission before retirement": (33,),
+    "Dawn A2 loss pins two accepted blocks and preparation through a busy claim": (40,),
+    "Dawn A2 readback cancellation immediately rejects the next slot": (29,),
+    "Dawn A2 bindings retain exact physical slots and compact large indices": (21,),
+    "Dawn A2 wrappers cannot operate on a replacement model": (21,),
+    "Dawn A2 rejects mismatched logical bytes and revoked slot generations": (53,),
+    "Dawn A2 rejects a replaced physical slot without advancing sequence or history": (42,),
+    "Dawn A2 teardown waits for a position map after the last slot is gone": (19,),
+    "A2 cannot publish the output of a block that depends on rejected history": (31, 31, 31, 31, 33, 33, 33, 33),
+    "One failed A2 block stops every later block that is already submitted": (47, 47, 47, 47, 48, 48, 48, 48),
+    "A2 preparation rejects a health transition despite clean scopes": (16, 17),
+    "Dawn A2 accepted leases survive duplicate submission and late cancellation": (313, 313),
+}
+
+
+# Catch2 reports exactly the same assertion locations for some generators.
+# Pin the named section tree and *ordered* source rows, including repeats in
+# loops. Only case/run order and the checkout prefix vary across invocations.
+A2_PATHS_SHA256 = "3996802779905018a0d543164c35503ebab4e1f6e288b330b331349bb8859162"
+A2_EXPRESSIONS_SHA256 = "f1a912d64795a878ebb5548db48bee5ea7fbc51d5b3290a0a8207c887ee736b0"
+
+
+def _source_line(node: dict[str, Any]) -> int:
+    location = node.get("source-location")
+    if not isinstance(location, dict):
+        raise IdentityError("invalid_a2_location")
+    filename, line = location.get("filename"), location.get("line")
+    if (not isinstance(filename, str)
+            or Path(filename).parts[-2:] != ("test", "test_gpu_dawn_shared_io_a2.cpp")
+            or type(line) is not int or line < 1):
+        raise IdentityError("invalid_a2_location")
+    return line
+
+
+def _section_rows(section: dict[str, Any], lines: list[int]) -> tuple:
+    nodes = section.get("path")
+    name = section.get("name")
+    if not isinstance(nodes, list) or not isinstance(name, str) or not name:
+        raise IdentityError("invalid_a2_path")
+    rows = []
+    for node in nodes:
+        if not isinstance(node, dict):
+            raise IdentityError("invalid_a2_path")
+        kind = node.get("kind")
+        if kind == "assertion":
+            if node.get("status") is not True:
+                raise IdentityError("incomplete_a2_assertion")
+            line = _source_line(node)
+            rows.append(line)
+            lines.append(line)
+        elif kind == "section":
+            rows.append(_section_rows(node, lines))
+        else:
+            raise IdentityError("invalid_a2_path")
+    return name, _source_line(section), tuple(rows)
+
+
+def _paths_sha256(paths: dict[str, list]) -> str:
+    data = json.dumps(paths, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
+
+
+def _require_totals(row: dict[str, Any], key: str, passed: int) -> None:
+    totals = row.get("totals")
+    value = totals.get(key) if isinstance(totals, dict) else None
+    if (not isinstance(value, dict) or any(type(n) is not int for n in value.values()) or
+            value != {"passed": passed, "failed": 0, "fail-but-ok": 0, "skipped": 0}):
+        raise IdentityError("incomplete_a2_summary")
+
+
+def _check_a2_run(case: dict[str, Any], name: str) -> tuple[int, list, list[int]]:
+    runs = case.get("runs")
+    if not isinstance(runs, list) or not runs:
+        raise IdentityError("incomplete_a2_case")
+    per_run = []
+    paths = []
+    lines = []
+    for index, run in enumerate(runs):
+        if (not isinstance(run, dict) or type(run.get("run-idx")) is not int or
+                run["run-idx"] != index):
+            raise IdentityError("incomplete_a2_run")
+        path = run.get("path")
+        if (not isinstance(path, list) or len(path) != 1 or not isinstance(path[0], dict)
+                or path[0].get("kind") != "section" or path[0].get("name") != name):
+            raise IdentityError("invalid_a2_section")
+        start = len(lines)
+        rows = _section_rows(path[0], lines)
+        assertions = len(lines) - start
+        if rows in paths:
+            raise IdentityError("duplicate_a2_run")
+        paths.append(rows)
+        if not assertions:
+            raise IdentityError("empty_a2_run")
+        _require_totals(run, "assertions", assertions)
+        per_run.append(assertions)
+    if tuple(sorted(per_run)) != A2_PROOF_CASES[name]:
+        raise IdentityError("unexpected_a2_assertion_inventory")
+    count = sum(per_run)
+    _require_totals(case, "assertions", count)
+    # For each generator the nested name distinguishes its branches.
+    paths.sort(key=lambda row: json.dumps(row, separators=(",", ":")))
+    return count, paths, lines
+
+
+def _check_a2_report(root: dict[str, Any]) -> tuple[int, list[int]]:
+    # Catch2 XML omits successful static assertions even with --success.
+    # JSON v2 includes those rows and each individual run of nested sections.
+    metadata = root.get("metadata")
+    test_run = root.get("test-run")
+    if (type(root.get("version")) is not int or root["version"] != 2
+            or not isinstance(metadata, dict) or metadata.get("catch2-version") != "3.16.1"
+            or metadata.get("name") != "pulp-gpu-dawn-shared-io-a2-probe"
+            or not isinstance(test_run, dict)
+            or any("filters" in row for row in (root, metadata, test_run))):
+        raise IdentityError("invalid_a2_report")
+    cases = test_run.get("test-cases")
+    if not isinstance(cases, list) or len(cases) != len(A2_PROOF_CASES):
+        raise IdentityError("incomplete_a2_probe")
+    paths = {}
+    remaining = set(A2_PROOF_CASES)
+    lines = []
+    for case in cases:
+        info = case.get("test-info") if isinstance(case, dict) else None
+        name = info.get("name") if isinstance(info, dict) else None
+        if not isinstance(name, str) or name not in remaining:
+            raise IdentityError("unexpected_a2_case")
+        remaining.remove(name)
+        _, paths[name], case_lines = _check_a2_run(case, name)
+        lines.extend(case_lines)
+    if _paths_sha256(paths) != A2_PATHS_SHA256:
+        raise IdentityError("unexpected_a2_proof_rows")
+    _require_totals(test_run, "assertions", len(lines))
+    _require_totals(test_run, "test-cases", len(cases))
+    return len(cases), lines
+
+
+def qualify_a2(args: argparse.Namespace) -> dict[str, Any]:
+    """Run the verified probe itself. Catch2 can return zero with skipped cases."""
+    receipt = verify(args)
+    executable = Path(args.executable).resolve(strict=True)
+    if executable.name != "pulp-gpu-dawn-shared-io-a2-probe":
+        raise IdentityError("unexpected_a2_probe")
+    with tempfile.TemporaryDirectory() as directory:
+        report = Path(directory) / "a2.json"
+        expressions = Path(directory) / "expressions.tsv"
+        # Execute a private snapshot of the verified bytes. A concurrent link
+        # must not change the image between binding verification and launch.
+        snapshot = Path(directory) / executable.name
+        try:
+            shutil.copyfile(executable, snapshot)
+            snapshot.chmod(0o500)
+            if sha256_file(snapshot) != receipt["executable_sha256"]:
+                raise IdentityError("a2_probe_changed")
+            run = subprocess.run(
+                [str(snapshot), "--warn", "NoAssertions", "--reporter", "json", "--out", str(report)],
+                check=False, timeout=90,
+                env=dict(os.environ, PULP_A2_ASSERTION_MANIFEST=str(expressions)),
+            )
+            if run.returncode != 0:
+                raise IdentityError(f"a2_probe_exit_{run.returncode}")
+            if sha256_file(snapshot) != receipt["executable_sha256"]:
+                raise IdentityError("a2_probe_changed")
+            cases, lines = _check_a2_report(load_json(report, "a2_probe_evidence"))
+            # Catch2 JSON omits assertion text. Match each listener row to
+            # its executed assertion before sorting away case and run order.
+            rows = expressions.read_bytes().splitlines(keepends=True)
+            if len(rows) != len(lines) or any(
+                    not row.startswith(f"{line}\t".encode("ascii")) for line, row in zip(lines, rows)):
+                raise IdentityError("a2_expressions_order_mismatch")
+            digest = hashlib.sha256(b"".join(sorted(rows))).hexdigest()
+            if digest != A2_EXPRESSIONS_SHA256:
+                raise IdentityError("a2_expressions_mismatch")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise IdentityError("a2_probe_evidence_unavailable") from exc
+    if sha256_file(executable) != receipt["executable_sha256"]:
+        raise IdentityError("a2_probe_changed")
+    return {**receipt, "a2_cases_passed": cases, "a2_assertions_passed": len(lines),
+            "a2_paths_sha256": A2_PATHS_SHA256, "a2_expressions_sha256": digest}
+
+
 def add_identity_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--platform", required=True)
@@ -300,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
     bind_parser.add_argument("--prelink-receipt", required=True)
     bind_parser.add_argument("--executable", required=True)
     bind_parser.add_argument("--result", required=True)
-    verify_parser = subparsers.add_parser("verify")
+    verify_parser = subparsers.add_parser("verify", aliases=["qualify-a2"])
     add_identity_arguments(verify_parser)
     verify_parser.add_argument("--configured-receipt", required=True)
     verify_parser.add_argument("--prelink-receipt", required=True)
@@ -314,6 +523,8 @@ def main(argv: list[str] | None = None) -> int:
             receipt = prelink(args)
         elif args.command == "bind":
             receipt = bind(args)
+        elif args.command == "qualify-a2":
+            receipt = qualify_a2(args)
         else:
             receipt = verify(args)
     except (IdentityError, FileNotFoundError) as error:

@@ -77,9 +77,10 @@ jobs:
           python-version: '3.12'
 
       # The advertised-labels snapshot is generated from tartci's fleet
-      # profiles. A machine added or removed there without regenerating the
+      # profiles. A Pulp lane removed or changed there without regenerating the
       # snapshot makes --mode=static judge lanes against a fleet that no longer
-      # exists, so staleness is a topology finding, not a log line. tartci is
+      # exists, so that is a topology finding, not a log line. Added supply and
+      # other repositories' lanes are only a warning in the report. tartci is
       # public; the clone needs no token. Exit 1 = stale, 2 = unreadable.
       - name: Check advertised-labels snapshot freshness
         id: snapshot

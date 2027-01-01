@@ -1,6 +1,7 @@
 #pragma once
 
-// The contract-editor standalone's SDL display and native window handles.
+// The contract-editor standalone's SDL display, native window handles and entry
+// point.
 // Private to core/format.
 
 #include <SDL3/SDL.h>
@@ -8,10 +9,23 @@
 #include <string>
 
 namespace pulp::format {
+class EditorFactory;
+class Processor;
 struct NativeParent;
 }
 
+namespace pulp::state {
+class StateStore;
+}
+
 namespace pulp::format::detail {
+
+struct StandaloneContractEditorOptions;
+
+/// `run_standalone_contract_editor()` over SDL on the real display. It is
+/// declared here so that its caller does not compile the editor headers.
+bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, EditorFactory& factory,
+                             const StandaloneContractEditorOptions& options);
 
 /// SDL's video subsystem for one run, on the required driver.
 class SdlVideo {

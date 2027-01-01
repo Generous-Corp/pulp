@@ -7,6 +7,7 @@
 #include <pulp/format/detail/standalone_contract_editor.hpp>
 #include <pulp/format/detail/standalone_updater.hpp>
 #include <pulp/format/detail/standalone_test_hooks.hpp>
+#include <pulp/format/detail/standalone_audio_midi_settings.hpp>
 #include <pulp/format/detail/standalone_settings_window.hpp>
 #include <pulp/format/detail/standalone_key_driver.hpp>
 #include <pulp/format/detail/standalone_key_sequence.hpp>
@@ -660,13 +661,13 @@ void StandaloneApp::render_audio_block(
         // not bypass Processor::process(): accepted inspector MIDI and transport
         // still reach the normal processor path before the deterministic signal
         // replaces the rendered samples.
-        if (test_signal_.is_active() && config_.route_test_signal_to_output) {
-            const size_t out_ch = std::min(output.num_channels(), direct_output_ptrs_.size());
+        if (test_input_view.num_channels() > 0 && config_.route_test_signal_to_output &&
+            ctx.buffer_size > 0) {
+            // Reuse this block so routing cannot advance the source twice.
+            const size_t out_ch = std::min(output.num_channels(), test_input_view.num_channels());
             for (size_t c = 0; c < out_ch; ++c)
-                direct_output_ptrs_[c] = output.channel_ptr(c);
-            test_signal_.fill(direct_output_ptrs_.data(),
-                              static_cast<int>(out_ch),
-                              ctx.buffer_size);
+                std::memcpy(output.channel_ptr(c), test_input_view.channel_ptr(c),
+                            static_cast<size_t>(ctx.buffer_size) * sizeof(float));
         }
 
         const size_t out_ch = std::min(output.num_channels(), output_meter_ptrs_.size());
@@ -1057,7 +1058,16 @@ bool StandaloneApp::run_contract_editor(EditorFactory& factory) {
         test_input_host_.set_playing(playing);
         config_.transport_playing = playing;
     };
-    options.on_open_settings = [this] { return open_settings_window(); };
+    // The app's own settings UI, else the platform's window, else the form a UI
+    // package installed. With none of them the editor's window offers no
+    // settings.
+    detail::StandaloneAudioMidiSettings form_settings(*this);
+    if (settings_window_opener_ || detail::standalone_settings_window_supported()) {
+        options.on_open_settings = [this] { return open_settings_window(); };
+    } else {
+        options.settings_form = detail::audio_midi_settings_form();
+        options.settings_form_host = &form_settings;
+    }
     // In-app updates, as the view standalone installs them: Sparkle when the
     // app embeds it, or the development stub. Installed before the editor
     // opens, so an editor's update bridge reads a live service at once.

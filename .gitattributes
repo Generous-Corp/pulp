@@ -32,3 +32,7 @@ docs/validation/gpu-handoff-provenance/receipt.json merge=pulp-gpu-ledger
 tools/agent-capabilities/fingerprints/** linguist-generated=true
 docs/status/agent-capability-surface/** linguist-generated=true
 test/ctest_script_inputs/** linguist-generated=true
+# Written by tools/deps/bundled_license_texts.py --write.
+tools/deps/NOTICE-Skia.txt linguist-generated=true
+tools/deps/NOTICE-Dawn.txt linguist-generated=true
+tools/deps/NOTICE-SDL3.txt linguist-generated=true

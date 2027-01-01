@@ -3,23 +3,116 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import signal
 import subprocess
+import sys
+import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 TERMINATION_GRACE_SECONDS = 2.0
 TERMINATION_FINAL_SECONDS = 2.0
+PROCESS_INSPECTION_TIMEOUT_SECONDS = 5.0
+PROCESS_INSPECTION_INTERVAL_SECONDS = 0.25
 WINDOWS_JOB_ATTRIBUTE = "_pulp_gpu_adapter_job"
+_WINDOWS_JOB_CLOSE_IN_FLIGHT = object()
 
 
 class ProcessTreeTerminationError(RuntimeError):
     """An owned process tree could not be contained, terminated, or reaped."""
 
     code = "adapter-termination-failed"
+
+
+def group_is_zombie_only(
+    pgid: int, timeout: float = PROCESS_INSPECTION_TIMEOUT_SECONDS,
+) -> bool | None:
+    """Return whether a process group has no live members.
+
+    Darwin can report EPERM for a group containing only unreaped zombies.
+    Process inspection is bounded and fail-closed because a live or unreadable
+    group must continue to be treated as a cleanup failure.
+    """
+    if sys.platform != "darwin":
+        return None
+    try:
+        result = subprocess.run(
+            ["ps", "-axo", "pid=,pgid=,stat="],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    for line in result.stdout.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) != 3:
+            return None
+        try:
+            member_pgid = int(fields[1])
+        except ValueError:
+            return None
+        if member_pgid == pgid and not fields[2].startswith("Z"):
+            return False
+    return True
+
+
+def primary_failure(first: BaseException | None, later: BaseException) -> BaseException:
+    """Preserve cancellation over ordinary failures, including earlier diagnostics."""
+    if first is None or first is later:
+        return later
+    if isinstance(later, (KeyboardInterrupt, SystemExit)) and isinstance(first, Exception):
+        first, later = later, first
+    first.add_note(f"Also failed: {type(later).__name__}: {later}")
+    for note in getattr(later, "__notes__", ()):
+        first.add_note(note)
+    return first
+
+
+@contextlib.contextmanager
+def _windows_handle_handoff() -> Iterator[None]:
+    """Defer console callbacks across a native call and its ownership update."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    deferred: dict[int, Any] = {}
+    previous: dict[int, Any] = {}
+
+    def latch(signum: int, frame: Any) -> None:
+        deferred.setdefault(signum, frame)
+
+    failure: BaseException | None = None
+    try:
+        for sig in (signal.SIGINT, getattr(signal, "SIGBREAK", None), signal.SIGTERM):
+            if sig is not None and callable(handler := signal.getsignal(sig)):
+                previous[sig] = handler
+                signal.signal(sig, latch)
+        yield
+    except BaseException as error:
+        failure = error
+    finally:
+        for sig, handler in previous.items():
+            try:
+                signal.signal(sig, handler)
+            except BaseException as error:
+                failure = primary_failure(failure, error)
+    for signum, frame in deferred.items():
+        try:
+            previous[signum](signum, frame)
+        except BaseException as error:
+            failure = primary_failure(failure, error)
+    if failure is not None:
+        raise failure
 
 
 def _windows_kernel32() -> Any:
@@ -90,19 +183,22 @@ def _assign_windows_job(process: subprocess.Popen[bytes]) -> None:
         ]
 
     kernel32 = _windows_kernel32()
-    handle = kernel32.CreateJobObjectW(None, None)
-    if not handle:
-        raise ProcessTreeTerminationError(
-            f"{ProcessTreeTerminationError.code}: CreateJobObjectW failed "
-            f"with Windows error {ctypes.get_last_error()}"
-        )
+    with _windows_handle_handoff():
+        handle = kernel32.CreateJobObjectW(None, None)
+        if not handle:
+            raise ProcessTreeTerminationError(
+                f"{ProcessTreeTerminationError.code}: CreateJobObjectW failed "
+                f"with Windows error {ctypes.get_last_error()}"
+            )
+        # The job can still be empty. The spawn owner must reap the suspended
+        # process independently if configuration or assignment is interrupted.
+        setattr(process, WINDOWS_JOB_ATTRIBUTE, handle)
     information = ExtendedLimitInformation()
     information.basic_limit_information.limit_flags = 0x00002000
     if not kernel32.SetInformationJobObject(
         handle, 9, ctypes.byref(information), ctypes.sizeof(information)
     ):
         error = ctypes.get_last_error()
-        kernel32.CloseHandle(handle)
         raise ProcessTreeTerminationError(
             f"{ProcessTreeTerminationError.code}: configuring the adapter Job Object "
             f"failed with Windows error {error}"
@@ -110,12 +206,10 @@ def _assign_windows_job(process: subprocess.Popen[bytes]) -> None:
     process_handle = ctypes.c_void_p(int(getattr(process, "_handle")))
     if not kernel32.AssignProcessToJobObject(handle, process_handle):
         error = ctypes.get_last_error()
-        kernel32.CloseHandle(handle)
         raise ProcessTreeTerminationError(
             f"{ProcessTreeTerminationError.code}: assigning the adapter to its Job "
             f"Object failed with Windows error {error}"
         )
-    setattr(process, WINDOWS_JOB_ATTRIBUTE, int(handle))
 
 
 def _resume_windows_process(process: subprocess.Popen[bytes]) -> None:
@@ -175,12 +269,33 @@ def _close_windows_job(process: subprocess.Popen[bytes]) -> None:
     handle = getattr(process, WINDOWS_JOB_ATTRIBUTE, None)
     if not isinstance(handle, int) or handle <= 0:
         return
-    setattr(process, WINDOWS_JOB_ATTRIBUTE, None)
-    if not _windows_kernel32().CloseHandle(ctypes.c_void_p(handle)):
-        raise ProcessTreeTerminationError(
-            f"{ProcessTreeTerminationError.code}: closing the adapter Job Object "
-            f"failed with Windows error {ctypes.get_last_error()}"
-        )
+    close = _windows_kernel32().CloseHandle
+    argument = ctypes.c_void_p(handle)
+    with _windows_handle_handoff():
+        # A native exception makes the outcome ambiguous. A numeric handle
+        # may already be recycled and must not be closed a second time.
+        setattr(process, WINDOWS_JOB_ATTRIBUTE, _WINDOWS_JOB_CLOSE_IN_FLIGHT)
+        if close(argument):
+            setattr(process, WINDOWS_JOB_ATTRIBUTE, None)
+        else:
+            setattr(process, WINDOWS_JOB_ATTRIBUTE, handle)
+            raise ProcessTreeTerminationError(
+                f"{ProcessTreeTerminationError.code}: closing the adapter Job Object "
+                f"failed with Windows error {ctypes.get_last_error()}"
+            )
+
+
+def _close_windows_job_bounded(process: subprocess.Popen[bytes]) -> None:
+    """Retry once only while ownership is certain. Preserve the first failure."""
+    try:
+        _close_windows_job(process)
+    except BaseException as error:
+        if isinstance(getattr(process, WINDOWS_JOB_ATTRIBUTE, None), int):
+            try:
+                _close_windows_job(process)
+            except BaseException as retry_error:
+                raise primary_failure(error, retry_error)
+        raise
 
 
 def _terminate_windows_job(process: subprocess.Popen[bytes]) -> None:
@@ -249,50 +364,62 @@ def spawn_contained(
         )
         if os.name == "nt" else 0
     )
-    process = subprocess.Popen(
-        command, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE, start_new_session=os.name == "posix",
-        creationflags=creationflags,
-    )
+
+    def launch() -> subprocess.Popen[bytes]:
+        return subprocess.Popen(
+            command, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, start_new_session=os.name == "posix",
+            creationflags=creationflags,
+        )
+
     if os.name != "nt":
-        return process
+        return launch()
+    process = None
+    assigned = False
     try:
+        with _windows_handle_handoff():
+            process = launch()
         _assign_windows_job(process)
+        assigned = True
         _resume_windows_process(process)
-    except Exception as error:
-        cleanup_error: Exception | None = None
+    except BaseException as error:
+        if process is None:
+            raise
+        cleanup_error: BaseException | None = None
         try:
-            handle = getattr(process, WINDOWS_JOB_ATTRIBUTE, None)
-            if isinstance(handle, int) and handle > 0:
+            if assigned:
                 try:
                     _terminate_windows_job(process)
-                except ProcessTreeTerminationError as terminate_error:
+                except BaseException as terminate_error:
                     cleanup_error = terminate_error
+            if not assigned or cleanup_error is not None:
+                try:
                     process.kill()
-            else:
-                process.kill()
+                except BaseException as kill_error:
+                    cleanup_error = primary_failure(cleanup_error, kill_error)
             try:
                 process.wait(timeout=TERMINATION_FINAL_SECONDS)
-            except (OSError, subprocess.TimeoutExpired) as wait_error:
-                cleanup_error = wait_error
-            if isinstance(handle, int) and handle > 0:
+            except BaseException as wait_error:
+                cleanup_error = primary_failure(cleanup_error, wait_error)
+            if assigned:
                 try:
                     _wait_windows_job_empty(process, TERMINATION_FINAL_SECONDS)
-                except ProcessTreeTerminationError as job_wait_error:
-                    cleanup_error = cleanup_error or job_wait_error
-        except OSError as terminate_error:
-            cleanup_error = terminate_error
+                except BaseException as job_wait_error:
+                    cleanup_error = primary_failure(cleanup_error, job_wait_error)
         finally:
             try:
-                _close_windows_job(process)
-            except ProcessTreeTerminationError as close_error:
-                cleanup_error = cleanup_error or close_error
+                _close_windows_job_bounded(process)
+            except BaseException as close_error:
+                cleanup_error = primary_failure(cleanup_error, close_error)
         if cleanup_error is not None:
+            failure = primary_failure(error, cleanup_error)
+            if not isinstance(failure, Exception):
+                raise failure
             raise ProcessTreeTerminationError(
                 f"{ProcessTreeTerminationError.code}: suspended adapter cleanup "
                 "did not complete safely within its bounded spawn failure path"
-            ) from cleanup_error
-        if isinstance(error, ProcessTreeTerminationError):
+            ) from failure
+        if not isinstance(error, Exception) or isinstance(error, ProcessTreeTerminationError):
             raise
         raise ProcessTreeTerminationError(
             f"{ProcessTreeTerminationError.code}: adapter Job Object setup failed"
@@ -302,60 +429,73 @@ def spawn_contained(
 
 def terminate_contained(process: subprocess.Popen[bytes]) -> None:
     """Terminate an owned tree with bounded graceful and force waits."""
+    pending: BaseException | None = None
+    kill_denied = None
     try:
-        if os.name == "posix":
-            os.killpg(process.pid, signal.SIGTERM)
-        elif process.poll() is None:
-            process.terminate()
-    except ProcessLookupError:
-        pass
-    except OSError:
-        pass
-    if process.poll() is None:
         try:
-            process.wait(timeout=TERMINATION_GRACE_SECONDS)
-        except subprocess.TimeoutExpired:
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGTERM)
+            elif process.poll() is None:
+                process.terminate()
+        except OSError:
             pass
+        except BaseException as error:
+            pending = primary_failure(pending, error)
+        try:
+            if process.poll() is None:
+                process.wait(timeout=TERMINATION_GRACE_SECONDS)
+        except (OSError, subprocess.TimeoutExpired):
+            # A failed grace wait must still reach job termination and close.
+            pass
+        except BaseException as error:
+            pending = primary_failure(pending, error)
 
-    force_error: Exception | None = None
-    try:
-        if os.name == "posix":
-            os.killpg(process.pid, signal.SIGKILL)
-        elif os.name == "nt":
-            _terminate_windows_job(process)
-        elif process.poll() is None:
-            process.kill()
-    except ProcessLookupError:
-        pass
-    except (OSError, ProcessTreeTerminationError) as error:
-        force_error = error
+        try:
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGKILL)
+            elif os.name == "nt":
+                _terminate_windows_job(process)
+            elif process.poll() is None:
+                process.kill()
+        except ProcessLookupError:
+            pass
+        except PermissionError as error:
+            if sys.platform == "darwin" and os.name == "posix":
+                kill_denied = error
+            else:
+                pending = primary_failure(pending, error)
+        except BaseException as error:
+            pending = primary_failure(pending, error)
 
-    final_error: subprocess.TimeoutExpired | None = None
-    try:
-        if process.poll() is None:
-            process.wait(timeout=TERMINATION_FINAL_SECONDS)
-    except subprocess.TimeoutExpired as error:
-        final_error = error
-    except OSError as error:
-        force_error = force_error or error
+        try:
+            if process.poll() is None:
+                process.wait(timeout=TERMINATION_FINAL_SECONDS)
+        except subprocess.TimeoutExpired as error:
+            failed = ProcessTreeTerminationError(
+                f"{ProcessTreeTerminationError.code}: adapter pid {process.pid} did not "
+                "exit within the final termination bound"
+            )
+            failed.__cause__ = error
+            pending = primary_failure(pending, failed)
+        except BaseException as error:
+            pending = primary_failure(pending, error)
+        if kill_denied is not None and group_is_zombie_only(process.pid) is not True:
+            pending = primary_failure(pending, kill_denied)
     finally:
         if os.name == "nt":
             try:
                 _wait_windows_job_empty(process, TERMINATION_FINAL_SECONDS)
-            except ProcessTreeTerminationError as error:
-                force_error = force_error or error
+            except BaseException as error:
+                pending = primary_failure(pending, error)
             try:
-                _close_windows_job(process)
-            except ProcessTreeTerminationError as error:
-                force_error = force_error or error
+                _close_windows_job_bounded(process)
+            except BaseException as error:
+                pending = primary_failure(pending, error)
 
-    if final_error is not None:
-        raise ProcessTreeTerminationError(
-            f"{ProcessTreeTerminationError.code}: adapter pid {process.pid} did not "
-            "exit within the final termination bound"
-        ) from final_error
-    if force_error is not None:
+    if isinstance(pending, OSError):
         raise ProcessTreeTerminationError(
             f"{ProcessTreeTerminationError.code}: adapter process-tree termination "
-            f"failed: {force_error}"
-        ) from force_error
+            f"failed: {pending}"
+        ) from pending
+    if pending is not None:
+        raise pending

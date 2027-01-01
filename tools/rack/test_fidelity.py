@@ -19,7 +19,9 @@ Those three runs make no sound. The harness deletes every audio interface
 before it launches, so nothing in the patch can reach an output device.
 """
 
+from contextlib import redirect_stderr
 import copy
+import io
 import json
 import math
 import os
@@ -27,7 +29,7 @@ import sys
 import tempfile
 import wave
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -710,7 +712,13 @@ def test_with_rack(probe: str) -> int:
     return bad
 
 
-def test_rack_crash_evidence_belongs_to_the_spawned_process() -> int:
+@patch.object(mr, "_coremidi_supported", new=lambda: True)
+@patch.object(mr, "_load_coremidi_frameworks", side_effect=OSError("service unavailable"))
+@patch.object(
+    mr, "_create_coremidi_client",
+    return_value=(Mock(MIDIClientDispose=Mock(return_value=0)), 17),
+)
+def test_rack_crash_evidence_belongs_to_the_spawned_process(_create, _load) -> int:
     failed = F.Run(None, None, None, "", "Rack aborted before the capture", pid=101)
     captured = F.Run({}, {"sampleRate": 44100}, [[0.1]], "", "", pid=102)
     with tempfile.TemporaryDirectory() as directory:
@@ -759,6 +767,75 @@ def test_rack_crash_evidence_belongs_to_the_spawned_process() -> int:
                          f"isolated log retry is restricted to proven startup aborts: {log!r}, {why}")
 
         return bad
+
+
+def test_coremidi_preflight_blocks_fidelity_launches() -> int:
+    """A readiness refusal is an infrastructure failure, never a patch verdict."""
+    real_hold = F.mr.coremidi_hold
+    real_launch = F.launch_once
+    class Refusal:
+        def __enter__(self):
+            raise F.mr.CoreMidiUnavailable("service unavailable")
+        def __exit__(self, *args):
+            return False
+    calls = []
+    try:
+        F.mr.coremidi_hold = lambda: Refusal()
+        F.launch_once = lambda *args: calls.append(1)
+        result = F.run("/Rack", "patch.vcv", "probe", 1)
+        bad = check(not result.why == "" and "preflight failed" in result.why,
+                    "CoreMIDI refusal is surfaced before fidelity", result.why)
+        bad += check(not calls, "fidelity does not spawn Rack after refusal",
+                     f"launches={len(calls)}")
+        bad += check(result.engine is None and result.signal is None,
+                     "preflight refusal is not treated as a patch failure")
+        return bad
+    finally:
+        F.mr.coremidi_hold = real_hold
+        F.launch_once = real_launch
+
+
+def test_coremidi_client_spans_fidelity_launches() -> int:
+    failed = F.Run(None, None, None, "", "Rack aborted in CoreMIDI before it reached the patch")
+    captured = F.Run({}, {"sampleRate": 44100}, [[0.1]], "", "")
+    events = []
+    outcomes = iter((failed, captured))
+    clients = iter((0, 19))
+    stderr = io.StringIO()
+
+    def dispose(client):
+        events.append(("dispose", client))
+        return 1
+
+    def acquire(name, notify, data, ref):
+        client = next(clients)
+        events.append(("acquire", client))
+        ref._obj.value = client
+        return 0
+
+    def launch(*args):
+        events.append(("launch",))
+        return next(outcomes)
+
+    cf = Mock(CFStringCreateWithCString=Mock(return_value=1))
+    midi = Mock(MIDIClientCreate=Mock(side_effect=acquire),
+                MIDIClientDispose=Mock(side_effect=dispose))
+    with (patch.object(mr, "_coremidi_supported", new=lambda: True),
+          patch.object(mr, "_load_coremidi_frameworks", return_value=(cf, midi)),
+          patch.object(F, "launch_once", side_effect=launch),
+          patch.object(F.time, "sleep"),
+          redirect_stderr(stderr)):
+        result = F.run("/fake/Rack", "fixture.vcv", "probe", 1, attempts=2)
+    bad = check(events == [("acquire", 0), ("acquire", 19),
+                           ("launch",), ("launch",), ("dispose", 19)],
+                "fidelity recovers before launch and holds one client across both launches",
+                str(events))
+    bad += check(result is captured, "cleanup failure preserves the fidelity capture",
+                 result.why)
+    bad += check(stderr.getvalue() == "CoreMIDI client acquired after 2 attempts\n"
+                 "CoreMIDI client cleanup failed (1, client=19)\n",
+                 "fidelity reports the retry and cleanup failure on stderr", stderr.getvalue())
+    return bad
 
 
 def test_audio_artifact_contains_only_audio_taps() -> int:
@@ -837,6 +914,8 @@ def main(argv: list[str]) -> int:
                test_a_capture_is_read_back_channel_by_channel,
                test_a_silent_first_audio_tap_is_not_replaced_by_a_later_channel,
                test_rack_crash_evidence_belongs_to_the_spawned_process,
+               test_coremidi_preflight_blocks_fidelity_launches,
+               test_coremidi_client_spans_fidelity_launches,
                test_audio_artifact_contains_only_audio_taps):
         print(f"{fn.__name__}:")
         bad += fn()

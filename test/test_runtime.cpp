@@ -74,6 +74,48 @@ private:
 
 } // namespace
 
+TEST_CASE("Problem registry resolves known and unknown codes", "[runtime][problem]") {
+    const auto known = lookup_problem_code("broker-unavailable");
+    REQUIRE(known.has_value());
+    REQUIRE(known->valid());
+    REQUIRE(known->retryable);
+    REQUIRE(is_registered_problem_code("broker-unavailable"));
+
+    REQUIRE_FALSE(lookup_problem_code("missing-problem").has_value());
+    REQUIRE_FALSE(lookup_problem_code("").has_value());
+    REQUIRE_FALSE(is_registered_problem_code("missing-problem"));
+    REQUIRE_FALSE(is_registered_problem_code(""));
+}
+
+TEST_CASE("Every built-in Problem registry entry is complete", "[runtime][problem]") {
+    constexpr std::array<std::string_view, 8> kCodes{{
+        "broker-unavailable",
+        "instance-not-found",
+        "permission-denied",
+        "unknown-needs-refresh",
+        "no-such-file",
+        "unreadable-audio",
+        "invalid-artifact",
+        "invalid-argument",
+    }};
+
+    for (const auto code : kCodes) {
+        const auto entry = lookup_problem_code(code);
+        REQUIRE(entry.has_value());
+        REQUIRE(entry->valid());
+        REQUIRE(entry->code == code);
+    }
+}
+
+TEST_CASE("Problem valid requires all actionable fields", "[runtime][problem]") {
+    Problem problem;
+    REQUIRE_FALSE(problem.valid());
+    problem.code = "example";
+    problem.sentence = "A sentence.";
+    problem.next_action = "Take an action.";
+    REQUIRE(problem.valid());
+}
+
 TEST_CASE("RuntimeBudgetPolicy keeps critical audio running",
           "[runtime][budget-policy]") {
     RuntimeBudgetRequest request;
@@ -900,6 +942,28 @@ TEST_CASE("Runtime environment helpers preserve non-empty values verbatim",
 
     env.set("0");
     REQUIRE(get_env("PULP_RUNTIME_TEST_VERBATIM_ENV") == std::optional<std::string>{"0"});
+}
+
+TEST_CASE("Runtime environment helpers preserve Windows UTF-16 values",
+          "[runtime][system][windows]") {
+#ifdef _WIN32
+    wchar_t* previous = nullptr;
+    size_t previous_size = 0;
+    REQUIRE(_wdupenv_s(&previous, &previous_size, L"PULP_RUNTIME_TEST_UNICODE_ENV") == 0);
+    REQUIRE(_wputenv_s(L"PULP_RUNTIME_TEST_UNICODE_ENV", L"C:\\Users\\日本語") == 0);
+
+    REQUIRE(get_env("PULP_RUNTIME_TEST_UNICODE_ENV") ==
+            std::optional<std::string>{"C:\\Users\\日本語"});
+
+    if (previous != nullptr) {
+        REQUIRE(_wputenv_s(L"PULP_RUNTIME_TEST_UNICODE_ENV", previous) == 0);
+        std::free(previous);
+    } else {
+        REQUIRE(_wputenv_s(L"PULP_RUNTIME_TEST_UNICODE_ENV", L"") == 0);
+    }
+#else
+    SKIP("Windows-only environment encoding check");
+#endif
 }
 
 TEST_CASE("Runtime GMT helper returns UTC tm", "[runtime][system]") {

@@ -9,6 +9,398 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13330"></a>
+## [1.333.0] - 2026-12-31
+
+- release/version bump ([#14612](https://github.com/Generous-Corp/pulp/pull/14612))
+- lane/pulp win smoke vs ([#14609](https://github.com/Generous-Corp/pulp/pull/14609))
+- bot/vellum pin v0.2.16 ([#14592](https://github.com/Generous-Corp/pulp/pull/14592))
+- lane/pulp ruleset read pr ([#14605](https://github.com/Generous-Corp/pulp/pull/14605))
+- fix/https client responses ([#14603](https://github.com/Generous-Corp/pulp/pull/14603))
+- lane/dsp audit sampler 6 ([#14600](https://github.com/Generous-Corp/pulp/pull/14600))
+- lane/pulp tempo sampler lock observer ([#14599](https://github.com/Generous-Corp/pulp/pull/14599))
+- docs/cli reference audio audit 20261231 ([#14601](https://github.com/Generous-Corp/pulp/pull/14601))
+- web/w1 size budget ([#14595](https://github.com/Generous-Corp/pulp/pull/14595))
+- engines/dettato manifest pr ([#14594](https://github.com/Generous-Corp/pulp/pull/14594))
+- fix/state never overwritten 20261229 ([#14535](https://github.com/Generous-Corp/pulp/pull/14535))
+- fix/null test nonfinite ([#14591](https://github.com/Generous-Corp/pulp/pull/14591))
+
+<a id="v13320"></a>
+## [1.332.0] - 2026-12-31
+
+- release/version bump ([#14590](https://github.com/Generous-Corp/pulp/pull/14590))
+- codex/pqc sparkle profile 20261231 ([#14589](https://github.com/Generous-Corp/pulp/pull/14589))
+- lane/pulp state keeper shared ([#14540](https://github.com/Generous-Corp/pulp/pull/14540))
+- lane/pulp browser capture restart ([#14587](https://github.com/Generous-Corp/pulp/pull/14587))
+- lane/pulp anon reads lane ([#14579](https://github.com/Generous-Corp/pulp/pull/14579))
+
+<a id="v13310"></a>
+## [1.331.0] - 2026-12-30
+
+- release/version bump ([#14586](https://github.com/Generous-Corp/pulp/pull/14586))
+- lane/pulp installed ui suites ([#14583](https://github.com/Generous-Corp/pulp/pull/14583))
+- lane/pulp web keyboard resize ([#14582](https://github.com/Generous-Corp/pulp/pull/14582))
+- feature/ui import receiver ([#14570](https://github.com/Generous-Corp/pulp/pull/14570))
+- lane/dsp audit stretch 2 ([#14554](https://github.com/Generous-Corp/pulp/pull/14554))
+- lane/pulp debug suite latency ([#14581](https://github.com/Generous-Corp/pulp/pull/14581))
+- lane/dsp audit core 5 ([#14580](https://github.com/Generous-Corp/pulp/pull/14580))
+- lane/pulp release spacing failed ([#14545](https://github.com/Generous-Corp/pulp/pull/14545))
+- lane/dsp audit params 5 ([#14576](https://github.com/Generous-Corp/pulp/pull/14576))
+- lane/dsp audit files 3 ([#14566](https://github.com/Generous-Corp/pulp/pull/14566))
+
+<a id="v13300"></a>
+## [1.330.0] - 2026-12-30
+
+- release/version bump ([#14574](https://github.com/Generous-Corp/pulp/pull/14574))
+- fix/rack saved wavetable 20261230 ([#14571](https://github.com/Generous-Corp/pulp/pull/14571))
+- fix/web gpu audio reopen ([#14568](https://github.com/Generous-Corp/pulp/pull/14568))
+- test/web worklet editor lifecycle ([#14563](https://github.com/Generous-Corp/pulp/pull/14563))
+- feature/ui removal inventory ([#14560](https://github.com/Generous-Corp/pulp/pull/14560))
+- feature/web editor sdk examples ([#14565](https://github.com/Generous-Corp/pulp/pull/14565))
+- lane/pulp linux scale contract followup ([#14567](https://github.com/Generous-Corp/pulp/pull/14567))
+- fix/audio midi settings command w ([#14562](https://github.com/Generous-Corp/pulp/pull/14562))
+- lane/pulp linux vellum scale ([#14559](https://github.com/Generous-Corp/pulp/pull/14559))
+
+<a id="v13290"></a>
+## [1.329.0] - 2026-12-30
+
+- release/version bump ([#14564](https://github.com/Generous-Corp/pulp/pull/14564))
+- fix/au v2 long sysex 20261229 ([#14557](https://github.com/Generous-Corp/pulp/pull/14557))
+- lane/dsp audit reverb 2 ([#14553](https://github.com/Generous-Corp/pulp/pull/14553))
+- lane/dsp audit voices 1 ([#14556](https://github.com/Generous-Corp/pulp/pull/14556))
+- fix/runtime http dropped connection ([#14555](https://github.com/Generous-Corp/pulp/pull/14555))
+- feature/audio validate wav latency 20261230 ([#14547](https://github.com/Generous-Corp/pulp/pull/14547))
+- lane/dsp audit heritage 1 ([#14549](https://github.com/Generous-Corp/pulp/pull/14549))
+- lane/dsp audit timeline 1 ([#14548](https://github.com/Generous-Corp/pulp/pull/14548))
+- lane/dsp audit devices 1 ([#14541](https://github.com/Generous-Corp/pulp/pull/14541))
+- lane/dsp audit midi 1 ([#14538](https://github.com/Generous-Corp/pulp/pull/14538))
+- lane/dsp audit filters 2 ([#14519](https://github.com/Generous-Corp/pulp/pull/14519))
+
+<a id="v13280"></a>
+## [1.328.0] - 2026-12-30
+
+- release/version bump ([#14537](https://github.com/Generous-Corp/pulp/pull/14537))
+- lane/pulp cache refresh lane ([#14539](https://github.com/Generous-Corp/pulp/pull/14539))
+- lane/dsp audit core 4 ([#14536](https://github.com/Generous-Corp/pulp/pull/14536))
+- lane/dsp audit core 3 ([#14534](https://github.com/Generous-Corp/pulp/pull/14534))
+- lane/pulp release retry final ([#14530](https://github.com/Generous-Corp/pulp/pull/14530))
+- lane/pulp ios runtime find ([#14528](https://github.com/Generous-Corp/pulp/pull/14528))
+- lane/dsp audit fixes 13 1 ([#14523](https://github.com/Generous-Corp/pulp/pull/14523))
+- lane/pulp release intel consumer ([#14527](https://github.com/Generous-Corp/pulp/pull/14527))
+- feature/audio loudness lra fix 20261229 ([#14525](https://github.com/Generous-Corp/pulp/pull/14525))
+- lane/dsp audit fixes 11 1 ([#14513](https://github.com/Generous-Corp/pulp/pull/14513))
+- lane/dsp audit core 2 ([#14511](https://github.com/Generous-Corp/pulp/pull/14511))
+- lane/pulp convolution claim rosetta ([#14521](https://github.com/Generous-Corp/pulp/pull/14521))
+- feature/au reaper downbeat 20261225 ([#14454](https://github.com/Generous-Corp/pulp/pull/14454))
+- lane/dsp audit params 2 ([#14518](https://github.com/Generous-Corp/pulp/pull/14518))
+- codex/m5s aliasing integration 20261229 ([#14517](https://github.com/Generous-Corp/pulp/pull/14517))
+
+<a id="v13270"></a>
+## [1.327.0] - 2026-12-29
+
+- release/version bump ([#14516](https://github.com/Generous-Corp/pulp/pull/14516))
+- lane/dsp audit format 2 ([#14514](https://github.com/Generous-Corp/pulp/pull/14514))
+- lane/pulp nightly timing archive ([#14512](https://github.com/Generous-Corp/pulp/pull/14512))
+- lane/dsp audit batch 1 ([#14495](https://github.com/Generous-Corp/pulp/pull/14495))
+- lane/dsp audit modulation 2 ([#14509](https://github.com/Generous-Corp/pulp/pull/14509))
+- dependabot/github_actions/github actions 577344995c ([#14480](https://github.com/Generous-Corp/pulp/pull/14480))
+- lane/dsp audit platform 2 ([#14508](https://github.com/Generous-Corp/pulp/pull/14508))
+- lane/dsp audit fixes 7 1 ([#14507](https://github.com/Generous-Corp/pulp/pull/14507))
+- lane/dsp audit batch 4 ([#14501](https://github.com/Generous-Corp/pulp/pull/14501))
+- lane/dsp audit batch 2 ([#14497](https://github.com/Generous-Corp/pulp/pull/14497))
+- lane/pulp sdk tool rpath 4 ([#14491](https://github.com/Generous-Corp/pulp/pull/14491))
+- feature/audio loudness integrated 20261229 ([#14500](https://github.com/Generous-Corp/pulp/pull/14500))
+- lane/dsp audit batch 3 ([#14499](https://github.com/Generous-Corp/pulp/pull/14499))
+- lane/pulp vellum evidence name ([#14496](https://github.com/Generous-Corp/pulp/pull/14496))
+- release/version bump ([#14494](https://github.com/Generous-Corp/pulp/pull/14494))
+- lane/dsp audit rt 1 ([#14492](https://github.com/Generous-Corp/pulp/pull/14492))
+- lane/pulp configure text obj ([#14487](https://github.com/Generous-Corp/pulp/pull/14487))
+- lane/dsp audit simd 1 ([#14484](https://github.com/Generous-Corp/pulp/pull/14484))
+- lane/dsp audit build corpus 1 ([#14490](https://github.com/Generous-Corp/pulp/pull/14490))
+- lane/pulp contrib ordering 2 ([#14489](https://github.com/Generous-Corp/pulp/pull/14489))
+- lane/pulp hydrate zombie group 2 ([#14481](https://github.com/Generous-Corp/pulp/pull/14481))
+- fix/installed vellum canonical directories 20261229 ([#14482](https://github.com/Generous-Corp/pulp/pull/14482))
+- lane/pulp intel ui vellum 2 ([#14486](https://github.com/Generous-Corp/pulp/pull/14486))
+- lane/pulp hook old setup pr ([#14452](https://github.com/Generous-Corp/pulp/pull/14452))
+- codex/audio measurement m5 20261229 m1 ([#14483](https://github.com/Generous-Corp/pulp/pull/14483))
+- lane/dsp audit platform 1 ([#14485](https://github.com/Generous-Corp/pulp/pull/14485))
+- lane/pulp clap resize query ([#14479](https://github.com/Generous-Corp/pulp/pull/14479))
+- lane/pulp auv3 intel bool ([#14478](https://github.com/Generous-Corp/pulp/pull/14478))
+- bot/vellum pin v0.2.15 ([#14455](https://github.com/Generous-Corp/pulp/pull/14455))
+- fix/bypass releases held midi ([#14460](https://github.com/Generous-Corp/pulp/pull/14460))
+- fix/rack verify selected pairs 20261229 ([#14473](https://github.com/Generous-Corp/pulp/pull/14473))
+- fix/clap generated macro names 20261229 ([#14472](https://github.com/Generous-Corp/pulp/pull/14472))
+- fix/forge rack preflight attempts 20261229 ([#14469](https://github.com/Generous-Corp/pulp/pull/14469))
+- feature/measure phase 20261229 ([#14461](https://github.com/Generous-Corp/pulp/pull/14461))
+- fix/rack carrier before gain 20261229 ([#14471](https://github.com/Generous-Corp/pulp/pull/14471))
+
+<a id="v13250"></a>
+## [1.325.0] - 2026-12-29
+
+- release/version bump ([#14467](https://github.com/Generous-Corp/pulp/pull/14467))
+- fix/rack vca channel role 20261229 ([#14459](https://github.com/Generous-Corp/pulp/pull/14459))
+- feature/measure stimuli 20261229 ([#14457](https://github.com/Generous-Corp/pulp/pull/14457))
+- fix/pulp a2 zero skip gate 20261226 ([#14301](https://github.com/Generous-Corp/pulp/pull/14301))
+
+<a id="v13240"></a>
+## [1.324.0] - 2026-12-29
+
+- release/version bump ([#14453](https://github.com/Generous-Corp/pulp/pull/14453))
+- lane/pulp nightly green pr ([#14448](https://github.com/Generous-Corp/pulp/pull/14448))
+- lane/pulp plug view header mode ([#14449](https://github.com/Generous-Corp/pulp/pull/14449))
+- lane/pulp edited check runs ([#14444](https://github.com/Generous-Corp/pulp/pull/14444))
+- lane/pulp motion source test ([#14443](https://github.com/Generous-Corp/pulp/pull/14443))
+- lane/pulp vellum version gate ([#14440](https://github.com/Generous-Corp/pulp/pull/14440))
+- lane/pulp editor close in callback ([#14442](https://github.com/Generous-Corp/pulp/pull/14442))
+
+<a id="v13230"></a>
+## [1.323.0] - 2026-12-28
+
+- release/version bump ([#14441](https://github.com/Generous-Corp/pulp/pull/14441))
+- bot/vellum pin v0.2.14 ([#14418](https://github.com/Generous-Corp/pulp/pull/14418))
+- lane/pulp families first lane ([#14433](https://github.com/Generous-Corp/pulp/pull/14433))
+- fix/editor view fills host 20261225 ([#14417](https://github.com/Generous-Corp/pulp/pull/14417))
+- fix/pulp build info provenance ([#14279](https://github.com/Generous-Corp/pulp/pull/14279))
+- lane/pulp queue limits ([#14422](https://github.com/Generous-Corp/pulp/pull/14422))
+- lane/pulp linux release vellum recipe ([#14431](https://github.com/Generous-Corp/pulp/pull/14431))
+- lane/pulp script tests lane ([#14429](https://github.com/Generous-Corp/pulp/pull/14429))
+- lane/pulp vellum pin check ([#14424](https://github.com/Generous-Corp/pulp/pull/14424))
+- fix/state dirty all formats 20261225 ([#14409](https://github.com/Generous-Corp/pulp/pull/14409))
+- fix/rack shelves output roles 20261228 ([#14430](https://github.com/Generous-Corp/pulp/pull/14430))
+
+<a id="v13220"></a>
+## [1.322.0] - 2026-12-28
+
+- lane/pulp standalone sdl editor ([#14421](https://github.com/Generous-Corp/pulp/pull/14421))
+- release/version bump ([#14426](https://github.com/Generous-Corp/pulp/pull/14426))
+- lane/pulp linux floor docs ([#14423](https://github.com/Generous-Corp/pulp/pull/14423))
+- lane/pulp convolver first miss ([#14420](https://github.com/Generous-Corp/pulp/pull/14420))
+- lane/pulp pin vellum 0214 pr ([#14416](https://github.com/Generous-Corp/pulp/pull/14416))
+- lane/pulp shipyard download retry ([#14390](https://github.com/Generous-Corp/pulp/pull/14390))
+
+<a id="v13210"></a>
+## [1.321.0] - 2026-12-28
+
+- release/version bump ([#14412](https://github.com/Generous-Corp/pulp/pull/14412))
+- lane/pulp a2 stamp ([#14397](https://github.com/Generous-Corp/pulp/pull/14397))
+- test/t3k a2 dawn full 0307 ([#14406](https://github.com/Generous-Corp/pulp/pull/14406))
+- lane/pulp a2 calibrate ([#14407](https://github.com/Generous-Corp/pulp/pull/14407))
+- lane/pulp a2 worker priority ([#14405](https://github.com/Generous-Corp/pulp/pull/14405))
+- fix/t3k hydration cancel 0444 ([#14334](https://github.com/Generous-Corp/pulp/pull/14334))
+- fix/forge headless readiness 20261227 ([#14396](https://github.com/Generous-Corp/pulp/pull/14396))
+- lane/pulp a2 admission ([#14400](https://github.com/Generous-Corp/pulp/pull/14400))
+- fix/tone3000 aax copy 2244 ([#14394](https://github.com/Generous-Corp/pulp/pull/14394))
+- lane/pulp a1 reductions ([#14391](https://github.com/Generous-Corp/pulp/pull/14391))
+- lane/pulp must not be red ([#14399](https://github.com/Generous-Corp/pulp/pull/14399))
+- lane/pulp a2 backend ([#14392](https://github.com/Generous-Corp/pulp/pull/14392))
+- fix/forge offset proof 20261227 ([#14389](https://github.com/Generous-Corp/pulp/pull/14389))
+
+<a id="v13200"></a>
+## [1.320.0] - 2026-12-28
+
+- release/version bump ([#14388](https://github.com/Generous-Corp/pulp/pull/14388))
+- fix/forge vco2 audio role 20261227 ([#14384](https://github.com/Generous-Corp/pulp/pull/14384))
+- fix/forge retry context 20261227 ([#14386](https://github.com/Generous-Corp/pulp/pull/14386))
+- lane/pulp aax validator results ([#14385](https://github.com/Generous-Corp/pulp/pull/14385))
+- lane/pulp a2 delivery gate ([#14383](https://github.com/Generous-Corp/pulp/pull/14383))
+- test/forge rack replay coverage 20261227 ([#14382](https://github.com/Generous-Corp/pulp/pull/14382))
+- lane/pulp a2 session ([#14380](https://github.com/Generous-Corp/pulp/pull/14380))
+- lane/pulp aax pace sign ([#14374](https://github.com/Generous-Corp/pulp/pull/14374))
+- lane/pulp a2 dawn faults ([#14372](https://github.com/Generous-Corp/pulp/pull/14372))
+- lane/pulp cross platform green ([#14371](https://github.com/Generous-Corp/pulp/pull/14371))
+- lane/pulp a2 dawn reset ([#14370](https://github.com/Generous-Corp/pulp/pull/14370))
+
+<a id="v13190"></a>
+## [1.319.0] - 2026-12-27
+
+- release/version bump ([#14369](https://github.com/Generous-Corp/pulp/pull/14369))
+- lane/pulp standalone sdl editor pr ([#14366](https://github.com/Generous-Corp/pulp/pull/14366))
+- lane/pulp followups 1226 ([#14363](https://github.com/Generous-Corp/pulp/pull/14363))
+- fix/a1 wave net small tanh 1502 ([#14362](https://github.com/Generous-Corp/pulp/pull/14362))
+- lane/pulp a2 dawn program ([#14365](https://github.com/Generous-Corp/pulp/pull/14365))
+- verify/t3k a2 proof recheck 1516 ([#14364](https://github.com/Generous-Corp/pulp/pull/14364))
+
+<a id="v13180"></a>
+## [1.318.0] - 2026-12-27
+
+- release/version bump ([#14361](https://github.com/Generous-Corp/pulp/pull/14361))
+- lane/pulp a2 cpu program ([#14358](https://github.com/Generous-Corp/pulp/pull/14358))
+- fix/sdk source policy 20261226 ([#14319](https://github.com/Generous-Corp/pulp/pull/14319))
+- lane/pulp wavenet output check ([#14352](https://github.com/Generous-Corp/pulp/pull/14352))
+- lane/pulp a2 running facts ([#14347](https://github.com/Generous-Corp/pulp/pull/14347))
+- descope/14278 module identity cartog ([#14286](https://github.com/Generous-Corp/pulp/pull/14286))
+- lane/pulp a2 shared io ownership ([#14350](https://github.com/Generous-Corp/pulp/pull/14350))
+- lane/pulp convolver staged clock ([#14349](https://github.com/Generous-Corp/pulp/pull/14349))
+- lane/pulp gpu audio fake clock ([#14345](https://github.com/Generous-Corp/pulp/pull/14345))
+- lane/pulp a2 calibration recording ([#14346](https://github.com/Generous-Corp/pulp/pull/14346))
+- lane/pulp group selftest lanes 2 pr ([#14269](https://github.com/Generous-Corp/pulp/pull/14269))
+- lane/pulp a2 calibration fixtures ([#14344](https://github.com/Generous-Corp/pulp/pull/14344))
+- lane/pulp sdk header checker ([#14343](https://github.com/Generous-Corp/pulp/pull/14343))
+- lane/pulp aax no fusion ([#14341](https://github.com/Generous-Corp/pulp/pull/14341))
+- lane/pulp gpu audio types header ([#14339](https://github.com/Generous-Corp/pulp/pull/14339))
+
+<a id="v13170"></a>
+## [1.317.0] - 2026-12-27
+
+- release/version bump ([#14340](https://github.com/Generous-Corp/pulp/pull/14340))
+- lane/pulp a2 calibration run ([#14338](https://github.com/Generous-Corp/pulp/pull/14338))
+- lane/pulp a2 identity calibration ([#14328](https://github.com/Generous-Corp/pulp/pull/14328))
+- lane/pulp a2 block deadline ([#14331](https://github.com/Generous-Corp/pulp/pull/14331))
+- lane/pulp a2 calibration record ([#14330](https://github.com/Generous-Corp/pulp/pull/14330))
+- lane/pulp group vellum ui rule pr ([#14259](https://github.com/Generous-Corp/pulp/pull/14259))
+- feat/t3k a2 kind 0134 ([#14324](https://github.com/Generous-Corp/pulp/pull/14324))
+- feat/t3k a2 reference 0115 ([#14326](https://github.com/Generous-Corp/pulp/pull/14326))
+- lane/pulp android render markers pr ([#14325](https://github.com/Generous-Corp/pulp/pull/14325))
+
+<a id="v13160"></a>
+## [1.316.0] - 2026-12-27
+
+- release/version bump ([#14322](https://github.com/Generous-Corp/pulp/pull/14322))
+- fix/sdk distribution vellum runtime guard 20261226 ([#14310](https://github.com/Generous-Corp/pulp/pull/14310))
+- lane/pulp main linux reds r2 ([#14321](https://github.com/Generous-Corp/pulp/pull/14321))
+- fix/native import upright 20261226 ([#14317](https://github.com/Generous-Corp/pulp/pull/14317))
+- fix/tone3000 reload watcher guard 20261226 ([#14294](https://github.com/Generous-Corp/pulp/pull/14294))
+
+<a id="v13150"></a>
+## [1.315.0] - 2026-12-26
+
+- release/version bump ([#14318](https://github.com/Generous-Corp/pulp/pull/14318))
+- fix/threejs runtime inputs 20261226 ([#14308](https://github.com/Generous-Corp/pulp/pull/14308))
+- test/physmod consumer gate fixtures 20261226 ([#14315](https://github.com/Generous-Corp/pulp/pull/14315))
+- lane/pulp win four r4 ([#14314](https://github.com/Generous-Corp/pulp/pull/14314))
+- lane/pulp encoding lint pr ([#14311](https://github.com/Generous-Corp/pulp/pull/14311))
+- qa/capture device metrics 20261226 ([#14289](https://github.com/Generous-Corp/pulp/pull/14289))
+- lane/pulp windows create tar pr ([#14234](https://github.com/Generous-Corp/pulp/pull/14234))
+- lane/pulp sdk license check pr ([#14274](https://github.com/Generous-Corp/pulp/pull/14274))
+- lane/pulp nightly known failures pr ([#14237](https://github.com/Generous-Corp/pulp/pull/14237))
+- lane/pulp win content pr ([#14265](https://github.com/Generous-Corp/pulp/pull/14265))
+- fix/script inputs out of tree 20261226 ([#14300](https://github.com/Generous-Corp/pulp/pull/14300))
+- fix/forge contraction intent 20261226 ([#14303](https://github.com/Generous-Corp/pulp/pull/14303))
+
+<a id="v13141"></a>
+## [1.314.1] - 2026-12-26
+
+- release/version bump ([#14306](https://github.com/Generous-Corp/pulp/pull/14306))
+- fix/quality lab transient window 20261226 ([#14298](https://github.com/Generous-Corp/pulp/pull/14298))
+- fix/forge identity followup 20261226 ([#14293](https://github.com/Generous-Corp/pulp/pull/14293))
+- fix/installer signed payload manifest 20261226 ([#14288](https://github.com/Generous-Corp/pulp/pull/14288))
+- fix/loaded clap extension capabilities 20261226 ([#14297](https://github.com/Generous-Corp/pulp/pull/14297))
+- fix/prepush build dir env isolation 20261226 ([#14295](https://github.com/Generous-Corp/pulp/pull/14295))
+
+<a id="v13140"></a>
+## [1.314.0] - 2026-12-26
+
+- release/version bump ([#14296](https://github.com/Generous-Corp/pulp/pull/14296))
+- verify/physical host clap metadata 20261226 ([#14287](https://github.com/Generous-Corp/pulp/pull/14287))
+- fix/rack test isolation 20261226 ([#14290](https://github.com/Generous-Corp/pulp/pull/14290))
+- fix/forge modular reliability clean 20261226 ([#14278](https://github.com/Generous-Corp/pulp/pull/14278))
+- lane/pulp group small ci pr ([#14212](https://github.com/Generous-Corp/pulp/pull/14212))
+
+<a id="v13130"></a>
+## [1.313.0] - 2026-12-26
+
+- release/version bump ([#14283](https://github.com/Generous-Corp/pulp/pull/14283))
+- chore/physmod release base 20261225 ([#14275](https://github.com/Generous-Corp/pulp/pull/14275))
+- lane/pulp pin vellum 0213 pr ([#14271](https://github.com/Generous-Corp/pulp/pull/14271))
+- lane/pulp hook failing targets pr ([#14266](https://github.com/Generous-Corp/pulp/pull/14266))
+- lane/pulp group notices docs pr ([#14252](https://github.com/Generous-Corp/pulp/pull/14252))
+- lane/pulp nightly workflows 2 pr ([#14236](https://github.com/Generous-Corp/pulp/pull/14236))
+- lane/pulp native message pr ([#14272](https://github.com/Generous-Corp/pulp/pull/14272))
+- bot/vellum pin v0.2.13 ([#14270](https://github.com/Generous-Corp/pulp/pull/14270))
+- lane/pulp android vellum 2 pr ([#14246](https://github.com/Generous-Corp/pulp/pull/14246))
+- lane/pulp group nightly reports pr ([#14248](https://github.com/Generous-Corp/pulp/pull/14248))
+- lane/pulp pr lane narrow pr ([#14261](https://github.com/Generous-Corp/pulp/pull/14261))
+- lane/pulp nightly closure timeout pr ([#14256](https://github.com/Generous-Corp/pulp/pull/14256))
+- lane/pulp group small cpp 1 pr ([#14253](https://github.com/Generous-Corp/pulp/pull/14253))
+- lane/pulp group nightly scripts pr ([#14255](https://github.com/Generous-Corp/pulp/pull/14255))
+- lane/pulp midi effect no output pr ([#14241](https://github.com/Generous-Corp/pulp/pull/14241))
+- lane/pulp standalone shared rules pr ([#14242](https://github.com/Generous-Corp/pulp/pull/14242))
+
+<a id="v13120"></a>
+## [1.312.0] - 2026-12-25
+
+- lane/pulp heartbeat kill0 pr ([#14235](https://github.com/Generous-Corp/pulp/pull/14235))
+- release/version bump ([#14258](https://github.com/Generous-Corp/pulp/pull/14258))
+- lane/pulp tier record off pr ([#14238](https://github.com/Generous-Corp/pulp/pull/14238))
+- lane/pulp wclap port counts pr ([#14233](https://github.com/Generous-Corp/pulp/pull/14233))
+- lane/pulp standalone audio contract pr ([#14249](https://github.com/Generous-Corp/pulp/pull/14249))
+- lane/pulp editor core close pr ([#14222](https://github.com/Generous-Corp/pulp/pull/14222))
+- lane/pulp sdk licence texts 1 pr ([#14243](https://github.com/Generous-Corp/pulp/pull/14243))
+- lane/pulp own dev switches pr ([#14247](https://github.com/Generous-Corp/pulp/pull/14247))
+- lane/pulp group fleet reports pr ([#14239](https://github.com/Generous-Corp/pulp/pull/14239))
+- lane/pulp vellum editor pointer phases pr ([#14232](https://github.com/Generous-Corp/pulp/pull/14232))
+- lane/pulp group slow tests pr ([#14245](https://github.com/Generous-Corp/pulp/pull/14245))
+- lane/pulp group gates nightly pr ([#14244](https://github.com/Generous-Corp/pulp/pull/14244))
+- lane/pulp slice limit pr ([#14240](https://github.com/Generous-Corp/pulp/pull/14240))
+- lane/pulp auv2 container limits pr ([#14221](https://github.com/Generous-Corp/pulp/pull/14221))
+- lane/pulp root script input pr ([#14228](https://github.com/Generous-Corp/pulp/pull/14228))
+- lane/pulp batch vellum 4 pr ([#14224](https://github.com/Generous-Corp/pulp/pull/14224))
+- lane/pulp windows links dialogs pr ([#14227](https://github.com/Generous-Corp/pulp/pull/14227))
+- lane/pulp batch web pr ([#14229](https://github.com/Generous-Corp/pulp/pull/14229))
+- lane/pulp installer checksums 2 pr ([#14208](https://github.com/Generous-Corp/pulp/pull/14208))
+- lane/pulp json parse bounds pr ([#14220](https://github.com/Generous-Corp/pulp/pull/14220))
+- lane/pulp linux links dialogs pr ([#14219](https://github.com/Generous-Corp/pulp/pull/14219))
+
+<a id="v13110"></a>
+## [1.311.0] - 2026-12-25
+
+- lane/pulp resize abort pr ([#14204](https://github.com/Generous-Corp/pulp/pull/14204))
+- lane/pulp group ci reports 1 pr ([#14217](https://github.com/Generous-Corp/pulp/pull/14217))
+- release/version bump ([#14216](https://github.com/Generous-Corp/pulp/pull/14216))
+- lane/pulp one handler pr ([#14213](https://github.com/Generous-Corp/pulp/pull/14213))
+- lane/pulp standalone sdl loop 2 pr ([#14211](https://github.com/Generous-Corp/pulp/pull/14211))
+- lane/pulp nightly own ui reload pr ([#14210](https://github.com/Generous-Corp/pulp/pull/14210))
+- lane/pulp in tree root check pr ([#14209](https://github.com/Generous-Corp/pulp/pull/14209))
+- lane/pulp group windows setup pr ([#14201](https://github.com/Generous-Corp/pulp/pull/14201))
+- lane/pulp batch vellum 2 pr ([#14202](https://github.com/Generous-Corp/pulp/pull/14202))
+- lane/pulp vellum x11 frames pr ([#14205](https://github.com/Generous-Corp/pulp/pull/14205))
+- lane/pulp dev hooks pr ([#14200](https://github.com/Generous-Corp/pulp/pull/14200))
+- lane/pulp census read set pr ([#14199](https://github.com/Generous-Corp/pulp/pull/14199))
+- lane/pulp nightly split pr ([#14198](https://github.com/Generous-Corp/pulp/pull/14198))
+- fix/aax plugin state chunk 20261224 ([#14192](https://github.com/Generous-Corp/pulp/pull/14192))
+- lane/pulp editor call scope 2 pr ([#14191](https://github.com/Generous-Corp/pulp/pull/14191))
+- lane/pulp android activity sound pr ([#14190](https://github.com/Generous-Corp/pulp/pull/14190))
+- lane/pulp windows installer 64bit pr ([#14188](https://github.com/Generous-Corp/pulp/pull/14188))
+- lane/pulp small ci 2 pr ([#14186](https://github.com/Generous-Corp/pulp/pull/14186))
+
+<a id="v13100"></a>
+## [1.310.0] - 2026-12-25
+
+- lane/pulp wide non native speed pr ([#14185](https://github.com/Generous-Corp/pulp/pull/14185))
+- release/version bump ([#14184](https://github.com/Generous-Corp/pulp/pull/14184))
+- lane/pulp split migration notes ([#14183](https://github.com/Generous-Corp/pulp/pull/14183))
+- lane/pulp vellum sdk install cmake3 ([#14182](https://github.com/Generous-Corp/pulp/pull/14182))
+- lane/pulp version flag pr ([#14178](https://github.com/Generous-Corp/pulp/pull/14178))
+- lane/pulp diff cover negative probes pr ([#14179](https://github.com/Generous-Corp/pulp/pull/14179))
+- docs/midi clip verification ([#14180](https://github.com/Generous-Corp/pulp/pull/14180))
+- lane/pulp linux sdk consumer ([#14177](https://github.com/Generous-Corp/pulp/pull/14177))
+- lane/pulp cutover inventory pr ([#14060](https://github.com/Generous-Corp/pulp/pull/14060))
+- feat/gpu a2 descriptor ([#14173](https://github.com/Generous-Corp/pulp/pull/14173))
+- lane/pulp retried gate tests 2 pr ([#14171](https://github.com/Generous-Corp/pulp/pull/14171))
+- lane/pulp mac editor close crash pr ([#14170](https://github.com/Generous-Corp/pulp/pull/14170))
+- lane/pulp param port pr ([#14165](https://github.com/Generous-Corp/pulp/pull/14165))
+- lane/pulp android vellum sdk pr ([#14159](https://github.com/Generous-Corp/pulp/pull/14159))
+- lane/pulp nightly visual deps pr ([#14166](https://github.com/Generous-Corp/pulp/pull/14166))
+- lane/pulp m161 record followups pr ([#14163](https://github.com/Generous-Corp/pulp/pull/14163))
+- lane/pulp skill map sections pr ([#14161](https://github.com/Generous-Corp/pulp/pull/14161))
+- lane/pulp v8 runtime staging pr ([#14147](https://github.com/Generous-Corp/pulp/pull/14147))
+
+<a id="v13090"></a>
+## [1.309.0] - 2026-12-25
+
+- release/version bump ([#14158](https://github.com/Generous-Corp/pulp/pull/14158))
+- lane/pulp vellum x11 parent pr ([#14146](https://github.com/Generous-Corp/pulp/pull/14146))
+- lane/pulp adopt vellum 0212 pr ([#14143](https://github.com/Generous-Corp/pulp/pull/14143))
+- lane/pulp win std exceptions pr ([#14102](https://github.com/Generous-Corp/pulp/pull/14102))
+- lane/pulp debug o0 pr ([#14142](https://github.com/Generous-Corp/pulp/pull/14142))
+- lane/pulp vellum owner gone input pr ([#14144](https://github.com/Generous-Corp/pulp/pull/14144))
+- lane/pulp retired platform pr ([#14126](https://github.com/Generous-Corp/pulp/pull/14126))
+- lane/pulp no git maintenance pr ([#14124](https://github.com/Generous-Corp/pulp/pull/14124))
+- lane/pulp android ui off jni pr ([#14125](https://github.com/Generous-Corp/pulp/pull/14125))
+- lane/pulp auv2 follow container pr ([#14123](https://github.com/Generous-Corp/pulp/pull/14123))
+- lane/pulp control names vellum pr ([#14118](https://github.com/Generous-Corp/pulp/pull/14118))
+- lane/pulp runner topology contract pr ([#14122](https://github.com/Generous-Corp/pulp/pull/14122))
+
 <a id="v13081"></a>
 ## [1.308.1] - 2026-12-24
 
@@ -15138,6 +15530,31 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.333.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.333.0
+[1.332.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.332.0
+[1.331.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.331.0
+[1.330.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.330.0
+[1.329.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.329.0
+[1.328.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.328.0
+[1.327.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.327.0
+[1.325.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.325.0
+[1.324.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.324.0
+[1.323.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.323.0
+[1.322.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.322.0
+[1.321.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.321.0
+[1.320.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.320.0
+[1.319.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.319.0
+[1.318.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.318.0
+[1.317.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.317.0
+[1.316.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.316.0
+[1.315.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.315.0
+[1.314.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.314.1
+[1.314.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.314.0
+[1.313.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.313.0
+[1.312.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.312.0
+[1.311.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.311.0
+[1.310.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.310.0
+[1.309.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.309.0
 [1.308.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.308.1
 [1.308.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.308.0
 [1.307.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.307.0

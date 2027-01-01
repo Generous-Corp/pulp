@@ -15,6 +15,9 @@
 
 #if defined(_WIN32)
 
+#include <pulp/host/detail/plugin_path.hpp>
+#include <pulp/runtime/log.hpp>
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -38,6 +41,11 @@
 namespace pulp::host::detail {
 
 inline void* dl_open(const char* path, int /*flags*/) {
+    auto native_path = plugin_path_from_utf8(path);
+    if (native_path.empty())
+        return nullptr;
+    native_path.make_preferred();
+
     // Invalid plugin probes are expected during scanning/tests. Suppress the
     // Windows loader's critical-error UI so failures return NULL promptly.
     DWORD old_error_mode = 0;
@@ -46,12 +54,28 @@ inline void* dl_open(const char* path, int /*flags*/) {
     const BOOL changed_error_mode =
         ::SetThreadErrorMode(kLoaderProbeMode, &old_error_mode);
 
-    HMODULE module = ::LoadLibraryA(path);
+    // A plug-in can come with libraries of its own. Unlike dlopen, a plain
+    // LoadLibrary does not look for them beside the plug-in.
+    HMODULE module = nullptr;
+    if (native_path.is_absolute()) {
+        module =
+            ::LoadLibraryExW(native_path.c_str(), nullptr,
+                             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if (module) {
+            runtime::log_debug("Loaded {} with its own folder in the search", path);
+        } else if (::GetLastError() == ERROR_MOD_NOT_FOUND) {
+            // That search leaves out PATH, which some plug-ins still rely on.
+            module = ::LoadLibraryW(native_path.c_str());
+            if (module)
+                runtime::log_info("Loaded {} with the old search, which includes PATH", path);
+        }
+    } else {
+        module = ::LoadLibraryW(native_path.c_str());
+    }
 
     if (changed_error_mode) {
         ::SetThreadErrorMode(old_error_mode, nullptr);
     }
-    // LoadLibraryA returns NULL on failure. Caller inspects return value.
     return reinterpret_cast<void*>(module);
 }
 

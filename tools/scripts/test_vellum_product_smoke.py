@@ -110,6 +110,19 @@ class VellumProductSmokeTests(unittest.TestCase):
         # (test_dispatch_refuses_unpinned_platforms_before_a_native_runner).
         self.assertEqual(choices, list(product_smoke.NATIVE_RUNNERS))
 
+    def test_windows_configures_take_the_visual_studio_the_image_has(self) -> None:
+        # The hosted images moved to Visual Studio 2026 and a fixed 2022 generator found nothing there.
+        workflow = yaml.load(
+            (REPO_ROOT / ".github/workflows/vellum-product-smoke.yml").read_text(encoding="utf-8"),
+            Loader=yaml.BaseLoader,
+        )
+        configures = [step["run"] for job in workflow["jobs"].values() for step in job["steps"]
+                      if "VS_ARCH" in step.get("env", {})]
+        self.assertEqual(len(configures), 2)
+        for run in configures:
+            self.assertIn('generator=(-A "$VS_ARCH")', run)
+            self.assertNotIn("Visual Studio", run)
+
     def test_dispatch_resolves_one_native_hosted_leg(self) -> None:
         expected = self.NATIVE_RUNNERS
         def lock_for(platform: str | None) -> dict:
@@ -729,11 +742,11 @@ class VellumArtifactSdkTests(unittest.TestCase):
         result, emitted = self.run_cli("select-platform", env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(emitted[1], "mode=artifact")
-        # The same platform with no run is refused, because pulp.lock pins none.
+        # The same platform with no run uses the newly refreshed release pin.
         result, emitted = self.run_cli("select-platform", env={"PLATFORM": "windows-x64", "VELLUM_RUN_ID": "",
                                                                "VELLUM_ARTIFACT": ""})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(emitted, [])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(emitted[1:], ["mode=pinned", "vellum_run_id=", "vellum_artifact="])
 
     def test_selector_refuses_a_half_named_or_malformed_artifact(self) -> None:
         for run_id, name in (("49446121949", ""), ("", "vellum-ci-sdk-windows-x64"),

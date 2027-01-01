@@ -23,6 +23,7 @@
 #include <pulp/runtime/trace_session.hpp>
 #include <pulp/view/plugin_view_host.hpp>
 #include <pulp/view/view.hpp>
+#include <pulp/platform/view_fill.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -886,3 +887,37 @@ TEST_CASE("GPU plug-in host: a content-first frame in a window presents at the w
 #endif
 
 #endif  // TARGET_OS_OSX
+
+#if !TARGET_OS_IPHONE
+// A plug-in host states the editor's size and resizes its own view too, in
+// either order; the editor view must end filling the host's view.
+TEST_CASE("a plug-in editor view fills the host's view after sized-then-resized",
+          "[view][plugin-view-host][view-fill]") {
+    for (const bool view_first : {true, false}) {
+        @autoreleasepool {
+            NSView* parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+            pulp::view::View root;
+            auto host = PluginViewHost::create(root, PluginViewHost::Size{400, 300});
+            REQUIRE(host);
+            host->attach_to_parent((__bridge void*)parent);
+            const auto fill = pulp::platform::fill_superview_on_resize(host->native_handle());
+            NSView* view = (__bridge NSView*)host->native_handle();
+            for (const std::uint32_t width : {500u, 600u, 700u}) {
+                if (view_first) {
+                    [parent setFrameSize:NSMakeSize(width, width * 3 / 4)];
+                    host->set_size(width, width * 3 / 4);
+                } else {
+                    host->set_size(width, width * 3 / 4);
+                    [parent setFrameSize:NSMakeSize(width, width * 3 / 4)];
+                }
+                CAPTURE(view_first, width);
+                CHECK(view.frame.size.width == parent.bounds.size.width);
+                CHECK(view.frame.size.height == parent.bounds.size.height);
+            }
+            host->detach();
+            host.reset();
+            [parent release];
+        }
+    }
+}
+#endif

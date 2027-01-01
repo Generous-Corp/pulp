@@ -80,7 +80,7 @@ enum class LatencyPolicy {
     /// Compare the output against the input delayed by D, sweeping D. Requires
     /// the processor to be in a declared identity / bypass / fully-dry mode:
     /// the output must actually BE a delayed copy of the input. This is the
-    /// strongest policy — it checks every sample, not just an onset.
+    /// strongest policy. It checks every sample in a common scoring window.
     delayed_passthrough_null,
     /// The author declares a unique input marker and any intrinsic response
     /// offset (e.g. leading silence in a known IR). Measures
@@ -131,22 +131,19 @@ struct LatencyEvidence {
     // Both are populated by the delayed-null policy only; the marker policy
     // finds an onset rather than nulling, so neither number exists for it.
     //
-    // They are the difference between "the measurement passed" and "the
-    // measurement passed, and here is how far it was from being a coin flip."
-    // An agent reading the artifact should treat a 2 dB margin as a hair's
-    // breadth from ambiguous even though it technically cleared the bar.
+    // The margin is the separation itself. At the default 12 dB minimum,
+    // a 2 dB margin is inconclusive.
 
-    /// Residual level at the winning delay, relative to the input, in dB. How
-    /// completely the delayed input explains the output. A pure delay line
-    /// nulls to the float noise floor; DSP that reconstructs the signal (an
-    /// STFT, an oversampler) leaves a real residual and nulls less deeply.
+    /// Residual level in dB relative to the input aligned at the winning
+    /// delay. Exclude any dry tail beyond the end of the recording.
+    /// The residual covers the common search window. With
+    /// `require_full_capture`, it is the larger of the window residual and
+    /// the whole recording residual, including the start from rest.
     std::optional<double> null_depth_db;
 
-    /// How much worse the best COMPETING delay nulled, in dB — the winner's
-    /// margin of victory. Large means the delay is pinned; small means another
-    /// delay explained the audio nearly as well, and the answer is a guess
-    /// dressed up as a fact. Below `DelayedNullOptions::ambiguity_margin_db`
-    /// the measurement is refused outright as `not_measurable`.
+    /// Difference in dB between the winning and second-best residuals
+    /// over the common search window. Below `DelayedNullOptions::ambiguity_margin_db`
+    /// the delay is ambiguous and the measurement returns `not_measurable`.
     std::optional<double> ambiguity_margin_db;
 
     /// An optional INTENDED latency, independent of what the processor reports.
@@ -190,20 +187,24 @@ struct DelayedNullOptions {
     /// not, the processor is doing something other than passing audio through
     /// and the policy reports not_measurable rather than guessing.
     double null_floor_db = -60.0;
-    /// The best delay must beat every non-adjacent competing delay by at least
+    /// The best delay must beat every other integer delay by at least
     /// this margin. This is what stops a periodic stimulus (a pure sine nulls
     /// just as well one period late) from producing a confident wrong answer.
     double ambiguity_margin_db = 12.0;
     /// |measured - reported| may not exceed this and still be a match.
     std::int64_t tolerance_samples = 0;
+    /// Require matching frame and channel counts and check the winning
+    /// delay from rest. Leave false to allow controlled renders to settle
+    /// during the initial search interval.
+    bool require_full_capture = false;
 };
 
 /// Sweep the delay D that best explains `output` as a copy of `input`, and
 /// compare it against `reported_samples`.
 ///
 /// The processor must be in a declared identity / bypass / fully-dry mode, so
-/// that its output genuinely is its input, delayed. Every sample is checked, so
-/// a one-sample misreport fails.
+/// that its output genuinely is its input, delayed. The common window starts
+/// at `max_delay_samples`. Set `require_full_capture` to check startup too.
 ///
 /// Returns evidence with the policy, measurement, and verdict filled in.
 /// `report_status` / `reported_samples` / observation fields are the caller's to
@@ -227,6 +228,10 @@ struct MarkerOffsetOptions {
     /// |sample| at or above this linear level counts as the onset.
     double onset_threshold = 1e-3;
     std::int64_t tolerance_samples = 0;
+    /// Require matching frame and channel counts and a single above-threshold
+    /// region in the captured response. Leave false for controlled renders
+    /// where later crossings can be intentional.
+    bool require_unique_output_onset = false;
 };
 
 /// Measure delay as `output_onset - input_marker - intrinsic_response_offset`

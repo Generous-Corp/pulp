@@ -380,7 +380,7 @@ add_executable(pulp-test-audio-contracts test_audio_contracts.cpp test_audio_con
 target_link_libraries(pulp-test-audio-contracts PRIVATE pulp-audio-test-support Catch2::Catch2WithMain)
 target_include_directories(pulp-test-audio-contracts PRIVATE ${CMAKE_SOURCE_DIR}/examples/pulp-gain ${CMAKE_SOURCE_DIR}/examples/pulp-tone ${CMAKE_SOURCE_DIR}/examples/pulp-effect)
 catch_discover_tests(pulp-test-audio-contracts)
-add_executable(pulp-test-audio-doctor test_audio_doctor.cpp)
+add_executable(pulp-test-audio-doctor test_audio_doctor.cpp test_audio_spectral_compare.cpp)
 target_link_libraries(pulp-test-audio-doctor PRIVATE pulp-audio-test-support Catch2::Catch2WithMain)
 target_include_directories(pulp-test-audio-doctor PRIVATE ${CMAKE_SOURCE_DIR}/examples/pulp-effect)
 catch_discover_tests(pulp-test-audio-doctor)
@@ -750,6 +750,16 @@ catch_discover_tests(pulp-test-cli-audio-image)
 
 add_executable(pulp-test-cli-audio-latency test_cli_audio_latency.cpp)
 target_link_libraries(pulp-test-cli-audio-latency PRIVATE pulp::platform Catch2::Catch2WithMain)
+# The optional CLAP fixture is declared after test/ by the top-level project.
+function(pulp_bind_render_fixture)
+    if(TARGET pulp-isolated-clap-fixture)
+        target_compile_definitions(pulp-test-cli-audio-latency PRIVATE
+            PULP_STIMULUS_PLUGIN="$<TARGET_FILE:pulp-isolated-clap-fixture>")
+        target_link_libraries(pulp-test-cli-audio-latency PRIVATE pulp::audio)
+        add_dependencies(pulp-test-cli-audio-latency pulp-isolated-clap-fixture)
+    endif()
+endfunction()
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL pulp_bind_render_fixture)
 pulp_bind_cli_shellout_target(pulp-test-cli-audio-latency)
 catch_discover_tests(pulp-test-cli-audio-latency)
 # Audio-probe RT output-boundary allocation counters.

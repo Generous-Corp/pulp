@@ -9,7 +9,7 @@ policy:
   # Preserve the last known dashboard when an advisory producer misses;
   # receipt checks still identify the stale run.
   carryforward: true
-  canonical_refresh_cron: "17 */8 * * *"
+  canonical_refresh_cron: "17 8 * * *"
 
 component_sets:
   native-default:
@@ -65,8 +65,8 @@ producers:
     flag: os-linux
     report: build-coverage/coverage.cobertura.xml
     expected_component_sets: [native-default, linux-platform]
-    events: [schedule-8h, workflow-dispatch]
-    cadence: supersession-immune 8-hour refresh
+    events: [schedule-daily, workflow-dispatch]
+    cadence: supersession-immune daily refresh
     uploads:
       - workflow: .github/workflows/coverage.yml
         job: coverage
@@ -77,8 +77,8 @@ producers:
     flag: os-macos
     report: build-coverage/coverage.cobertura.xml
     expected_component_sets: [native-default, macos-platform]
-    events: [schedule-8h, workflow-dispatch]
-    cadence: supersession-immune 8-hour refresh
+    events: [schedule-daily, workflow-dispatch]
+    cadence: supersession-immune daily refresh
     uploads:
       - workflow: .github/workflows/coverage.yml
         job: coverage
@@ -90,8 +90,8 @@ producers:
     freshness_required: false
     report: build-coverage/coverage.cobertura.xml
     expected_component_sets: [native-default, windows-platform]
-    events: [schedule-8h, workflow-dispatch]
-    cadence: supersession-immune 8-hour refresh
+    events: [workflow-dispatch]
+    cadence: dispatch-only Windows proof
     uploads:
       - workflow: .github/workflows/coverage.yml
         job: coverage
@@ -102,8 +102,8 @@ producers:
     flag: python-tools
     report: build-coverage/python/coverage.python.xml
     expected_component_sets: [python-tools]
-    events: [schedule-8h, workflow-dispatch]
-    cadence: supersession-immune 8-hour refresh
+    events: [schedule-daily, workflow-dispatch]
+    cadence: supersession-immune daily refresh
     uploads:
       - workflow: .github/workflows/coverage.yml
         job: coverage
@@ -114,8 +114,8 @@ producers:
     flag: android-kotlin
     report: android/app/build/reports/jacoco/jacocoDebugUnitTestReport/jacocoDebugUnitTestReport.xml
     expected_component_sets: [android-kotlin]
-    events: [schedule-8h, workflow-dispatch]
-    cadence: supersession-immune 8-hour refresh
+    events: [schedule-daily, workflow-dispatch]
+    cadence: supersession-immune daily refresh
     uploads:
       - workflow: .github/workflows/coverage.yml
         job: android-kotlin-coverage
@@ -126,8 +126,8 @@ producers:
     flag: apple-swift
     report: build-coverage/apple/coverage.apple.lcov
     expected_component_sets: [apple-swift]
-    events: [schedule-8h, workflow-dispatch]
-    cadence: supersession-immune 8-hour refresh
+    events: [schedule-daily, workflow-dispatch]
+    cadence: supersession-immune daily refresh
     uploads:
       - workflow: .github/workflows/coverage.yml
         job: coverage
@@ -138,8 +138,8 @@ producers:
     flag: pulp-react
     report: packages/pulp-react/coverage/cobertura-coverage.xml
     expected_component_sets: [pulp-react]
-    events: [schedule-8h, workflow-dispatch]
-    cadence: supersession-immune 8-hour refresh
+    events: [schedule-daily, workflow-dispatch]
+    cadence: supersession-immune daily refresh
     uploads:
       - workflow: .github/workflows/coverage.yml
         job: pulp-react-coverage

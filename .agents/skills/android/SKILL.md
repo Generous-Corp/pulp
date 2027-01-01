@@ -12,6 +12,15 @@ requires:
 
 # Android Skill
 
+## MIDI FIFO payload bounds
+
+The Android MIDI FIFO stores each event in a fixed-size byte array. Validate
+the incoming payload length before copying and reject a payload larger than
+that array. Truncating an oversized message changes its MIDI meaning, while
+copying it without the check overruns the event storage. The Android-targeted
+native MIDI regression covers oversized payload rejection; host builds cover
+the BLE MIDI registry lifecycle separately.
+
 Build, deploy, and debug Pulp on Android. This skill captures the architecture decisions and hard-won gotchas from the Android platform bringup.
 
 ## Pre-flight: plugin ↔ CLI skew check
@@ -39,6 +48,13 @@ compiles and links float/double buffers for arm64 and x86_64 at API 26 and 28.
 The API 28 cases are positive controls for the original compiler failure.
 This is compile/link evidence; the existing aligned-buffer tests cover runtime
 alignment, initialization, and resizing.
+
+## Demo synth oscillator phase
+
+The demo synth wraps saw phase from +1 to -1. One cycle spans two phase
+units, so advance by `2 * frequency / sample_rate` per sample. The square
+oscillator uses the same phase. `pulp-test-frame-fill` checks the requested
+pitch at four sample rates without opening an Oboe stream.
 
 ## Hand-listed signal include directories need `core/simd/include`
 
@@ -81,6 +97,7 @@ Kotlin (Android UI)          C++ (Pulp core)
 |------|---------|
 | `tools/cmake/PulpAndroid.cmake` | NDK toolchain integration, Oboe, platform wiring |
 | `integrations/legacy-platform-hosts/android/src/gpu_surface_android.cpp` | Vulkan surface, touch routing, widget hierarchy |
+| `integrations/pulp-vellum-android/src/demo_synth_screen.cpp` | The app's screen on the Vellum SDK |
 | `android/app/src/main/kotlin/com/pulp/render/PulpSurfaceView.kt` | SurfaceView + touch dispatch |
 | `android/app/src/main/kotlin/com/pulp/PulpApplication.kt` | JNI load, lifecycle |
 | `core/platform/src/android/jni_bridge.cpp` | JNI_OnLoad, class caching, exception guards |
@@ -530,12 +547,17 @@ Per-stage, the script greps for these markers (tag in parens):
 |-------|--------|-----|
 | JNI load | `JNI_OnLoad: Pulp native bridge initialized` | `Pulp` |
 | Surface | `Android GPU surface: ANativeWindow received` | `Pulp` |
-| Dawn OK | `Dawn initialized` | `Pulp` |
-| Dawn bad | `Dawn initialization failed` / `failed to create Dawn GpuSurface` | `Pulp` |
-| Skia | `Skia Graphite context created` / `Dawn-only mode` | `Pulp` |
+| Dawn OK | `Dawn initialized` / `Vellum is drawing` | `Pulp` |
+| Dawn bad | `Dawn initialization failed` / `failed to create Dawn GpuSurface` / `Vellum could not use the surface` | `Pulp` |
+| Skia | `Skia Graphite context created` / `Dawn-only mode` / `Vellum is drawing` | `Pulp` |
 | Audio | `DemoSynth: playing` | `PulpAudio` |
 | Background | `nativeOnBackground` | `Pulp` |
 | Foreground | `nativeOnForeground` | `Pulp` |
+
+The render markers come from the app's screen, so a build without
+`-Ppulp.android.vellumUi=true` stops at the Surface stage. The script's
+own build has the screen off: build with the option first, then pass
+`--skip-build`.
 
 Note: `demo_synth.cpp` uses `PULP_LOG_TAG="PulpAudio"`, everything else
 uses `Pulp`. Pass both tags (space-separated) when grepping audio.
@@ -601,6 +623,7 @@ removed. Android BLE-MIDI peripheral/advertising mode is out of scope.
 
 ## Critical Gotchas
 
+- JVM tests that need an Android `SensorEvent` should construct it with `SensorEvent(valueCount)` and assign `sensor`, `values`, and `timestamp` directly. Mockito stubs for these framework fields are unreliable on the unit-test path.
 These are hard-won lessons from the bringup. Violating any of these will cause crashes or subtle bugs.
 
 ### The Android app shell compiles into `pulp-jni`, not `pulp-render`
@@ -859,18 +882,33 @@ emulator -avd <avd_name> -wipe-data -no-snapshot
 `PULP_ANDROID_UI` defaults to `OFF` for Android CMake builds. The app and
 generated Gradle template pass `-DPULP_ANDROID_UI=OFF` explicitly. The native
 library still includes the DSP, Oboe audio host and CLAP core. The Kotlin
-activity loads it with a blank surface. For a legacy UI build, configure
-with `-DPULP_ANDROID_UI=ON`. When building through Gradle, change the explicit
-CMake argument there as well.
+activity loads it with a blank surface. `-DPULP_ANDROID_UI=ON` still configures
+and compiles the legacy host, but the app can no longer use it: its Kotlin view
+calls the natives of the Vellum screen.
 
-### Linking the Vellum SDK
+### The Vellum screen
 
 `./gradlew assembleDebug -Ppulp.android.vellumUi=true` sets
-`PULP_ANDROID_VELLUM_UI`, which links `pulp-jni` against an installed Vellum SDK
+`PULP_ANDROID_VELLUM_UI` and draws the demo synth with an installed Vellum SDK
 for Android. Set `CMAKE_PREFIX_PATH` to that SDK: `pulp.lock` has no Android
-entry yet, so configure stops with an error without it. The link lives in
-`integrations/pulp-vellum-android/`, because `core_vellum_direction.py` allows
-no Vellum target in the root `CMakeLists.txt`.
+entry yet, so configure stops with an error without it. `PULP_UI=none` in the
+environment turns the option off again with only a status message, and the app
+then shows a blank surface.
+
+- `integrations/pulp-vellum-android/src/demo_synth_screen.cpp` is the whole
+  native side. It defines the `PulpSurfaceView` natives, which
+  `ui_off_jni.cpp` stubs when the option is off. Add a native to both.
+- `integrations/pulp-vellum-android/` also holds the link to the SDK, because
+  `core_vellum_direction.py` allows no Vellum target in the root `CMakeLists.txt`.
+- Everything runs on the main thread. Vellum's window host draws from
+  Choreographer on the thread that calls it, so `PulpSurfaceView` must not
+  start a thread or post its surface callbacks.
+- The screen lives as long as the process. A replaced view can report the end
+  of its surface after the new one started, so the natives check which view
+  is calling.
+- The idle callback runs at every vsync and calls `poll_async_results()` and
+  then `service_frame_callbacks()`; without both, script timers never fire.
+- Android has no accessibility support in Vellum yet, so TalkBack sees one view.
 
 ### Guard PulpAndroid.cmake with if(ANDROID)
 
@@ -1080,7 +1118,7 @@ The Activity lifecycle causes surface destroy/recreate during normal transitions
 
 1. **Don't stop the synth in `android_surface_destroyed()`** — the surface gets destroyed and recreated during Activity transitions. The synth should survive this.
 2. **Don't abandon audio focus in `onPause()`** — the Activity gets briefly paused during surface transitions. Move `abandonFocus()` to `onDestroy()`.
-3. **Stop the synth only in `nativeOnShutdown()`** — called from `onDestroy()` when the Activity is actually going away.
+3. **Stop the synth only in `nativeOnShutdown()`**, called from `onDestroy()` when the Activity is actually going away. All Activities share one synth, and Android can destroy an old one after a new one has started, so only the newest Activity makes this call.
 
 Violating any of these causes audio to play for 0.4–1.7 seconds then go silent, making it look like an emulator bug when it's actually a lifecycle bug.
 
@@ -1107,27 +1145,15 @@ adb logcat -s Pulp | grep "Audio peak"
 
 This logs every ~3 seconds. If peaks are >0 but you hear nothing, the issue is the emulator audio pipe, not the synth.
 
-## Render Thread with Looper (ANR Prevention)
+## No Render Thread
 
-Dawn shader compilation takes 10-15 seconds on the emulator. Running it on the main thread causes ANR. The fix: a dedicated render thread with its own Looper for AChoreographer:
+Do not add a render thread to `PulpSurfaceView`. Vellum's window host creates the
+GPU device, draws and handles touch on the main thread, driven by Choreographer.
+`test_android_surface_runtime_contract.py` fails if the view starts a thread or
+posts its surface callbacks.
 
-```kotlin
-// Kotlin: launch render thread in surfaceCreated
-renderThread = Thread({
-    Looper.prepare()              // AChoreographer needs a Looper
-    renderLooper = Looper.myLooper()
-    nativeOnSurfaceCreated(holder.surface)  // Dawn init happens here (slow)
-    initComplete = true
-    Looper.loop()                 // Blocks — processes AChoreographer callbacks
-}, "PulpRenderThread").also { it.start() }
-```
-
-Key rules:
-- **AChoreographer requires a thread with a Looper** — plain `std::thread` won't work
-- **Dawn/Skia context must be used from the thread that created them** — render-thread affinity
-- **Touch events must NOT call android_render_frame()** — the choreographer loop handles all rendering
-- **surfaceDestroyed must be non-blocking during init** — if Dawn is still compiling, don't join/block
-- **Quit the Looper on surface destroy**: `renderLooper?.quitSafely()` + `thread.join(5000)`
+The first start blocks the main thread for about 1 s on an emulator with
+`-gpu host`. Keep other slow work out of `surfaceCreated` and `surfaceChanged`.
 
 ### Emulator GPU Mode — NEVER Use swiftshader_indirect
 
@@ -1310,8 +1336,8 @@ accessibility nodes. `onInitializeAccessibilityNodeInfo(host, info)` receives a
 single `AccessibilityNodeInfo` and loops over every C++ accessibility node
 overwriting that same object's `className` / `contentDescription` / `text` — so
 TalkBack sees one node carrying the LAST widget's role, and every other widget
-is invisible. `performAccessibilityAction` likewise dispatches with node index
-`-1`.
+is invisible. `performAccessibilityAction` returns the framework's answer and
+dispatches nothing, because there is no target node to act on.
 
 The C++ → Kotlin role mapping below is correct and matches the wire format, but
 it is **unreachable** until someone implements `AccessibilityNodeProvider` (or

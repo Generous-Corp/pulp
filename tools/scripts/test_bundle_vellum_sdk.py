@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 import unittest
 import unittest.mock
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -162,6 +162,9 @@ class BundleVellumSdkTests(unittest.TestCase):
         # The install copies the whole pinned archive.
         with tarfile.open(self.archive, "r:gz") as tar:
             tar.extractall(root)
+        # Match CMake's explicit directory permissions even in a private test home.
+        for here, _, _ in os.walk(root):
+            os.chmod(here, 0o755)
         digest = json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk"]["darwin-arm64"]["digest"]
         values = {"schema": "pulp.vellum-sdk-provenance.v1", "version": "0.2.0",
                   "source": "pinned-release", "tag": "v0.2.0", "archive_sha256": digest,
@@ -372,6 +375,34 @@ class BundleVellumSdkTests(unittest.TestCase):
                 with self.assertRaisesRegex(bundle.vellum_release.Refusal, "has mode"):
                     bundle.select(**args)
 
+    def test_reuse_accepts_the_modes_windows_reports(self):
+        # Windows shows every writable file as 0666 and every directory as 0777.
+        args, staged = self.stage_pinned("windows-modes")
+        os.chmod(staged / "sdk/lib", 0o777)
+        os.chmod(staged / "sdk/lib/libvellum-gpu.dylib", 0o666)
+        with unittest.mock.patch.object(bundle, "HAS_POSIX_MODES", False):
+            self.assertEqual(bundle.select(**args)["source"], "cache")
+            (staged / "sdk/lib/libvellum-gpu.dylib").write_bytes(b"changed")
+            with self.assertRaisesRegex(bundle.vellum_release.Refusal, "differ from the anchored"):
+                bundle.select(**args)
+
+    def test_reuse_refuses_an_extra_file_without_the_mode_check(self):
+        args, staged = self.stage_pinned("windows-extra")
+        (staged / "sdk/lib/extra.dll").write_bytes(b"extra")
+        with unittest.mock.patch.object(bundle, "HAS_POSIX_MODES", False):
+            with self.assertRaisesRegex(bundle.vellum_release.Refusal, "differ from the anchored"):
+                bundle.select(**args)
+
+    def test_the_sdk_directory_configure_reads_has_forward_slashes(self):
+        args, _staged = self.stage_pinned("posix")
+        windows = PureWindowsPath("C:\\Users\\A Dev\\.local\\share\\pulp\\vellum")
+        with unittest.mock.patch.object(bundle, "staged_sdk_root", return_value=windows), \
+                unittest.mock.patch.object(bundle, "staged_digest",
+                                           return_value=bundle.locked_sdk(self.lock, "darwin-arm64")[1]["digest"]), \
+                unittest.mock.patch.object(bundle, "staged_tree_error", return_value=None):
+            self.assertEqual(bundle.select(**args)["sdk_dir"],
+                             "C:/Users/A Dev/.local/share/pulp/vellum/sdk")
+
     def test_reuse_refuses_a_fifo_without_opening_it(self):
         args, staged = self.stage_pinned("fifo")
         os.mkfifo(staged / "sdk/lib/pipe")
@@ -496,7 +527,8 @@ class BundleVellumSdkTests(unittest.TestCase):
 
         digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
         with unittest.mock.patch.object(bundle, "_safe_extract", record):
-            bundle._publish(self.archive, digest, "v0.2.0", self.root / "prefix", self.integration)
+            bundle._publish(self.archive, digest, "v0.2.0", self.root / "prefix", self.integration,
+                            "darwin-arm64")
         self.assertEqual(len(seen), 1)
         self.assertNotEqual(seen[0][0], self.archive)
         self.assertEqual(seen[0][1], self.archive.read_bytes())
@@ -505,7 +537,8 @@ class BundleVellumSdkTests(unittest.TestCase):
         digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
         self.archive.write_bytes(self.archive.read_bytes() + b"swapped")
         with self.assertRaisesRegex(ValueError, "changed"):
-            bundle._publish(self.archive, digest, "v0.2.0", self.root / "prefix", self.integration)
+            bundle._publish(self.archive, digest, "v0.2.0", self.root / "prefix", self.integration,
+                            "darwin-arm64")
         self.assertFalse((self.root / "prefix" / "share" / "pulp" / "vellum-sdk").exists())
 
     def test_hardlink_name_is_resolved_from_extraction_root(self):

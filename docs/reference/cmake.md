@@ -106,8 +106,8 @@ app — also carries a `pulp-build-info.json` build-identity record
 (`pulp.build-info.v1`). Its layout, schema, and the SDK's
 `share/pulp/runtime-pins.json` it embeds are documented in the
 [shipping guide](../guides/shipping.md#build-identity-in-every-bundle).
-`pulp_add_plugin()` bundles also carry `ThirdPartyNotices.json` and
-`ThirdPartyNotices.txt`, computed from each bundle's link closure; see
+The bundles of these two, `pulp_add_ios_auv3()` and `pulp_add_ios_host_app()`
+also carry `ThirdPartyNotices.json` and `ThirdPartyNotices.txt`, computed from each bundle's link closure; see
 [third-party notices](../guides/shipping.md#third-party-notices-in-every-bundle).
 Another SDK registers its notices manifest with
 `pulp_add_notice_manifest(<path/to/notices.json>)`.
@@ -151,6 +151,7 @@ optionally a third:
 | `PULP_EDITOR_FACTORY_FUNCTION` | Fully qualified name of a function `::pulp::format::EditorFactory* name()` that returns the package's editor factory. The factory must outlive every editor it creates; a function-local static is the usual shape. It is called on the host's main thread, the first time a host asks for the editor, never at load. |
 | `PULP_EDITOR_FACTORY_HEADER` | The header, on the package's include path, that declares that function. |
 | `PULP_EDITOR_RUNTIME_LIBRARIES` | Optional. Shared-library targets the editor loads at run time. Each format and Standalone module copies them beside its binary and finds them through an `@loader_path` (`$ORIGIN`) rpath only, so the bundle does not depend on where the package's SDK is installed. |
+| `PULP_EDITOR_RUNTIME_DATA` | Optional. Files and directories the editor reads at run time from beside its module, one `<source>\|<path beside the module>\|<component>` entry each. They are copied with the libraries. |
 
 ```cmake
 add_library(my-ui STATIC my_ui_editor.cpp)
@@ -185,7 +186,14 @@ package links Vellum's `Vellum::MirrorView_core`, which exports the
 GPU-backed `PluginViewHost::create()` and factory registry. Pulp registers the
 Dawn bootstrap once per plug-in bundle before creating the editor and lists the
 Vellum dylibs in its link closure as `PULP_EDITOR_RUNTIME_LIBRARIES`, so each
-plug-in bundle carries them. Configure fails closed when the SDK is too old.
+plug-in bundle carries them. On Windows it also lists ICU's `icudtl.dat` and
+Vellum's fonts as `PULP_EDITOR_RUNTIME_DATA`: Skia and Vellum look for them
+beside the module. Configure fails closed when the SDK is too old.
+
+Vellum's Windows SDK holds release libraries for the static C runtime (`/MT`).
+Configure refuses `/MD`. Until the pinned Vellum gives a Debug build the release
+runtime, Debug is refused too, at configure with a single-configuration
+generator and at compile time with Visual Studio. `RelWithDebInfo` works.
 
 A plug-in that declares a package gets `NO_EDITOR`'s view-free link without
 saying so: its VST3, CLAP, AU v2 and LV2 modules link `Pulp::format-core`

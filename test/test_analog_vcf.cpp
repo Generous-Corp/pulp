@@ -937,3 +937,41 @@ TEST_CASE("Analog VCF process paths allocate no memory for every voicing",
         CHECK(probe.allocated_bytes() == 0);
     }
 }
+
+TEST_CASE("Analog VCF voicings keep finite history", "[signal][analog-vcf][finite-history]") {
+    const auto check = []<typename T>() {
+        using Filter = pulp::signal::AnalogVcfT<T>;
+        for (double sr : {44100., 48000., 96000., 192000.}) {
+            for (int voicing = 0; voicing < 4; ++voicing) {
+                for (int factor : {1, 2, 4, 8, 16}) {
+                    Filter initial;
+                    initial.set_sample_rate(sr);
+                    initial.set_voicing(static_cast<typename Filter::Voicing>(voicing));
+                    initial.set_oversampling(factor);
+                    initial.set_cutoff(T{0.5});
+                    initial.reset();
+                    for (T bad :
+                         {std::numeric_limits<T>::quiet_NaN(), std::numeric_limits<T>::infinity(),
+                          -std::numeric_limits<T>::infinity()}) {
+                        auto actual = initial, expected = initial;
+                        for (int n : {0, 1, 63, 64, 65, 129}) {
+                            std::vector<T> a(n, T{0.125}), b = a;
+                            if (n) {
+                                a[n / 2] = bad;
+                                b[n / 2] = T{0};
+                            }
+                            actual.process(a.data(), n);
+                            expected.process(b.data(), n);
+                            CHECK(a == b);
+                        }
+                        actual.reset();
+                        CHECK(actual.process(T{0.25}) == initial.process(T{0.25}));
+                        initial.reset();
+                    }
+                }
+            }
+        }
+    };
+    check.template operator()<float>();
+    check.template operator()<double>();
+}

@@ -14,10 +14,12 @@ request waits for approval" in docs/guides/local-ci.md). The rule:
   Nothing waits for a label or a full-lane dispatch, and the refusal
   workflows, which act only on `true`, stay off. Two cases keep `full`: a pull
   request into any other base (develop/** has no queue to build it), and one
-  whose changed files need the installed GPU-audio SDK
-  (classify_changes.AGENT_CAPABILITY_INSTALLED_SDK_PATTERNS), because only a
-  building pull-request lane publishes that exact PR-tree SDK artifact. A
-  changed-file list that cannot be read in full counts as needing the SDK.
+  a consumer may want to try before it lands: its files select the installed-SDK
+  proof (classify_changes.AGENT_CAPABILITY_INSTALLED_SDK_PATTERNS) and one of
+  them is in UNMERGED_SDK_PATTERNS. Only then is the exact PR-tree SDK artifact
+  worth a build on the head. The wide classifier rule still picks the proof and
+  the artifact in the merge group. A changed-file list that cannot be read in
+  full counts as needing the SDK.
 - `true`: the approval mode below. A head takes `full` only once the fleet
   App labels it.
 - Only `pull_request` events can take `contract`.
@@ -35,6 +37,7 @@ cannot be decided is `contract` only when gating is on; otherwise `full`.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import subprocess
 from pathlib import Path
@@ -52,6 +55,19 @@ ActorLookup = Callable[[], Optional[str]]
 # artifact, or None when they cannot be read in full.
 SdkLookup = Callable[[], Optional[bool]]
 QUEUE_BASE = "main"
+# What a downstream consumer validates from an unmerged pull request: the
+# GPU-audio library and the capability manifest that the SDK installs, with the
+# scripts that write and prove it. Other build files select the proof too, but
+# the merge group runs it for them. The records in tools/agent-capabilities/ and
+# docs/status/agent-capability-surface/ are never installed.
+UNMERGED_SDK_PATTERNS = (
+    "core/gpu_audio/**",
+    "docs/status/agent-capabilities*.json",
+    "docs/status/agent-capability-handoff.schema.json",
+    "test/test_agent_capability_compile.cpp",
+    "tools/scripts/agent_capability*.py",
+    "tools/scripts/test_agent_capability*.py",
+)
 
 
 def _never_read() -> Optional[bool]:
@@ -147,6 +163,7 @@ def gh_changed_files(repo: str, number: str) -> Optional[list[str]]:
 
 
 def sdk_required_from(files: Optional[list[str]]) -> Optional[bool]:
+    """Whether this head should build and publish the SDK before it lands."""
     if files is None:
         return None
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -156,7 +173,11 @@ def sdk_required_from(files: Optional[list[str]]) -> Optional[bool]:
         return None
     finally:
         sys.path.pop(0)
-    return bool(classify_changes.agent_capability_installed_sdk_required(files))
+    # build.yml publishes only when the classifier asks for the proof, so a head
+    # it does not ask for would build and publish nothing.
+    return bool(classify_changes.agent_capability_installed_sdk_required(files)) and any(
+        fnmatch.fnmatchcase(path, pattern)
+        for path in files for pattern in UNMERGED_SDK_PATTERNS)
 
 
 def main(argv: list[str]) -> int:

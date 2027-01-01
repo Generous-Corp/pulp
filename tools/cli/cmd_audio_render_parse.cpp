@@ -119,7 +119,97 @@ bool parse_midi(std::string_view spec, ParseAudioRenderResult& out) {
     return true;
 }
 
-// --input-signal silence | sine:<hz>[,<dbfs>] | noise[:<seed>] | impulse[:<frame>]
+// Resolve generated measurements after sample rate and duration, regardless of
+// argument order. Keep the original sine/noise/impulse grammar and scale intact.
+bool parse_stimulus(std::string_view spec, ParseAudioRenderResult& out) {
+    using Kind = AudioRenderInputKind;
+    const auto colon = spec.find(':');
+    if (colon == std::string_view::npos)
+        return false;
+
+    const auto kind = spec.substr(0, colon);
+    auto rest = spec.substr(colon + 1);
+    if (kind == "pink-noise") {
+        const auto seed = parse_u64(rest);
+        if (!seed)
+            return false;
+        out.input_kind = Kind::PinkNoise;
+        out.stimulus.seed = *seed;
+        return true;
+    }
+
+    std::vector<std::string_view> fields;
+    while (true) {
+        const auto comma = rest.find(',');
+        const auto part = rest.substr(0, comma);
+        if (part.empty() || fields.size() == 128)
+            return false;
+        fields.push_back(part);
+        if (comma == std::string_view::npos)
+            break;
+        rest.remove_prefix(comma + 1);
+    }
+    auto& signal = out.stimulus;
+    const auto frequency = [&](std::size_t i) {
+        const auto hz = parse_double(fields[i]);
+        if (!hz || *hz <= 0)
+            return false;
+        signal.hz.push_back(*hz);
+        return true;
+    };
+    const auto level = [&](std::size_t i) {
+        const auto db = parse_double(fields[i]);
+        if (!db || *db < -200 || *db > 0)
+            return false;
+        signal.amplitudes.push_back(static_cast<float>(std::pow(10.0, *db / 20.0)));
+        return true;
+    };
+
+    if (kind == "step" && fields.size() == 2) {
+        const auto onset = parse_u32(fields[0]);
+        if (!onset || *onset > std::numeric_limits<int>::max() || !level(1))
+            return false;
+        signal.onset = static_cast<int>(*onset);
+        out.input_kind = Kind::Step;
+    } else if (kind == "burst" && fields.size() == 4) {
+        const auto onset = parse_u32(fields[1]);
+        const auto length = parse_u32(fields[2]);
+        if (!onset || !length || *onset > std::numeric_limits<int>::max() || *length < 2 ||
+            *length > std::numeric_limits<int>::max() || !frequency(0) || !level(3))
+            return false;
+        signal.onset = static_cast<int>(*onset);
+        signal.length = static_cast<int>(*length);
+        out.input_kind = Kind::Burst;
+    } else if (kind == "stepped-levels" && fields.size() >= 3) {
+        if (!frequency(0))
+            return false;
+        for (std::size_t i = 1; i < fields.size(); ++i)
+            if (!level(i))
+                return false;
+        out.input_kind = Kind::SteppedLevels;
+    } else if (kind == "log-sweep" && fields.size() == 3) {
+        if (!frequency(0) || !frequency(1) || !level(2) || signal.hz[0] == signal.hz[1] ||
+            !std::isnormal(signal.hz[1] / signal.hz[0]))
+            return false;
+        out.input_kind = Kind::LogSweep;
+    } else if (kind == "twin-tone" || kind == "multitone") {
+        if (fields.size() < 4 || fields.size() % 2 != 0 ||
+            (kind == "twin-tone" && fields.size() != 4))
+            return false;
+        for (std::size_t i = 0; i < fields.size(); i += 2) {
+            if (!frequency(i) || !level(i + 1))
+                return false;
+            for (std::size_t j = 0; j < i / 2; ++j)
+                if (signal.hz[j] == signal.hz.back())
+                    return false;
+        }
+        out.input_kind = Kind::Multitone;
+    } else {
+        return false;
+    }
+    return true;
+}
+
 bool parse_input_signal(std::string_view spec, ParseAudioRenderResult& out) {
     if (spec == "silence") {
         out.input_kind = AudioRenderInputKind::Silence;
@@ -232,6 +322,7 @@ ParseAudioRenderResult parse_audio_render_args(const std::vector<std::string>& a
             const auto v = parse_u32(*value);
             if (!v) return usage_error("--in-channels must be a non-negative integer");
             r.in_channels = *v;
+            r.in_channels_explicit = true;
         } else if (key == "--out-channels") {
             if (!take_value(value)) return usage_error(key + " requires a value");
             const auto v = parse_u32(*value);
@@ -275,9 +366,10 @@ ParseAudioRenderResult parse_audio_render_args(const std::vector<std::string>& a
             r.input_wav = *value;
         } else if (key == "--input-signal") {
             if (!take_value(value)) return usage_error(key + " requires a value");
-            if (!parse_input_signal(*value, r))
-                return usage_error("--input-signal must be 'silence', 'sine:<hz>[,<dbfs>]', "
-                                   "'noise[:<seed>]', or 'impulse[:<frame>]'");
+            r.stimulus = {};
+            if (!parse_input_signal(*value, r) && !parse_stimulus(*value, r))
+                return usage_error("invalid --input-signal: see audio render --help for fields "
+                                   "and level limits");
             input_signal_seen = true;
         } else if (key == "--latency-report") {
             if (!take_value(value)) return usage_error(key + " requires a value");
@@ -350,6 +442,8 @@ ParseAudioRenderResult parse_audio_render_args(const std::vector<std::string>& a
     if (wants_latency) {
         if (r.latency_report_path.empty())
             return usage_error("--latency-policy requires --latency-report <file.json>");
+        if (r.input_kind == AudioRenderInputKind::PinkNoise || !r.stimulus.amplitudes.empty())
+            return usage_error("latency probes require --input-signal noise or impulse");
         // Default the policy from the stimulus the caller chose, since impulse
         // and noise each have one policy that fits them.
         if (r.latency_policy == AudioRenderLatencyPolicy::None) {
@@ -411,6 +505,24 @@ ParseAudioRenderResult parse_audio_render_args(const std::vector<std::string>& a
         return usage_error("--tail-ms makes the render too long");
     if (r.block > r.duration_frames)
         r.block = static_cast<std::uint32_t>(r.duration_frames);
+
+    const auto& signal = r.stimulus;
+    if (r.input_kind == AudioRenderInputKind::PinkNoise || !signal.amplitudes.empty()) {
+        if (r.duration_frames > std::numeric_limits<int>::max() ||
+            r.in_channels > std::numeric_limits<int>::max())
+            return usage_error("--input-signal dimensions too large");
+        const int frames = static_cast<int>(r.duration_frames);
+        if (signal.onset >= frames || signal.length > frames - signal.onset)
+            return usage_error("--input-signal interval outside duration");
+        if (r.input_kind == AudioRenderInputKind::SteppedLevels &&
+            r.duration_frames % signal.amplitudes.size() != 0)
+            return usage_error("--input-signal needs equal frames per level");
+        if (r.input_kind == AudioRenderInputKind::LogSweep && frames < 2)
+            return usage_error("--input-signal sweep needs at least two frames");
+        for (const auto hz : signal.hz)
+            if (hz >= r.sample_rate / 2)
+                return usage_error("--input-signal frequency must be below Nyquist");
+    }
 
     r.ok = true;
     return r;

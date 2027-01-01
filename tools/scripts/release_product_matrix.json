@@ -8,6 +8,7 @@
     "control_broker_floor": "0.795.0",
     "control_standalone_host_floor": "0.803.1",
     "cli_ui_mode_floor": "1.288.3",
+    "sdk_license_texts_floor": "1.312.0",
     "node_runtime_floor": "0.813.1",
     "illustrator_import_floor": "1.12.0",
     "materialized_binding_contract_floor": "0.918.0",
@@ -27,7 +28,8 @@
     "gpu_dpr_experiment_v2_contract_floor": "0.824.0",
     "gpu_trace_human_review_contract_floor": "0.819.0",
     "ui_from_vellum_platforms": [
-        "darwin-arm64"
+        "darwin-arm64",
+        "darwin-x64"
     ],
     "ui_from_vellum_platforms_note": "Platforms whose release SDK serves its UI from Vellum. release-cli.yml reads this list from the source it builds; a source without the key is built with the recipe that has no Vellum UI mode.",
     "platforms": [
@@ -161,6 +163,12 @@
             "pulp-vellum-components",
             "pulp-vellum-scripted"
         ],
+        "darwin-x64": [
+            "pulp-vellum",
+            "pulp-vellum-audio",
+            "pulp-vellum-components",
+            "pulp-vellum-scripted"
+        ],
         "linux": [
             "pulp-bundled-fonts",
             "pulp-bundled-noto-color-emoji",
@@ -178,8 +186,29 @@
             "pulp-signal-mufft"
         ]
     },
+    "ui_from_vellum_platform_library_stems": {
+        "darwin": [
+            "pulp-vellum",
+            "pulp-vellum-audio",
+            "pulp-vellum-components",
+            "pulp-vellum-scripted"
+        ],
+        "linux": [
+            "pulp-vellum",
+            "pulp-vellum-audio",
+            "pulp-vellum-components",
+            "pulp-vellum-scripted"
+        ],
+        "windows": [
+            "pulp-vellum",
+            "pulp-vellum-audio",
+            "pulp-vellum-components",
+            "pulp-vellum-scripted"
+        ]
+    },
     "ui_from_vellum_absent_library_stems": [
         "pulp-bundled-fonts",
+        "pulp-bundled-noto-color-emoji",
         "pulp-canvas",
         "pulp-design-import",
         "pulp-design-import-audio-pack",

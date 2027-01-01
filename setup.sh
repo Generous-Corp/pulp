@@ -10,11 +10,16 @@
 #   ./setup.sh --dry-run    # Show what would be done without doing it
 #   ./setup.sh --debug      # Configure/build Debug instead of Release
 #   ./setup.sh --examples   # Also build the example projects
-#   ./setup.sh --link-cached-sdks # Link VST3/AudioUnit SDKs from the shared cache, offline
+#   ./setup.sh --link-cached-sdks # Link VST3/AudioUnit SDKs from the shared cache
 #   ./setup.sh --print-plan # Print the resolved configure/build plan and exit
 #   ./setup.sh --print-skia-ci-dest # Resolve the exact CI cache generation
 
 set -e
+
+# Give up on a git connection that has gone silent for a minute, so the retries
+# below can start instead of waiting forever.
+export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1}"
+export GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-60}"
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
@@ -69,7 +74,7 @@ for arg in "$@"; do
             echo "  --release   Configure/build Release (the default)"
             echo "  --examples  Also build the example projects (default: off)"
             echo "  --no-examples Skip the example projects (the default)"
-            echo "  --link-cached-sdks Link the VST3 and AudioUnit SDKs from the shared cache without network, then exit (3 if the cache lacks them)"
+            echo "  --link-cached-sdks Link the VST3 and AudioUnit SDKs from the shared cache, then exit (3 if the cache lacks them)"
             echo "  --print-plan Print the resolved configure/build plan and exit"
             echo "  --print-skia-ci-dest Print the manifest-selected CI Skia cache and exit"
             exit 0
@@ -103,6 +108,26 @@ info()  { echo "  ✓ $*"; }
 warn()  { echo "  ⚠ $*"; }
 fail()  { echo "  ✗ $*"; ERRORS=$((ERRORS + 1)); }
 step()  { echo ""; echo "── $* ──"; }
+
+# SDK destinations must stay in the checkout, even when its tracked external
+# entry is a symlink. An absent directory may be created by the writer later.
+check_external_directory() {
+    local root="$1" physical_root physical_external
+    # A root that does not exist yet has no external entry to follow.
+    [ -e "$root" ] || [ -L "$root" ] || return 0
+    physical_root="$(cd "$root" 2>/dev/null && pwd -P)" || return 4
+    if [ -L "$physical_root/external" ] || { [ -e "$physical_root/external" ] && [ ! -d "$physical_root/external" ]; }; then
+        echo "setup.sh: external must be a real directory inside the checkout" >&2
+        return 4
+    fi
+    if [ -d "$physical_root/external" ]; then
+        physical_external="$(cd "$physical_root/external" && pwd -P)" || return 4
+        if [ "$physical_external" != "$physical_root/external" ]; then
+            echo "setup.sh: external must be a real directory inside the checkout" >&2
+            return 4
+        fi
+    fi
+}
 dry()   { if $DRY_RUN; then echo "  [dry-run] $*"; return 0; fi; return 1; }
 
 # Pulp redistributes VST3 headers inside its own MIT-licensed SDK artifacts, so
@@ -315,6 +340,7 @@ git_checkout_matches_cache() {
 
 replace_shared_source_link() (
     local shared_dir="$1" local_dir="$2" staging_dir
+    check_external_directory "$(dirname "$(dirname "$local_dir")")" || return 4
     staging_dir="$(mktemp -d "${local_dir}.link.XXXXXX")" || return 1
     trap 'rm -f "$staging_dir/link"; rmdir "$staging_dir"' EXIT
 
@@ -332,6 +358,8 @@ reuse_shared_git_source() {
     local shared_dir="$2"
     local local_dir="$3"
     local marker_path="$4"
+
+    check_external_directory "$(dirname "$(dirname "$local_dir")")" || return 4
 
     if [ ! -L "$local_dir" ] && [ -e "$local_dir" ]; then
         # A real directory is developer-managed (a hand clone, an unpacked
@@ -381,7 +409,7 @@ reuse_shared_git_source() {
         info "Cloning $label from shared cache..."
         dry "git -c protocol.file.allow=always clone --local --no-hardlinks $shared_dir $local_dir" || {
             if ! git -c protocol.file.allow=always clone --local --no-hardlinks "$shared_dir" "$local_dir" >/dev/null 2>&1; then
-                git -c protocol.file.allow=always clone "$shared_dir" "$local_dir"
+                git -c protocol.file.allow=always clone "$shared_dir" "$local_dir" || return 1
             fi
         }
 
@@ -389,11 +417,14 @@ reuse_shared_git_source() {
             while read -r key submodule_path; do
                 submodule_name="${key#submodule.}"
                 submodule_name="${submodule_name%.path}"
-                git -C "$local_dir" config "submodule.${submodule_name}.url" "${shared_dir}/${submodule_path}"
+                git -C "$local_dir" config "submodule.${submodule_name}.url" "${shared_dir}/${submodule_path}" || return 1
             done < <(git -C "$local_dir" config --file .gitmodules --get-regexp '^submodule\..*\.path$')
 
             dry "git -c protocol.file.allow=always -C $local_dir submodule update --init --recursive" || \
-                git -c protocol.file.allow=always -C "$local_dir" submodule update --init --recursive
+                git -c protocol.file.allow=always -C "$local_dir" submodule update --init --recursive || {
+                    fail "$label submodules are incomplete at $local_dir — remove the directory and re-run ./setup.sh"
+                    return 1
+                }
         fi
     else
         info "Linking $label from shared cache..."
@@ -553,8 +584,16 @@ describe_source_cache_lock_owner() {
 
 # acquire_source_cache_lock <lockdir> <label>: blocks until this shell owns it.
 acquire_source_cache_lock() {
-    local lockdir="$1" label="$2" waited=0
-    while ! mkdir "$lockdir" 2>/dev/null; do
+    local lockdir="$1" label="$2" waited=0 misses=0 reason
+    while ! reason="$(mkdir "$lockdir" 2>&1)"; do
+        # An owner can release the lock between mkdir and the directory test.
+        if [ ! -d "$lockdir" ]; then
+            misses=$((misses + 1))
+            if [ "$misses" -lt 4 ]; then continue; fi
+            fail "Cannot create shared $label source cache lock $lockdir ($reason)" >&2
+            return 73
+        fi
+        misses=0
         if reclaim_stale_source_cache_lock "$lockdir" "$label"; then
             continue
         fi
@@ -573,7 +612,10 @@ acquire_source_cache_lock() {
         printf 'pid='
         sh -c 'echo $PPID'
         printf 'host=%s\nstarted=%s\n' "$(source_cache_host)" "$(date +%s)"
-    } > "$lockdir/owner"
+    } > "$lockdir/owner" || {
+        release_source_cache_lock "$lockdir"
+        return 73
+    }
 }
 
 release_source_cache_lock() {
@@ -699,17 +741,22 @@ ensure_shared_archive_source() {
     local target="$FETCHCONTENT_CACHE_ROOT/$dir_name"
     local lockdir="$FETCHCONTENT_CACHE_ROOT/.${dir_name}.lock"
 
-    mkdir -p "$FETCHCONTENT_CACHE_ROOT"
+    local marker
+    marker="$(source_cache_marker "$dir_name")"
+    if [ ! -d "$lockdir" ] && [ -d "$target" ] && [ -f "$marker" ] \
+        && { [ -z "$expected_sha256" ] || grep -Fqx "sha256=$expected_sha256" "$marker" 2>/dev/null; } \
+        && [ -d "$target" ] && [ ! -d "$lockdir" ]; then
+        return 0
+    fi
+    mkdir -p "$FETCHCONTENT_CACHE_ROOT" || return 73
 
     (
         set -e
-        acquire_source_cache_lock "$lockdir" "$label"
+        acquire_source_cache_lock "$lockdir" "$label" || exit 73
         # Expanded now: the trap runs after this function's locals are gone.
         # shellcheck disable=SC2064
         trap "release_source_cache_lock '$lockdir'" EXIT
 
-        local marker
-        marker="$(source_cache_marker "$dir_name")"
         if [ -d "$target" ] && [ -e "$marker" ]; then
             if [ -z "$expected_sha256" ] || grep -qx "sha256=$expected_sha256" "$marker"; then
                 return 0
@@ -747,7 +794,7 @@ ensure_shared_archive_source() {
         fi
 
         info "Downloading shared $label source cache..."
-        if dry "curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 $url -o $target.zip && verify sha256=${expected_sha256:-none} && extract $target.zip into $target"; then
+        if dry "curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --speed-limit 1 --speed-time 60 $url -o $target.zip && verify sha256=${expected_sha256:-none} && extract $target.zip into $target"; then
             return 0
         fi
 
@@ -762,7 +809,7 @@ ensure_shared_archive_source() {
         # Every step checks its own status. This subshell's `set -e` is inert
         # whenever a caller tests the result (`ensure_... || rc=$?`), and a
         # failed download must never be followed by a completion marker.
-        curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 \
+        curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --speed-limit 1 --speed-time 60 \
             "$url" -o "$tmpdir/archive.zip" || exit 1
         if [ -n "$expected_sha256" ]; then
             local found_sha256
@@ -906,6 +953,8 @@ ensure_shared_git_source_with_retry() {
     for i in $(seq 1 "$attempts"); do
         rc=0
         ensure_shared_git_source "$label" "$repo" "$ref" "$dir_name" "$source_options" || rc=$?
+        # EX_CANTCREAT means we never owned the lock. Leave the target alone.
+        if [ "$rc" -eq 73 ]; then return 73; fi
         if [ "$rc" -eq 0 ]; then
             if [ "$i" -gt 1 ]; then
                 info "$label priming succeeded on attempt $i/$attempts"
@@ -1063,7 +1112,7 @@ gpu_runtime_source_is_pin() (
     # The files on disk are exactly the tree's files (.DS_Store is Finder noise).
     disk="$({ find gpu-runtime cmake \( -type f -o -type l \) 2>/dev/null; \
         [ -e CMakeLists.txt ] && echo CMakeLists.txt; } | grep -Ev '(^|/)\.DS_Store$' | LC_ALL=C sort)"
-    [ "$disk" = "$(printf '%s\n' "$treefiles" | LC_ALL=C sort)" ]
+    [ "$disk" = "$(printf '%s\n' "$treefiles" | LC_ALL=C sort)" ] && [ . -ef "$dir" ]
 )
 
 # prime_gpu_runtime_source <repo-url> <commit> <dir-name>
@@ -1094,13 +1143,18 @@ prime_gpu_runtime_source() {
         dry "verify the shared Vellum gpu-runtime source cache $target is $ref, or fetch that one commit (sparse) into it"
         return 0
     fi
-    mkdir -p "$FETCHCONTENT_CACHE_ROOT"
+    # A rename during verification must send us through the locked check.
+    if [ ! -d "$lockdir" ] && gpu_runtime_source_is_pin "$target" "$ref" && [ ! -d "$lockdir" ]; then
+        info "Shared Vellum gpu-runtime source cache already at $ref"
+        return 0
+    fi
+    mkdir -p "$FETCHCONTENT_CACHE_ROOT" || return 73
 
     (
         set -e
         stage=""
         aside=""
-        acquire_source_cache_lock "$lockdir" "Vellum gpu-runtime"
+        acquire_source_cache_lock "$lockdir" "Vellum gpu-runtime" || exit 73
         trap 'release_source_cache_lock "$lockdir"; [ -z "$stage" ] || rm -rf "$stage"; [ -z "$aside" ] || rm -rf "$aside"' EXIT
 
         if gpu_runtime_source_is_pin "$target" "$ref"; then
@@ -1154,6 +1208,26 @@ prime_gpu_runtime_source() {
     )
 }
 
+git_source_cache_is_pin() (
+    local target="$1" repo="$2" ref="$3" marker="$4" options="$5" modules
+    export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1
+    [ -d "$target/.git" ] && [ -f "$marker" ] || return 1
+    cd "$target" 2>/dev/null || return 1
+    [ "$(git remote get-url origin)" = "$repo" ] || return 1
+    [ "$(git rev-parse --verify HEAD)" = "$(git rev-parse --verify "${ref}^{commit}")" ] || return 1
+    git_source_cache_is_complete . || return 1
+    if [[ " $options " == *" verbatim-eol "* ]]; then
+        [ "$(git config --local core.autocrlf)" = false ] || return 1
+        [ "$(git config --local core.eol)" = lf ] || return 1
+        if source_cache_has_converted_eol .; then return 1; fi
+    fi
+    if [ -f .gitmodules ] && [[ " $options " != *" no-submodules "* ]]; then
+        modules="$(git submodule status --recursive)" || return 1
+        if printf '%s\n' "$modules" | grep -q '^[-+U]'; then return 1; fi
+    fi
+    grep -Fqx "ref=$ref" "$marker" && [ . -ef "$target" ]
+)
+
 ensure_shared_git_source() {
     local label="$1"
     local repo="$2"
@@ -1184,12 +1258,22 @@ ensure_shared_git_source() {
         eol_cfg=(-c core.autocrlf=false -c core.eol=lf)
     fi
 
-    mkdir -p "$FETCHCONTENT_CACHE_ROOT"
+    local marker
+    marker="$(source_cache_marker "$dir_name")"
+    if [ ! -d "$lockdir" ] && git_source_cache_is_pin "$target" "$repo" "$ref" "$marker" "$source_options" 2>/dev/null \
+        && [ ! -d "$lockdir" ]; then
+        return 0
+    fi
+    mkdir -p "$FETCHCONTENT_CACHE_ROOT" || return 73
 
     (
         set -e
-        acquire_source_cache_lock "$lockdir" "$label"
+        acquire_source_cache_lock "$lockdir" "$label" || exit 73
         trap 'release_source_cache_lock "$lockdir"' EXIT
+
+        if git_source_cache_is_pin "$target" "$repo" "$ref" "$marker" "$source_options" 2>/dev/null; then
+            exit 0
+        fi
 
         # Without a completion marker a cache is trusted only if it verifies:
         # a run killed mid-clone leaves .git with an empty index and no files.
@@ -1341,33 +1425,46 @@ refuse_full_setup_on_gate_host() {
 refuse_full_setup_on_gate_host
 
 
-# Offline link-only mode, used by .githooks/post-checkout on a fresh worktree.
-# It only symlinks SDKs the shared cache already holds at the pinned refs (from
-# tools/deps/shared-source-contract.txt); it never downloads, audits the host,
-# or touches any other dependency. Exit 3 means the cache lacks a pinned SDK
-# and `./setup.sh --deps-only` is needed.
+# Link-only mode, used by .githooks/post-checkout on a fresh worktree.
+# It only links SDKs the shared cache already holds at the pinned refs (from
+# tools/deps/shared-source-contract.txt); it never audits the host or touches any
+# other dependency. PULP_LINK_SDKS_ROOT names another checkout to read the pins
+# from and link into, so that the hook never has to run that checkout's own
+# setup.sh. On Windows it clones from the cache instead of linking, and a nested
+# submodule of an SDK may then be fetched from its own URL.
+# Exit codes: 3 the cache lacks a pinned SDK, so `./setup.sh --deps-only` is
+# needed; 5 anything else (no usable pins, a link that could not be made).
+# The last output line gives the reason.
+LINK_ROOT="$REPO_ROOT"
+if $LINK_CACHED_SDKS; then LINK_ROOT="${PULP_LINK_SDKS_ROOT:-$REPO_ROOT}"; fi
+check_external_directory "$LINK_ROOT" || exit 4
+
 if $LINK_CACHED_SDKS; then
     case "$(uname -s)" in Darwin) PLATFORM=macOS ;; Linux) PLATFORM=Linux ;; MINGW*|MSYS*|CYGWIN*) PLATFORM=Windows ;; *) PLATFORM=Unknown ;; esac
     FETCHCONTENT_CACHE_ROOT="$(fetchcontent_cache_root)"
-    link_contract_ref() {
-        tr ';' '\n' < "$REPO_ROOT/tools/deps/shared-source-contract.txt" | sed -n "s/^$1=//p" | sed -n 1p
-    }
+    LINK_CONTRACT="$LINK_ROOT/tools/deps/shared-source-contract.txt"
+    if [ ! -f "$LINK_CONTRACT" ] || [ -L "$LINK_CONTRACT" ] || [ -L "$LINK_ROOT/tools" ] || [ -L "$LINK_ROOT/tools/deps" ]; then
+        echo "setup.sh: this commit has no regular tools/deps/shared-source-contract.txt to read the SDK pins from" >&2
+        exit 5
+    fi
     link_cached_sdk() {
-        local label="$1" base="$2" ref="$3" local_dir="$4" marker_path="$5" dir_name
-        [ -n "$ref" ] || { warn "no $label pin in the dependency contract"; return 1; }
+        local label="$1" base="$2" pin="$3" local_dir="$LINK_ROOT/external/$2" marker_path="$4" ref dir_name shared_dir
+        ref="$(tr ';' '\n' < "$LINK_CONTRACT" | sed -n "s/^$pin=//p" | sed -n 1p)"
+        [ -n "$ref" ] || { warn "no $label pin in the dependency contract"; return 5; }
         dir_name="$(fetchcontent_cache_dir_name "$base" "$ref")"
-        if [ ! -d "$FETCHCONTENT_CACHE_ROOT/$dir_name" ] || [ ! -e "$(source_cache_marker "$dir_name")" ]; then
+        shared_dir="$FETCHCONTENT_CACHE_ROOT/$dir_name"
+        # Two refs can share a directory name, so the marker must record this one.
+        if ! grep -qxF "ref=$ref" "$(source_cache_marker "$dir_name")" 2>/dev/null \
+            || [ ! -d "$shared_dir/.git" ] || [ ! -e "$shared_dir/$marker_path" ]; then
             warn "$label ($ref) is not in the shared cache $FETCHCONTENT_CACHE_ROOT"
-            return 1
+            return 3
         fi
-        reuse_shared_git_source "$label" "$FETCHCONTENT_CACHE_ROOT/$dir_name" "$local_dir" "$marker_path"
+        reuse_shared_git_source "$label" "$shared_dir" "$local_dir" "$marker_path" || return 5
     }
     LINK_RC=0
-    link_cached_sdk "VST3 SDK" "vst3sdk" "$(link_contract_ref vst3)" \
-        "$REPO_ROOT/external/vst3sdk" "pluginterfaces" || LINK_RC=3
-    if [ "$PLATFORM" = "macOS" ]; then
-        link_cached_sdk "AudioUnitSDK" "AudioUnitSDK" "$(link_contract_ref ausdk)" \
-            "$REPO_ROOT/external/AudioUnitSDK" "include/AudioUnitSDK/AUBase.h" || LINK_RC=3
+    link_cached_sdk "VST3 SDK" "vst3sdk" vst3 "pluginterfaces" || LINK_RC=$?
+    if [ "$PLATFORM" = "macOS" ] && [ "$LINK_RC" != 5 ]; then
+        link_cached_sdk "AudioUnitSDK" "AudioUnitSDK" ausdk "include/AudioUnitSDK/AUBase.h" || LINK_RC=$?
     fi
     exit "$LINK_RC"
 fi
@@ -1743,7 +1840,10 @@ if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ] && [ "$PULP_UI" != "none" ] && 
     GPU_RUNTIME_COMMIT="$(vellum_lock_value sha)"
     prime_gpu_runtime_source "https://github.com/Generous-Corp/vellum.git" \
         "$GPU_RUNTIME_COMMIT" "$(fetchcontent_cache_dir_name "vellum_gpu_runtime" "$GPU_RUNTIME_COMMIT")" \
-        || fail "Vellum gpu-runtime source priming failed"
+        || {
+            if [ "$?" -eq 73 ]; then exit 73; fi
+            fail "Vellum gpu-runtime source priming failed"
+        }
 fi
 
 ensure_shared_git_source_with_retry "CHOC" "https://github.com/danielraffel/choc.git" \

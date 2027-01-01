@@ -5,6 +5,20 @@ description: Import designs from Figma, Stitch, v0, Pencil, React Native, or Cla
 
 # Import Design
 
+Use `pulp import-design --project <directory>` for an existing Vellum
+project. Both project flag spellings go to `vellum import` even if an
+older file importer is installed. An unpacked Pulp SDK supplies its
+dispatcher and DesignIR package through the checked Vellum archive.
+Retain the project's artifact identity. If the archive or a required file
+is missing, restore the matching SDK or select a compatible installation
+with `PULP_VELLUM_CLI`. A file import without a project has a separate
+output contract.
+
+On macOS, the installed import tool uses an executable-relative rpath to
+find the Vellum libraries under `share/pulp/vellum-sdk`. If you move the
+tool's install directory, pass its new destination to
+`pulp_set_vellum_runtime_rpath()` so the installed tool can still find them.
+
 ### Import benchmark rebuild control
 
 The opt-in `baked-native-rebuild` lane in `tools/import-design/design_import_benchmark.cpp`
@@ -105,6 +119,17 @@ matches in `ids.map.json` are rejected. Verify deterministic output with
 `node --test tools/import-design/jsx-runtime/materialized_source_emitter.test.mjs`
 and keep the browser capture's Chromium validation receipt alongside the
 emitted source tree.
+
+### Verify the native crop as well as the browser capture
+
+Keep decoded browser images in the same row order as ordinary images.
+An extra vertical reflection can hide a small panel entirely when its
+backing spans the full browser viewport. Use an asymmetric image and compare
+both the complete frame and a translated, clipped child. Run the
+`[faithful-capture]` tests in `pulp-test-design-import-native-materializer`
+and the HTML `--fail-below` case in `pulp-test-import-design-tool`. Check
+Skia and, on macOS, Core Graphics. Keep the browser threshold unchanged.
+Verify pointer and keyboard behavior separately on the native controls.
 
 ### No installed browser inside an agent sandbox
 
@@ -210,6 +235,22 @@ was about 2 s per import. A new alternative must add its leading literal to
 fails when a literal is missing.
 
 ### Captured line metrics travel as one `LineMetrics`
+
+Measure the primary face at the browser's device pixel ratio in
+`platform_fonts.mjs` and divide its measured ascent and descent back into
+CSS pixels. A CSS-size canvas request rounds too early on scaled displays.
+A one-device-pixel shift can leave layout and font identity checks green.
+Compare a zero-height inline baseline marker with the text run's top and
+bottom in a separate test page. Keep the captured document unchanged.
+
+For box paint, clips and text, check the snapshot's `paintDeviceScale`
+against the capture DPR. A screenshot at 2× can come from an older browser
+that still rounded in whole CSS pixels. Preserve that behavior for unmarked
+captures. With a matching launch scale, round page edges in device pixels
+before cropping. Only mark `browser_text_metrics_dpr` for measured runs whose
+`platform-fonts.json` binds to the exact snapshot bytes consumed by the loader.
+A legacy report can supply unverified metrics. Ignore stale or malformed bindings.
+Keep transformed boxes and solved layout off the paint grid.
 
 The capture's measured ascent/descent ride the line-box basis as
 `std::optional<LineMetrics>` (`pulp/view/text_line_metrics.hpp`), and every
@@ -983,10 +1024,15 @@ knowing before you touch that file:
   box is followed by a zero-size row for its generated content at the page
   origin; a reader that keeps the last row per node sees every `::before` as
   empty. Use the first positive-area row.
-- **Clips snap with the box paint.** A clipper's box paints on
-  `floor(edge + 0.5)` CSS edges, and so does Chromium's overflow clip; lowering
-  snaps the stored clip the same way (only when a device scale is known), or a
-  rounded track's clipped fill lands one device row off at half-pixel offsets.
+- **Clips snap with the box paint.** In the legacy path, a clipper's box paints on
+  `floor(edge + 0.5)` whole-CSS-pixel edges. With a matching capture device
+  scale, lower the clip and plain opacity layer on the same device grid.
+  Otherwise a rounded track's clipped fill can shift a row or lose its opacity.
+  Masks, filters, blends, effects and transformed boxes retain logical layer
+  bounds because the layer itself defines their coordinate space. Resolve
+  each overflow edge in its clipper's space before intersecting nested clips.
+  When rounding collapses a box, keep its logical bounds in the containment
+  check just as the renderer does.
 - **Clipping travels with the node, NOT with its place in the tree — never put
   `overflow` back on a lowered node.** A tree that carries `overflow` clips by
   DOM parentage, because a renderer applies it to whatever the node's children
@@ -5093,6 +5139,16 @@ Gotchas baked into the tool: (1) the render and the captured asset PNGs are at *
   bounds the wide run, so add a new case to a short file of the same theme
   rather than to the longest. A new integration file is picked up by the glob
   and excluded from the unit aggregate automatically.
+- **`phase=page-settle ... stalled=Runtime.evaluate` with any other call as
+  `last-completed` is a lost page, not a slow one.** The stalled call is
+  `disableMotion`, a short synchronous snippet and the first call after load.
+  The renderer crashed or froze; the other cases of the same run keep their
+  usual times, so a longer deadline does not help. `pageLoss` (`lifecycle.mjs`)
+  gives that first call a bounded wait and `capture.mjs` restarts the browser
+  once. The suite prints each restart (`the loaded page is lost: ...`), also for
+  a case that then passes: count those lines before calling the browser healthy.
+  When `last-completed` is itself `Runtime.evaluate`, the page answered and is
+  waiting for something else, for example an animation frame.
 - **The per-case cost is the capture's own fidelity work, not test overhead.**
   A trivial page takes ~7.5 s: `captureStableScreenshot` always observes its
   full 32-frame horizon (an early A,A plateau must not hide a later B,B
@@ -8743,3 +8799,11 @@ mounted design is healthy. Classify only the exact placeholder parser form as
 `pre_mount_template_warnings` and retain it in the capture receipt. Runtime
 exceptions, unresolved mounted bindings, failed resources, and malformed SVG
 without the placeholder form remain blocking capture errors.
+
+## Crop browser references before validation registration
+
+When a browser capture materializes an authored-frame crop, create the proof
+directory before encoding the crop. The crop has already applied the frame's
+origin, so validation must receive a zero origin with the original frame size,
+otherwise its registration applies the offset twice and reads outside the
+cropped reference.

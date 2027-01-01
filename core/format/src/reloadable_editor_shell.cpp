@@ -12,7 +12,7 @@ namespace {
 class EditorShell;
 
 // One editor of the shell: wraps the active logic's editor for one window.
-class ForwardingEditor final : public Editor {
+class ForwardingEditor final : public Editor, public EditorNativeView {
   public:
     ForwardingEditor(EditorShell& shell, EditorContext& context, EditorRole role);
     ~ForwardingEditor() override {
@@ -23,6 +23,10 @@ class ForwardingEditor final : public Editor {
         return inner_ != nullptr;
     }
 
+    void* native_view() const noexcept override {
+        const auto* view = dynamic_cast<const EditorNativeView*>(inner_.get());
+        return view != nullptr ? view->native_view() : nullptr;
+    }
     bool supports_parent(NativeParentKind kind) const override {
         return inner_ != nullptr && inner_->supports_parent(kind);
     }

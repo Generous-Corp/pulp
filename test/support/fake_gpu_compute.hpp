@@ -66,6 +66,11 @@ class FakeGpuCompute final : public render::GpuCompute {
     void set_delay_time(std::chrono::microseconds delay) noexcept {
         delay_time_ = delay;
     }
+    /// Read deadlines and delays from this clock instead of steady_clock.
+    void set_clock(std::chrono::steady_clock::time_point (*clock)(void*), void* context) noexcept {
+        clock_ = clock;
+        clock_context_ = context;
+    }
     std::size_t max_in_flight() const noexcept {
         return max_in_flight_;
     }
@@ -90,6 +95,10 @@ class FakeGpuCompute final : public render::GpuCompute {
 
     std::uint64_t convolve_calls() const noexcept {
         return convolve_calls_;
+    }
+    /// The deadline of each accepted async submit, in order.
+    const std::vector<std::chrono::microseconds>& deadlines() const noexcept {
+        return deadlines_;
     }
     std::uint64_t async_submits() const noexcept {
         return async_submits_;
@@ -157,14 +166,15 @@ class FakeGpuCompute final : public render::GpuCompute {
         if (async_mode_ == AsyncMode::Reject || pending_.size() >= max_in_flight_)
             return 0;
         ++async_submits_;
+        deadlines_.push_back(deadline);
         Pending p;
         p.id = next_id_++;
         p.dest = out;
         p.mode = device_lost() ? AsyncMode::Fail : async_mode_;
-        p.due = std::chrono::steady_clock::now() + deadline;
+        p.due = now() + deadline;
         p.polls_left = delay_polls_;
         if (p.mode == AsyncMode::DelayedTime)
-            p.due = std::chrono::steady_clock::now() + delay_time_;
+            p.due = now() + delay_time_;
         p.cb = std::move(cb);
         if (p.mode == AsyncMode::Resolve || p.mode == AsyncMode::Delayed ||
             p.mode == AsyncMode::DelayedTime) {
@@ -186,7 +196,7 @@ class FakeGpuCompute final : public render::GpuCompute {
                (pending_.front().mode != AsyncMode::Delayed || pending_.front().polls_left == 0) &&
                ((pending_.front().mode != AsyncMode::Late &&
                  pending_.front().mode != AsyncMode::DelayedTime) ||
-                std::chrono::steady_clock::now() >= pending_.front().due)) {
+                now() >= pending_.front().due)) {
             Pending p = std::move(pending_.front());
             pending_.pop_front();
             ReadbackResult r;
@@ -335,6 +345,10 @@ class FakeGpuCompute final : public render::GpuCompute {
 #endif
 
   private:
+    std::chrono::steady_clock::time_point now() const {
+        return clock_(clock_context_);
+    }
+
     struct Pending {
         std::uint64_t id = 0;
         float* dest = nullptr;
@@ -368,6 +382,10 @@ class FakeGpuCompute final : public render::GpuCompute {
     std::vector<float> ir_;
     std::atomic<bool> lost_{false};
     std::atomic<std::uint64_t> generation_{1};
+    std::chrono::steady_clock::time_point (*clock_)(void*) = [](void*) {
+        return std::chrono::steady_clock::now();
+    };
+    void* clock_context_ = nullptr;
     AsyncMode async_mode_ = AsyncMode::Resolve;
     bool blocking_ok_ = true;
     bool poison_next_ = false;
@@ -376,6 +394,7 @@ class FakeGpuCompute final : public render::GpuCompute {
     bool compute_results_ = true;
     float result_gain_ = 1.0f;
     std::deque<Pending> pending_;
+    std::vector<std::chrono::microseconds> deadlines_;
     std::size_t max_in_flight_ = 4;
     std::uint64_t next_id_ = 1;
     std::uint64_t convolve_calls_ = 0;

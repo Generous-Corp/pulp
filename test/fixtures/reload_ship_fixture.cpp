@@ -1,11 +1,12 @@
-// Ship-safety symbol-absence fixture (live-swap item 1.12 / D5).
-//
-// Built twice by test/CMakeLists.txt: a DEV binary (watcher gated ON + the
-// fixture force-emit mark) and a SHIP binary (PULP_RELOAD_DEV_WATCHER=0). The
-// reload_ship_symbol_check.cmake test nm's both and asserts the dev filesystem
-// watcher symbol is present in dev and ABSENT in ship — proving a shipping build
-// carries no filesystem-watch / auto-dlopen entry point.
+// The same shell exercises the inherited profile and both forced controls.
+// CTest supplies the environment so the harness cannot introduce a marker.
+#if !defined(PULP_RELOAD_DEV_WATCHER) || !defined(PULP_RELOAD_DEV_ENV)
+#error "The target must supply both reload flags before the shell header sets defaults"
+#endif
+
 #include <pulp/format/legacy_view.hpp>
+
+#include <string>
 
 // The watcher lives in the view-free shell core. A format layer built without
 // Pulp's view (PULP_FORMAT_LEGACY_VIEW=0) has no ReloadableShell, which only
@@ -19,7 +20,24 @@ using FixtureShell = pulp::format::reload::ReloadableShellCore;
 #endif
 
 int main() {
-    FixtureShell shell; // force class emission
-    (void)shell.descriptor();
+#if !defined(PULP_RELOAD_PROFILE_EXPECTED) || !defined(PULP_RELOAD_ENV_EXPECTED)
+#error "The profile fixture needs independent watcher and environment expectations"
+#endif
+    static_assert(PULP_RELOAD_DEV_WATCHER == PULP_RELOAD_PROFILE_EXPECTED,
+                  "consumer must receive the same watcher profile as format-core");
+
+    FixtureShell from_env;
+#if PULP_RELOAD_ENV_EXPECTED
+    if (from_env.logic_path() != "/dev/null/env-logic.dylib")
+        return 2;
+#else
+    if (!from_env.logic_path().empty())
+        return 3;
+#endif
+    const std::string explicit_path = "/dev/null/explicit-logic.dylib";
+    FixtureShell explicit_shell(explicit_path);
+    if (explicit_shell.logic_path() != explicit_path)
+        return 4;
+    (void)from_env.descriptor();
     return 0;
 }

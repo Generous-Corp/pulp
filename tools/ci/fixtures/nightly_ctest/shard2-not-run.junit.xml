@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="(empty)" tests="3" failures="0" disabled="0" skipped="2" hostname="" time="3941" timestamp="2026-12-24T21:10:39"><testcase name="broker cancellation and revocation fence prepared topology with live audio" classname="broker cancellation and revocation fence prepared topology with live audio" time="4.51178" status="run">
+		<properties>
+			<property name="cmake_labels" value="inspect" />
+		</properties>
+		</testcase>
+	<testcase name="register_font_url: detached worker survives allocation throw" classname="register_font_url: detached worker survives allocation throw" time="0.0245312" status="notrun">
+		<skipped message="SKIP_RETURN_CODE=4" />
+		<properties />
+		</testcase>
+	<testcase name="gpu-dpr-calibration-failure-proof" classname="gpu-dpr-calibration-failure-proof" time="0" status="notrun">
+		<skipped message="Build Dependencies Missing" />
+		<properties>
+			<property name="cmake_labels" value="calibration;gpu;gpu-dpr;slow" />
+		</properties>
+		<system-out>Unable to find build dependency: /w/build-nightly/tools/cli/gpu_probe/pulp-gpu-dpr-native-measurement</system-out>
+	</testcase>
+	</testsuite>

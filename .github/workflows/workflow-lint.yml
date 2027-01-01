@@ -193,6 +193,13 @@ jobs:
           python3 -m pip install --quiet 'pyyaml>=6'
           python3 tools/scripts/test_android_premerge_probe.py
 
+      - name: Android APK contents check without unzip
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet 'pyyaml>=6'
+          python3 tools/scripts/test_android_apk_contents_check.py
+
       - name: Workflow lint regression contract
         shell: bash
         run: |
@@ -213,6 +220,8 @@ jobs:
           python3 tools/scripts/test_stale_run_reaper.py
           python3 tools/scripts/test_nightly_full_build_workflow.py
           python3 tools/ci/test_nightly_ctest_report.py
+          python3 tools/ci/test_nightly_shard.py
+          python3 tools/ci/test_own_ui_reload_suites.py
           python3 tools/scripts/test_postsubmit_workflow.py
           python3 tools/scripts/test_gpu_provenance_ci_wiring.py
           python3 tools/ci/test_offgate_report.py
@@ -289,6 +298,7 @@ jobs:
           # The active_platforms shipping knob: matrix-leg derivation and the
           # subset-staleness allowance that keeps a platform pause temporary.
           python3 tools/scripts/test_release_build_matrix.py
+          python3 tools/scripts/test_release_vellum_sdk.py
           # Release runner routing: the build map and the smoke map.
           python3 tools/scripts/test_resolve_release_runners.py
           python3 tools/scripts/test_release_platform_subset_check.py

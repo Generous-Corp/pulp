@@ -706,7 +706,10 @@ COMPILING_SUITES = {
     "test_object_deps.py": "builds targets with cmake --build",
     "test_ccache_pch_isolation.py": "drives clang and ccache",
     "test_check_installed_rpaths.py": "links a dylib with clang",
+    "test_macos_bundle_otool.py": "links Mach-O fixtures with cc",
     "test_vellum_sdk_consumer.py": "configures and builds a consumer with ninja",
+    "test_commit_bound_cmake.py": "builds small projects with ninja",
+    "test_forge_catalog_install.py": "builds and installs a small project with ninja",
 }
 
 

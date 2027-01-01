@@ -333,6 +333,9 @@ per plug-in, and the factory class is exported. Things to keep straight:
   The request is the session's pending editor-origin request, so the transaction
   acknowledges it through `set_host_size()`: an editor-asked size is exempt from
   the editor's own limits, and the frame follows only if the editor took it.
+- The host may drop the view, or destroy the plug-in, while it resizes. The
+  `request_resize` hook therefore keeps the view until the caller's autorelease
+  pool drains, and the session checks that it still exists after the hook.
 - A host that resizes the container by hand goes through
   `ContractEditorSession::set_host_size()` in `-setFrameSize:`, as VST3
   `onSize` and CLAP `set_size` do: the editor takes a size inside its
@@ -381,9 +384,14 @@ per plug-in, and the factory class is exported. Things to keep straight:
   `main`) the view never deallocates, so the editor never closes.
 - The returned contract view has an autoresizing mask on both axes, as the
   `create_view()` route's view has: Logic can resize only the container it put
-  the view in, and tells nobody. The view holds the mask off while its own frame
-  changes (`HoldAutoresizing`). Without that, a container that follows the view
-  moves the view again, and the two resize each other without end.
+  the view in, and tells nobody. The view does not follow its container while
+  its own frame changes (`HoldFrame`). Without that, a container that follows
+  the view moves the view again, and the two resize each other without end.
+- `resizeWithOldSuperviewSize:` counts the container's changes from the size the
+  container last gave the view (`_followedSize`), not from the view's frame,
+  which the editor's limits may have moved. AppKit's own rule uses the frame: a
+  container that shrank below the editor's minimum and grew back then held a
+  view larger than itself.
 - An RmlUi or native Metal surface is a child `NSView` of this container with
   an autoresizing mask on both axes, so it follows the container's frame; it
   watches its own window for occlusion and scale. It has no first-frame
@@ -641,10 +649,19 @@ to 0; AU `timeStamp` is in-block → clamp past-block to `frame-1`; VST3
 the REAL AU builder plus the shared VST3/CLAP helpers.
 
 **RT-safety + capacity.** The builder owns a fixed byte buffer sized to the
-per-block event budget (`kMaxOutputEvents == kMaxEventsPerBlock`, ~16 B/event)
-and uses `MIDIPacketListInit` / `MIDIPacketListAdd` (write into caller storage,
-no allocation). Overflow stops appending and increments a `dropped` diagnostic
-rather than growing. The callback invocation sits **outside** the `ScopedNoAlloc`
+per-block event budget (`kMaxOutputEvents == kMaxEventsPerBlock`, 32 B/event)
+and writes the packets itself, without allocating. It does not use
+`MIDIPacketListAdd`, which joins same-time messages without a length limit. A
+message that no longer fits is dropped whole and counted in `dropped`.
+
+**No packet over 256 bytes.** CoreMIDI allows longer packets, but the declared
+`MIDIPacket` holds 256 bytes, and a consumer that copies the struct reads past
+its copy. The builder continues a longer SysEx in the packets directly after its
+first and parts joined short messages only between messages. Inbound SysEx is
+taken whole up to `kMaxSysexInputBytes` or refused, never cut
+short; `refused_sysex_count()` on each adapter counts the refused ones.
+
+**Threading.** The callback invocation sits **outside** the `ScopedNoAlloc`
 scope (it is host code), matching the AU v3 `MIDIOutputEventBlock` pattern in
 `au_adapter.mm`. CoreMIDI is linked into `pulp-format` (PUBLIC) for the
 packet-list builders. The instrument adapter (`PulpAUInstrument`) does not yet
@@ -932,6 +949,27 @@ With `AUMIDIEffectBase`, fall-through calls should go to `AUMIDIEffectBase::GetP
 
 `core/format/include/pulp/format/au_v2_adapter.hpp` pulls `AudioUnitSDK/AUMIDIEffectBase.h`, which on AudioUnitSDK 1.4 uses `std::expected` (C++23). Apple clang only exposes `std::expected` when the *consuming TU* compiles at `-std=c++23`. Any test executable that includes the adapter header must set `CXX_STANDARD 23` explicitly — linking `pulp::format` is not enough because CMake treats `CMAKE_CXX_STANDARD=20` at the root as authoritative per target. See `core/format/CMakeLists.txt` for the equivalent pin.
 
+### Unsaved state: notify ClassInfo *and* PresentPreset
+
+Apple documents no dirty notification. On `Processor::flag_state_dirty()` all
+three adapters call `PropertyChanged` for `kAudioUnitProperty_ClassInfo` and
+`kAudioUnitProperty_PresentPreset`:
+[testing by the clap-wrapper project](https://github.com/free-audio/clap-wrapper/pull/578)
+found Logic Pro ignores ClassInfo alone. Notify only with no parameter gesture
+open, because
+[PresentPreset during a gesture stops Logic writing its automation](https://github.com/free-audio/clap-wrapper/pull/612).
+`StateDirtyWatch::take()` stops waiting after ten seconds, because a gesture can
+stay open for good: an editor closed or hidden mid-drag never sees its mouse-up.
+`RestoreState` leaves the flag alone, in the base and in a subclass that
+restores its own key. `PreDestructor()` stops the check: AUSDK calls it before
+`Cleanup()` on disposal, on whichever thread the host closes the unit, and a
+member destructor would be too late. The save prompt itself has not been
+verified in a real DAW. REAPER 7.86 subscribes to neither property (it listens
+to 3, 12, 20 and 25) and marks a project only for parameter signals: a value
+event, a gesture or `AUParameterListenerNotify`, even with nothing changed. Do
+not add one: each of those, `kAUParameterListener_AnyParameter` included, wrote
+into an existing envelope in touch and latch modes, stopped and playing.
+
 ### `pending_midi_` mutex is a slow-path correctness tool, not a fast path
 
 The `std::mutex` guarding `pending_midi_` is contended only on the MIDI-delivery thread (where the host calls `HandleMIDIEvent`) and the audio thread (once per block, to drain). It is NOT the right primitive for per-event audio-thread publication. Do not extend this pattern to any new path that runs multiple times per block — switch to `choc::fifo::SingleReaderSingleWriterFIFO` if you need lock-free MIDI delivery inside a single block.
@@ -1062,6 +1100,14 @@ plug-in host normalizes `NSEvent.deltaX/deltaY` into Pulp's positive-down
 `MouseEvent::movement_x/movement_y`; generic `ResizableCorner` accumulates those
 native deltas and suppresses the duplicate point-only legacy callback. Product
 code supplies only its size/aspect policy through `on_resize`.
+
+### A host can force the view below the editor's smallest size
+
+The AU v2 contract view sets `HostHooks::host_sizes_parent_view`, not
+`host_states_every_size`: an AU host only resizes the view, so it must keep
+autoresizing. The hook only keeps the top edge in place while the editor is
+larger than the host's view. AppKit would otherwise anchor it bottom left and
+cut off the header.
 
 ### Tracing contract-editor geometry in a real host
 
@@ -1540,6 +1586,9 @@ Two host-conformance surfaces beyond the display-string path above:
   subclass `PulpAUEffect` and override `PropertyChanged` to capture the
   property IDs, then drive a real `ProcessBufferLists` render. Test:
   `test/test_au_v2_effect.cpp`.
+- A test that needs the publisher's 33 ms follow-up poll has to make its second
+  rename inside the first notification. Made after the run-loop pump returns, it
+  can miss that poll on a loaded host and wait for the 1000 ms idle one.
 
 ## Class-info restore runs under the state-restore gate
 
@@ -1841,3 +1890,33 @@ right after `set_runtime_context()`, before any other call into the processor.
 There is no bundle id before construction. That is safe because GPU-audio
 devices are created in `prepare()`, never in a constructor. In a Vellum-UI tree
 the GPU device layer's hook registers Dawn's native bootstrap with that bundle.
+
+### Failed saves and refused states
+
+Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
+never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
+the last good payload when `serialize_plugin_state()` throws, and gives a state a
+new instance refused back unchanged until something changes. Begin its
+`Loading` before the base class `RestoreState()`, which already writes to the
+instance. A save that falls back to the last good payload is written as the
+envelope under the legacy `pulp-state` key: the compact blob cannot say that its
+parameters are newer than its payload. An editor counts as a window the user
+could have changed something in only once the view factory calls
+`WindowAttempt::opened()`.
+`test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
+"When a save or a load fails" in `docs/guides/formats.md`.
+
+## The host downbeat describes the render's first frame
+
+`outCurrentMeasureDownBeat` becomes `bar_start_beats`. The out-param starts as
+NaN, so a host that returns `noErr` without writing it is not read as a bar at
+beat 0. A scheduled-parameter slice advances `position_beats`, so
+`apply_host_callbacks_to_process_context` drops `TransportField::BarStart` once
+a slice may have left that bar; it never computes the next bar line.
+
+REAPER (7.86) sends the sum of the numerators of all earlier bars, as if each
+beat were a quarter note. After any 7/8 or 2/2 bar the value is off for the rest
+of the song, 4/4 included, and it can still land inside the current bar, where
+the containment check accepts it. Do not fold it back by whole bars: that is
+wrong once a second such meter follows. The adapter drops the field when the
+runtime context names REAPER. AU v3 is not adjusted; REAPER's AU v3 was not measured.

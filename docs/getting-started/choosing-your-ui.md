@@ -89,6 +89,10 @@ than the pinned one, since that pairing has not been tested. `latest` never
 falls back to the pinned release: offline, configure stops and names the
 releases already staged.
 
+On Linux, the Vellum release that `pulp.lock` pins cannot take text input in a
+plug-in editor: you cannot type into its text fields. Use Pulp's own UI, the
+default on Linux, for an editor that needs them.
+
 The lock lists platforms with a prebuilt Vellum SDK. A pinned archive must
 match `vellum.sdk[platform].digest` in `pulp.lock`, and its staged copy's
 manifest must match that entry's `manifest_digest`. Configure refuses a
@@ -108,7 +112,8 @@ the lock has no entry for the target, configure stops and names the platforms
 that are pinned; point `Vellum_DIR` at your own SDK or use `PULP_UI=none`.
 When the release cannot be downloaded, configure stops with one line naming the
 release and the fix. `PULP_VELLUM_SDK_CACHE` and `PULP_VELLUM_SDK_ROOT` move the
-archive cache and the staging root.
+archive cache and the staging root. Without them both are below your home
+directory: `HOME`, or `USERPROFILE` in a Windows shell that has no `HOME`.
 
 ## DSP only
 

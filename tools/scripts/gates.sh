@@ -11,6 +11,7 @@
 # so a green gates.sh is a superset of the hook's fast half, never a
 # subset of it:
 #   - skill-sync (catches missing SKILL.md updates for mapped paths)
+#   - SDK public headers, exact copies, test directories and registered policy
 #   - skill-path-map lint (the map's own rules match real files, validate
 #     against its schema, and don't quietly widen a subsystem claim)
 #   - version-bump (catches feat:/fix: PRs without a chore: bump versions commit)
@@ -103,6 +104,10 @@
 #  75 - --require-compiles needs a host that allows compiles
 
 set -u
+
+# Short `pulp` commands started by tests would each ask GitHub for the latest
+# release, without a token (see the build job in .github/workflows/build.yml).
+export PULP_UPDATE_CHECK_DISABLED=1
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"
 if [ -z "$ROOT" ]; then
@@ -418,6 +423,7 @@ fi
 VBC="$ROOT/tools/scripts/version_bump_check.py"
 SSC="$ROOT/tools/scripts/skill_sync_check.py"
 SPML="$ROOT/tools/scripts/skill_path_map_lint.py"
+SPC="$ROOT/tools/scripts/sdk_public_surface_check.py"
 CSC="$ROOT/tools/scripts/compat_sync_check.py"
 CDC="$ROOT/tools/scripts/config_doc_check.py"
 CDC_MAP="$ROOT/tools/scripts/config_doc_map.json"
@@ -570,6 +576,23 @@ yaml_unavailable() {
 
 echo "gates: base = $BASE" >&2
 
+# First, because it takes seconds and the exact check runs minutes later
+# ("generated test manifests" below, which stays the authority). It fails only
+# for a script the change maps or unmaps, as that stage and the pre-push hook
+# do, and prints the command that regenerates the files.
+SURFACE_FAMILIES="$ROOT/tools/scripts/changed_surface_script_families.py"
+if [ -f "$SURFACE_FAMILIES" ]; then
+    echo "" >&2
+    stage_begin "changed-surface families, quick prediction"
+    echo "▸ changed-surface script families, quick prediction (no build)" >&2
+    # Exit 2 means that it could not predict: the later stage decides then.
+    families_rc=0
+    "$PYTHON" "$SURFACE_FAMILIES" --repo-root "$ROOT" --static --base "$BASE" >&2 || families_rc=$?
+    if [ "$families_rc" -eq 1 ]; then
+        gate_fail "changed-surface script families"
+    fi
+fi
+
 echo "" >&2
 stage_begin "shipyard PR stall-watchdog self-tests"
 echo "▸ shipyard PR stall-watchdog self-tests" >&2
@@ -700,6 +723,15 @@ stage_begin "skill-sync check"
 echo "▸ skill-sync check" >&2
 if ! "$PYTHON" "$SSC" --base "$BASE" --config "$CFG" --mode=report; then
     gate_fail "skill-sync check"
+fi
+
+# ── 1a. SDK public-surface policy ─────────────────────────────────────────
+# Use the same committed range as the required workflow.
+echo "" >&2
+stage_begin "SDK public-surface policy"
+echo "▸ SDK public-surface policy" >&2
+if ! "$PYTHON" "$SPC" --root "$ROOT" --base "$BASE" --candidate HEAD; then
+    gate_fail "SDK public-surface policy"
 fi
 
 # ── 1b. skill-path-map lint ────────────────────────────────────────────────
@@ -1051,10 +1083,16 @@ if [ -f "$ROOT/tools/scripts/gates_script_inputs.py" ] && [ "${run_long_stages:-
     if ! PULP_GATES_NO_CONFIGURE="$sti_no_configure" PULP_GATES_CONFIGURE_ONLY_TEMP="$sti_temp_configure" \
             "$PYTHON" "$ROOT/tools/scripts/gates_script_inputs.py" --base "$BASE" --repo-root "$ROOT" >"$sti_log" 2>&1; then
         gate_fail "generated test manifests"
+        run_long_stages="$keep_going"
     fi
     grep -v "^NOT CHECKED locally: " "$sti_log" >&2
     sed -n "s/^\(NOT CHECKED locally: .*\)/[script-inputs] \1/p" "$sti_log" >>"$not_checked_log"
     rm -f "$sti_log"
+    if [ "$run_long_stages" -eq 0 ]; then
+        stage_end # so the line below is not counted against this stage
+        echo "gates: the generated test manifests failed; skipping the long stages after them (--keep-going runs them)" >&2
+        echo "[long stages] NOT CHECKED: source suites, sync job commands and shell cache tests; the generated test manifests failed first" >>"$not_checked_log"
+    fi
 fi
 
 # ── 7a-src. Python contract suites the diff can reach ─────────────────────

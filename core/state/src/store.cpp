@@ -104,8 +104,11 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
 
         explicit RtSnapshotLease(ListenerRegistry& r) noexcept
             : registry(r) {
-            registry.rt_readers.fetch_add(1, std::memory_order_acq_rel);
-            entries = registry.rt_entries.load(std::memory_order_acquire);
+            // Sequentially consistent, like the writer's store and its reader count:
+            // otherwise the writer can see no reader while this one still gets the
+            // old pointer, and free what it points to.
+            registry.rt_readers.fetch_add(1, std::memory_order_seq_cst);
+            entries = registry.rt_entries.load(std::memory_order_seq_cst);
         }
 
         ~RtSnapshotLease() noexcept {
@@ -121,7 +124,7 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
     }
 
     void reclaim_retired_rt_entries_if_idle() {
-        if (rt_readers.load(std::memory_order_acquire) == 0) {
+        if (rt_readers.load(std::memory_order_seq_cst) == 0) {
             retired_rt_entries.clear();
         }
     }
@@ -130,7 +133,7 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
         const EntryList* rt_raw = next.get();
         std::atomic_store_explicit(&entries, std::move(next),
                                    std::memory_order_release);
-        rt_entries.store(rt_raw, std::memory_order_release);
+        rt_entries.store(rt_raw, std::memory_order_seq_cst);
         if (previous) retired_rt_entries.push_back(std::move(previous));
         reclaim_retired_rt_entries_if_idle();
     }
@@ -989,7 +992,11 @@ void StateStore::begin_gesture(ParamID id) {
     // A retired realm can leave its host end queued until the next UI pump.
     // Close that old bracket before a replacement realm opens the same
     // parameter, otherwise the queued end would terminate the new gesture.
+    // The host may destroy this store there.
+    const auto alive = lifetime();
     flush_deferred_gesture_release(id);
+    if (alive.expired())
+        return;
     // Preserve the direct API's duplicate-suppression contract while sharing
     // host ownership with lease-based editor bindings.
     if (!direct_gestures_.insert(id).second) return;
@@ -1065,9 +1072,13 @@ void StateStore::defer_gesture_release(ParamID id) {
 }
 
 void StateStore::flush_deferred_gesture_releases() noexcept {
+    const auto alive = lifetime();
     auto pending = std::move(deferred_gesture_releases_);
     deferred_gesture_releases_.clear();
     for (const auto id : pending) {
+        // The host may have destroyed this store on the previous end.
+        if (alive.expired())
+            return;
 #if defined(__cpp_exceptions)
         try {
 #endif
@@ -1121,8 +1132,13 @@ void StateStore::release_open_gestures() {
     }
     for (const ParamID id : held)
         open_gestures_.erase(id);
-    if (on_end_gesture_)
-        for (const ParamID id : held) on_end_gesture_(id);
+    const auto alive = lifetime();
+    for (const ParamID id : held) {
+        // The host may have destroyed this store on the previous end.
+        if (alive.expired() || !on_end_gesture_)
+            return;
+        on_end_gesture_(id);
+    }
 }
 
 void StateStore::run_gesture_on_main(std::function<void()> gesture) {

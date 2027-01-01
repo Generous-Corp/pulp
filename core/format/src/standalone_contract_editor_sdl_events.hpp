@@ -73,10 +73,11 @@ class SdlAppKeys {
     SdlAppKeys(std::vector<StandaloneContractMenuItem> items, std::function<void()> on_transport);
 
     /// Act on a key if it is the app's. True when it is: nothing else may act
-    /// on it. `base` is the character of the key without modifiers, 0 for
-    /// none. `alt_graph` tells AltGr, which types text, from the Ctrl+Alt some
-    /// layouts report it as.
-    bool take(ContractEditorSession& session, const EditorKeyEvent& event, char32_t base,
+    /// on it. `session` is the main window's, or null for a key from another of
+    /// the app's windows, where Space is no transport key. `base` is the
+    /// character of the key without modifiers, 0 for none. `alt_graph` tells
+    /// AltGr, which types text, from the Ctrl+Alt some layouts report it as.
+    bool take(ContractEditorSession* session, const EditorKeyEvent& event, char32_t base,
               bool alt_graph);
 
     /// Run the menu items `take()` queued, until one closes the app. They are
@@ -94,30 +95,62 @@ class SdlAppKeys {
     std::vector<std::function<void()>> pending_;
 };
 
-/// A key SDL delivers to the app's own window: on Linux what the editor's child
-/// window did not use, on Windows only what is typed while that child does not
-/// have the keyboard.
-void sdl_window_key(ContractEditorSession& session, SdlAppKeys& keys, const SDL_KeyboardEvent& key);
+/// A key SDL delivers to one of the app's own windows: on Linux what the
+/// editor's child window did not use, on Windows only what is typed while that
+/// child does not have the keyboard. `main` tells the main window from a
+/// settings window.
+void sdl_window_key(ContractEditorSession& session, bool main, SdlAppKeys& keys,
+                    const SDL_KeyboardEvent& key);
+
+/// Watch exposes sent while SDL is inside a native resize or menu loop.
+class SdlLiveFrames {
+  public:
+    SdlLiveFrames(const bool& waiting, std::function<void(SDL_WindowID)> frame);
+    ~SdlLiveFrames();
+    SdlLiveFrames(const SdlLiveFrames&) = delete;
+    SdlLiveFrames& operator=(const SdlLiveFrames&) = delete;
+
+  private:
+    static bool SDLCALL seen(void* self, SDL_Event* event);
+    const bool& waiting_;
+    std::function<void(SDL_WindowID)> frame_;
+};
+
+/// Call into an editor from inside SDL's event pump, with live frames held back:
+/// one would enter the editor a second time.
+void sdl_enter_editor(bool& waiting, const std::function<void()>& call);
+
+/// A key on its way to an editor's child window: the app's, or handed on with
+/// `deliver`. `session` is as for `SdlAppKeys::take()`.
+void sdl_child_key(ContractEditorSession* session, SdlAppKeys& keys, const EditorKeyEvent& event,
+                   char32_t base, bool alt_graph, bool& waiting,
+                   const std::function<void()>& deliver);
 
 #if defined(_WIN32)
-/// Takes the app's keys on their way to the editor's child window, which keeps
+/// Takes the app's keys on their way to an editor's child window, which keeps
 /// the ones it does not use. It sees each message of this thread before it is
-/// translated and dispatched. One at a time: SDL has a single hook.
+/// translated and dispatched. One at a time: SDL has a single hook, so this one
+/// serves every window of the app.
 class SdlChildKeyHook {
   public:
-    /// `window` is the app window's HWND. `session` answers null when there is
-    /// no editor to ask.
-    SdlChildKeyHook(void* window, std::function<ContractEditorSession*()> session,
-                    SdlAppKeys& keys);
+    /// The editor whose child window `child` is, and whether it is the main
+    /// window's. Null for a window that is none of the app's editors'.
+    struct Target {
+        ContractEditorSession* session = nullptr;
+        bool main = false;
+    };
+    using Find = std::function<Target(void* child)>;
+
+    SdlChildKeyHook(Find find, SdlAppKeys& keys, bool& waiting);
     ~SdlChildKeyHook();
     SdlChildKeyHook(const SdlChildKeyHook&) = delete;
     SdlChildKeyHook& operator=(const SdlChildKeyHook&) = delete;
 
   private:
     struct Message;
-    void* window_;
-    std::function<ContractEditorSession*()> session_;
+    Find find_;
     SdlAppKeys& keys_;
+    bool& waiting_;
 };
 #endif
 

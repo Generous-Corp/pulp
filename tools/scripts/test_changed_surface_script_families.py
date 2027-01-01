@@ -22,6 +22,9 @@ import changed_surface_inventory as inventory
 import changed_surface_script_families as families
 import wide_non_native
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 BUILD = "/b"
 
@@ -1057,6 +1060,25 @@ class StaticCheckTest(FamilyFixture):
         self.commit("add a script test and regenerate")
         self.assertEqual(self.static()[0], [])
         self.assertEqual(self.static_exit(), 0)
+
+    def test_a_script_with_another_reader_prints_the_command_and_passes(self) -> None:
+        self.write("tools/scripts/test_b.py", "import test_a\n")
+        self.script_test("b-selftest", "tools/scripts/test_b.py", ["tools/scripts/test_a.py"])
+        self.regenerate()
+        stale = (self.root / families.FAMILIES_FILE).read_text(encoding="utf-8")
+        self.commit("a second reader")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(self.static_exit(), 0)
+        self.assertNotIn(families.REGENERATE, output.getvalue())
+        subprocess.run(["git", "-C", str(self.root), "branch", "-f", "base"], check=True)
+        self.script_test("c-selftest", "tools/scripts/test_b.py", ["tools/scripts/test_a.py"])
+        self.assertEqual((self.root / families.FAMILIES_FILE).read_text(encoding="utf-8"), stale)
+        self.commit("a third reader of the same scripts, families file untouched")
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(self.static_exit(), 0)
+        self.assertIn("readers +['c-selftest']", output.getvalue())
+        self.assertIn(families.REGENERATE, output.getvalue())
 
     def test_a_removed_script_without_a_regeneration_blocks(self) -> None:
         (self.root / "tools/scripts/test_a.py").unlink()
