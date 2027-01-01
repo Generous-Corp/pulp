@@ -406,6 +406,12 @@ fn normalize_absolute(path: &Path) -> Result<PathBuf, ControlBrokerServiceError>
     Ok(normalized)
 }
 
+// Compare both spellings of HOME. Resolving .pulp or bin as well would
+// silently turn a link to an unrelated installation into a default root.
+pub(crate) fn is_default_root(root: &Path, home: &Path, physical_home: Option<&Path>) -> bool {
+    root == home.join(".pulp") || physical_home.is_some_and(|dir| root == dir.join(".pulp"))
+}
+
 fn validate_root_and_links<F: FileSystem>(
     config: &ControlBrokerServiceConfig,
     file_system: &F,
@@ -437,11 +443,7 @@ fn validate_root_and_links<F: FileSystem>(
     // Resolve only HOME, never links inside the installation.
     let home = normalize_absolute(&config.home)?;
     let physical_home = file_system.canonicalize(&home).ok();
-    if install_root == home.join(".pulp")
-        || config.accept_custom_root
-        || physical_home
-            .as_ref()
-            .is_some_and(|root| install_root == root.join(".pulp"))
+    if config.accept_custom_root || is_default_root(&install_root, &home, physical_home.as_deref())
     {
         return Ok(());
     }

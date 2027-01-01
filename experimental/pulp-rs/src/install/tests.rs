@@ -1131,6 +1131,50 @@ fn broker_version_comparison_fails_closed_for_unversioned_release() {
     assert!(error.to_string().contains("cannot compare"));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn missing_broker_recovery_resolves_home_but_not_links_below_it() {
+    use std::os::unix::fs::symlink;
+    let sandbox = tempfile::tempdir().unwrap();
+    let home = sandbox.path().join("real");
+    let alias = sandbox.path().join("alias");
+    let root = home.join(".pulp");
+    fs::create_dir_all(root.join("bin")).unwrap();
+    symlink(&home, &alias).unwrap();
+    let launcher = alias.join(".pulp/bin").join(pulp_basename());
+    fs::write(&launcher, b"launcher").unwrap();
+    let recover = || {
+        let plan = InstallPlan::for_launcher(
+            crate::build_info::control_broker_floor(),
+            launcher.canonicalize().unwrap(),
+        );
+        recover_legacy_control_broker_once_with(
+            &plan,
+            &alias,
+            || Err(CliError::Other("private fetch reached".into())),
+            |_, _| panic!("recovery must stop before activation"),
+        )
+    };
+    let marker = root.join("state/control-broker-legacy-transition.marker");
+    let elsewhere = sandbox.path().join("other");
+    fs::rename(&root, &elsewhere).unwrap();
+    symlink(&elsewhere, &root).unwrap();
+    assert_eq!(recover().unwrap(), LegacyControlBrokerRecovery::NotNeeded);
+    assert!(!marker.exists());
+
+    fs::remove_file(&root).unwrap();
+    fs::rename(&elsewhere, &root).unwrap();
+    assert!(recover()
+        .unwrap_err()
+        .to_string()
+        .contains("private fetch reached"));
+    assert!(marker.is_file());
+    assert_eq!(
+        recover().unwrap(),
+        LegacyControlBrokerRecovery::AlreadyAttempted { succeeded: false }
+    );
+}
+
 #[test]
 fn legacy_transition_recovers_once_for_exact_canonical_release() {
     let home = tempfile::tempdir().unwrap();

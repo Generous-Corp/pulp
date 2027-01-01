@@ -1192,11 +1192,21 @@ fn recover_legacy_control_broker_once_with_installer(
     {
         return Ok(LegacyControlBrokerRecovery::NotNeeded);
     }
-    let canonical_bin = home.join(".pulp").join("bin");
-    if plan.self_path.parent() != Some(canonical_bin.as_path()) {
+    let Some(bin) = plan.self_path.parent() else {
+        return Ok(LegacyControlBrokerRecovery::NotNeeded);
+    };
+    if !bin.ends_with("bin")
+        || !bin.parent().is_some_and(|root| {
+            crate::control_broker_service::is_default_root(
+                root,
+                home,
+                home.canonicalize().ok().as_deref(),
+            )
+        })
+    {
         return Ok(LegacyControlBrokerRecovery::NotNeeded);
     }
-    if canonical_bin.join(control_broker_basename()).is_file() {
+    if bin.join(control_broker_basename()).is_file() {
         return Ok(LegacyControlBrokerRecovery::NotNeeded);
     }
 
