@@ -105,6 +105,10 @@ exact example, full command inventory, MCP listing and explicit CLI-only/live
 control rulings. The separate `controls-offline-reachability` runtime test calls
 the configured CLI and MCP binaries, including a pathless graph catalog call
 through `tools/call`; source text alone cannot establish an enabled route.
+For graph render, use a valid `audio_in` graph without an input WAV and assert
+the render-specific `missing_input` code on both surfaces. Stage one child CLI
+entry that forwards to the configured binary so another build product cannot
+satisfy the MCP test.
 Keep a missing, empty or incomplete inventory and an empty explicit CLI source
 as failing static controls.
 

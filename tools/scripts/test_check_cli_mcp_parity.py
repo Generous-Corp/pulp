@@ -10,6 +10,7 @@ import json
 import os
 import pathlib
 import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -710,6 +711,90 @@ class IntegrationAgainstRealRepo(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             rc = parity.main(["--mode=report", "--no-color", "--repo-root", str(repo)])
         self.assertEqual(rc, 0, f"parity check failed:\n{out.getvalue()}")
+
+
+@unittest.skipIf(os.name == "nt", "source stub executables use POSIX shebangs")
+class RuntimeGraphRenderControls(unittest.TestCase):
+    def test_cli_and_mcp_render_removals_fail_independently(self) -> None:
+        runtime = SCRIPT.parents[2] / "test" / "controls_runtime_reachability.py"
+        with tempfile.TemporaryDirectory() as td:
+            folder = pathlib.Path(td)
+            cli = folder / "build" / "tools" / "cli" / "pulp-cpp"
+            cli.parent.mkdir(parents=True)
+            cli.write_text('''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+fault = os.getenv("CONTROLS_RENDER_FAULT", "")
+if args[:2] == ["audio", "render"]:
+    print("pulp audio render — offline scenario render"); sys.exit(0)
+if args[:3] == ["audio", "validate", "doctor"]:
+    print(json.dumps({"integrated_lufs": None})); sys.exit(2)
+if args[:2] == ["graph", "catalog"]:
+    print(json.dumps({"nodes": []})); sys.exit(0)
+if args[:2] == ["graph", "render"]:
+    with open(args[2], encoding="utf-8") as stream:
+        graph = json.load(stream)
+    assert any(node["type"] == "audio_in" for node in graph["nodes"])
+    assert "--input" not in args
+    if fault == "cli_render_removed":
+        print("Usage: pulp graph <catalog|render> ..."); sys.exit(2)
+    print(json.dumps({"code": "missing_input"})); sys.exit(2)
+if args[:3] == ["music", "drum", "hit"]:
+    print("pulp music drum hit"); sys.exit(0)
+if args[:3] == ["music", "rules", "check"]:
+    print(json.dumps({"code": "file_unreadable"})); sys.exit(1)
+print("unknown command"); sys.exit(2)
+''', encoding="utf-8")
+            mcp = folder / "build" / "tools" / "mcp" / "pulp-mcp"
+            mcp.parent.mkdir(parents=True)
+            mcp.write_text('''#!/usr/bin/env python3
+import json, os, pathlib, subprocess, sys
+fault = os.getenv("CONTROLS_RENDER_FAULT", "")
+child = pathlib.Path(os.environ["PULP_BUILD_DIR"]) / "tools/cli/pulp-cpp"
+for line in sys.stdin:
+    request = json.loads(line)
+    ident = request["id"]
+    if ident == 1:
+        payload = {"tools": [{"name": name} for name in
+                   ("pulp_audio_render", "pulp_audio_validate", "pulp_graph")]}
+    else:
+        if ident == 2: text, is_error = "Error: plugin is required", False
+        elif ident == 3: text, is_error = "loudness unavailable", False
+        else:
+            operation = request["params"]["arguments"]["operation"]
+            if operation == "render" and fault == "mcp_render_removed":
+                text, is_error = "Error: operation is not available through the read-only MCP surface", True
+            else:
+                path = request["params"]["arguments"].get("path", "")
+                call = subprocess.run([str(child), "graph", operation, path, "--json"],
+                                      capture_output=True, text=True, encoding="utf-8", check=False)
+                text, is_error = call.stdout.strip(), call.returncode != 0
+        payload = {"content": [{"type": "text", "text": text}], "isError": is_error}
+    print(json.dumps({"id": ident, "result": payload}), flush=True)
+''', encoding="utf-8")
+            cli.chmod(0o755)
+            mcp.chmod(0o755)
+            # A second build product would win the ordinary MCP resolver's
+            # search order. The harness must select only its matched child.
+            foreign = folder / "build" / "pulp"
+            foreign.write_text('#!/bin/sh\necho foreign-cli\nexit 2\n', encoding="utf-8")
+            foreign.chmod(0o755)
+            command = [sys.executable, str(runtime), "--cli", str(cli), "--mcp", str(mcp),
+                       "--root", str(SCRIPT.parents[2])]
+            for fault, expected_exit, diagnostic in (
+                ("", 0, "controls reachability:"),
+                ("cli_render_removed", 1, "graph render"),
+                ("mcp_render_removed", 1, "MCP graph render route"),
+            ):
+                with self.subTest(fault=fault):
+                    result = subprocess.run(
+                        command, env={**os.environ, "CONTROLS_RENDER_FAULT": fault},
+                        capture_output=True, text=True, encoding="utf-8", timeout=30,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, expected_exit,
+                                     result.stdout + result.stderr)
+                    self.assertIn(diagnostic, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

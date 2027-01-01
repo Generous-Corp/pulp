@@ -1342,7 +1342,7 @@ if(PULP_BUILD_TESTS AND TARGET pulp-cli AND TARGET pulp-mcp)
     add_test(NAME controls-offline-reachability
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/controls_runtime_reachability.py"
             --cli "$<TARGET_FILE:pulp-cli>" --mcp "$<TARGET_FILE:pulp-mcp>"
-            --root "${CMAKE_SOURCE_DIR}" --build-dir "${CMAKE_BINARY_DIR}")
+            --root "${CMAKE_SOURCE_DIR}")
     set_tests_properties(controls-offline-reachability PROPERTIES
         LABELS "cli;mcp;controls" TIMEOUT 90)
 endif()

@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,12 +48,73 @@ def tool_text(response: dict) -> str:
                      if isinstance(item, dict))
 
 
+def make_audio_in_graph(path: Path) -> None:
+    """Same two-channel audio_in -> gain -> audio_out shape as test_cli_shellout.cpp."""
+    nodes = [
+        {"id": 1, "type": "audio_in", "name": "in", "num_input_ports": 0,
+         "num_output_ports": 2, "gain": 1},
+        {"id": 2, "type": "gain", "name": "trim", "num_input_ports": 2,
+         "num_output_ports": 2, "gain": 0.5},
+        {"id": 3, "type": "audio_out", "name": "out", "num_input_ports": 2,
+         "num_output_ports": 0, "gain": 1},
+    ]
+    connections = [
+        {"source_node": source, "source_port": port, "dest_node": destination,
+         "dest_port": port, "feedback": False, "midi": False,
+         "automation": False, "audio_rate_modulation": False, "sidechain": False}
+        for source, destination in ((1, 2), (2, 3)) for port in (0, 1)
+    ]
+    path.write_text(json.dumps({"format_version": 1, "nodes": nodes,
+                                "connections": connections}), encoding="utf-8")
+
+
+def check_cli_graph_render(stdout: str) -> None:
+    try:
+        report = json.loads(stdout)
+    except ValueError as exc:
+        raise AssertionError(f"graph render did not return JSON: {stdout!r}") from exc
+    require(report.get("code") == "missing_input", f"graph render route: {report}")
+
+
+def check_mcp_graph_render(response: dict) -> None:
+    result = response.get("result")
+    require(isinstance(result, dict) and result.get("isError") is True,
+            f"graph render did not return an MCP error result: {response}")
+    content = tool_text(response)
+    try:
+        report = json.loads(content)
+    except ValueError as exc:
+        raise AssertionError(f"MCP graph render route did not return JSON: {content!r}") from exc
+    require(report.get("code") == "missing_input", f"MCP graph render route: {report}")
+
+
+def stage_matched_cli(cli: Path, stage: Path, env: dict[str, str]) -> Path | None:
+    """Give MCP exactly one eligible child CLI, forwarding to the configured binary."""
+    entry = stage / "tools" / "cli" / ("pulp-cpp.exe" if os.name == "nt" else "pulp-cpp")
+    entry.parent.mkdir(parents=True)
+    if os.name == "nt":
+        shutil.copy2(cli, entry)
+        require(digest(entry) == digest(cli), "staged child CLI differs from configured CLI")
+        env["PATH"] = str(cli.parent) + os.pathsep + env.get("PATH", "")
+        marker = None
+    else:
+        marker = stage.parent / "child-cli-invocations.txt"
+        entry.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> " +
+                         shlex.quote(str(marker)) + "\nexec " +
+                         shlex.quote(str(cli)) + ' "$@"\n', encoding="utf-8")
+        entry.chmod(0o755)
+    require(sum(1 for path in stage.rglob("*") if path.is_file()) == 1,
+            "MCP child CLI stage has more than one eligible product")
+    env["PULP_BUILD_DIR"] = str(stage)
+    print(f"MCP child CLI: sole staged entry {entry} -> configured {cli}")
+    return marker
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--mcp", type=Path, required=True)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--build-dir", type=Path, required=True)
     args = parser.parse_args()
     cli, mcp, root = args.cli.resolve(), args.mcp.resolve(), args.root.resolve()
     require(cli.is_file() and mcp.is_file(), "configured CLI/MCP binary is missing")
@@ -67,7 +130,8 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix="pulp-controls-reachability-") as td:
         missing = str(Path(td) / "missing-input.wav")
-        missing_graph = str(Path(td) / "missing-graph.pat")
+        graph_path = Path(td) / "audio-in.pulpgraph"
+        make_audio_in_graph(graph_path)
         missing_rules = str(Path(td) / "missing-rules.json")
         # Each command is invoked as a nested verb, rather than reading its help text.
         require("offline scenario render" in run_cli(cli, root, ["audio", "render", "--help"], 0),
@@ -76,8 +140,8 @@ def main() -> None:
             ["audio", "validate", "doctor", missing, "--loudness", "--json"], 2))
         require("integrated_lufs" in json.dumps(loudness), "loudness handler not reached")
         json.loads(run_cli(cli, root, ["graph", "catalog"], 0))
-        graph = json.loads(run_cli(cli, root, ["graph", "render", missing_graph, "--json"], 1))
-        require(graph.get("code") == "FileUnreadable", f"graph render route: {graph}")
+        check_cli_graph_render(run_cli(cli, root,
+            ["graph", "render", str(graph_path), "--json"], 2))
         require("pulp music drum hit" in run_cli(cli, root,
             ["music", "drum", "hit", "--help"], 0), "drum handler not reached")
         rules = json.loads(run_cli(cli, root,
@@ -89,14 +153,14 @@ def main() -> None:
             ("pulp_audio_render", {}),
             ("pulp_audio_validate", {"operation": "loudness", "file": missing}),
             ("pulp_graph", {"operation": "catalog"}),
-            ("pulp_graph", {"operation": "render", "path": missing_graph}),
+            ("pulp_graph", {"operation": "render", "path": str(graph_path)}),
         ]
         requests.extend({"jsonrpc": "2.0", "id": index, "method": "tools/call",
                          "params": {"name": name, "arguments": params}}
                         for index, (name, params) in enumerate(calls, 2))
-        env = {**os.environ, "PULP_BUILD_DIR": str(args.build_dir.resolve()),
-               "PULP_UPDATE_CHECK_DISABLED": "1"}
+        env = {**os.environ, "PULP_UPDATE_CHECK_DISABLED": "1"}
         env.pop("PULP_CLI_PATH", None)
+        child_marker = stage_matched_cli(cli, Path(td) / "matched-cli", env)
         result = subprocess.run(
             [str(mcp)], input="".join(json.dumps(request) + "\n" for request in requests),
             cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=60,
@@ -117,9 +181,13 @@ def main() -> None:
         require("path is required" not in catalog and "Error:" not in catalog,
                 f"pathless graph catalog refused: {catalog}")
         json.loads(catalog)
-        graph_text = tool_text(by_id[5])
-        require("path is required" not in graph_text and graph_text,
-                f"graph render handler: {graph_text}")
+        check_mcp_graph_render(by_id[5])
+        if child_marker is not None:
+            require(child_marker.is_file(), "MCP never selected the matched child CLI")
+            invocations = child_marker.read_text(encoding="utf-8").splitlines()
+            require(any("graph catalog" in invocation for invocation in invocations) and
+                    any("graph render" in invocation for invocation in invocations),
+                    f"MCP graph calls did not use the matched child CLI: {invocations}")
     print("controls reachability: 6 CLI routes, 3 listed MCP tools, 4 tools/call requests passed")
 
 
