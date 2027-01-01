@@ -45,6 +45,10 @@ functions:
       - CONTENT_MANUAL_RESCAN_KINDS
       - SOURCE_GIT_SHA
       - SOURCE_GIT_DIRTY
+      - PERMISSIONS
+      - MICROPHONE_USAGE
+      - LOCAL_NETWORK_USAGE
+      - AU_SANDBOX_DECLARATION
     creates:
       - ${target}_Core
       - ${target}_VST3
@@ -268,6 +272,9 @@ functions:
       - ACCEPTS_MIDI
       - SOURCES
       - UI
+      - PERMISSIONS
+      - MICROPHONE_USAGE
+      - LOCAL_NETWORK_USAGE
     creates:
       - ${target}_Core
       - ${target}_AUv3

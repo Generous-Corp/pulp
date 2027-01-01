@@ -2383,6 +2383,34 @@ compensation require a host binding and are not silently simulated. Use
 
 **Status**: experimental
 
+Before `audio render` or `audio validate` measures anything, the installed
+launcher or MCP server checks the selected `pulp-cpp` release. If the versions
+differ, exit 2 means the command could not measure. The `--json` and MCP
+responses set `available` to false. The reason names both executables, their
+versions and the next command. Restart an open MCP session and check the
+installed launcher with `pulp doctor --versions --json`. An old server can
+remain in memory after a successful upgrade. Follow the launcher's repair
+instructions only if it still reports a mismatch. When updates are disabled,
+restore the matching binaries from one package. In a source tree, rebuild
+the `pulp-cli` target. A project SDK pin does not change a WAV measurement.
+
+On `probe-timeout`, retry when the machine is less busy. The ten-second
+limit applies to the version check. The launcher lets the render finish.
+`pulp --version` and `pulp -V` print the launcher's version without
+starting the engine, even with `PULP_USE_CPP=1`. Use `pulp version` without
+that override for a diagnostic warning.
+
+To test a different release deliberately, select a checkout build or set
+`PULP_RS_CPP_BINARY` to the engine path for the Rust launcher. Keep the returned
+`release_pair` with the result. It names the launcher and engine that produced
+it. The override still needs a readable `pulp-cpp version`.
+
+If an alternate engine returns an incomplete or contradictory validation
+report, `companion-report-unavailable` means the result cannot be trusted.
+Check the selected engine's JSON against its process exit code. A pass (0)
+or measured failure (1) has `available: true`. An unavailable reading (2)
+has `available: false` and a reason. A WAV summary has no verdict.
+
 Repo-level audio analysis tooling. Manages offline audio model metadata, reads reproducible excerpt bundles, and runs live/offline Audio Scope analysis. The current `excerpt-find` path is a WAV-first deterministic/null-backend ranking scaffold for dataset and evaluation workflows; it does not run semantic text/audio embedding inference yet. This is developer tooling for building datasets and evaluation corpora — not a runtime API.
 
 ```bash
