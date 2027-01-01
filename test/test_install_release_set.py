@@ -212,6 +212,22 @@ esac
         self.assertEqual((self.stage / "undo/pulp").read_bytes(), (self.payload / "pulp").read_bytes())
         self.assertEqual((self.stage / "old/pulp").read_bytes(), self.before[0][2])
 
+    def test_restore_does_not_link_inside_a_new_directory(self):
+        # Occupy the name at the instant of the final link operation.
+        for command in ("ln", "link"):
+            self.executable(self.traps / command, r"""#!/bin/sh
+case "$1" in */.pulp-install/old/pulp) mkdir "$2" || exit 79 ;; esac
+PATH=/usr/bin:/bin
+exec "${0##*/}" "$@"
+""")
+        p = self.fault_at_move("pulp-mcp")
+        destination = self.dest / "pulp"
+        self.assertTrue(destination.is_dir(), p.stderr)
+        self.assertEqual(list(destination.iterdir()), [])
+        self.assertIn(str(self.stage / "undo"), p.stderr)
+        self.assertEqual((self.stage / "old/pulp").read_bytes(), self.before[0][2])
+        self.assertEqual((self.stage / "undo/pulp").read_bytes(), (self.payload / "pulp").read_bytes())
+
     def test_flushes_before_swap_and_before_cleanup(self):
         self.executable(self.traps / "sync", r"""#!/bin/sh
 cd "$PULP_INSTALL_DIR/.pulp-install" || exit 3
@@ -273,6 +289,26 @@ cat state >> "$HOME/order"
         self.assertEqual(shlex.split(p.stderr.splitlines()[-1]), ["rmdir", str(marker)])
         self.assertEqual((self.stage / "old/pulp").read_bytes(), self.before[0][2])
         marker.rmdir()
+        self.assertEqual(self.install().returncode, 0)
+
+    def test_retry_must_flush_before_removing_backups(self):
+        self.assertEqual(self.fault_at_move("pulp-mcp", "committed").returncode, -9)
+        prior = self.identities()
+        owner = (self.stage / "pid").read_bytes()
+        self.executable(self.traps / "sync", r"""#!/bin/sh
+cat "$PULP_INSTALL_DIR/.pulp-install/state" >> "$HOME/retry-states"
+exit 75
+""")
+        refused = self.install()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual((self.home / "retry-states").read_bytes(), b"committed\n")
+        self.assertIn("Cannot flush the previous installation", refused.stderr)
+        self.assertEqual((self.stage / "pid").read_bytes(), owner)
+        self.assertFalse((self.stage / "retiring").exists())
+        self.assertEqual(self.identities(), prior)
+        for name, original in zip(TOOLS, self.before):
+            self.assertEqual((self.stage / "old" / name).read_bytes(), original[2])
+        self.executable(self.traps / "sync", "#!/bin/sh\nexit 0\n")
         self.assertEqual(self.install().returncode, 0)
 
     def test_killed_after_commit_allows_retry(self):
@@ -416,14 +452,20 @@ exit 127
                 targets.write_text("add_library(Pulp::platform STATIC IMPORTED)\n", encoding="utf-8")
                 number = "1.309.0" if state == "package-version" else VERSION
                 package.write_text(f'set(PACKAGE_VERSION "{number}")\n', encoding="utf-8")
-                for path in {"incomplete": (targets, package), "no-targets": (targets,),
-                             "no-version-file": (package,), "marker-only": (config,),
-                             "no-marker": (marker,)}.get(state, ()):
-                    path.unlink()
-                if state in ("empty-config", "only-comment"):
-                    config.write_bytes(b"" if state == "empty-config" else b"# PulpTargets.cmake\n")
+                if state == "empty-config":
+                    config.write_bytes(b"")
+                if state == "only-comment":
+                    config.write_text("# PulpTargets.cmake\n", encoding="utf-8")
                 if state == "empty-targets":
                     targets.write_bytes(b"")
+                if state in ("incomplete", "no-targets"):
+                    targets.unlink()
+                if state in ("incomplete", "no-version-file"):
+                    package.unlink()
+                if state == "marker-only":
+                    config.unlink()
+                if state == "no-marker":
+                    marker.unlink()
                 pin = self.home / "pulp.toml"
                 pin.write_text('sdk_version = "1.309.0"\n', encoding="utf-8")
                 prior = {f: f.read_bytes() for f in (config, marker, targets, package) if f.exists()}

@@ -85,234 +85,6 @@ function Confirm-PulpArchive($Archive, $Name, $Sums) {
 
 # ── Install ──────────────────────────────────────────────────────────────────
 
-# Run native probes directly, with closed stdin and no shell/file associations.
-# In particular, do not let a development override identify a different CLI.
-function Get-PulpToolVersion($Path, $Flag) {
-    $Proc = New-Object System.Diagnostics.Process
-    $Info = $Proc.StartInfo
-    $Info.FileName = $Path
-    $Info.Arguments = $Flag
-    $Info.WorkingDirectory = Split-Path -Parent $Path
-    $Info.UseShellExecute = $false
-    $Info.CreateNoWindow = $true
-    $Info.RedirectStandardInput = $true
-    $Info.RedirectStandardOutput = $true
-    $Info.RedirectStandardError = $true
-    $Info.EnvironmentVariables.Remove("PULP_USE_CPP")
-    $Info.EnvironmentVariables.Remove("PULP_RS_CPP_BINARY")
-    $Info.EnvironmentVariables.Remove("PULP_RS_CLI_VERSION")
-    $Info.EnvironmentVariables.Remove("PULP_UPGRADE_INSTALL_TARBALL_DIR")
-    $Info.EnvironmentVariables["PULP_UPDATE_CHECK_DISABLED"] = "1"
-    $Info.EnvironmentVariables["PULP_NO_UPDATE_CHECK"] = "1"
-    $Info.EnvironmentVariables["PULP_HOME"] = Join-Path (Split-Path -Parent $Info.WorkingDirectory) ".version-home"
-    try {
-        [void]$Proc.Start()
-        $Proc.StandardInput.Close()
-        $OutputTask = $Proc.StandardOutput.ReadToEndAsync()
-        $ErrorTask = $Proc.StandardError.ReadToEndAsync()
-        if (-not $Proc.WaitForExit(30000)) {
-            $Proc.Kill()
-            throw "Version check timed out"
-        }
-        if (!$OutputTask.Wait(1000) -or !$ErrorTask.Wait(1000)) {
-            throw "Version check failed to close its output"
-        }
-        if ($Proc.ExitCode -ne 0) {
-            $Detail = ($ErrorTask.Result -replace '\p{Cc}+', ' ').Trim()
-            if (!$Detail -and $Proc.ExitCode -eq -1073741515) { $Detail = "A required DLL could not load" }
-            throw "Version check failed ($($Proc.ExitCode)) $($Detail.Substring(0, [Math]::Min(768, $Detail.Length)))"
-        }
-        return ($OutputTask.Result -split "\r?\n")[0]
-    } catch {
-        throw "Cannot check $Path. No tools were replaced. $_"
-    } finally {
-        $Proc.Dispose()
-    }
-}
-
-function Confirm-PulpReleaseSet($Folder, $Target) {
-    $Number = $Target -replace '^v', ''
-    if ($Number -notmatch '^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?\z') {
-        throw "Invalid Pulp release tag '$Target'. No tools were replaced."
-    }
-    $Layout = [version]($Number -replace '[-+].*$', '')
-    # Older pinned releases added the native engine, then the MCP server.
-    $Entries = @(Get-ChildItem -LiteralPath $Folder -Force -Name)
-    $Tools = @("pulp.exe")
-    if ($Layout -ge [version]'0.78.0' -or $Entries -contains "pulp-cpp.exe") { $Tools += "pulp-cpp.exe" }
-    if ($Layout -ge [version]'0.102.0' -or $Entries -contains "pulp-mcp.exe") { $Tools += "pulp-mcp.exe" }
-    foreach ($Name in $Tools) {
-        $Item = Get-Item -LiteralPath (Join-Path $Folder $Name) -ErrorAction SilentlyContinue
-        if (!$Item -or $Item.PSIsContainer -or !$Item.Length -or
-            ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw "Missing or unusable $Name. No tools were replaced. Retry with a complete Pulp CLI archive."
-        }
-    }
-    if ($Layout -ge [version]'1.310.0' -and
-        (Get-PulpToolVersion (Join-Path $Folder "pulp.exe") "--version") -cne $Number) {
-        throw "pulp.exe does not match release $Number. No tools were replaced."
-    }
-    if ($Tools -contains "pulp-cpp.exe" -and
-        (Get-PulpToolVersion (Join-Path $Folder "pulp-cpp.exe") "version") -cne "Pulp SDK version: $Number") {
-        throw "pulp-cpp.exe does not match release $Number. No tools were replaced."
-    }
-    if ($Tools -contains "pulp-mcp.exe" -and
-        (Get-PulpToolVersion (Join-Path $Folder "pulp-mcp.exe") "--version") -cne "pulp-mcp $Number") {
-        throw "pulp-mcp.exe does not match release $Number. No tools were replaced."
-    }
-}
-
-# A fixed, exclusively created staging directory also protects the backups
-# from a concurrent install or a retry after an incomplete restore.
-function Remove-PulpStage($Stage) {
-    $Retired = "$Stage-$([Guid]::NewGuid())"
-    [IO.Directory]::Move($Stage, $Retired)
-    Remove-Item -LiteralPath $Retired -Recurse -Force
-}
-
-function Sync-PulpFile($Path) {
-    $stream = [IO.File]::Open($Path, 'Open', 'ReadWrite', 'ReadWrite')
-    try { $stream.Flush($true) } finally { $stream.Dispose() }
-}
-
-function Install-PulpFiles($Source, $Destination) {
-    $Stage = Join-Path $Destination '.pulp-install'
-    if (Test-Path -LiteralPath $Stage) {
-        if (([IO.File]::GetAttributes($Stage) -band [IO.FileAttributes]::ReparsePoint) -or
-            ![IO.File]::Exists("$Stage\pid") -or
-            ([IO.File]::GetAttributes("$Stage\pid") -band [IO.FileAttributes]::ReparsePoint) -or
-            [IO.File]::ReadAllText("$Stage\pid") -cnotmatch '^pulp-v1 ([1-9][0-9]*)\z') {
-            throw "Cannot verify ownership of $Stage. Preserve it and choose another PULP_INSTALL_DIR."
-        }
-        $OwnerId = [int]$Matches[1]
-        if (Get-Process -Id $OwnerId -ErrorAction SilentlyContinue) {
-            throw "Pulp installer $OwnerId is running. Wait before retrying."
-        }
-        if ((Test-Path -LiteralPath "$Stage\state") -or (Test-Path -LiteralPath "$Stage\old")) {
-            try {
-                $saved = [IO.File]::ReadAllText("$Stage\plan.json") | ConvertFrom-Json
-                if (!$saved -or !$saved[0].Path -or [IO.File]::ReadAllText("$Stage\state") -cne 'committed') { throw "Unverified state" }
-            } catch {
-                throw "Interrupted installation. Preserve $Stage. Stop updates and inspect plan.json, old and undo. For moved files still matching SHA256, restore backups or remove additions. Keep changed files and any unclear plan."
-            }
-        }
-        try { New-Item -ItemType Directory -Path "$Stage\retiring" -ErrorAction Stop | Out-Null } catch {
-            throw "Stale cleanup marker. Saved files remain in $Stage. Stop installers. Before retrying run [IO.Directory]::Delete('$($Stage.Replace("'", "''"))\retiring')"
-        }
-        if ([IO.File]::ReadAllText("$Stage\pid") -cne "pulp-v1 $OwnerId") { throw "Installer changed. Retry." }
-        Remove-PulpStage $Stage
-    }
-    New-Item -ItemType Directory -Path $Stage -ErrorAction Stop | Out-Null
-    [IO.File]::WriteAllText("$Stage\pid", "pulp-v1 $PID")
-    $Plan = @()
-    $Swapping = $false
-    $RestoreFailed = $false
-    try {
-        # Inspect parents before children and install the three CLI tools in order.
-        $Items = Get-ChildItem -LiteralPath $Source -Recurse -Force | Sort-Object @{
-            Expression = {
-                if ($_.PSIsContainer) { 0 }
-                elseif ($_.Name -eq 'pulp.exe') { 2 }
-                elseif ($_.Name -eq 'pulp-cpp.exe') { 3 }
-                elseif ($_.Name -eq 'pulp-mcp.exe') { 4 }
-                else { 1 }
-            }
-        }, FullName
-        foreach ($Item in $Items) {
-            $Name = $Item.FullName.Substring($Source.Length + 1)
-            $Live = Join-Path $Destination $Name
-            $New = Join-Path "$Stage\new" $Name
-            $Old = Join-Path "$Stage\old" $Name
-            try {
-                $Previous = Get-Item -LiteralPath $Live -Force -ErrorAction Stop
-            } catch [System.Management.Automation.ItemNotFoundException] {
-                $Previous = $null
-            }
-            if ($Live -eq $Stage -or ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                ($Previous -and (($Previous.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                    $Previous.PSIsContainer -ne $Item.PSIsContainer))) {
-                throw "Unsafe destination $Live. Move the link aside or choose another PULP_INSTALL_DIR."
-            }
-            if ($Item.PSIsContainer) {
-                if ($Previous) { continue }
-            } else {
-                if ($Previous) {
-                    try {
-                        [IO.File]::Open($Live, 'Open', 'ReadWrite', 'ReadWrite').Dispose()
-                    } catch {
-                        throw "Cannot open $Live for replacement. Close any running Pulp tools and retry. $_"
-                    }
-                }
-                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($New))
-                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Old))
-                [IO.File]::Copy($Item.FullName, $New)
-            }
-            $Plan += [pscustomobject]@{
-                Path = $Live; Staged = $New; Backup = $Old; Undo = "$Stage\undo\$Name"
-                Directory = $Item.PSIsContainer; Exists = [bool]$Previous
-                SHA256 = if (!$Item.PSIsContainer) { (Get-FileHash -LiteralPath $New -Algorithm SHA256).Hash }
-            }
-        }
-        ConvertTo-Json -InputObject $Plan | Set-Content -LiteralPath "$Stage\plan.json" -Encoding UTF8
-        [IO.File]::WriteAllText("$Stage\state", "swapping")
-        Sync-PulpFile "$Stage\plan.json"
-        Sync-PulpFile "$Stage\state"
-        $Swapping = $true
-        foreach ($Step in $Plan) {
-            try {
-                if ($Step.Directory) {
-                    [void][IO.Directory]::CreateDirectory($Step.Path)
-                } elseif ($Step.Exists) {
-                    [IO.File]::Replace($Step.Staged, $Step.Path, $Step.Backup)
-                    Sync-PulpFile $Step.Backup
-                } else {
-                    [IO.File]::Move($Step.Staged, $Step.Path)
-                }
-            } catch {
-                throw "Cannot replace $($Step.Path). Close any running Pulp tools and retry. $_"
-            }
-        }
-        [IO.File]::WriteAllText("$Stage\done", "committed")
-        [IO.File]::Replace("$Stage\done", "$Stage\state", "$Stage\prior-state")
-        Sync-PulpFile "$Stage\state"
-        $Swapping = $false
-    } finally {
-        # PowerShell runs finally on Ctrl+C. Use the actual rename results
-        # so a stop just after a move cannot skip that file during rollback.
-        if ($Swapping -and [IO.File]::ReadAllText("$Stage\state") -eq "committed") {
-            $RestoreFailed = $true
-        } elseif ($Swapping) {
-            for ($Index = $Plan.Count - 1; $Index -ge 0; $Index--) {
-                $Step = $Plan[$Index]
-                try {
-                    if ($Step.Directory) {
-                        if ([IO.Directory]::Exists($Step.Path)) { [IO.Directory]::Delete($Step.Path) }
-                    } elseif (![IO.File]::Exists($Step.Staged) -or [IO.File]::Exists($Step.Backup)) {
-                        if ([IO.File]::Exists($Step.Path)) {
-                            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Step.Undo))
-                            [IO.File]::Move($Step.Path, $Step.Undo)
-                            if (([IO.File]::GetAttributes($Step.Undo) -band [IO.FileAttributes]::ReparsePoint) -or
-                                (Get-FileHash -LiteralPath $Step.Undo -Algorithm SHA256).Hash -ne $Step.SHA256) {
-                                [IO.File]::Move($Step.Undo, $Step.Path)
-                                throw "Leaving changed file $($Step.Path) in place."
-                            }
-                        }
-                        if ($Step.Exists) { [IO.File]::Move($Step.Backup, $Step.Path) }
-                    }
-                } catch {
-                    $RestoreFailed = $true
-                    [Console]::Error.WriteLine("Cannot restore $($Step.Path). $_")
-                }
-            }
-        }
-        if ($RestoreFailed) {
-            [Console]::Error.WriteLine("Restore incomplete. Preserve current files and both $Stage\old and $Stage\undo.")
-        } else {
-            Remove-PulpStage $Stage
-        }
-    }
-}
-
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "pulp-install-$(Get-Random)"
 New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
 
@@ -343,25 +115,25 @@ try {
         throw "This release has no SHA256SUMS file, so its download cannot be checked. Install a newer release, or set PULP_ALLOW_UNVERIFIED=1 to install it anyway."
     }
 
-    $ExpectedRelease = if ($Version -eq "latest") { $Release.tag_name } else { $Version }
-    $VerifyDir = Join-Path $TmpDir "verify"
-    Expand-Archive -LiteralPath $ZipPath -DestinationPath $VerifyDir
-    Confirm-PulpReleaseSet $VerifyDir $ExpectedRelease
-
     # Create install directory
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 
     Write-Host "Extracting to $InstallDir..."
-    Install-PulpFiles $VerifyDir $InstallDir
+    Expand-Archive -Path $ZipPath -DestinationPath $InstallDir -Force
 
-    # Avoid launching the installed binary with developer overrides or open stdin.
+    # Verify
     $PulpExe = Join-Path $InstallDir "pulp.exe"
-    Write-Host "Installed Pulp release $ExpectedRelease at $PulpExe." -ForegroundColor Green
+    if (Test-Path $PulpExe) {
+        # Windows PowerShell 5 turns redirected stderr into a terminating error
+        # under "Stop". A CLI that refuses --version (up to v1.309.0) must not
+        # end the installation here, before PATH is set.
+        try { $InstalledVersion = & $PulpExe --version 2>$null } catch { $InstalledVersion = $null }
+        if (-not $InstalledVersion) { $InstalledVersion = "unknown" }
+        Write-Host "Installed: pulp $InstalledVersion" -ForegroundColor Green
+    }
 
     $PulpMcpExe = Join-Path $InstallDir "pulp-mcp.exe"
-    $HasServer = (Test-Path -LiteralPath (Join-Path $VerifyDir "pulp-mcp.exe") -PathType Leaf) -and
-        (Test-Path -LiteralPath $PulpMcpExe -PathType Leaf)
-    if ($HasServer -and (-not $NoModifyPath)) {
+    if ((Test-Path $PulpMcpExe) -and (-not $NoModifyPath)) {
         $PulpRegistryKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Software\Pulp")
         try {
             $CurrentUserMcp = [Environment]::GetEnvironmentVariable("PULP_MCP_BINARY", "User")
@@ -385,7 +157,7 @@ try {
         } finally {
             $PulpRegistryKey.Dispose()
         }
-    } elseif ($HasServer -and $NoModifyPath) {
+    } elseif ((Test-Path $PulpMcpExe) -and $NoModifyPath) {
         Write-Host "Set PULP_MCP_BINARY=$PulpMcpExe before starting Claude Code"
     }
 } finally {
@@ -410,7 +182,6 @@ if (-not $NoModifyPath) {
 Write-Host ""
 Write-Host "Pulp CLI installed successfully!" -ForegroundColor Green
 Write-Host "This installed Pulp only; it did not install Shipyard or GitHub CLI (gh)."
-Write-Host "The Windows installer installs the CLI only. Run pulp sdk status to check SDKs."
 Write-Host ""
 Write-Host "Get started:"
 Write-Host "  pulp create MyPlugin        # create your first plugin"
