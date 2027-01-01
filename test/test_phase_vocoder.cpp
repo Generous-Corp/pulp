@@ -160,8 +160,7 @@ TEST_CASE("PhaseVocoder time-stretch honors the exact length contract at the edg
     }
 }
 
-TEST_CASE("PhaseVocoder unity stretch preserves the complete signal",
-          "[signal][phasevocoder]") {
+TEST_CASE("PhaseVocoder unity stretch preserves the complete signal", "[signal][phasevocoder]") {
     for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
         CAPTURE(rate);
         auto input = sine(997.0, rate, static_cast<std::size_t>(rate) + 137);
@@ -175,8 +174,7 @@ TEST_CASE("PhaseVocoder unity stretch preserves the complete signal",
     }
 }
 
-TEST_CASE("PhaseVocoder short pitch shifts preserve the input",
-          "[signal][phasevocoder]") {
+TEST_CASE("PhaseVocoder short pitch shifts preserve the input", "[signal][phasevocoder]") {
     PhaseVocoder pv;
     for (const std::size_t size : {0u, 1u, 511u, 2047u}) {
         const auto input = sine(997.0, 48000.0, size);
@@ -187,14 +185,13 @@ TEST_CASE("PhaseVocoder short pitch shifts preserve the input",
     }
 }
 
-TEST_CASE("PhaseVocoder nonfinite samples do not enter phase history",
-          "[signal][phasevocoder]") {
+TEST_CASE("PhaseVocoder nonfinite samples do not enter phase history", "[signal][phasevocoder]") {
     PhaseVocoder pv;
     auto clean = sine(997.0, 48000.0, 8192);
     clean[100] = 0.0f;
-    for (const float fault : {std::numeric_limits<float>::quiet_NaN(),
-                              std::numeric_limits<float>::infinity(),
-                              -std::numeric_limits<float>::infinity()}) {
+    for (const float fault :
+         {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+          -std::numeric_limits<float>::infinity()}) {
         auto input = clean;
         input[100] = fault;
         for (const double factor : {0.5, 1.0, 1.5, 2.0}) {

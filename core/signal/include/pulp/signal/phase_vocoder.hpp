@@ -167,11 +167,12 @@ public:
         return resample_linear(stretched, input.size());
     }
 
-private:
+  private:
     static std::vector<SampleType> finite_copy(const std::vector<SampleType>& input) {
         auto output = input;
         for (auto& sample : output)
-            if (!std::isfinite(sample)) sample = SampleType{0};
+            if (!std::isfinite(sample))
+                sample = SampleType{0};
         return output;
     }
 
