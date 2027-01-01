@@ -2515,8 +2515,8 @@ Digital zero has a measured negative-infinity dB reading without a numeric field
 the 100 ms before them; silence padding after a signal counts as no growth.
 `mono_collapse` fails stereo files with identical channels, intended or not.
 Missing or incomplete WAVs keep typed unavailable facts; a digest means all bytes were read.
-The launcher checks the engine version before `validate gate`. Explicit override
-reports cover `doctor` and `compare` only.
+The launcher checks the engine version first. An explicit JSON override adds
+`release_pair`; only `doctor` and `compare` get the launcher's extra verdict checks.
 
 **`pulp audio formats --json`** prints one object with a `readers` array and a
 `writers` array, one entry per registered handler in registration order:
