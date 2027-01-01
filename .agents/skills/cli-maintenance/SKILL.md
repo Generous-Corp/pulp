@@ -4974,6 +4974,14 @@ control, and event edge observations. Keep their `edge_kind` and
 
 ### SignalGraph notation tools
 
+For `graph render --stems`, the CLI stages every stereo WAV beside the final
+destination and publishes with hard links that refuse replacement. A late
+collision can leave some names published, and a competing writer may replace
+one afterward. Keep text and JSON errors explicit about the paths linked before
+failure and the failed destination; only exit 0 confirms a complete set. The
+destination filesystem must support hard links. Exercise a late mix collision
+through the test-only interleaving and keep the other writer's mix intact.
+
 `graph catalog` needs no file. `.pat` inputs use the public graph-patch parser;
 `validate` and `fmt --notation` use strict saved-edge validation. Keep diagnostic
 fields and codes identical across the public C++ API, CLI and MCP. Application

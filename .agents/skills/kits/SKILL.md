@@ -23,6 +23,11 @@ Kits are valuable because:
 
 `pulp kit ...` is for local or external Pulp-native artifacts that may transform a project, install files, or introduce executable source. The workflow is inspect, plan, verify, approve, apply.
 
+`pulp graph render --stems --output MIX.wav` writes local WAV files at the
+selected paths, including paths inside a project. It does not create or apply
+a kit or change project configuration. Keep the inspect, plan and verify steps
+for an actual kit.
+
 Trust rules:
 
 - metadata commands never run package CMake, JavaScript, scripts, dynamic libraries, remote search, or content installers;

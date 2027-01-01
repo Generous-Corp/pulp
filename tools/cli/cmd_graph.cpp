@@ -68,7 +68,9 @@ void usage() {
         << "diff: pulp graph diff <before.pulpgraph> <after.pulpgraph> [--json]; compares two "
            "saved-identity documents by logical node identity (read-only)\n";
     std::cout << "render: --input file.wav (required when the graph has audio_in) "
-                 "[--output out.wav] [--frames N]; reports frames, sample_rate and peak\n";
+                 "[--output out.wav] [--frames N] [--stems]; --stems requires --output "
+                 "and one audio_out with stereo channel pairs; writes one WAV per pair "
+                 "and their stereo sum\n";
     std::cout << "report: [--sample-rate 48000] [--max-block-size 512] [--block-size N] "
                  "[--measure-blocks 16] (always JSON)\n";
     std::cout << "probe: --input file.wav --source-node NAME --source-port NAME "

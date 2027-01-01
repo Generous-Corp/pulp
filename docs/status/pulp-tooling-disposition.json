@@ -2528,6 +2528,10 @@
             "kind": "option"
           },
           {
+            "name": "--stems",
+            "kind": "flag"
+          },
+          {
             "name": "--saved-identity",
             "kind": "flag"
           },
