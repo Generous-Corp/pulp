@@ -444,7 +444,10 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     update), which clears the verdict and reruns the checks. Nothing is closed
     or reopened, and the repair obeys the window, so a persistently red head is
     retried once per window. Without the variable a dead standing PR fails the
-    run (`stale-defer`, exit 1). A draft (an explicit release hold) or an
+    run (`stale-defer`, exit 1), except when main has pending capability
+    counters and the rebuilt head carries a new, confirmed assignment. That
+    assignment refresh replaces the dead or red head even without the opt-in.
+    A draft (an explicit release hold) or an
     unreadable state fails the run the same way and is never pushed to.
     The workflow also runs on the bump PR's `dequeued` event and on a non-green
     completion of a workflow reporting its required checks (`workflow_run`,

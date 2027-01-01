@@ -1668,7 +1668,7 @@ def _commit_bump(repo: Path, message: str, now: int) -> str:
 def _update_standing_pr(
     repo: Path, config: Config, *, remote: str, number: str, tip: str,
     plan: list[Assignment], base: str, head: str, state: str | None,
-    pending: bool, stale: bool, needs_assignment: bool, window: int,
+    pending: bool, stale: bool, needs_assignment: bool, heal_stale: bool, window: int,
     release_now: bool, now: int, report: dict[str, str] | None,
 ) -> str:
     """Bring the standing bump PR's branch up to the bump built on `head`.
@@ -1706,7 +1706,7 @@ def _update_standing_pr(
         return "pending-counters" if assignment_failed else "stale-wait"
 
     current = _standing_bump_is_current(repo, tip, head, edited, message)
-    if current and state == "progressing" and not (assignment_failed and release_now):
+    if current and state == "progressing":
         return "pending-counters" if assignment_failed else "stale-wait"
     age = _tip_age_minutes(repo, tip, now)
     rises = (not current) and _plan_rises_above_tip(repo, config, plan, tip)
@@ -1729,6 +1729,8 @@ def _update_standing_pr(
         return "stale-wait"
     if latest not in ("progressing", "dead", "red"):
         return "stale-defer"
+    if latest in ("dead", "red") and not heal_stale and not (stale or new_assignment):
+        return "pending-counters" if assignment_failed else "stale-defer"
     pushed = _git(repo, "push", "--porcelain",
                   f"--force-with-lease=refs/heads/{BUMP_BRANCH}:{tip}",
                   remote, f"HEAD:refs/heads/{BUMP_BRANCH}", check=False)
@@ -1788,7 +1790,7 @@ def _drive_standing_pr(
     return _update_standing_pr(
         repo, config, remote=remote, number=number, tip=tip, plan=plan,
         base=base, head=head, state=state, pending=pending,
-        stale=stale, needs_assignment=needs_assignment, window=window,
+        stale=stale, needs_assignment=needs_assignment, heal_stale=heal_stale, window=window,
         release_now=release_now, now=now, report=report)
 
 
@@ -1994,7 +1996,7 @@ def apply_via_pr(
             report=status_report)
         draft_hold = (status in ("stale-defer", "arm-failed")
                       and status_report.get("reason") == "the bump PR is a draft")
-        if (status not in ("pr-updated", "exhausted", "pending-counters", "body-reconcile-failed")
+        if (status not in ("pr-updated", "exhausted", "body-reconcile-failed")
                 and tip is not None and not draft_hold
                 and (status_report.get("state")
                      or _bump_pr_liveness(repo, existing)[0]) != "queued"):

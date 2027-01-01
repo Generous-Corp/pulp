@@ -1778,6 +1778,23 @@ elif "--require-assigned" in sys.argv:
         self._check_assignment(work, 0)
         self.assertEqual(self._branch_cmake_version(val.BUMP_BRANCH), "0.2.0")
 
+    def _check_pending_assignment_repairs_dead_head_without_heal(self, **dead):
+        work, tip = self._merge_header_after_cut()
+        fake = _FakeGh(open_prs=1, covers=False, armed=False, **dead)
+        status, _ = self._drain(fake, heal_stale=False, coalesce_window=120,
+                                now=self._tip_time() + 60)
+        self.assertEqual(status, "pr-updated")
+        self.assertNotEqual(self._tip(), tip)
+        _git(work, "fetch", "-q", "origin", val.BUMP_BRANCH)
+        _git(work, "checkout", "-q", "--detach", "FETCH_HEAD")
+        self._check_assignment(work, 0)
+
+    def test_pending_assignment_repairs_ejected_head_without_heal(self):
+        self._check_pending_assignment_repairs_dead_head_without_heal(ejected=True)
+
+    def test_pending_assignment_repairs_hold_head_without_heal(self):
+        self._check_pending_assignment_repairs_dead_head_without_heal(hold=True)
+
     def _edit_build_settings(self, work):
         _git(work, "checkout", "-q", "--detach", "origin/main")
         with (work / "CMakeLists.txt").open("a", encoding="utf-8") as out:
@@ -1799,7 +1816,7 @@ elif "--require-assigned" in sys.argv:
 
     def test_failed_assignment_alone_keeps_tip(self):
         _, tip = self._merge_header_after_cut(fail_assignment=True)
-        fake = _FakeGh(open_prs=1, covers=False)
+        fake = _FakeGh(open_prs=1, covers=False, body=self._message(tip))
         status, plan = self._drain(fake, coalesce_window=120, now=self._tip_time() + 60)
         self.assertEqual(status, "pending-counters")
         self.assertEqual(self._tip(), tip)
@@ -1816,15 +1833,31 @@ elif "--require-assigned" in sys.argv:
     def test_unconfirmed_assignment_keeps_unrelated_edit_inside_window(self):
         work, tip = self._merge_header_after_cut()
         self._edit_build_settings(work)
-        fake = _FakeGh(open_prs=1, covers=False)
+        fake = _FakeGh(open_prs=1, covers=False, body=self._message(tip))
         with unittest.mock.patch.object(val, "_pending_capabilities", side_effect=[True, None]):
             status, _ = self._drain(fake, coalesce_window=120, now=self._tip_time() + 60)
         self.assertEqual(status, "pending-counters")
         self.assertEqual(self._tip(), tip)
         self.assertEqual(fake.body_writes(), 0)
 
-    def test_failed_assignment_allows_release_now(self):
-        self._check_failed_assignment_update(release_now=True)
+    def test_failed_assignment_release_now_keeps_current_head(self):
+        _, tip = self._merge_header_after_cut(fail_assignment=True)
+        fake = _FakeGh(open_prs=1, covers=False, body=self._message(tip))
+        status, _ = self._drain(fake, release_now=True, now=self._tip_time() + 60)
+        self.assertEqual(status, "pending-counters")
+        self.assertEqual(self._tip(), tip)
+
+    def test_failed_assignment_allows_changed_release_now(self):
+        self._check_failed_assignment_update(major=True, release_now=True)
+
+    def test_pending_counters_reconciles_stale_description(self):
+        _, tip = self._merge_header_after_cut(fail_assignment=True)
+        fake = _FakeGh(open_prs=1, covers=False, body="stale description")
+        status, _ = self._drain(fake, now=self._tip_time() + 60)
+        self.assertEqual(status, "pending-counters")
+        self.assertEqual(self._tip(), tip)
+        self.assertEqual(fake.body_writes(), 1)
+        self.assertEqual(val._marker_line(fake.body), val._marker_line(self._message(tip)))
 
     def test_failed_assignment_allows_level_rise(self):
         self._check_failed_assignment_update(major=True)
@@ -1879,6 +1912,20 @@ elif "--require-assigned" in sys.argv:
             self.assertEqual(self._drain(fake)[0], "stale-wait")
         self.assertEqual(self._tip(), tip)
         self.assertFalse(fake.did("api", "--method", "PATCH"))
+
+    def test_dead_or_red_during_rebuild_requires_heal_or_assignment(self):
+        self.assertEqual(self._drain(_FakeGh(open_prs=0))[0], "pr-opened")
+        tip = self._tip()
+        self._land("major", "core/runtime/src/baz.cpp", "feat: breaking",
+                   "Version-Bump: sdk=major")
+        for latest in ("dead", "red"):
+            fake = _FakeGh(open_prs=1, covers=False, body=self._message(tip))
+            with self.subTest(latest=latest), unittest.mock.patch.object(
+                    val, "_bump_pr_liveness", side_effect=[("progressing", "pending"),
+                                                          (latest, "new failure")]):
+                self.assertEqual(self._drain(fake, heal_stale=False, release_now=True)[0],
+                                 "stale-defer")
+            self.assertEqual(self._tip(), tip)
 
     def test_queued_covering_head_keeps_its_description(self):
         self.assertEqual(self._drain(_FakeGh())[0], "pr-opened")
