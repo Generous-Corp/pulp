@@ -1,8 +1,15 @@
+#include "host_track_info_state.hpp"
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log.hpp>
 
 #include <algorithm>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <span>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace pulp::format {
 
@@ -264,6 +271,123 @@ void Processor::process_f64_via_f32_process_buffers(
         const auto& scratch = f64_fallback_output_bus_scratch_[i];
         copy_f32_to_f64(bus.buffer, scratch.view().slice(0, bus.num_samples()));
     }
+}
+
+// ── What the host says about itself and the track ───────────────────────────
+// Storage and string clean-up are in host_track_info.cpp.
+
+namespace {
+
+std::optional<std::string> sanitized(const std::optional<std::string>& text) {
+    if (!text)
+        return std::nullopt;
+    return sanitize_host_string(*text);
+}
+
+} // namespace
+
+HostTrackInfo Processor::host_track_info() const {
+    const auto state = detail::find_state(this);
+    if (!state)
+        return {};
+    std::lock_guard<std::mutex> lock(state->mutex);
+    return state->info;
+}
+
+HostTrackInfoSubscription
+Processor::subscribe_host_track_info(std::function<void(const HostTrackInfo&)> callback) {
+    if (!callback)
+        return {};
+    auto state = detail::obtain_state(this);
+    auto held = std::make_shared<std::function<void(const HostTrackInfo&)>>(std::move(callback));
+    std::lock_guard<std::mutex> lock(state->mutex);
+    const auto id = state->next_id++;
+    state->listeners.push_back({id, std::move(held)});
+    return {state, id};
+}
+
+bool Processor::set_host_track_info(HostTrackInfo info) {
+    info.name = sanitized(info.name);
+    info.index_namespace = sanitized(info.index_namespace);
+
+    // `state` lasts for the whole delivery, so a callback that destroys a
+    // subscription or reads the value back stays valid. Values are delivered one
+    // at a time, so the newest is always heard last.
+    const auto state = detail::obtain_state(this);
+    std::lock_guard<std::recursive_mutex> delivery(state->delivery_mutex);
+    std::uint64_t generation = 0;
+    std::vector<detail::HostTrackInfoState::Listener<HostTrackInfo>> listeners;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->info == info)
+            return false;
+        state->info = info;
+        generation = ++state->generation;
+        listeners = state->listeners;
+    }
+
+    on_host_track_info_changed(info);
+    for (const auto& listener : listeners) {
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            // A callback that published a newer value has delivered it to
+            // everyone, so stop handing out the older one.
+            if (state->generation != generation)
+                break;
+            if (state->find(state->listeners, listener.id) == state->listeners.end())
+                continue;
+        }
+        (*listener.callback)(info);
+    }
+    return true;
+}
+
+std::string Processor::host_name() const {
+    const auto state = detail::find_state(this);
+    if (!state)
+        return {};
+    std::lock_guard<std::mutex> lock(state->mutex);
+    return state->host_name;
+}
+
+HostNameSubscription
+Processor::subscribe_host_name(std::function<void(const std::string&)> callback) {
+    if (!callback)
+        return {};
+    auto state = detail::obtain_state(this);
+    auto held = std::make_shared<std::function<void(const std::string&)>>(std::move(callback));
+    std::lock_guard<std::mutex> lock(state->mutex);
+    const auto id = state->next_id++;
+    state->name_listeners.push_back({id, std::move(held)});
+    return {state, id};
+}
+
+bool Processor::set_host_name(std::string_view name) {
+    const std::string clean = sanitize_host_string(name);
+    const auto state = detail::obtain_state(this);
+    std::lock_guard<std::recursive_mutex> delivery(state->delivery_mutex);
+    std::uint64_t generation = 0;
+    std::vector<detail::HostTrackInfoState::Listener<std::string>> listeners;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->host_name == clean)
+            return false;
+        state->host_name = clean;
+        generation = ++state->host_name_generation;
+        listeners = state->name_listeners;
+    }
+    on_host_name_changed(clean);
+    for (const auto& listener : listeners) {
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (state->host_name_generation != generation)
+                break;
+            if (state->find(state->name_listeners, listener.id) == state->name_listeners.end())
+                continue;
+        }
+        (*listener.callback)(clean);
+    }
+    return true;
 }
 
 } // namespace pulp::format

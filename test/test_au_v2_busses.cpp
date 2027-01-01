@@ -11,12 +11,16 @@
 #include <pulp/format/au_v2_instrument.hpp>
 #include <pulp/format/au_v2_adapter.hpp>
 #include <pulp/format/detail/audio_buffer_list_validation.hpp>
+#include <pulp/format/au_v2_midi_processor.hpp>
+#include <pulp/format/registry.hpp>
 #include <pulp/format/processor.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
 #include <cstring>
+#include <memory>
+#include <string>
 
 using pulp::format::PluginDescriptor;
 using pulp::format::BusDirection;
@@ -328,3 +332,177 @@ TEST_CASE("AU v2 channel capabilities for a required input stay the matched ladd
         REQUIRE(capabilities[1].outChannels == 2);
     }
 }
+
+// kAudioUnitProperty_ContextName and kAudioUnitProperty_AUHostIdentifier, set
+// the way a host sets them, on each of the three AU v2 adapter bases.
+namespace au_track_tests {
+
+using namespace pulp;
+
+namespace {
+
+format::Processor* g_processor = nullptr;
+
+class Probe : public format::Processor {
+  public:
+    Probe() {
+        g_processor = this;
+    }
+    format::PluginDescriptor descriptor() const override {
+        return {.name = "Track",
+                .manufacturer = "PulpTest",
+                .bundle_id = "com.pulp.test.au.track",
+                .version = "1.0.0",
+                .category = format::PluginCategory::Effect,
+                .input_buses = {{"In", 2}},
+                .output_buses = {{"Out", 2}}};
+    }
+    void define_parameters(state::StateStore&) override {}
+    void prepare(const format::PrepareContext&) override {}
+    void process(audio::BufferView<float>&, const audio::BufferView<const float>&,
+                 midi::MidiBuffer&, midi::MidiBuffer&, const format::ProcessContext&) override {}
+    void on_host_track_info_changed(const format::HostTrackInfo&) override {
+        ++changes;
+    }
+    void on_host_name_changed(const std::string&) override {
+        ++name_changes;
+    }
+    int changes = 0;
+    int name_changes = 0;
+};
+
+std::unique_ptr<format::Processor> create_probe() {
+    return std::make_unique<Probe>();
+}
+
+struct ScopedFactory {
+    format::ProcessorFactory previous = format::registered_factory();
+    ScopedFactory() {
+        format::register_plugin(create_probe);
+    }
+    ~ScopedFactory() {
+        format::register_plugin(previous);
+    }
+};
+
+OSStatus set_context_name(ausdk::AUBase& unit, CFStringRef name) {
+    return unit.DispatchSetProperty(kAudioUnitProperty_ContextName, kAudioUnitScope_Global, 0,
+                                    &name, sizeof(name));
+}
+
+template <class Adapter> void drive() {
+    ScopedFactory factory;
+    g_processor = nullptr;
+    Adapter unit(nullptr);
+    REQUIRE(g_processor != nullptr);
+    auto* probe = static_cast<Probe*>(g_processor);
+    CHECK(probe->host_track_info().empty());
+
+    REQUIRE(set_context_name(unit, CFSTR("Break")) == noErr); // before Initialize
+    CHECK(probe->host_track_info().name == "Break");
+    CHECK(probe->changes == 1);
+    REQUIRE(set_context_name(unit, CFSTR("Break")) == noErr);
+    CHECK(probe->changes == 1);
+
+    // Unpaired surrogate and a control character.
+    const UniChar units[] = {'a', 0xD800, '\n', 'b'};
+    CFStringRef odd = CFStringCreateWithCharacters(nullptr, units, 4);
+    REQUIRE(set_context_name(unit, odd) == noErr);
+    CFRelease(odd);
+    CHECK(probe->host_track_info().name == "a\xEF\xBF\xBD"
+                                           "b");
+
+    REQUIRE(set_context_name(unit, CFSTR("")) == noErr);
+    REQUIRE(probe->host_track_info().name);
+    CHECK(probe->host_track_info().name->empty());
+
+    REQUIRE(set_context_name(unit, nullptr) == noErr);
+    CHECK_FALSE(probe->host_track_info().name);
+}
+
+OSStatus set_host(ausdk::AUBase& unit, CFStringRef name) {
+    const AUHostVersionIdentifier identifier{name, 0x00010000};
+    return unit.DispatchSetProperty(kAudioUnitProperty_AUHostIdentifier, kAudioUnitScope_Global, 0,
+                                    &identifier, sizeof(identifier));
+}
+
+template <class Adapter> void drive_host_name() {
+    ScopedFactory factory;
+    g_processor = nullptr;
+    Adapter unit(nullptr);
+    REQUIRE(g_processor != nullptr);
+    auto* probe = static_cast<Probe*>(g_processor);
+    unit.CreateElements();
+
+    // Never set: unknown, whatever the process-derived context says.
+    CHECK(probe->host_name().empty());
+    UInt32 size = 0;
+    bool writable = false;
+    REQUIRE(unit.GetPropertyInfo(kAudioUnitProperty_AUHostIdentifier, kAudioUnitScope_Global, 0,
+                                 size, writable) == noErr);
+    CHECK(size == sizeof(AUHostVersionIdentifier));
+    CHECK(writable);
+
+    std::string heard;
+    auto subscription = probe->subscribe_host_name([&](const std::string& name) { heard = name; });
+
+    // Before Initialize; the host releases its string straight after the call.
+    CFStringRef logic = CFStringCreateWithCString(nullptr, "Logic Pro\n", kCFStringEncodingUTF8);
+    REQUIRE(set_host(unit, logic) == noErr);
+    CFRelease(logic);
+    CHECK(probe->host_name() == "Logic Pro");
+    CHECK(heard == "Logic Pro");
+    CHECK(probe->name_changes == 1);
+    REQUIRE(set_host(unit, CFSTR("Logic Pro")) == noErr); // same again
+    CHECK(probe->name_changes == 1);
+
+    // A track change does not disturb it, and it does not disturb the track.
+    REQUIRE(set_context_name(unit, CFSTR("Break")) == noErr);
+    CHECK(probe->host_name() == "Logic Pro");
+
+    REQUIRE(unit.DoInitialize() == noErr);
+    REQUIRE(set_host(unit, CFSTR("MainStage")) == noErr); // after, and different
+    CHECK(probe->host_name() == "MainStage");
+    CHECK(heard == "MainStage");
+    CHECK(probe->host_track_info().name == "Break");
+
+    REQUIRE(set_host(unit, nullptr) == noErr);
+    CHECK(probe->host_name().empty());
+
+    REQUIRE(set_host(unit, CFSTR("REAPER")) == noErr);
+    const AUHostVersionIdentifier identifier{CFSTR("Other"), 0};
+    CHECK(unit.DispatchSetProperty(kAudioUnitProperty_AUHostIdentifier, kAudioUnitScope_Input, 0,
+                                   &identifier, sizeof(identifier)) != noErr);
+    CHECK(unit.DispatchSetProperty(kAudioUnitProperty_AUHostIdentifier, kAudioUnitScope_Global, 0,
+                                   &identifier, 1) != noErr);
+    CHECK(probe->host_name() == "REAPER");
+    unit.DoCleanup();
+}
+
+} // namespace
+
+TEST_CASE("AU v2 effect takes the host identifier", "[au][au-v2][host-track][host-name]") {
+    drive_host_name<format::au::PulpAUEffect>();
+}
+
+TEST_CASE("AU v2 instrument takes the host identifier", "[au][au-v2][host-track][host-name]") {
+    drive_host_name<format::au::PulpAUInstrument>();
+}
+
+TEST_CASE("AU v2 MIDI processor takes the host identifier", "[au][au-v2][host-track][host-name]") {
+    drive_host_name<format::au::PulpAUMidiProcessor>();
+}
+
+TEST_CASE("AU v2 effect forwards the context name", "[au][au-v2][host-track]") {
+    drive<format::au::PulpAUEffect>();
+}
+
+TEST_CASE("AU v2 instrument forwards the context name", "[au][au-v2][host-track]") {
+    drive<format::au::PulpAUInstrument>();
+}
+
+TEST_CASE("AU v2 MIDI processor forwards the context name", "[au][au-v2][host-track]") {
+    drive<format::au::PulpAUMidiProcessor>();
+}
+
+} // namespace au_track_tests

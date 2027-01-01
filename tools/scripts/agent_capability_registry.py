@@ -224,6 +224,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         "rationale": "Audio device enumeration and callback contract used by standalone hosts. The callback carries an optional host time with a validity flag that stays false on devices without one; no separate installed agent capability.",
     },
     {
+        'include': 'pulp/signal/phase_vocoder.hpp',
+        'fingerprint': 'sha256:e286f2a279451d28f020d98a9d04c344305436bb62d1704ae8378e39fb9e7b81',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Offline mono FFT stretch and pitch primitive; allocating buffer transforms with finite phase history and exact bypass, not an installed agent capability.',
+    },
+    {
         'include': 'pulp/signal/pitched_feedback_delay.hpp',
         'fingerprint': 'sha256:466619552673703a8ecb665c58b8efaaedc57f0920b4c093604ebe1ae9b15219',
         'disposition': 'infrastructure',

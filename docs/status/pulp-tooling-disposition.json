@@ -510,6 +510,16 @@
             "subcommands": []
           },
           {
+            "name": "validate list",
+            "arguments": [
+              {
+                "name": "--json",
+                "kind": "flag"
+              }
+            ],
+            "subcommands": []
+          },
+          {
             "name": "validate summarize",
             "arguments": [
               {
@@ -704,6 +714,10 @@
                 "kind": "option"
               },
               {
+                "name": "--align",
+                "kind": "option"
+              },
+              {
                 "name": "--json",
                 "kind": "option"
               }
@@ -757,6 +771,26 @@
                 "name": "--out",
                 "kind": "option",
                 "required": true
+              },
+              {
+                "name": "--latency-report",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-policy",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-expect",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-tolerance",
+                "kind": "option"
+              },
+              {
+                "name": "--latency-intrinsic",
+                "kind": "option"
               },
               {
                 "name": "--duration-ms",
@@ -4930,9 +4964,8 @@
         "disposition": "candidate-shared-later",
         "arguments": [
           {
-            "name": "version",
-            "kind": "positional",
-            "required": false
+            "name": "--install",
+            "kind": "flag"
           },
           {
             "name": "--check-only",

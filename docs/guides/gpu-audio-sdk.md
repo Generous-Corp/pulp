@@ -526,6 +526,12 @@ this machine and host setup; `GpuNeuralRealtimeNode::a2_status()` has the exact
 cause); `DisabledByEnv` is reserved. It is `NotPrepared` before
 preparation and `None` while a GPU kernel is prepared.
 
+A software renderer (WARP on Windows, lavapipe on Linux) is never used for GPU
+audio: the reason is then `SoftwareAdapterOnly`. `GpuMultiConvolver` has no CPU
+path, so its `prepare()` returns `false` there, and `gpu_unavailable_reason()`
+on the node says why. A device lent from a window's surface does not say what it
+runs on, so it is still accepted.
+
 **The GPU is doing the work only when `gpu_kernel_available` is true and
 `unavailable_reason == None`.** Do not infer it from `path`: a node keeps its
 path when acquisition fails (a `GpuConvolver` still reports `Staged` and runs

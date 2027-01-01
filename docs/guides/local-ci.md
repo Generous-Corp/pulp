@@ -9783,6 +9783,8 @@ changed-surface families check.
 
 Checks that run nightly, postsubmit or by dispatch call `offgate-report.yml` from a last `if: always()` job. It keeps one open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<level>`, and `PARKED/<platform>` for Linux or Windows lanes), comments on every further red run, and closes it on the next green run. Only main writes: a fork pull request or a branch dispatch reports nothing. The job holds `issues: write`, `contents: read` and `actions: read` (to quote the failing log), every write is best effort, and it is never a required check. `tools/ci/offgate-lanes.json` lists each lane's severity, `area` label and expected cadence (a lane with `"job": null` is read by the heartbeat from its newest completed run instead of a report job), and `offgate-heartbeat.yml` opens the same lane issue when a lane has not run on main within its `max_hours`, which catches a disabled schedule or a workflow GitHub refused to start.
 
+`dependency-drift` (`deps-drift-check.yml`, daily) is the one lane here whose job also keeps its own tracking issue, for the dependencies themselves; the lane issue only says that job failed or stopped. It reports from scheduled runs only.
+
 `release-configure` (its daily run) and `windows-cli-compile` (pushes to main) report this way too. Neither is a required check, so the lane issue is how a red result there is noticed.
 
 ## Commit IDs are 40 or 64 hex

@@ -1,10 +1,10 @@
 #include <pulp/state/preset_program_map.hpp>
 
-#include <choc/text/choc_JSON.h>
+#include <pulp/runtime/json_text.hpp>
 
 #include <algorithm>
 #include <charconv>
-#include <sstream>
+#include <new>
 
 namespace pulp::state {
 
@@ -241,22 +241,20 @@ bool ProgramMap::rekey(const std::string& old_key_in, const std::string& new_key
 }
 
 std::string ProgramMap::to_json() const {
-    std::ostringstream out;
+    runtime::CheckedTextStream out;
     out << "{\"banks\":[";
     for (std::size_t i = 0; i < banks_.size(); ++i) {
         const auto& b = banks_[i];
         if (i > 0)
             out << ",";
-        out << "{\"number\":" << b.number
-            << ",\"name\":" << choc::json::getEscapedQuotedString(b.name)
-            << ",\"scope\":" << choc::json::getEscapedQuotedString(b.scope) << ",\"slots\":{";
+        out << "{\"number\":" << b.number << ",\"name\":" << runtime::json_quoted(b.name)
+            << ",\"scope\":" << runtime::json_quoted(b.scope) << ",\"slots\":{";
         bool first = true;
         for (const auto& [program, key] : b.slots) {
             if (!first)
                 out << ",";
             first = false;
-            out << "\"" << static_cast<int>(program)
-                << "\":" << choc::json::getEscapedQuotedString(key);
+            out << "\"" << static_cast<int>(program) << "\":" << runtime::json_quoted(key);
         }
         out << "}}";
     }
@@ -268,7 +266,7 @@ std::string ProgramMap::to_json() const {
             if (!first)
                 out << ",";
             first = false;
-            out << choc::json::getEscapedQuotedString(key);
+            out << runtime::json_quoted(key);
         }
         out << "]";
     }
@@ -312,6 +310,8 @@ std::optional<ProgramMap> ProgramMap::from_json(std::string_view json) {
             }
             map.banks_.push_back(std::move(bank));
         }
+    } catch (const std::bad_alloc&) {
+        throw;
     } catch (...) {
         return std::nullopt;
     }
@@ -323,6 +323,8 @@ std::optional<ProgramMap> ProgramMap::from_json(std::string_view json) {
                 if (seen[i].isString())
                     map.seen_.insert(std::string(seen[i].getString()));
         }
+    } catch (const std::bad_alloc&) {
+        throw;
     } catch (...) {
         return std::nullopt;
     }

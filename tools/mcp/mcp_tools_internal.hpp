@@ -34,6 +34,7 @@ class ProbeJsonTempGuard {
 };
 
 std::filesystem::path source_build_cli_path(const std::filesystem::path& root);
+bool executable_file(const std::filesystem::path& path);
 std::filesystem::path current_process_executable_path(
     const std::filesystem::path& argv0 = {});
 std::filesystem::path sibling_pulp_cpp_path(const std::filesystem::path& executable_path);
