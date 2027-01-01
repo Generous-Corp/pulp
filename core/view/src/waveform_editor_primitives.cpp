@@ -171,6 +171,24 @@ void WaveformViewport::zoom_out(double factor) {
     set_visible_range(center - new_length / 2, new_length);
 }
 
+void WaveformViewport::zoom_at(float x, double factor) {
+    if (empty() || bounds.width <= 0.0f || !std::isfinite(x) || !std::isfinite(factor) ||
+        factor <= 0.0)
+        return;
+
+    const auto fraction =
+        std::clamp(static_cast<double>(x - bounds.x) / static_cast<double>(bounds.width), 0.0, 1.0);
+    const auto anchor =
+        static_cast<double>(visible_start) + fraction * static_cast<double>(visible_length);
+    const auto proposed = std::round(static_cast<double>(visible_length) / factor);
+    const auto min_length =
+        std::clamp(std::max<int64_t>(1, min_visible_length), int64_t{1}, total_samples);
+    const auto new_length = static_cast<int64_t>(
+        std::clamp(proposed, static_cast<double>(min_length), static_cast<double>(total_samples)));
+    const auto new_start = static_cast<int64_t>(std::round(anchor - fraction * new_length));
+    set_visible_range(new_start, new_length);
+}
+
 void WaveformViewport::zoom_to_fit() {
     set_visible_range(0, total_samples);
 }

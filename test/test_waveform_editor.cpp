@@ -1,9 +1,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <pulp/view/waveform_editor.hpp>
+#include <pulp/view/waveform_file_loader.hpp>
+#include <pulp/audio/audio_file.hpp>
 #include <pulp/canvas/canvas.hpp>
+#include "support/unique_temp_dir.hpp"
+#include <filesystem>
 #include <vector>
 #include <cmath>
+#include <limits>
 
 using namespace pulp::view;
 using namespace pulp::canvas;
@@ -35,6 +40,105 @@ TEST_CASE("WaveformEditor handles empty audio without invalid viewport state", "
     REQUIRE(editor.visible_start() == 0);
     REQUIRE(editor.visible_length() == 0);
     REQUIRE(editor.playhead() == 0);
+}
+
+TEST_CASE("WaveformEditor paints a partial hour-scale load and stops safely",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 400, 120});
+    editor.begin_loading(3600 * 44100, 44100.0f);
+    RecordingCanvas waiting;
+    editor.paint(waiting);
+    REQUIRE(waiting.count(DrawCommand::Type::fill_text) == 1);
+
+    auto chunk = make_sine(16384);
+    editor.append_loading_samples(chunk.data(), static_cast<int>(chunk.size()));
+    RecordingCanvas partial;
+    editor.paint(partial);
+    REQUIRE(partial.count(DrawCommand::Type::stroke_line) > 0);
+    REQUIRE(editor.loaded_samples() == 16384);
+    editor.cancel_loading();
+    editor.append_loading_samples(chunk.data(), static_cast<int>(chunk.size()));
+    REQUIRE(editor.loaded_samples() == 16384);
+    REQUIRE(editor.load_state() == WaveformLoadState::cancelled);
+}
+
+TEST_CASE("WaveformEditor streaming peaks respect half-open pixel spans",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 2, 100});
+    editor.begin_loading(512, 44100.0f);
+    std::vector<float> samples(512, 0.0f);
+    samples[256] = 1.0f;
+    editor.append_loading_samples(samples.data(), static_cast<int>(samples.size()));
+    editor.finish_loading();
+    editor.set_playhead(512);
+    RecordingCanvas picture;
+    editor.paint(picture);
+
+    bool first_column_flat = false, second_column_has_peak = false;
+    for (const auto& command : picture.commands()) {
+        if (command.type != DrawCommand::Type::stroke_line || command.f[0] != command.f[2])
+            continue;
+        if (command.f[0] == 0.0f && command.f[1] == command.f[3])
+            first_column_flat = true;
+        if (command.f[0] == 1.0f && command.f[1] < command.f[3])
+            second_column_has_peak = true;
+    }
+    REQUIRE(first_column_flat);
+    REQUIRE(second_column_has_peak);
+}
+
+TEST_CASE("WaveformFileLoader reports unreadable input and cancels a bounded read",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 200, 80});
+    WaveformFileLoader loader(editor);
+    REQUIRE_FALSE(loader.open("/no-such-audio-file.wav"));
+    REQUIRE(editor.load_state() == WaveformLoadState::error);
+    REQUIRE_FALSE(editor.load_error().empty());
+    RecordingCanvas error_picture;
+    editor.paint(error_picture);
+    REQUIRE(error_picture.count(DrawCommand::Type::fill_text) == 1);
+
+    const auto dir = pulp::test::make_unique_temp_dir("pulp-waveform-load");
+    const auto path = dir / "source.wav";
+    pulp::audio::AudioFileData file;
+    file.sample_rate = 44100;
+    file.channels = {std::vector<float>(4096, 0.0f), make_sine(4096)};
+    REQUIRE(pulp::audio::write_wav_file(path.string(), file));
+    REQUIRE_FALSE(loader.open(path.string(), 2));
+    REQUIRE(editor.load_state() == WaveformLoadState::error);
+    REQUIRE(loader.open(path.string(), 1));
+    REQUIRE(loader.pump(512) == WaveformLoadState::loading);
+    REQUIRE(loader.frames_read() == 512);
+    REQUIRE(editor.loaded_samples() == 512);
+    editor.set_selection(100, 200);
+    editor.add_marker(300);
+    REQUIRE_FALSE(loader.open("/no-such-audio-file.wav"));
+    REQUIRE(editor.load_state() == WaveformLoadState::loading);
+    REQUIRE(editor.loaded_samples() == 512);
+    REQUIRE(editor.selection_start() == 100);
+    REQUIRE(editor.selection_end() == 200);
+    REQUIRE(editor.regions()[0].start_sample == 300);
+    REQUIRE(loader.pump(512) == WaveformLoadState::loading);
+
+    WaveformFileLoader replacement(editor);
+    REQUIRE(replacement.open(path.string(), 0));
+    REQUIRE(loader.pump(512) == WaveformLoadState::loading);
+    REQUIRE(editor.loaded_samples() == 0);
+    REQUIRE(loader.frames_read() == 1024);
+    REQUIRE(replacement.frames_read() == 0);
+    loader.cancel();
+    REQUIRE(editor.load_state() == WaveformLoadState::loading);
+    REQUIRE(replacement.pump(512) == WaveformLoadState::loading);
+    REQUIRE(replacement.frames_read() == 512);
+    replacement.cancel();
+    loader.cancel();
+    REQUIRE(loader.pump() == WaveformLoadState::cancelled);
+    REQUIRE(editor.loaded_samples() == 512);
+    std::filesystem::remove(path);
+    std::filesystem::remove(dir);
 }
 
 TEST_CASE("WaveformEditor selection", "[view][waveform_editor]") {
@@ -114,6 +218,41 @@ TEST_CASE("WaveformEditor zoom in/out", "[view][waveform_editor]") {
     int zoomed_len = editor.visible_length();
     editor.zoom_out(2.0f);
     REQUIRE(editor.visible_length() > zoomed_len);
+}
+
+TEST_CASE("WaveformEditor zoom keeps the sample under the pointer", "[view][waveform_editor]") {
+    WaveformEditor editor;
+    auto data = make_sine(1000);
+    editor.set_audio_data(data.data(), 1000, 100.0f);
+    editor.set_bounds({0, 0, 400, 100});
+    editor.set_visible_range(100, 800);
+
+    MouseEvent wheel;
+    wheel.is_wheel = true;
+    wheel.position = {100, 50};
+    wheel.scroll_delta_y = -60;
+    editor.on_mouse_event(wheel);
+
+    REQUIRE(editor.visible_length() < 800);
+    const auto anchored = editor.visible_start() + editor.visible_length() / 4;
+    REQUIRE(anchored == Catch::Approx(300).margin(2));
+
+    const auto before_pinch = editor.visible_length();
+    const auto pinch_anchor = editor.visible_start() + before_pinch * 3 / 4;
+    GestureEvent pinch;
+    pinch.phase = GesturePhase::changed;
+    pinch.position = {300, 50};
+    pinch.delta_scale = 0.25f;
+    editor.on_gesture_event(pinch);
+    REQUIRE(editor.visible_length() < before_pinch);
+    REQUIRE(editor.visible_start() + editor.visible_length() * 3 / 4 ==
+            Catch::Approx(pinch_anchor).margin(2));
+
+    const auto stable_start = editor.visible_start();
+    const auto stable_length = editor.visible_length();
+    editor.zoom_at(std::numeric_limits<float>::quiet_NaN(), 2.0f);
+    REQUIRE(editor.visible_start() == stable_start);
+    REQUIRE(editor.visible_length() == stable_length);
 }
 
 TEST_CASE("WaveformEditor zoom to fit", "[view][waveform_editor]") {
@@ -276,6 +415,57 @@ TEST_CASE("WaveformEditor paint produces draw commands", "[view][waveform_editor
     REQUIRE(canvas.count(DrawCommand::Type::stroke_line) > 0);
 }
 
+TEST_CASE("WaveformEditor optional ruler and close sample drawing", "[view][waveform_editor]") {
+    WaveformEditor editor;
+    auto data = make_sine(1000);
+    editor.set_audio_data(data.data(), 1000, 100.0f);
+    editor.set_bounds({0, 0, 100, 100});
+    RecordingCanvas baseline;
+    editor.paint(baseline);
+    REQUIRE(baseline.count(DrawCommand::Type::fill_text) == 0);
+    REQUIRE(baseline.count(DrawCommand::Type::fill_circle) == 0);
+    editor.add_region({400, 400, "Legacy point"});
+    RecordingCanvas legacy_point;
+    editor.paint(legacy_point);
+    REQUIRE(legacy_point.count(DrawCommand::Type::stroke_line) ==
+            baseline.count(DrawCommand::Type::stroke_line));
+
+    editor.set_time_ruler_visible(true);
+    editor.set_sample_detail_enabled(true);
+    editor.set_visible_range(400, 5);
+    RecordingCanvas detail;
+    editor.paint(detail);
+    REQUIRE(detail.count(DrawCommand::Type::fill_text) > 0);
+    REQUIRE(detail.count(DrawCommand::Type::fill_circle) == 5);
+}
+
+TEST_CASE("WaveformEditor optional loudness body stays inside peaks", "[view][waveform_editor]") {
+    WaveformEditor editor;
+    const float data[] = {-1.0f, -0.5f, 0.5f, 1.0f};
+    editor.set_audio_data(data, 4, 4.0f);
+    editor.set_bounds({0, 0, 1, 100});
+    RecordingCanvas baseline;
+    editor.paint(baseline);
+    const auto baseline_rects = baseline.count(DrawCommand::Type::fill_rect);
+    editor.set_loudness_body_visible(true);
+    RecordingCanvas body;
+    editor.paint(body);
+    REQUIRE(body.count(DrawCommand::Type::fill_rect) > baseline_rects);
+}
+
+TEST_CASE("WaveformEditor playhead follows only when enabled", "[view][waveform_editor]") {
+    WaveformEditor editor;
+    auto data = make_sine(1000);
+    editor.set_audio_data(data.data(), 1000, 100.0f);
+    editor.set_visible_range(100, 200);
+    editor.set_playhead(500);
+    REQUIRE(editor.visible_start() == 100);
+    editor.set_follow_playhead(true);
+    editor.set_playhead(600);
+    REQUIRE(editor.visible_start() == 450);
+    REQUIRE(editor.visible_length() == 200);
+}
+
 TEST_CASE("WaveformEditor paint records regions selection and playhead", "[view][waveform_editor]") {
     WaveformEditor editor;
     auto data = make_sine(400);
@@ -384,6 +574,79 @@ TEST_CASE("WaveformEditor mouse click and shift extend selection", "[view][wavef
     REQUIRE(editor.selection_end() == 500);
     REQUIRE(cb_start == 100);
     REQUIRE(cb_end == 500);
+}
+
+TEST_CASE("WaveformEditor drags markers and region edges", "[view][waveform_editor]") {
+    WaveformEditor editor;
+    auto data = make_sine(1000);
+    editor.set_audio_data(data.data(), 1000, 100.0f);
+    editor.set_bounds({0, 0, 100, 40});
+    editor.add_region({200, 300, "Region"});
+    editor.add_marker(600, "Point");
+    int changes = 0;
+    editor.on_regions_changed = [&] { ++changes; };
+
+    MouseEvent event;
+    event.phase = MousePhase::press;
+    event.position = {20, 20};
+    editor.on_mouse_event(event);
+    event.phase = MousePhase::drag;
+    event.position = {15, 20};
+    editor.on_mouse_event(event);
+    event.phase = MousePhase::release;
+    editor.on_mouse_event(event);
+    REQUIRE(editor.regions()[0].start_sample == 150);
+    REQUIRE(editor.regions()[0].end_sample == 300);
+
+    event.phase = MousePhase::press;
+    event.position = {60, 20};
+    editor.on_mouse_event(event);
+    event.phase = MousePhase::drag;
+    event.position = {65, 20};
+    editor.on_mouse_event(event);
+    event.phase = MousePhase::release;
+    editor.on_mouse_event(event);
+    REQUIRE(editor.regions()[1].start_sample == 650);
+    REQUIRE(editor.regions()[1].end_sample == 650);
+    REQUIRE(changes == 2);
+}
+
+TEST_CASE("WaveformEditor region drag survives reentrant and external clearing",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    auto data = make_sine(1000);
+    editor.set_audio_data(data.data(), 1000, 100.0f);
+    editor.set_bounds({0, 0, 100, 40});
+    editor.add_region({200, 300, "First"});
+    int callbacks = 0;
+    editor.on_regions_changed = [&] {
+        ++callbacks;
+        editor.clear_regions();
+        editor.add_region({700, 800, "Replacement"});
+    };
+
+    MouseEvent event;
+    event.phase = MousePhase::press;
+    event.position = {20, 20};
+    editor.on_mouse_event(event);
+    event.phase = MousePhase::drag;
+    event.position = {15, 20};
+    editor.on_mouse_event(event);
+    event.phase = MousePhase::release;
+    editor.on_mouse_event(event);
+    REQUIRE(callbacks == 1);
+    REQUIRE(editor.regions().size() == 1);
+    REQUIRE(editor.regions()[0].start_sample == 700);
+
+    event.phase = MousePhase::press;
+    event.position = {70, 20};
+    editor.on_mouse_event(event);
+    editor.clear_regions();
+    event.phase = MousePhase::release;
+    event.position = {55, 20};
+    editor.on_mouse_event(event);
+    REQUIRE(editor.regions().empty());
+    REQUIRE(callbacks == 1);
 }
 
 TEST_CASE("WaveformEditor mouse drag extends selection and release finalizes", "[view][waveform_editor]") {

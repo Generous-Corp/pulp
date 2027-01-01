@@ -11,8 +11,11 @@
 #include <functional>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace pulp::view {
+
+enum class WaveformLoadState { idle, loading, complete, cancelled, error };
 
 /// A region (selection or marker) within the waveform.
 struct WaveformRegion {
@@ -46,12 +49,20 @@ public:
 
     /// Set mono audio data to display.
     void set_audio_data(const float* data, int num_samples, float sample_rate) {
+        ++load_generation_;
+        load_state_ = WaveformLoadState::idle;
+        load_error_.clear();
+        stream_peaks_.clear();
+        stream_chunks_.clear();
+        loaded_samples_ = 0;
+        streaming_source_ = false;
         if (!data || num_samples <= 0) {
             audio_data_.clear();
             sample_rate_ = sample_rate;
             total_samples_ = 0;
             viewport_.set_total_samples(0);
             clamp_editor_state_to_audio_bounds();
+            request_repaint();
             return;
         }
 
@@ -61,10 +72,91 @@ public:
         viewport_.set_total_samples(num_samples);
         viewport_.set_visible_range(0, num_samples);
         clamp_editor_state_to_audio_bounds();
+        request_repaint();
     }
 
     int total_samples() const { return total_samples_; }
     float sample_rate() const { return sample_rate_; }
+
+    /// Begin a bounded, UI-thread-driven file read. The source feeds chunks
+    /// through append_loading_samples; paint can show every completed chunk.
+    void begin_loading(int total_samples, float sample_rate) {
+        ++load_generation_;
+        audio_data_.clear();
+        stream_chunks_.clear();
+        loaded_samples_ = 0;
+        total_samples_ = std::max(0, total_samples);
+        sample_rate_ = sample_rate;
+        viewport_.set_total_samples(total_samples_);
+        viewport_.zoom_to_fit();
+        stream_peaks_.assign((static_cast<size_t>(total_samples_) + kPeakBlock - 1) / kPeakBlock,
+                             {});
+        streaming_source_ = true;
+        load_error_.clear();
+        load_state_ = total_samples_ > 0 ? WaveformLoadState::loading : WaveformLoadState::error;
+        if (total_samples_ == 0)
+            load_error_ = "Audio file has no samples";
+        clamp_editor_state_to_audio_bounds();
+        request_repaint();
+    }
+
+    void append_loading_samples(const float* samples, int count) {
+        if (load_state_ != WaveformLoadState::loading || !samples || count <= 0)
+            return;
+        const int accepted = std::min(count, total_samples_ - loaded_samples_);
+        for (int i = 0; i < accepted; ++i) {
+            const auto index = static_cast<size_t>(loaded_samples_);
+            const float sample = std::isfinite(samples[i]) ? samples[i] : 0.0f;
+            if (index % kStreamChunk == 0)
+                stream_chunks_.emplace_back();
+            stream_chunks_.back().push_back(sample);
+            auto& peak = stream_peaks_[index / kPeakBlock];
+            peak.lo = std::min(peak.lo, sample);
+            peak.hi = std::max(peak.hi, sample);
+            peak.energy += sample * sample;
+            ++peak.count;
+            ++loaded_samples_;
+        }
+        if (accepted > 0)
+            request_repaint();
+    }
+
+    void finish_loading() {
+        if (load_state_ == WaveformLoadState::loading)
+            load_state_ = loaded_samples_ == total_samples_ ? WaveformLoadState::complete
+                                                            : WaveformLoadState::error;
+        if (load_state_ == WaveformLoadState::error)
+            load_error_ = "Audio file ended early";
+        request_repaint();
+    }
+    void cancel_loading() {
+        if (load_state_ == WaveformLoadState::loading)
+            load_state_ = WaveformLoadState::cancelled;
+        request_repaint();
+    }
+    void fail_loading(std::string message) {
+        load_state_ = WaveformLoadState::error;
+        load_error_ = std::move(message);
+        request_repaint();
+    }
+    void show_load_error(std::string message) {
+        load_error_ = std::move(message);
+        if (load_state_ == WaveformLoadState::idle && loaded_samples() == 0)
+            load_state_ = WaveformLoadState::error;
+        request_repaint();
+    }
+    uint64_t load_generation() const {
+        return load_generation_;
+    }
+    WaveformLoadState load_state() const {
+        return load_state_;
+    }
+    const std::string& load_error() const {
+        return load_error_;
+    }
+    int loaded_samples() const {
+        return streaming_source_ ? loaded_samples_ : static_cast<int>(audio_data_.size());
+    }
 
     // ── Selection ────────────────────────────────────────────────────────
 
@@ -87,19 +179,29 @@ public:
     void set_visible_range(int start, int length) {
         viewport_.set_total_samples(total_samples_);
         viewport_.set_visible_range(start, length);
+        request_repaint();
     }
 
     int visible_start() const { return static_cast<int>(viewport_.visible_start); }
     int visible_length() const { return static_cast<int>(viewport_.visible_length); }
 
     /// Zoom in by a factor (centered on the view midpoint).
-    void zoom_in(float factor = 2.0f) { viewport_.zoom_in(factor); }
+    void zoom_in(float factor = 2.0f) {
+        viewport_.zoom_in(factor);
+        request_repaint();
+    }
 
     /// Zoom out by a factor.
-    void zoom_out(float factor = 2.0f) { viewport_.zoom_out(factor); }
+    void zoom_out(float factor = 2.0f) {
+        viewport_.zoom_out(factor);
+        request_repaint();
+    }
 
     /// Zoom to fit all audio data.
-    void zoom_to_fit() { viewport_.zoom_to_fit(); }
+    void zoom_to_fit() {
+        viewport_.zoom_to_fit();
+        request_repaint();
+    }
 
     /// Zoom to selection.
     void zoom_to_selection() {
@@ -107,24 +209,108 @@ public:
     }
 
     /// Scroll by a number of samples.
-    void scroll(int delta_samples) { viewport_.scroll(delta_samples); }
+    void scroll(int delta_samples) {
+        viewport_.scroll(delta_samples);
+        request_repaint();
+    }
+
+    /// Zoom around a point in local view coordinates.
+    void zoom_at(float x, float factor) {
+        viewport_.set_bounds(local_bounds());
+        viewport_.zoom_at(x, factor);
+        request_repaint();
+    }
 
     // ── Playhead ─────────────────────────────────────────────────────────
 
-    void set_playhead(int sample) { playhead_ = std::clamp(sample, 0, total_samples_); }
+    void set_follow_playhead(bool follow) {
+        follow_playhead_ = follow;
+    }
+    bool follow_playhead() const {
+        return follow_playhead_;
+    }
+    void set_playhead(int sample) {
+        playhead_ = std::clamp(sample, 0, total_samples_);
+        if (follow_playhead_ && !viewport_.empty() && !viewport_.sample_point_visible(playhead_)) {
+            viewport_.set_visible_range(playhead_ - viewport_.visible_length * 3 / 4,
+                                        viewport_.visible_length);
+        }
+        request_repaint();
+    }
     int playhead() const { return playhead_; }
+
+    // ── Optional detail layers ───────────────────────────────────────────
+
+    void set_time_ruler_visible(bool visible) {
+        time_ruler_visible_ = visible;
+        request_repaint();
+    }
+    bool time_ruler_visible() const {
+        return time_ruler_visible_;
+    }
+    void set_loudness_body_visible(bool visible) {
+        loudness_body_visible_ = visible;
+        request_repaint();
+    }
+    bool loudness_body_visible() const {
+        return loudness_body_visible_;
+    }
+    void set_sample_detail_enabled(bool enabled) {
+        sample_detail_enabled_ = enabled;
+        viewport_.min_visible_length = enabled ? 1 : 16;
+        viewport_.set_visible_range(viewport_.visible_start, viewport_.visible_length);
+        request_repaint();
+    }
+    bool sample_detail_enabled() const {
+        return sample_detail_enabled_;
+    }
 
     // ── Regions ──────────────────────────────────────────────────────────
 
-    void add_region(WaveformRegion region) { regions_.push_back(std::move(region)); }
-    void clear_regions() { regions_.clear(); }
+    void add_region(WaveformRegion region) {
+        regions_.push_back(std::move(region));
+        request_repaint();
+    }
+    void add_marker(int sample, std::string label = {}) {
+        const int clamped = std::clamp(sample, 0, total_samples_);
+        markers_visible_ = true;
+        add_region({clamped, clamped, std::move(label)});
+    }
+    void set_markers_visible(bool visible) {
+        markers_visible_ = visible;
+        request_repaint();
+    }
+    void clear_regions() {
+        regions_.clear();
+        if (drag_target_ == DragTarget::region_start || drag_target_ == DragTarget::region_end ||
+            drag_target_ == DragTarget::marker) {
+            drag_target_ = DragTarget::none;
+            dragging_ = false;
+        }
+        request_repaint();
+    }
     const std::vector<WaveformRegion>& regions() const { return regions_; }
+    std::function<void()> on_regions_changed;
 
     // ── Painting ─────────────────────────────────────────────────────────
 
     void paint(canvas::Canvas& canvas) override {
         auto b = local_bounds();
-        if (audio_data_.empty() || b.is_empty()) return;
+        if (b.is_empty())
+            return;
+        if (loaded_samples() == 0) {
+            if (load_state_ == WaveformLoadState::idle && load_error_.empty())
+                return;
+            canvas.set_fill_color(resolve_color("waveform_bg", canvas::Color::hex(0x0a0a1a)));
+            canvas.fill_rect(b.x, b.y, b.width, b.height);
+            canvas.set_fill_color(
+                resolve_color("waveform_center", canvas::Color::rgba8(255, 255, 255, 160)));
+            const char* status = load_state_ == WaveformLoadState::cancelled ? "Loading stopped"
+                                                                             : "Loading waveform";
+            canvas.fill_text(!load_error_.empty() ? load_error_ : status, b.x + 12.0f,
+                             b.y + b.height / 2);
+            return;
+        }
         const auto viewport = viewport_for_bounds(b);
 
         // Background
@@ -132,15 +318,58 @@ public:
             canvas::Color::hex(0x0a0a1a)));
         canvas.fill_rect(b.x, b.y, b.width, b.height);
 
-        float center_y = b.y + b.height / 2;
-        float half_h = b.height / 2 - 2;
+        const float ruler_height = time_ruler_visible_ ? std::min(24.0f, b.height) : 0.0f;
+        const float wave_top = b.y + ruler_height;
+        const float wave_height = b.height - ruler_height;
+        float center_y = wave_top + wave_height / 2;
+        float half_h = std::max(0.0f, wave_height / 2 - 2);
+
+        if (time_ruler_visible_ && std::isfinite(sample_rate_) && sample_rate_ > 0.0f) {
+            const double visible_seconds =
+                static_cast<double>(viewport.visible_length) / sample_rate_;
+            const double target_step = visible_seconds * 80.0 / std::max(1.0f, b.width);
+            const double order =
+                std::pow(10.0, std::floor(std::log10(std::max(target_step, 1e-9))));
+            const double step = (target_step <= order         ? 1.0
+                                 : target_step <= 2.0 * order ? 2.0
+                                 : target_step <= 5.0 * order ? 5.0
+                                                              : 10.0) *
+                                order;
+            const double first =
+                std::ceil((static_cast<double>(viewport.visible_start) / sample_rate_) / step) *
+                step;
+            canvas.set_stroke_color(
+                resolve_color("waveform_center", canvas::Color::rgba8(255, 255, 255, 30)));
+            canvas.stroke_line(b.x, wave_top, b.x + b.width, wave_top);
+            for (double seconds = first;
+                 seconds <= static_cast<double>(viewport.visible_end()) / sample_rate_;
+                 seconds += step) {
+                const float x =
+                    sample_to_x(static_cast<int>(std::round(seconds * sample_rate_)), b);
+                canvas.stroke_line(x, wave_top - 5.0f, x, wave_top);
+                char label[32];
+                const int minutes = static_cast<int>(seconds / 60.0);
+                std::snprintf(label, sizeof(label), "%d:%05.2f", minutes,
+                              seconds - static_cast<double>(minutes) * 60.0);
+                canvas.set_fill_color(
+                    resolve_color("waveform_center", canvas::Color::rgba8(255, 255, 255, 120)));
+                canvas.fill_text(label, x + 2.0f, wave_top - 8.0f);
+            }
+        }
 
         // Draw regions
         for (const auto& region : regions_) {
             float rx = sample_to_x(region.start_sample, b);
             float rw = sample_to_x(region.end_sample, b) - rx;
             canvas.set_fill_color(region.color);
-            canvas.fill_rect(rx, b.y, rw, b.height);
+            if (region.start_sample == region.end_sample) {
+                if (markers_visible_) {
+                    canvas.set_stroke_color(region.color);
+                    canvas.stroke_line(rx, wave_top, rx, wave_top + wave_height);
+                }
+            } else {
+                canvas.fill_rect(rx, wave_top, rw, wave_height);
+            }
         }
 
         // Draw selection
@@ -149,7 +378,7 @@ public:
             float sw = sample_to_x(selection_end(), b) - sx;
             canvas.set_fill_color(resolve_color("selection",
                 canvas::Color::rgba8(65, 105, 225, 60)));
-            canvas.fill_rect(sx, b.y, sw, b.height);
+            canvas.fill_rect(sx, wave_top, sw, wave_height);
         }
 
         // Draw waveform (min/max per pixel)
@@ -157,24 +386,83 @@ public:
             canvas::Color::hex(0x4a9eff)));
         canvas.set_line_width(1);
 
-        float samples_per_pixel = static_cast<float>(viewport.samples_per_pixel());
-        for (int px = 0; px < static_cast<int>(b.width); ++px) {
-            int s0 = static_cast<int>(viewport.visible_start + static_cast<int64_t>(static_cast<float>(px) * samples_per_pixel));
-            int s1 = static_cast<int>(viewport.visible_start + static_cast<int64_t>(static_cast<float>(px + 1) * samples_per_pixel));
-            s0 = std::clamp(s0, 0, total_samples_ - 1);
-            s1 = std::clamp(s1, s0 + 1, total_samples_);
-
-            float min_val = 0, max_val = 0;
-            for (int s = s0; s < s1; ++s) {
-                float v = audio_data_[static_cast<size_t>(s)];
-                min_val = std::min(min_val, v);
-                max_val = std::max(max_val, v);
+        const double samples_per_pixel = viewport.samples_per_pixel();
+        const int available_samples = loaded_samples();
+        if (sample_detail_enabled_ && samples_per_pixel <= 1.0f) {
+            const int last = std::min(available_samples, static_cast<int>(viewport.visible_end()));
+            for (int s = static_cast<int>(viewport.visible_start); s < last; ++s) {
+                const float x = sample_to_x(s, b);
+                const float y = center_y - sample_at(s) * half_h;
+                if (s + 1 < last) {
+                    const float next_x = sample_to_x(s + 1, b);
+                    const float next_y = center_y - sample_at(s + 1) * half_h;
+                    canvas.stroke_line(x, y, next_x, next_y);
+                }
+                canvas.set_fill_color(resolve_color("waveform", canvas::Color::hex(0x4a9eff)));
+                canvas.fill_circle(x, y, 2.0f);
             }
+        } else {
+            for (int px = 0; px < static_cast<int>(b.width); ++px) {
+                int s0 = static_cast<int>(
+                    viewport.visible_start +
+                    static_cast<int64_t>(static_cast<double>(px) * samples_per_pixel));
+                int s1 = static_cast<int>(
+                    viewport.visible_start +
+                    static_cast<int64_t>(static_cast<double>(px + 1) * samples_per_pixel));
+                s0 = std::clamp(s0, 0, total_samples_ - 1);
+                s1 = std::clamp(s1, s0 + 1, total_samples_);
+                if (s0 >= available_samples)
+                    continue;
+                s1 = std::min(s1, available_samples);
 
-            float x = b.x + static_cast<float>(px);
-            float y_top = center_y - max_val * half_h;
-            float y_bot = center_y - min_val * half_h;
-            canvas.stroke_line(x, y_top, x, y_bot);
+                float min_val = 0, max_val = 0, energy = 0;
+                int energy_count = 0;
+                const auto scan_samples = [&](int begin, int end) {
+                    for (int s = begin; s < end; ++s) {
+                        const float v = sample_at(s);
+                        min_val = std::min(min_val, v);
+                        max_val = std::max(max_val, v);
+                        if (loudness_body_visible_)
+                            energy += v * v;
+                    }
+                    energy_count += end - begin;
+                };
+                if (streaming_source_ && s1 - s0 >= static_cast<int>(kPeakBlock)) {
+                    const int first_full =
+                        (s0 + static_cast<int>(kPeakBlock) - 1) / static_cast<int>(kPeakBlock);
+                    const int last_full = s1 / static_cast<int>(kPeakBlock);
+                    if (first_full >= last_full) {
+                        scan_samples(s0, s1);
+                    } else {
+                        scan_samples(s0, first_full * static_cast<int>(kPeakBlock));
+                        scan_samples(last_full * static_cast<int>(kPeakBlock), s1);
+                    }
+                    for (int i = first_full; i < last_full; ++i) {
+                        const auto& peak = stream_peaks_[i];
+                        min_val = std::min(min_val, peak.lo);
+                        max_val = std::max(max_val, peak.hi);
+                        energy += peak.energy;
+                        energy_count += peak.count;
+                    }
+                } else {
+                    scan_samples(s0, s1);
+                }
+
+                float x = b.x + static_cast<float>(px);
+                float y_top = center_y - max_val * half_h;
+                float y_bot = center_y - min_val * half_h;
+                canvas.stroke_line(x, y_top, x, y_bot);
+                if (loudness_body_visible_) {
+                    const float rms = std::sqrt(energy / static_cast<float>(energy_count));
+                    const float body_top = center_y - std::min(max_val, rms) * half_h;
+                    const float body_bottom = center_y - std::max(min_val, -rms) * half_h;
+                    if (body_bottom > body_top) {
+                        canvas.set_fill_color(resolve_color(
+                            "waveform_body", canvas::Color::rgba8(74, 158, 255, 100)));
+                        canvas.fill_rect(x, body_top, 1.0f, body_bottom - body_top);
+                    }
+                }
+            }
         }
 
         // Center line
@@ -188,15 +476,34 @@ public:
             canvas.set_stroke_color(resolve_color("playhead",
                 canvas::Color::hex(0xff4444)));
             canvas.set_line_width(1.5f);
-            canvas.stroke_line(playhead.x, b.y, playhead.x, b.y + b.height);
+            canvas.stroke_line(playhead.x, wave_top, playhead.x, wave_top + wave_height);
+        }
+        if (!load_error_.empty()) {
+            canvas.set_fill_color(
+                resolve_color("waveform_center", canvas::Color::rgba8(255, 255, 255, 200)));
+            canvas.fill_text(load_error_, b.x + 12.0f, b.y + b.height - 12.0f);
+        } else if (load_state_ == WaveformLoadState::loading) {
+            const float progress =
+                static_cast<float>(loaded_samples_) / static_cast<float>(total_samples_);
+            canvas.set_fill_color(resolve_color("waveform", canvas::Color::hex(0x4a9eff)));
+            canvas.fill_rect(b.x, b.y + b.height - 2.0f, b.width * progress, 2.0f);
         }
     }
 
     // ── Events ───────────────────────────────────────────────────────────
 
     void on_mouse_event(const MouseEvent& event) override {
+        if (event.is_wheel) {
+            if (std::isfinite(event.scroll_delta_y) && event.scroll_delta_y != 0.0f) {
+                const float gain = event.scroll_precise ? 0.01f : 0.2f;
+                zoom_at(event.position.x,
+                        std::exp(std::clamp(-event.scroll_delta_y * gain, -2.0f, 2.0f)));
+            }
+            return;
+        }
         if (event.is_cancelled) {
             dragging_ = false;
+            drag_target_ = DragTarget::none;
             return;
         }
 
@@ -211,15 +518,34 @@ public:
         int sample = x_to_sample(event.position.x, b);
 
         if (is_press) {
+            drag_target_ = hit_edge(event.position.x, b);
+            if (drag_target_ != DragTarget::none) {
+                dragging_ = true;
+                return;
+            }
             drag_anchor_ = (event.isShiftDown() && has_selection()) ? selection_start() : sample;
             set_selection_impl(drag_anchor_, sample, true);
             dragging_ = true;
         } else if (is_drag && dragging_) {
-            set_selection_impl(drag_anchor_, sample, true);
+            if (drag_target_ == DragTarget::none)
+                set_selection_impl(drag_anchor_, sample, true);
+            else
+                move_edge(sample);
         } else if (is_release && dragging_) {
-            set_selection_impl(drag_anchor_, sample, true);
+            if (drag_target_ == DragTarget::none)
+                set_selection_impl(drag_anchor_, sample, true);
+            else
+                move_edge(sample);
             dragging_ = false;
+            drag_target_ = DragTarget::none;
         }
+    }
+
+    void on_gesture_event(const GestureEvent& event) override {
+        if (event.phase == GesturePhase::changed && std::isfinite(event.delta_scale)) {
+            zoom_at(event.position.x, std::exp(std::clamp(event.delta_scale * 3.0f, -2.0f, 2.0f)));
+        }
+        View::on_gesture_event(event);
     }
 
     bool on_key_event(const KeyEvent& event) override {
@@ -240,8 +566,31 @@ public:
 
     bool wants_mouse_input() const override { return true; }
 
-private:
+  private:
+    static constexpr size_t kPeakBlock = 256;
+    static constexpr size_t kStreamChunk = 16384;
+    struct StreamPeak {
+        float lo = 0.0f;
+        float hi = 0.0f;
+        float energy = 0.0f;
+        int count = 0;
+    };
+    enum class DragTarget {
+        none,
+        selection_start,
+        selection_end,
+        region_start,
+        region_end,
+        marker
+    };
     std::vector<float> audio_data_;
+    std::vector<std::vector<float>> stream_chunks_;
+    int loaded_samples_ = 0;
+    std::vector<StreamPeak> stream_peaks_;
+    bool streaming_source_ = false;
+    WaveformLoadState load_state_ = WaveformLoadState::idle;
+    std::string load_error_;
+    uint64_t load_generation_ = 0;
     float sample_rate_ = 44100.0f;
     int total_samples_ = 0;
     WaveformViewport viewport_;
@@ -250,7 +599,80 @@ private:
     int playhead_ = 0;
     int drag_anchor_ = 0;
     bool dragging_ = false;
+    DragTarget drag_target_ = DragTarget::none;
+    size_t drag_region_ = 0;
+    bool follow_playhead_ = false;
+    bool time_ruler_visible_ = false;
+    bool loudness_body_visible_ = false;
+    bool sample_detail_enabled_ = false;
+    bool markers_visible_ = false;
     std::vector<WaveformRegion> regions_;
+
+    float sample_at(int sample) const {
+        const auto index = static_cast<size_t>(sample);
+        return streaming_source_ ? stream_chunks_[index / kStreamChunk][index % kStreamChunk]
+                                 : audio_data_[index];
+    }
+
+    DragTarget hit_edge(float x, const Rect& b) {
+        constexpr float tolerance = 6.0f;
+        if (has_selection() && std::abs(x - sample_to_x(selection_start_, b)) <= tolerance)
+            return DragTarget::selection_start;
+        if (has_selection() && std::abs(x - sample_to_x(selection_end_, b)) <= tolerance)
+            return DragTarget::selection_end;
+        for (size_t i = 0; i < regions_.size(); ++i) {
+            const auto& region = regions_[i];
+            if (region.start_sample == region.end_sample && !markers_visible_)
+                continue;
+            if (std::abs(x - sample_to_x(region.start_sample, b)) <= tolerance) {
+                drag_region_ = i;
+                return region.start_sample == region.end_sample ? DragTarget::marker
+                                                                : DragTarget::region_start;
+            }
+            if (std::abs(x - sample_to_x(region.end_sample, b)) <= tolerance) {
+                drag_region_ = i;
+                return DragTarget::region_end;
+            }
+        }
+        return DragTarget::none;
+    }
+
+    void move_edge(int sample) {
+        switch (drag_target_) {
+        case DragTarget::selection_start:
+            set_selection_impl(std::min(sample, selection_end_), selection_end_, true);
+            break;
+        case DragTarget::selection_end:
+            set_selection_impl(selection_start_, std::max(sample, selection_start_), true);
+            break;
+        case DragTarget::region_start:
+        case DragTarget::region_end:
+        case DragTarget::marker: {
+            if (drag_region_ >= regions_.size()) {
+                drag_target_ = DragTarget::none;
+                dragging_ = false;
+                break;
+            }
+            auto& region = regions_[drag_region_];
+            const int old_start = region.start_sample, old_end = region.end_sample;
+            if (drag_target_ == DragTarget::marker)
+                region.start_sample = region.end_sample = sample;
+            else if (drag_target_ == DragTarget::region_start)
+                region.start_sample = std::min(sample, region.end_sample);
+            else
+                region.end_sample = std::max(sample, region.start_sample);
+            const bool changed = old_start != region.start_sample || old_end != region.end_sample;
+            if (changed) {
+                request_repaint();
+                if (on_regions_changed)
+                    on_regions_changed();
+            }
+            break;
+        }
+        case DragTarget::none:
+            break;
+        }
+    }
 
     void set_selection_impl(int start, int end, bool notify) {
         start = std::clamp(start, 0, total_samples_);
@@ -263,6 +685,8 @@ private:
         if (notify && changed && on_selection_changed) {
             on_selection_changed(selection_start_, selection_end_);
         }
+        if (changed)
+            request_repaint();
     }
 
     void clamp_editor_state_to_audio_bounds() {
