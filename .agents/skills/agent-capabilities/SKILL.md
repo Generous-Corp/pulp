@@ -2509,3 +2509,10 @@ header fingerprint and regenerate its surface fragment with
 that non-finite stream samples cannot enter recursive delay or all-pass state,
 and keep the capability keys empty because these processors are not standalone
 agent bindings.
+
+## Lo-fi wavetable preparation
+
+`pulp/signal/osc/wt_lofi.hpp` is reviewed playback infrastructure with
+caller-supplied tables. Preparation initializes the default reconstruction
+filter without clearing an already prepared stream. Keep default-path spectral
+coverage and explicit raw-mode checks when refreshing its registry fingerprint.

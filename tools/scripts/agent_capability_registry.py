@@ -196,6 +196,13 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
     {
+        'include': 'pulp/signal/osc/wt_lofi.hpp',
+        'fingerprint': 'sha256:537c3b59e2d7cd5acc4c828150581aecf0c3bedafd47883a7b834bc7158ff3eb',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Low-level wavetable playback with caller-supplied tables and prepared reconstruction storage; no separate installed agent capability binding.',
+    },
+    {
         'include': 'pulp/signal/pitched_feedback_delay.hpp',
         'fingerprint': 'sha256:466619552673703a8ecb665c58b8efaaedc57f0920b4c093604ebe1ae9b15219',
         'disposition': 'infrastructure',
