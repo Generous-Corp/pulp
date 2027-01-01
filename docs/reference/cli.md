@@ -2400,7 +2400,9 @@ limit applies to the version check. The launcher lets the render finish.
 starting the engine, even with `PULP_USE_CPP=1`. Use `pulp version` without
 that override for a diagnostic warning.
 
-`pulp audio validate list` and MCP `operation=list` start no program. They
+If a Pulp source checkout declares a different version and has its own built launcher, Pulp hands the command to that launcher first.
+
+This listing starts no measurement engine. Both `pulp audio validate list` and MCP `operation=list`
 report `available` when the engine file is in place and always set
 `release_checked` to false. The measurement checks the release. The engine is
 the `pulp-cpp` beside the launcher or MCP server. The launcher named `pulp` is
@@ -2558,7 +2560,7 @@ same mistake as reading it as a pass.
 | `inspect` | Report a file's byte layout without decoding it: regions with offsets and sizes, parsed header fields, stream facts, specification-violation warnings, and the in-memory decoder's verdict; `--json` emits `pulp.audio.file_inspect.v1`. Reads only headers, so a multi-gigabyte file costs the same as a 44-byte one |
 | `spectrogram` | Display-only spectrogram PNG of an audio file (STFT over memory-mapped windows, linear/log/mel axis, fixed palette, burned-in footer) with a `pulp.audio.image.v1` sidecar. Exit `2` when there is nothing to render |
 | `waveform` | Display-only peak waveform PNG from `WaveformOverview` levels with red clip markers at or above full scale, plus the same sidecar. Exit `2` when there is nothing to render |
-| `validate list` | Use `--json` for `pulp.audio.validate-discovery.v1` or call `pulp_audio_validate` with only `{"operation":"list"}`. Each check reports prerequisites, MCP support, CLI availability and a next step. The separate advisory delegate reports installation status only. Discovery opens no device, starts no worker, broker or installer and writes no files. Unknown list flags exit 1. MCP measurements require `file` and return `exit_code` 2 if the CLI is missing. |
+| `validate list` | Use `--json` for `pulp.audio.validate-discovery.v1` or call `pulp_audio_validate` with only `{"operation":"list"}`. Each check reports prerequisites, MCP support, CLI availability and a next step. The separate advisory delegate reports installation status only. This listing starts no measurement engine. Unknown list flags exit 1. MCP measurements require `file` and return `exit_code` 2 if the CLI is missing. |
 | `validate summarize` | Decode a WAV and print an agent-readable signal summary (peak/RMS/DC/dominant pitch); `--json` emits `pulp.audio.summarize.v1` with the input named by basename unless `--absolute-paths` |
 | `validate doctor` | Read THD/THD+N (`--thd`) or spectrum magnitude (`--response`) from one WAV. Use `--phase` with a dry reference for transfer phase and group delay. Use `--latency` with paired dry/wet files to compare measured delay with a reported sample count. Aliasing (`--aliasing`) reports resolved fold components, detection floor, residual and model limits. Sidebands (`--sidebands`) classify carrier ± modulation harmonics and residual in dBc. Loudness (`--loudness`) reports LUFS/LRA/sample and true peak with per-reading availability. |
 | `validate compare` | Check the worst channel of two WAVs against a dBFS limit. Use `null` for the peak sample difference or `spectral` for the RMS difference between whole-record magnitudes. |

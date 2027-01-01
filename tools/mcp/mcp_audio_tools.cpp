@@ -64,7 +64,7 @@ bool audio_engine_ready(const fs::path& path) {
            executable_file(path);
 }
 
-// Listing and measuring share this choice, and no program is started here.
+// Listing and measuring select the same path. This listing starts no measurement engine.
 // PULP_BUILD_DIR is an explicit choice, so a wrong value is reported and never
 // replaced by another build. A Pulp checkout uses its own build. Other projects
 // use a pulp-cpp they built, or else the installed pair.

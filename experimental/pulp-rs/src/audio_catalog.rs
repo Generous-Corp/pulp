@@ -1,4 +1,4 @@
-//! List the offline audio checks without starting a program.
+//! This listing starts no measurement engine.
 //! The rows are the data that the native engine and the MCP server list.
 
 use serde_json::{json, Map, Value};

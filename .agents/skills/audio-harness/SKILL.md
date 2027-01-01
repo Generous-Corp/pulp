@@ -8,7 +8,7 @@ description: The measurement surface for ALL Pulp DSP and audio-pipeline work â€
 | Agent question | First command | Limit |
 |---|---|---|
 | Which native engine did I install? | Run `pulp-cpp version` by absolute path beside the selected launcher. | The first line identifies its compiled SDK. This probe leaves pending upgrades alone. |
-| What can this installation measure? | `pulp audio validate list --json` or `pulp_audio_validate` with `{"operation":"list"}` | Read `mcp`, `available`, `next_step` and `delegate.installed`. Listing starts no worker, broker, device or installer and writes no files. Unknown list flags exit 1. MCP rejects extra list arguments with `exit_code` 2. Measurements require `file` on MCP. |
+| What can this installation measure? | `pulp audio validate list --json` or `pulp_audio_validate` with `{"operation":"list"}` | Read `mcp`, `available`, `next_step` and `delegate.installed`. This listing starts no measurement engine. Unknown list flags exit 1. MCP rejects extra list arguments with `exit_code` 2. Measurements require `file` on MCP. |
 | Do I need THD or spectrum magnitude? | `pulp audio validate doctor tone.wav --thd --fundamental 1000` or `--response 1000,2000` | CLI text only. For transfer phase use a dry reference. |
 | Why did a measurement return `version-mismatch`? | `pulp doctor --versions --json` | Restart MCP and check the installed launcher before repairing. Retry a `probe-timeout`. Keep `release_pair` when deliberately measuring with a different checkout or `PULP_RS_CPP_BINARY`. |
 | How do I excite a plug-in? | `pulp audio render --help` â†’ `--input-signal stepped-levels:1000,-36,-6,-36` (MCP `input_signal`) | Use equal frame counts per level. For pink noise always supply a seed. |

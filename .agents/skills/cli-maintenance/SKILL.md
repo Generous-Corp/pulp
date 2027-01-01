@@ -48,7 +48,7 @@ test uses `version check` as the positive control for marker consumption.
 
 Keep `audio validate list` ahead of the update hooks. The launcher, `pulp-cpp`
 and `tools/mcp/mcp_audio_tools.cpp` read the rows from
-`tools/audio_validation_catalog.inc`. Listing starts no program in any of them.
+`tools/audio_validation_catalog.inc`. This listing starts no measurement engine.
 Only the list operation omits `file` in `pulp_audio_validate`.
 
 Keep the installed launcher and MCP version checks ahead of `audio render`

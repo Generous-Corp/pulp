@@ -2674,7 +2674,7 @@ commands:
           - name: --absolute-paths
             kind: flag
       - name: validate list
-        summary: "List offline audio checks, MCP support and optional delegate status without running tools"
+        summary: "List offline audio checks, MCP support and optional delegate status without starting a measurement engine"
         args:
           - name: --json
             kind: flag

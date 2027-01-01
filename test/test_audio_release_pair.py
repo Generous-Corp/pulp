@@ -107,6 +107,53 @@ class AudioRelease(unittest.TestCase):
             path.touch()
         (self.home / "core").mkdir()
 
+    def versioned_checkout(self, version):
+        self.checkout()
+        (self.home / "CMakeLists.txt").write_text(
+            f"cmake_minimum_required(VERSION 3.24)\nproject(Pulp\n    VERSION {version}\n"
+            "    LANGUAGES C CXX)\n", encoding="utf-8")
+        launcher = self.home / "build/pulp"
+        launcher.parent.mkdir()
+        launcher.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$PULP_STALE_CLI_REDIRECTED" "$@" >> "$HOME/redirect"\n'
+            'exit 73\n', encoding="utf-8")
+        launcher.chmod(0o700)
+        self.trap(self.cpp, self.version)
+        return self.home / "redirect"
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_checkout_redirects_list_and_measurement(self):
+        self.assertNotEqual(self.version, FAKE_VERSION)
+        redirect = self.versioned_checkout(FAKE_VERSION)
+        for args in (["audio", "validate", "list", "--json"], [*COMPARE, "spectral", "--json"]):
+            with self.subTest(args=args):
+                redirect.unlink(missing_ok=True)
+                self.marker.unlink(missing_ok=True)
+                q = self.run_cli(*args)
+                self.assertFalse(self.marker.exists(), "engine ran before checkout handover")
+                self.assertEqual(q.returncode, 73, q.stderr)
+                self.assertEqual(redirect.read_text(encoding="utf-8").splitlines(), ["1", *args])
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable shell fixture")
+    def test_matching_checkout_list_is_passive(self):
+        redirect = self.versioned_checkout(self.version)
+        for rollback in (False, True):
+            if rollback:
+                self.env["PULP_USE_CPP"] = "1"
+            for prefix in ([], ["--no-color"]):
+                for option, code in (("--json", 0), ("--help", 0), ("--other", 1)):
+                    with self.subTest(rollback=rollback, prefix=prefix, option=option):
+                        redirect.unlink(missing_ok=True)
+                        self.marker.unlink(missing_ok=True)
+                        q = self.run_cli(*prefix, "audio", "validate", "list", option)
+                        self.assertFalse(redirect.exists(), "matching checkout took over")
+                        self.assertFalse(self.marker.exists(), "listing started the engine")
+                        self.assertEqual(q.returncode, code, q.stderr)
+                        if option == "--json":
+                            self.assertIs(json.loads(q.stdout)["release_checked"], False)
+                        elif option == "--help":
+                            self.assertIn("list [--json]", q.stdout)
+
     def test_missing(self):
         self.cpp.unlink()
         q = self.run_cli(*COMPARE, "spectral", "--json")

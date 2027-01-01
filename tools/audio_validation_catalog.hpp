@@ -67,7 +67,7 @@ inline std::string catalog(bool cli, bool json) {
     report.addMember("schema", "pulp.audio.validate-discovery.v1");
     report.addMember("exit_code", 0);
     report.addMember("available", cli);
-    // Listing starts no program, so it cannot know the engine's release.
+    // This listing starts no measurement engine. Its release remains unchecked.
     report.addMember("release_checked", false);
     auto rows = choc::value::createEmptyArray();
     std::ostringstream text;

@@ -63,8 +63,7 @@ void print_validate_usage() {
            "For companion-report-unavailable, check the selected engine's JSON and exit code.\n\n";
     std::cout << "Usage:\n";
     std::cout << "  pulp audio validate list [--json]\n"
-                 "      List the analyzers available in this CLI without decoding, spawning, "
-                 "or writing files.\n";
+                 "      List the available analyzers. This listing starts no measurement engine.\n";
     std::cout << "  pulp audio validate summarize <file.wav> [--json] [--absolute-paths]\n";
     std::cout << "  pulp audio validate doctor <file.wav> [--thd] "
                  "[--response f1,f2,...] [--fundamental <hz>] [--channel <n>]\n";
