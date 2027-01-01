@@ -1975,7 +1975,8 @@ def apply_via_pr(
                       and status_report.get("reason") == "the bump PR is a draft")
         if (status not in ("pr-updated", "exhausted", "body-reconcile-failed")
                 and tip is not None and not draft_hold
-                and status_report.get("state") != "queued"):
+                and (status_report.get("state")
+                     or _bump_pr_liveness(repo, existing)[0]) != "queued"):
             # An update writes its own description, and a lost push means the
             # head is no longer `tip`. Every other outcome keeps the head, so
             # a description an earlier drain failed to refresh is repaired

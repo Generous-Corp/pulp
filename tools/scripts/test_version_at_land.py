@@ -1782,6 +1782,13 @@ elif "--require-assigned" in sys.argv:
         self.assertEqual(self._tip(), tip)
         self.assertFalse(fake.did("api", "--method", "PATCH"))
 
+    def test_queued_covering_head_keeps_its_description(self):
+        self.assertEqual(self._drain(_FakeGh())[0], "pr-opened")
+        for queued in (True, False):
+            fake = _FakeGh(open_prs=1, covers=True, in_queue=queued, body="older text")
+            self.assertEqual(self._drain(fake)[0], "pending")
+            self.assertEqual(fake.did("api", "--method", "PATCH"), not queued)
+
     def test_unusable_head_or_failed_ancestry_is_unknown(self):
         head = _git(self.clone, "rev-parse", "HEAD")
         for oid in ("HEAD", head[:12], 123, "f" * len(head)):
