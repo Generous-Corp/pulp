@@ -2265,6 +2265,56 @@ class X11DispatchGuardTests(unittest.TestCase):
             expr = expr.replace("&&", " and ").replace("||", " or ")
             self.assertEqual(eval(expr), expected, (event, repository, refs))  # noqa: S307
 
+    def _run_guard(self, **overrides: str) -> subprocess.CompletedProcess:
+        env = {
+            **os.environ, "DEFAULT_BRANCH": "main", "DISPATCH_REF_PROTECTED": "false",
+            "GITHUB_REF_TYPE": "branch", "GITHUB_REF_NAME": "throwaway/x11", **overrides,
+        }
+        script = self.jobs["x11-diagnosis"]["steps"][0]["run"]
+        return subprocess.run(
+            ["bash", "-e", "-c", script], env=env, text=True, encoding="utf-8", capture_output=True, check=False
+        )
+
+    def test_x11_code_never_runs_in_a_cache_scope_other_runs_restore(self) -> None:
+        # The job runs the code its refs name, which can write the cache of the
+        # ref the run started on, so the guard precedes every checkout and
+        # nothing lets the job continue past it.
+        steps = self.jobs["x11-diagnosis"]["steps"]
+        self.assertEqual(steps[0]["name"], "Refuse a dispatch whose caches other runs restore")
+        for key in ("if", "continue-on-error"):
+            self.assertNotIn(key, steps[0])
+        for step in steps:
+            if "run" in step:
+                self.assertNotIn("if", step, "a condition could run it after a refusal")
+        self.assertEqual(
+            steps[0]["env"],
+            {
+                "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+                "DISPATCH_REF_PROTECTED": "${{ github.ref_protected }}",
+            },
+        )
+        allowed = self._run_guard()
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+        for case in (
+            {"GITHUB_REF_NAME": "main"},
+            {"GITHUB_REF_NAME": "trunk", "DEFAULT_BRANCH": "trunk"},
+            {"GITHUB_REF_NAME": "release/1.2"},
+            {"GITHUB_REF_NAME": "v1.2.3", "GITHUB_REF_TYPE": "tag"},
+            {"DISPATCH_REF_PROTECTED": "true"},
+            {"DISPATCH_REF_PROTECTED": ""},
+            {"DEFAULT_BRANCH": ""},
+        ):
+            with self.subTest(case=case):
+                refused = self._run_guard(**case)
+                self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+                self.assertIn("::error title=X11 diagnosis::", refused.stdout)
+
+    def test_x11_job_has_no_cache_step(self) -> None:
+        uses = [step["uses"] for step in self.jobs["x11-diagnosis"]["steps"] if "uses" in step]
+        self.assertTrue(uses, "control: the scan found the job's actions")
+        for action in uses:
+            self.assertRegex(action, r"^actions/(checkout|upload-artifact)@")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -57,7 +57,7 @@ on:
         type: boolean
 
       x11_ref_a:
-        description: "Pre-change Pulp ref for the X11 diagnosis (requires x11_ref_b)"
+        description: "Pre-change Pulp ref for the X11 diagnosis (requires x11_ref_b; dispatch from an unprotected topic branch, not main)"
         required: false
         type: string
       x11_ref_b:
@@ -101,6 +101,25 @@ jobs:
           - side: B
             ref: ${{ inputs.x11_ref_b }}
     steps:
+      # The steps below build and run whatever code the two refs name, and code
+      # in a job can write the Actions cache of the ref the run was started on,
+      # with or without a cache step. Every branch restores from main's cache
+      # and a release branch's own runs restore from its cache, so this runs
+      # only on an unprotected topic branch. It fails, rather than skipping the
+      # job, so a refused dispatch is never read as a diagnosis that passed.
+      - name: Refuse a dispatch whose caches other runs restore
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DISPATCH_REF_PROTECTED: ${{ github.ref_protected }}
+        run: |
+          if [[ -z "$DEFAULT_BRANCH" || "$GITHUB_REF_TYPE" != branch \
+                || "$GITHUB_REF_NAME" == "$DEFAULT_BRANCH" || "$GITHUB_REF_NAME" == release/* \
+                || "$DISPATCH_REF_PROTECTED" != false ]]; then
+            echo "::error title=X11 diagnosis::dispatch from an unprotected topic branch, not $GITHUB_REF_NAME (type=$GITHUB_REF_TYPE, protected=$DISPATCH_REF_PROTECTED, default branch=${DEFAULT_BRANCH:-unknown}): push a throwaway branch at main and pass it as --ref"
+            exit 1
+          fi
+
       - name: Require both comparison refs
         shell: bash
         env:
