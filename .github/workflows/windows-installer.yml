@@ -31,11 +31,13 @@ jobs:
         shell: powershell
         run: test\test_installer_checksums.ps1
       - name: PowerShell 7
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: test\test_installer_checksums.ps1
       # The steps above run as an administrator. Most people who install are not,
       # and reading file IDs must work for them too.
       - name: Windows PowerShell 5.1 as an ordinary user
+        if: ${{ !cancelled() }}
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
