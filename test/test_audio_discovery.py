@@ -152,7 +152,7 @@ class Discovery(unittest.TestCase):
 
     def compare(self):
         return subprocess.run([self.cli, "audio", "compare", "reference.wav", "candidate.wav"],
-                              cwd=self.root, env=self.env, capture_output=True, text=True, timeout=15)
+                              cwd=self.root, env=self.env, capture_output=True, encoding="utf-8", timeout=15)
 
     def check_unavailable(self):
         report = self.rpc(operation="list")
