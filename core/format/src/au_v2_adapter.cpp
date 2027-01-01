@@ -14,6 +14,7 @@
 #include <AudioToolbox/AudioToolbox.h>  // kAudioUnitProperty_CocoaUI, AudioUnitCocoaViewInfo
 
 #include <pulp/format/au_v2_adapter.hpp>
+#include "cf_track_info.hpp"
 #include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/quirk_apply.hpp>
 #include <pulp/format/detail/param_host_sync.hpp>
@@ -595,6 +596,8 @@ OSStatus PulpAUEffect::GetPropertyInfo(AudioUnitPropertyID inID, AudioUnitScope 
                                        AudioUnitElement inElement, UInt32& outDataSize,
                                        bool& outWritable)
 {
+    if (inID == kAudioUnitProperty_AUHostIdentifier)
+        return detail::au_host_identifier_info(inScope, outDataSize, outWritable);
     if (inID == kAudioUnitProperty_OfflineRender)
         return offline_render_.property_info(inScope, outDataSize, outWritable);
     if (inID == kAudioUnitProperty_ParameterClumpName)
@@ -712,10 +715,19 @@ OSStatus PulpAUEffect::GetProperty(AudioUnitPropertyID inID, AudioUnitScope inSc
     return AUMIDIEffectBase::GetProperty(inID, inScope, inElement, outData);
 }
 
+void PulpAUEffect::PropertyChanged(AudioUnitPropertyID inID, AudioUnitScope inScope,
+                                   AudioUnitElement inElement) {
+    if (inID == kAudioUnitProperty_ContextName && processor_)
+        processor_->set_host_track_info(detail::track_info_from_context_name(GetContextName()));
+    ausdk::AUMIDIEffectBase::PropertyChanged(inID, inScope, inElement);
+}
+
 OSStatus PulpAUEffect::SetProperty(AudioUnitPropertyID inID, AudioUnitScope inScope,
                                    AudioUnitElement inElement, const void* inData,
                                    UInt32 inDataSize)
 {
+    if (inID == kAudioUnitProperty_AUHostIdentifier)
+        return detail::set_au_host_identifier(processor_.get(), inScope, inData, inDataSize);
     if (inID == kAudioUnitProperty_OfflineRender)
         return offline_render_.set(inScope, inData, inDataSize);
     // The host installs (or clears) the MIDI-output delivery callback here on the

@@ -186,13 +186,28 @@ pub struct Inputs<'a> {
     pub already_redirected: bool,
 }
 
+/// Match the global switches removed by `tools/cli/pulp_cli.cpp`.
+/// This view is for classification and local parsing. Both checkout
+/// reruns and explicit rollback receive the untouched arguments.
+pub fn command_words(argv: &[String]) -> impl Iterator<Item = &str> {
+    argv.iter()
+        .map(String::as_str)
+        .filter(|arg| *arg != "--no-color")
+}
+
+/// Keep unknown switches in place so they cannot change the selected command.
+#[must_use]
+pub fn first_command(argv: &[String]) -> Option<&str> {
+    command_words(argv).next()
+}
+
 /// Pure decision for one invocation.
 #[must_use]
 pub fn decide(inputs: &Inputs<'_>) -> Verdict {
-    let Some(command) = inputs.argv.first() else {
+    let Some(command) = first_command(inputs.argv) else {
         return Verdict::Proceed;
     };
-    if EXEMPT_COMMANDS.contains(&command.as_str()) {
+    if EXEMPT_COMMANDS.contains(&command) {
         return Verdict::Proceed;
     }
     if inputs.allow_env || inputs.argv.iter().any(|a| a == BYPASS_FLAG) {
@@ -201,7 +216,7 @@ pub fn decide(inputs: &Inputs<'_>) -> Verdict {
     let (Some(cli), Some(project)) = (inputs.cli, inputs.project) else {
         return Verdict::Proceed;
     };
-    let gated = GATED_COMMANDS.contains(&command.as_str());
+    let gated = GATED_COMMANDS.contains(&command);
     if project.standalone {
         return decide_sdk_project(command, gated, cli, project);
     }
@@ -385,8 +400,8 @@ fn rerun(binary: &Path, argv: &[String]) -> i32 {
 /// (re-run or refused) and the caller must exit with `rc`.
 #[must_use]
 pub fn preflight_system(argv: &[String]) -> Option<i32> {
-    let command = argv.first()?;
-    if EXEMPT_COMMANDS.contains(&command.as_str()) {
+    let command = first_command(argv)?;
+    if EXEMPT_COMMANDS.contains(&command) {
         return None;
     }
     let cli = release_cli_version()?;
@@ -536,6 +551,31 @@ mod tests {
         let args = argv(&["status"]);
         assert!(matches!(
             decide(&inputs(&args, &cli, &project)),
+            Verdict::ProceedWithNote(_)
+        ));
+    }
+
+    #[test]
+    fn skip_only_the_leading_color_flags_for_the_stale_check() {
+        let root = tempfile::tempdir().unwrap();
+        let project = checkout(root.path(), "0.876.1");
+        let cli = v("0.876.0");
+        for command in GATED_COMMANDS {
+            let args = argv(&["--no-color", "--no-color", command]);
+            assert_eq!(
+                decide(&inputs(&args, &cli, &project)),
+                Verdict::BuildThenRedirect
+            );
+        }
+        for command in EXEMPT_COMMANDS {
+            let args = argv(&["--no-color", command]);
+            assert_eq!(decide(&inputs(&args, &cli, &project)), Verdict::Proceed);
+        }
+        let empty = argv(&["--no-color"]);
+        assert_eq!(decide(&inputs(&empty, &cli, &project)), Verdict::Proceed);
+        let other = argv(&["--unknown", "--no-color", "build"]);
+        assert!(matches!(
+            decide(&inputs(&other, &cli, &project)),
             Verdict::ProceedWithNote(_)
         ));
     }

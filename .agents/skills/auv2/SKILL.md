@@ -1947,3 +1947,17 @@ a wrong value can show for up to about a bar. The check names no host; a correct
 host must never lose its value, and the tests hold it to that. Each adapter owns
 one check and passes it to `apply_host_callbacks_to_process_context`. AU v3 does
 not use it; REAPER's AU v3 was not measured.
+
+## Track name
+
+`AUBase` stores `kAudioUnitProperty_ContextName` itself and never calls
+`SetProperty` for it; `PropertyChanged` is the hook, on all three adapter bases.
+Removing the property calls no virtual, so the last name stays.
+
+## Host identifier
+
+`kAudioUnitProperty_AUHostIdentifier` is not handled by `AUBase`: each adapter
+takes it in `SetProperty` and describes it in `GetPropertyInfo`, then publishes
+it as `Processor::host_name()`. Do not seed that from
+`runtime_context().host_reported_name`, which is the process's identifier and in
+Logic names the AU hosting process.

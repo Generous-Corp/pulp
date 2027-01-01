@@ -4,8 +4,8 @@
 //!
 //! Rust owns the user-facing `pulp` binary, but several branches still
 //! live on the C++ delegate:
-//! network-heavy install paths (`sdk install`, `cache fetch skia`,
-//! `upgrade install`), filesystem-watch loops (`build --watch`, `dev
+//! network-heavy install paths (`sdk install`, `cache fetch skia`),
+//! filesystem-watch loops (`build --watch`, `dev
 //! --watch`, `design --watch`), interactive wizards (`create` default
 //! mode), host-library work (`host`, `doctor android` / `doctor ios`),
 //! `tool install` archive extraction, and the Shipyard-adjacent
@@ -123,12 +123,18 @@ pub fn delegate_unavailable_hint(
     }
     let _ = writeln!(
         out,
-        "Source build: cmake --build build --target {CPP_BUILD_TARGET} (emits {program})"
+        "In a configured checkout, run `tools/ci/governed-build.sh cmake --build build --target {CPP_BUILD_TARGET}`."
     );
+    let version = crate::build_info::baked_sdk_version().unwrap_or("X.Y.Z");
     let _ = writeln!(
         out,
-        "Release install: re-run the installer, or `{binary} upgrade`, to restore the full CLI."
+        "For an installed release, run `{binary} upgrade --install --to {version}` with the Rust launcher or rerun the installer."
     );
+    if crate::build_info::baked_sdk_version().is_none() {
+        out.push_str(
+            "Replace X.Y.Z with the intended release. This build has no release version.\n",
+        );
+    }
     out
 }
 

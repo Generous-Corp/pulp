@@ -412,10 +412,7 @@ pub(crate) fn warning() -> Option<String> {
 
 pub(crate) fn check(args: &[String], path: Option<&Path>) -> Option<i32> {
     // Classify without global flags, but pass the original argv to the engine.
-    let mut words = args
-        .iter()
-        .map(String::as_str)
-        .filter(|s| *s != "--no-color");
+    let mut words = crate::stale_cli::command_words(args);
     if words.next()? != "audio" {
         return None;
     }

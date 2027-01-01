@@ -104,6 +104,7 @@
    "core/format/include/pulp/format/host_quirks/reaper.hpp",
    "core/format/include/pulp/format/host_quirks/studio_one.hpp",
    "core/format/include/pulp/format/host_quirks/wavelab.hpp",
+   "core/format/include/pulp/format/host_track_info.hpp",
    "core/format/include/pulp/format/host_type.hpp",
    "core/format/include/pulp/format/host_version.hpp",
    "core/format/include/pulp/format/ios_audio_session.h",

@@ -406,6 +406,12 @@ fn normalize_absolute(path: &Path) -> Result<PathBuf, ControlBrokerServiceError>
     Ok(normalized)
 }
 
+// Compare both spellings of HOME. Resolving .pulp or bin as well would
+// silently turn a link to an unrelated installation into a default root.
+pub(crate) fn is_default_root(root: &Path, home: &Path, physical_home: Option<&Path>) -> bool {
+    root == home.join(".pulp") || physical_home.is_some_and(|dir| root == dir.join(".pulp"))
+}
+
 fn validate_root_and_links<F: FileSystem>(
     config: &ControlBrokerServiceConfig,
     file_system: &F,
@@ -432,8 +438,13 @@ fn validate_root_and_links<F: FileSystem>(
     }
 
     let install_root = normalize_absolute(&config.install_root)?;
-    let canonical_root = normalize_absolute(&config.home.join(".pulp"))?;
-    if install_root == canonical_root || config.accept_custom_root {
+    // The launcher resolves its write destination before discovery. A
+    // previous installer may have recorded the user's spelling of HOME.
+    // Resolve only HOME, never links inside the installation.
+    let home = normalize_absolute(&config.home)?;
+    let physical_home = file_system.canonicalize(&home).ok();
+    if config.accept_custom_root || is_default_root(&install_root, &home, physical_home.as_deref())
+    {
         return Ok(());
     }
     if !file_system.is_file(&paths.plist) {
@@ -447,11 +458,23 @@ fn validate_root_and_links<F: FileSystem>(
     }
     let existing = String::from_utf8_lossy(&read_file(file_system, &paths.plist)?).into_owned();
     let expected_label = format!("<key>Label</key>\n  <string>{CONTROL_BROKER_LABEL}</string>");
-    let expected_program = format!(
-        "<key>ProgramArguments</key>\n  <array>\n    <string>{}</string>",
-        xml_escape(&path_text(&paths.broker)?)
-    );
-    if existing.contains(&expected_label) && existing.contains(&expected_program) {
+    let owns = |broker: &Path| -> Result<bool, ControlBrokerServiceError> {
+        let program = format!(
+            "<key>ProgramArguments</key>\n  <array>\n    <string>{}</string>",
+            xml_escape(&path_text(broker)?)
+        );
+        Ok(existing.contains(&program))
+    };
+    let alias = physical_home.as_ref().and_then(|physical| {
+        paths
+            .broker
+            .strip_prefix(physical)
+            .ok()
+            .map(|tail| home.join(tail))
+    });
+    if existing.contains(&expected_label)
+        && (owns(&paths.broker)? || alias.as_deref().map(owns).transpose()?.unwrap_or(false))
+    {
         Ok(())
     } else {
         Err(ControlBrokerServiceError::coded(

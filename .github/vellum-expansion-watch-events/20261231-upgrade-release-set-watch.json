@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261231-upgrade-release-set-watch",
+  "created_at": "2026-12-31T01:35:17Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging",
+    "design-source-ingest"
+  ],
+  "rationale": "Update release installation checks, CLI descriptions, upgrade guidance and registry help for the installed launcher. This changes neither design import nor rendering and transfers no ownership.",
+  "tests": [
+    "cargo test --manifest-path experimental/pulp-rs/Cargo.toml --test upgrade_release_set",
+    "python3 tools/scripts/tools_registry_check.py --check",
+    "python3 tools/scripts/vellum_watch_preflight.py --base origin/main --inventories --enforce"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

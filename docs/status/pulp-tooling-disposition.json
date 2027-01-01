@@ -4964,9 +4964,8 @@
         "disposition": "candidate-shared-later",
         "arguments": [
           {
-            "name": "version",
-            "kind": "positional",
-            "required": false
+            "name": "--install",
+            "kind": "flag"
           },
           {
             "name": "--check-only",
@@ -5709,7 +5708,7 @@
       {
         "name": "claude-marketplace:pulp",
         "disposition": "pulp-owned",
-        "version": "0.587.0",
+        "version": "0.588.0",
         "source": "./",
         "min_cli_version": "0.31.0",
         "registration_keys": [
@@ -5724,13 +5723,13 @@
           "version"
         ],
         "catalog_name": "pulp",
-        "catalog_version": "0.587.0",
+        "catalog_version": "0.588.0",
         "catalog_metadata_version": "1.0.0"
       },
       {
         "name": "claude-plugin:pulp",
         "disposition": "pulp-owned",
-        "version": "0.587.0",
+        "version": "0.588.0",
         "commands": "./.claude/commands",
         "skills": "./.agents/skills",
         "registration_keys": [

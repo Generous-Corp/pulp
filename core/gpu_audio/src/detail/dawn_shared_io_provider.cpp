@@ -10,6 +10,7 @@
 #include "gpu_compute_acquisition.hpp"
 #include "provider_dawn_bootstrap.hpp"
 #include "shared_spectral_kernels.hpp"
+#include "software_adapter.hpp"
 #include <cmath>
 #include <pulp/signal/windowing.hpp>
 
@@ -3828,7 +3829,10 @@ GpuAdapterFacts probe_adapter_facts() {
             facts.adapter_type = "unknown";
             break;
         }
-        facts.is_fallback_adapter = info.adapterType == wgpu::AdapterType::CPU;
+        facts.is_fallback_adapter = render::detail::is_software_adapter(
+            info.adapterType == wgpu::AdapterType::CPU, info.vendorID, info.deviceID);
+        if (facts.is_fallback_adapter)
+            facts.adapter_type = "cpu";
         wgpu::Limits limits{};
         if (request->adapter.GetLimits(&limits) == wgpu::Status::Success) {
             facts.max_storage_buffer_binding_size = limits.maxStorageBufferBindingSize;

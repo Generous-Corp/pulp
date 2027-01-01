@@ -241,7 +241,11 @@ class ReloadableShellCore : public Processor {
         stop_watcher();
         prepare_ctx_ = context;
         if (initial_) {
+            // Host fact callbacks may arrive on another control thread. Keep
+            // their access to initial_ serialized through its ownership move.
+            std::lock_guard<std::recursive_mutex> facts_lock(host_facts_mutex_);
             initial_->set_state_store(&state());
+            share_host_facts();
             initial_->prepare(context);
             (void)slot_.swap(
                 std::move(initial_)); // install the starting DSP (first install never fades)
@@ -296,6 +300,13 @@ class ReloadableShellCore : public Processor {
         stop_watcher();
     }
 
+    void on_host_name_changed(const std::string&) override {
+        share_host_facts();
+    }
+    void on_host_track_info_changed(const HostTrackInfo&) override {
+        share_host_facts();
+    }
+
     void process(audio::BufferView<float>& output, const audio::BufferView<const float>& input,
                  midi::MidiBuffer& midi_in, midi::MidiBuffer& midi_out,
                  const ProcessContext& context) override {
@@ -319,6 +330,7 @@ class ReloadableShellCore : public Processor {
             outcome = controller_->reload_now();
             record(outcome);
             if (outcome.ok()) {
+                share_host_facts();
                 reload_generation_.fetch_add(1, std::memory_order_release); // editor reload edge
                 on_reloaded = on_reloaded_snapshot();
             }
@@ -520,6 +532,22 @@ class ReloadableShellCore : public Processor {
                 .output_buses = {{"Audio Out", 2}}};
     }
 
+    // The logic is a processor of its own and keeps its own copy of what the
+    // host said. Called on every host change and after every reload, which can
+    // be on different threads: each call hands over the shell's current values
+    // under one lock, so the last one always leaves the logic up to date.
+    void share_host_facts() {
+        std::lock_guard<std::recursive_mutex> lock(host_facts_mutex_);
+        const auto share = [this](Processor& logic) {
+            logic.set_host_track_info(host_track_info());
+            logic.set_host_name(host_name());
+            return true;
+        };
+        if (initial_)
+            share(*initial_);
+        (void)slot_.with_active(share);
+    }
+
     void start_watcher() {
 #if PULP_RELOAD_DEV_WATCHER
         if (running_.exchange(true))
@@ -560,6 +588,7 @@ class ReloadableShellCore : public Processor {
                     if (auto outcome = controller_->poll()) {
                         record(*outcome);
                         if (outcome->ok()) {
+                            share_host_facts();
                             reload_generation_.fetch_add(
                                 1, std::memory_order_release); // editor reload edge
                             on_reloaded = on_reloaded_snapshot();
@@ -620,6 +649,7 @@ class ReloadableShellCore : public Processor {
         loaded_baseline_; // file version load_initial() loaded
     PrepareContext prepare_ctx_;
     ProcessorHotSwapSlot slot_;
+    std::recursive_mutex host_facts_mutex_; // see share_host_facts()
 
     std::mutex controller_mutex_; // serializes poll() vs reload_now()
     std::optional<ReloadSession> session_;

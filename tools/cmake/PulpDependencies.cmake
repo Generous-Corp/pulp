@@ -511,11 +511,11 @@ if(PULP_TEXT_SHAPING AND NOT PULP_ENABLE_GPU)
 endif()
 
 # SDL3 — cross-platform windowing, input, GPU context (zlib license)
-pulp_register_fetchcontent_source(SDL3 DIR sdl3 REF release-3.4.18)
+pulp_register_fetchcontent_source(SDL3 DIR sdl3 REF release-3.4.22)
 FetchContent_Declare(
     SDL3
     GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-    GIT_TAG release-3.4.18
+    GIT_TAG release-3.4.22
     GIT_SHALLOW TRUE
 )
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
@@ -670,11 +670,11 @@ else()
 endif()
 
 # CLAP (MIT license) — header-only plugin format
-pulp_register_fetchcontent_source(clap REF 1.2.10)
+pulp_register_fetchcontent_source(clap REF 1.2.11)
 FetchContent_Declare(
     clap
     GIT_REPOSITORY https://github.com/free-audio/clap.git
-    GIT_TAG 1.2.10
+    GIT_TAG 1.2.11
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(clap)
@@ -747,11 +747,11 @@ if(PULP_ENABLE_SCALA_TUNING)
 endif()
 
 # Facebook Yoga (MIT license) — cross-platform CSS Flexbox/Grid layout engine
-pulp_register_fetchcontent_source(yoga REF v3.2.1)
+pulp_register_fetchcontent_source(yoga REF v3.2.2)
 FetchContent_Declare(
     yoga
     GIT_REPOSITORY https://github.com/facebook/yoga.git
-    GIT_TAG v3.2.1
+    GIT_TAG v3.2.2
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR yoga
 )

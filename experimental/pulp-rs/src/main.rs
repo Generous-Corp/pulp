@@ -65,7 +65,7 @@ enum Command {
     /// Read + write `~/.pulp/config.toml`.
     Config(ConfigArgs),
 
-    /// Check / stage a CLI upgrade.
+    /// Check for updates or install the CLI tools. Accepts --no-color. Project SDK pins stay unchanged.
     Upgrade(UpgradeArgs),
 
     /// Delegate to `shipyard pr`.
@@ -283,23 +283,23 @@ struct ConfigArgs {
 #[allow(clippy::struct_excessive_bools)]
 #[derive(clap::Args, Debug)]
 struct UpgradeArgs {
-    /// Report the cached latest-release and exit. No install action.
+    /// Check for an update, using a fresh cache if available. Never install.
     #[arg(long)]
     check_only: bool,
-    /// Print migration notes for the upgrade hop.
+    /// Report the migration hop. Use pulp-cpp upgrade --notes for the embedded index.
     #[arg(long)]
     notes: bool,
     /// Emit JSON output where applicable.
     #[arg(long)]
     json: bool,
-    /// Stage a "pending upgrade" marker.
+    /// Verify the release, reserve the resolved installation, then replace the CLI tools. Run one updater at a time.
     #[arg(long)]
     install: bool,
     /// Override the installed-version probe.
     #[arg(long)]
     from: Option<String>,
-    /// Override the target-version probe.
-    #[arg(long)]
+    /// Choose a release for --install or --notes. Use --to X.Y.Z. Positional versions are rejected.
+    #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     to: Option<String>,
 }
 
@@ -386,7 +386,7 @@ fn main() -> ExitCode {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("authority")) {
         return cpp_only_authority_fallthrough();
     }
-    match real_main() {
+    match real_main(&argv) {
         Ok(()) => ExitCode::SUCCESS,
         Err(code) => code,
     }
@@ -524,11 +524,11 @@ fn reconcile_installer_control_broker(args: ControlBrokerReconcileArgs) -> Resul
     Ok(())
 }
 
-fn maybe_reconcile_control_broker_on_startup() -> Result<(), CliError> {
+fn maybe_reconcile_control_broker_on_startup(argv: &[String]) -> Result<(), CliError> {
     if !cfg!(target_os = "macos") {
         return Ok(());
     }
-    if !command_may_reconcile_control_broker(std::env::args_os().nth(1).as_deref()) {
+    if !command_may_reconcile_control_broker(argv) {
         return Ok(());
     }
     let version = pulp_rs::build_info::cli_version_string();
@@ -599,26 +599,37 @@ fn maybe_reconcile_control_broker_on_startup() -> Result<(), CliError> {
 /// Keep diagnostic and installer-owned commands observational at process
 /// startup. In particular, `status` and `doctor` may probe an existing carrier,
 /// but must never install or start one as a side effect of observation.
-fn command_may_reconcile_control_broker(command: Option<&std::ffi::OsStr>) -> bool {
+fn command_may_reconcile_control_broker(argv: &[String]) -> bool {
     !matches!(
-        command.and_then(std::ffi::OsStr::to_str),
+        pulp_rs::stale_cli::first_command(argv),
         None | Some(
             "__control-broker-reconcile" | "audio" | "doctor" | "help" | "status" | "upgrade"
         )
     )
 }
 
+fn parse_cli(argv: &[String]) -> Result<Cli, ExitCode> {
+    if pulp_rs::stale_cli::first_command(argv) != Some("upgrade") {
+        return Cli::try_parse().map_err(|error| clap_exit_code(&error));
+    }
+    // Older engines can interpret an update query as an install. Only the
+    // explicit rollback above may send upgrade arguments to that parser.
+    let words = std::iter::once("pulp").chain(pulp_rs::stale_cli::command_words(argv));
+    Cli::try_parse_from(words).map_err(|error| {
+        let code = if error.use_stderr() { 2 } else { 0 };
+        let _ = error.print();
+        ExitCode::from(code)
+    })
+}
+
 // The subcommand dispatch match is naturally linear — each arm is
 // five to eight lines of clap-to-library shim. Splitting into
 // per-command helpers would double the file with no readability win.
 #[allow(clippy::too_many_lines)]
-fn real_main() -> Result<(), ExitCode> {
-    let cli = match Cli::try_parse() {
-        Ok(cli) => cli,
-        Err(err) => return Err(clap_exit_code(&err)),
-    };
+fn real_main(argv: &[String]) -> Result<(), ExitCode> {
+    let cli = parse_cli(argv)?;
 
-    if let Err(error) = maybe_reconcile_control_broker_on_startup() {
+    if let Err(error) = maybe_reconcile_control_broker_on_startup(argv) {
         eprintln!(
             "pulp: warning: {error}. The optional local broker remains health-only; retry with `pulp upgrade --install --to {}` or run `pulp doctor --only 'Control broker'`.",
             pulp_rs::build_info::cli_version_string()
@@ -749,10 +760,8 @@ fn real_main() -> Result<(), ExitCode> {
                 to_override: args.to,
                 force_refresh: false,
             };
-            // If no action flag is set, default to --check-only —
-            // matches the C++ "fall through to discovery" semantics.
-            // Because this is an explicit user invocation, bypass the
-            // 24h cache TTL so a just-published release is visible.
+            // With no action flag, check for a new release immediately.
+            // Only --install can request replacement.
             if !ua.check_only && !ua.notes && !ua.install {
                 ua.check_only = true;
                 ua.force_refresh = true;
@@ -1054,8 +1063,6 @@ fn real_main() -> Result<(), ExitCode> {
 
 #[cfg(test)]
 mod control_broker_startup_tests {
-    use std::ffi::OsStr;
-
     use clap::Parser;
 
     use super::command_may_reconcile_control_broker;
@@ -1071,18 +1078,22 @@ mod control_broker_startup_tests {
             Some("status"),
             Some("upgrade"),
         ] {
-            assert!(!command_may_reconcile_control_broker(
-                command.map(OsStr::new)
-            ));
+            let args: Vec<_> = command.into_iter().map(str::to_owned).collect();
+            assert!(!command_may_reconcile_control_broker(&args));
+            let mut prefixed = vec!["--no-color".to_owned(); 2];
+            prefixed.extend(args);
+            assert!(!command_may_reconcile_control_broker(&prefixed));
         }
     }
 
     #[test]
     fn operational_commands_may_reconcile() {
         for command in ["build", "run", "test"] {
-            assert!(command_may_reconcile_control_broker(Some(OsStr::new(
-                command
-            ))));
+            assert!(command_may_reconcile_control_broker(&[command.to_owned()]));
+            assert!(command_may_reconcile_control_broker(&[
+                "--no-color".to_owned(),
+                command.to_owned()
+            ]));
         }
     }
 
