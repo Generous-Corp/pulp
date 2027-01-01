@@ -1008,7 +1008,7 @@ ai_shader_design:
   yoga_layout:
     status: usable
     notes: >
-      Meta Yoga v3.2.1 (MIT) replaces hand-rolled flexbox. Correct CSS Flexbox L1:
+      Meta Yoga v3.2.2 (MIT) replaces hand-rolled flexbox. Correct CSS Flexbox L1:
       margin:auto centering, flex-wrap, absolute positioning, min-content/max-content.
   shader_engine:
     status: usable

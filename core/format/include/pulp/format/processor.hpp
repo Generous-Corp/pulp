@@ -5,6 +5,7 @@
 #include <pulp/midi/mpe_buffer.hpp>
 #include <pulp/midi/ump_buffer.hpp>
 #include <pulp/format/editor_host_kind.hpp>
+#include <pulp/format/host_track_info.hpp>
 #include <pulp/format/runtime_context.hpp>
 #include <pulp/format/process_block.hpp>
 #include <pulp/runtime/node_abi.hpp>
@@ -397,6 +398,12 @@ inline ParamEventsOptOutSlot* param_events_opt_out_find(const void* queue) noexc
     }
     return nullptr;
 }
+} // namespace detail
+
+namespace detail {
+/// Drop the track information kept for the processor at `owner`
+/// (host_track_info.cpp).
+void release_host_track_info(const void* owner);
 } // namespace detail
 
 class Processor {
@@ -1619,6 +1626,34 @@ public:
     }
     /// Appended to preserve additive-only vtable ordering (node_abi_gate).
 
+    /// The host changed what it says about this plug-in's track: see
+    /// `pulp/format/host_track_info.hpp`. Called on the thread the host
+    /// delivers on (usually main or control; AU v2 and AAX hosts may use any
+    /// non-audio thread), with the whole
+    /// current value, only when it differs from the last one. It may arrive
+    /// before `prepare()`, while an editor is open, repeatedly, or never. Do
+    /// not share the value with `process()` through a lock. Appended to
+    /// preserve additive-only vtable ordering (node_abi_gate).
+    virtual void on_host_track_info_changed(const HostTrackInfo& /*info*/) {}
+
+    /// The host's name for itself arrived or changed: see `host_name()`. Same
+    /// threads and timing as `on_host_track_info_changed()`. Appended to
+    /// preserve additive-only vtable ordering (node_abi_gate).
+    virtual void on_host_name_changed(const std::string& /*name*/) {}
+
+    /// @internal Called by format adapters, and by processors that wrap
+    /// another, with a complete snapshot. Sanitizes the strings, stores it and
+    /// notifies. Returns false when nothing changed. Never the audio thread.
+    /// Virtual so the call lands in the module that built this processor: a
+    /// hot-reloaded logic library can carry its own copy of Pulp, and that copy
+    /// is the one its `host_track_info()` reads. Do not override. Appended to
+    /// preserve additive-only vtable ordering (node_abi_gate).
+    virtual bool set_host_track_info(HostTrackInfo info);
+
+    /// @internal The same for `host_name()`; an empty name means unknown.
+    /// Appended to preserve additive-only vtable ordering (node_abi_gate).
+    virtual bool set_host_name(std::string_view name);
+
     /// Ask the plug-in to silence itself and, where the host has MIDI output,
     /// end the notes it has sent. Safe from any non-real-time thread (a UI
     /// button, a script, a menu): it records the request and returns at once;
@@ -1665,6 +1700,29 @@ public:
             slot = std::make_shared<PanicState>();
         return slot;
     }
+
+    /// The latest track information from the host; all fields empty when it
+    /// has sent none. Safe from any non-real-time thread; it locks and copies,
+    /// so never call it from `process()`.
+    HostTrackInfo host_track_info() const;
+
+    /// Call `callback` on each later change, on the same thread as
+    /// `on_host_track_info_changed()` and after it, until the returned
+    /// subscription is destroyed. It does not replay the current value: read
+    /// `host_track_info()` right after subscribing. An editor uses this instead of
+    /// polling.
+    HostTrackInfoSubscription
+    subscribe_host_track_info(std::function<void(const HostTrackInfo&)> callback);
+
+    /// What the hosting application calls itself, as sent: it may be a product
+    /// name or a bundle identifier. Empty when the host has not said, or when
+    /// the format does not report it. Unlike
+    /// `runtime_context().host_reported_name` it never guesses from the
+    /// process, and it can arrive after construction. Not for the audio thread.
+    std::string host_name() const;
+
+    /// Like `subscribe_host_track_info()`, for `host_name()`.
+    HostNameSubscription subscribe_host_name(std::function<void(const std::string&)> callback);
 
   private:
     std::shared_ptr<const std::vector<uint8_t>> published_plugin_state_;

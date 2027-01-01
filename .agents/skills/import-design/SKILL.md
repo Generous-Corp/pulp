@@ -3558,7 +3558,7 @@ variable tests (REST), the `variable bindings` case in `fig.test.mjs` (.fig).
 
 Pulp's engine has its **own** grid layout (`LayoutMode::grid` + `layout_grid()`
 in `view.cpp`, driven by the `createGrid`/`setGrid` bridge + `GridStyle`) — the
-vendored Yoga (v3.2.1) has **no** grid API (no `YGDisplayGrid`; grid only exists
+vendored Yoga (v3.2.2) has **no** grid API (no `YGDisplayGrid`; grid only exists
 on Yoga's unreleased `main`). So "wire grid" for design-import is *not* a Yoga
 task — it's emitting `createGrid`/`setGrid` instead of `createCol`/`createRow`.
 Facts / gotchas:

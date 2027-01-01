@@ -1101,6 +1101,12 @@ oboe::DataCallbackResult onAudioReady(...) {
 
 Start audio after the render loop starts, stop in `nativeOnShutdown` (NOT in `android_surface_destroyed`).
 
+### Oboe spatialization default
+
+Since Oboe 1.11.1 an output stream that leaves spatialization unset gets
+`SpatializationBehavior::Auto`, which allows the platform spatializer and can
+add latency. Every output builder sets `Never`; do the same in new ones.
+
 ### Oboe Stream Mode — Shared, Not Exclusive
 
 **Never use `SharingMode::Exclusive` or `PerformanceMode::LowLatency` on the emulator.** The Ranchu virtual audio HAL can't handle exclusive access — it produces `pcm_writei I/O error` storms that permanently break the audio pipe until emulator restart. Use:

@@ -71,8 +71,10 @@ TEST_CASE("any ABI-relevant difference fails the gate and is reported",
     }
     SECTION("schema version mismatch") {
         auto logic = shell;
-        logic.schema_version = shell.schema_version + 1;
+        logic.schema_version = 2; // Processor before the host-fact virtual methods
+        REQUIRE(shell.schema_version == 3);
         REQUIRE_FALSE(fingerprints_match(shell, logic));
+        REQUIRE(fingerprint_diff(shell, logic).front().rfind("schema_version:", 0) == 0);
     }
     SECTION("SDK version mismatch") {
         auto logic = shell;
