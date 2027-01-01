@@ -5,7 +5,9 @@
 
 #include <pulp/host/graph_serializer.hpp>
 #include <pulp/host/isolated_plugin_slot.hpp>
+#include <pulp/runtime/base64.hpp>
 #include <pulp/runtime/detail/durable_file_replacement.hpp>
+#include <pulp/runtime/json_text.hpp>
 
 #include "graph_serializer_internal.hpp"
 #include "graph_serializer_regions.hpp"
@@ -18,6 +20,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <new>
 #include <span>
 #include <string>
 #include <string_view>
@@ -44,32 +47,8 @@ using detail::valid_authored_id;
 std::atomic<bool> g_fail_next_write{false};
 std::atomic<bool> g_fail_next_replace{false};
 
-// Minimal base64 encoder (no padding stripping), good enough for state
-// blobs in JSON; choc::json escapes inline strings already.
 std::string b64_encode(const std::vector<uint8_t>& bytes) {
-    static const char* kAlphabet =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    out.reserve((bytes.size() + 2) / 3 * 4);
-    size_t i = 0;
-    for (; i + 3 <= bytes.size(); i += 3) {
-        uint32_t v =
-            (uint32_t)bytes[i] << 16 | (uint32_t)bytes[i + 1] << 8 | (uint32_t)bytes[i + 2];
-        out.push_back(kAlphabet[(v >> 18) & 0x3f]);
-        out.push_back(kAlphabet[(v >> 12) & 0x3f]);
-        out.push_back(kAlphabet[(v >> 6) & 0x3f]);
-        out.push_back(kAlphabet[v & 0x3f]);
-    }
-    if (i < bytes.size()) {
-        uint32_t v = (uint32_t)bytes[i] << 16;
-        if (i + 1 < bytes.size())
-            v |= (uint32_t)bytes[i + 1] << 8;
-        out.push_back(kAlphabet[(v >> 18) & 0x3f]);
-        out.push_back(kAlphabet[(v >> 12) & 0x3f]);
-        out.push_back(i + 1 < bytes.size() ? kAlphabet[(v >> 6) & 0x3f] : '=');
-        out.push_back('=');
-    }
-    return out;
+    return runtime::base64_encode(bytes.data(), bytes.size());
 }
 
 } // namespace
@@ -520,7 +499,7 @@ plain_document(const SignalGraph& graph,
         root.addMember("sample_regions", regions_arr);
     }
 
-    return choc::json::toString(root, true);
+    return runtime::json_text(root, true);
 }
 
 // The plain document wrapped in the saved-identity v7 envelope: format 7,
@@ -602,7 +581,7 @@ saved_identity_document(const SignalGraph& graph,
             events.addArrayElement(record);
             root.addMember("event_connections", events);
         }
-        return choc::json::toString(root, true);
+        return runtime::json_text(root, true);
     } catch (...) {
         return {};
     }
@@ -653,7 +632,7 @@ legacy_v6_document(const SignalGraph& graph,
         logical.addMember("identities", identities);
         root.addMember("logical_identities", logical);
         root.addMember("bindings", bindings);
-        return choc::json::toString(root, true);
+        return runtime::json_text(root, true);
     } catch (...) {
         return {};
     }
@@ -667,7 +646,7 @@ legacy_v6_document(const SignalGraph& graph,
 // the graph breaks.
 std::string serialize(const SignalGraph& graph,
                       const std::unordered_map<NodeId, std::pair<float, float>>& editor_layout,
-                      bool saved_identity, std::string* reason) {
+                      bool saved_identity, std::string* reason) try {
     if (reason)
         reason->clear();
     // Only the saved-identity document names event connection endpoints by
@@ -686,6 +665,10 @@ std::string serialize(const SignalGraph& graph,
     }
     return saved_identity ? saved_identity_document(graph, editor_layout)
                           : plain_document(graph, editor_layout);
+} catch (const std::bad_alloc&) {
+    if (reason)
+        *reason = "out of memory";
+    return {};
 }
 } // namespace
 

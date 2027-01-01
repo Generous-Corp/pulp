@@ -1,3 +1,10 @@
+#include "../core/host/src/graph_serializer_test_access.hpp"
+#include <pulp/host/graph_history.hpp>
+#include <pulp/host/graph_serializer.hpp>
+#include <pulp/host/plugin_identity.hpp>
+#include <pulp/host/signal_graph.hpp>
+#include <pulp/host/subgraph_persistence.hpp>
+#include <pulp/signal/spectral_frame_codec.hpp>
 #include <pulp/audio/sample_bank.hpp>
 #include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/standalone.hpp>
@@ -758,4 +765,125 @@ TEST_CASE("startup state read failure disables later persistence", "[format][jso
     app.state().set_value(1, 0.2f);
     REQUIRE(app.save_plugin_state_now());
     CHECK(read(path) != good);
+}
+
+namespace {
+void document(auto make) {
+    const auto whole = make();
+    REQUIRE_FALSE(whole.empty());
+    REQUIRE(choc::json::parse(whole).isObject());
+    sweep(idle, make,
+          [&](const auto& got, bool failed) { CHECK((got == whole || (failed && got.empty()))); });
+}
+} // namespace
+TEST_CASE("a graph document is whole or empty when memory runs out", "[host][json-text]") {
+    host::SignalGraph graph;
+    const auto in = graph.add_input_node(2, kLong + " in");
+    const auto out = graph.add_output_node(2, kLong + " out");
+    REQUIRE(graph.connect(in, 0, out, 0));
+    document([&] { return host::GraphSerializer::to_json(graph); });
+    document([&] { return host::GraphSerializer::to_saved_document(graph); });
+}
+TEST_CASE("Plugin identity writers return whole text or throw", "[host][json-text]") {
+    const auto evidence = host::PluginIdentityEvidence::declared(
+        {.format = "clap", .descriptor_id = "org.pulp.\"quoted\".long-plugin-identity"},
+        host::PluginIdentityOrigin::authored_assertion, kLong,
+        {.sha256 = std::string(64, 'a'), .byte_length = 1234567, .descriptor_version = kLong});
+    const auto check = [](auto make) { exact(make, make()); };
+    check([&] { return host::serialize_plugin_identity_evidence(evidence); });
+    check([&] {
+        return std::get<host::CanonicalPluginIdentity>(host::canonical_plugin_identity(evidence))
+            .bytes;
+    });
+}
+
+TEST_CASE("graph comparison and migration refuse incomplete text", "[host][json-text]") {
+    host::SignalGraph graph;
+    graph.add_gain_node(kLong);
+    const auto before = host::GraphSerializer::to_saved_document(graph);
+    const auto legacy = host::GraphSerializerTestAccess::legacy_v6_saved_document(graph);
+    document(catching(std::string{}, [&] {
+        return host::GraphSerializerTestAccess::legacy_v6_saved_document(graph);
+    }));
+    const auto migrated = host::GraphSerializer::migrate_saved_document(legacy);
+    REQUIRE(migrated.ok());
+    REQUIRE(migrated.migrated);
+    graph.add_gain_node(kLong + "second");
+    const auto after = host::GraphSerializer::to_saved_document(graph);
+    for (const auto& other : {before, after}) {
+        const auto whole = host::diff_graph_documents(before, other);
+        REQUIRE(whole.ok());
+        CHECK(whole.equal() == (other == before));
+        sweep(
+            idle, [&] { return host::diff_graph_documents(before, other); },
+            [&](const auto& got, bool failed) {
+                if (got.ok()) {
+                    CHECK(got.equal() == whole.equal());
+                    CHECK(got.before_digest == whole.before_digest);
+                    CHECK(got.after_digest == whole.after_digest);
+                    CHECK(got.nodes_added == whole.nodes_added);
+                } else {
+                    CHECK(failed);
+                }
+            });
+    }
+    sweep(
+        idle, [&] { return host::GraphSerializer::migrate_saved_document(legacy); },
+        [&](const auto& got, bool failed) {
+            if (got.ok()) {
+                CHECK(got.migrated);
+                CHECK(got.document == migrated.document);
+                CHECK(got.identity_map == migrated.identity_map);
+            } else {
+                CHECK(failed);
+                CHECK(got.document.empty());
+            }
+        });
+}
+
+TEST_CASE("spectral and subgraph writers never return truncated documents", "[host][json-text]") {
+    const auto check = [](auto save) { document(catching(std::string{}, save)); };
+    SECTION("spectral") {
+        host::SignalGraph graph;
+        const auto shape = *host::SpectralIdentity::make(256, 64, 1, 48000).value;
+        const signal::SpectralStreamGeometry geometry{256, 64, 1, 48000};
+        auto stream = signal::make_spectral_stream(geometry, 4);
+        REQUIRE(stream);
+        const auto asset = signal::encode_spectral_stream(*stream.value);
+        REQUIRE(asset);
+        const auto input = graph.add_input_node(1, "control");
+        const auto source = graph.add_spectral_asset_morph_v1(
+            asset.value->view(), asset.value->view(), 64, kLong + "asset");
+        REQUIRE(source);
+        const auto stage = graph.add_spectral_stage(
+            shape, *host::QualifiedSpectralStage::identity_v1(shape).value, kLong);
+        REQUIRE(stage);
+        const auto synthesis = graph.add_spectral_synthesis(shape, "synthesis");
+        REQUIRE(synthesis);
+        const auto output = graph.add_output_node(1, "audio");
+        REQUIRE(graph.connect(graph.node(input)->out("audio"), source.value->morph));
+        REQUIRE(graph.connect(source.value->frames, stage.value->frames_in));
+        REQUIRE(graph.connect(stage.value->frames_out, synthesis.value->frames));
+        REQUIRE(graph.connect(synthesis.value->audio[0], graph.node(output)->in("audio")));
+        check([&] { return host::GraphSerializer::to_saved_document(graph); });
+        check([&] { return host::GraphSerializer::to_json(graph); });
+    }
+    SECTION("subgraph") {
+        host::SignalGraph graph;
+        host::SubgraphTemplate definition;
+        definition.identity = kLong;
+        definition.nodes = {
+            {.key = "amp", .type = host::NodeType::Gain, .channels = 1, .gain = 1.0f}};
+        definition.exposed_ports = {{"input", "amp", 0, false, host::PortKind::Audio},
+                                    {"output", "amp", 0, true, host::PortKind::Audio}};
+        definition.parameters = {{.path = "gain",
+                                  .node = "amp",
+                                  .default_value = 1.0f,
+                                  .minimum = 0.0f,
+                                  .maximum = 2.0f}};
+        const auto expanded = host::instantiate_subgraph(graph, definition, kLong + "instance");
+        REQUIRE(expanded);
+        const std::vector<host::SubgraphInstance> instances{expanded.instance};
+        check([&] { return host::to_saved_subgraph_document(graph, instances); });
+    }
 }

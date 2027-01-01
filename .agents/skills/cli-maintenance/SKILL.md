@@ -1601,6 +1601,9 @@ failed activation as a warning and exits 0. Never "fix" a missing runtime
 with a symlink to `~/.pulp/lib`: that directory is an old SDK install prefix holding an unrelated wgpu build,
 and the broker transaction refuses a symlink at the runtime path.
 
+The shell installer runs version probes on the destination volume so a
+non-executable temporary directory can still hold the download.
+
 ### A stale installed CLI applies ITS defaults — the stale-CLI guard
 
 Because the configure defaults above live in the binary, a `pulp` on PATH that
