@@ -23,7 +23,7 @@ TOOLS = ()
 COMPARE = ["audio", "validate", "compare", "a.wav", "b.wav", "--mode"]
 ARGS = dict(operation="compare", reference="a.wav", file="b.wav", tolerance=-60)
 FAKE_VERSION = "0.1.2"
-INSTALLER = Path(__file__).resolve().parents[1] / "tools" / "install" / "install.sh"
+INSTALLER = Path(__file__).resolve().parents[1] / "tools/install/install.sh"
 
 
 class AudioRelease(unittest.TestCase):
