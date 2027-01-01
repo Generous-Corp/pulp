@@ -39,4 +39,4 @@ struct GateVerdict {
 /// Apply stable, machine-readable render rules to a facts snapshot.
 GateVerdict check(const AudioFacts& facts, const GateRules& rules = {});
 
-}  // namespace pulp::audio
+} // namespace pulp::audio

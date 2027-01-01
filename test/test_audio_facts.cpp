@@ -1,5 +1,5 @@
-#include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +11,7 @@
 
 #include <pulp/audio/audio_facts.hpp>
 #include <pulp/audio/audio_file.hpp>
+#include <pulp/audio/buffer.hpp>
 #include <pulp/audio/render_gate.hpp>
 
 namespace {
@@ -34,7 +35,7 @@ pulp::audio::AudioFacts facts_for(const char* name) {
         static_cast<double>(data->sample_rate));
 }
 
-}  // namespace
+} // namespace
 
 TEST_CASE("audio facts describe a clean sine", "[audio][facts]") {
     const auto facts = facts_for("clean_sine.wav");
@@ -75,23 +76,20 @@ TEST_CASE("decoded fixtures exercise each intended negative control", "[audio][f
     const auto non_finite = facts_for("non_finite.wav");
     CHECK(non_finite.has_non_finite);
     const auto non_finite_verdict = pulp::audio::check(non_finite);
-    CHECK(std::any_of(non_finite_verdict.findings.begin(),
-                      non_finite_verdict.findings.end(),
+    CHECK(std::any_of(non_finite_verdict.findings.begin(), non_finite_verdict.findings.end(),
                       [](const auto& finding) { return finding.code == "non_finite"; }));
 
     const auto rising_tail = facts_for("rising_tail.wav");
     REQUIRE(std::isfinite(rising_tail.tail_growth_db));
     CHECK(rising_tail.tail_growth_db > 0.0);
     const auto rising_tail_verdict = pulp::audio::check(rising_tail);
-    CHECK(std::any_of(rising_tail_verdict.findings.begin(),
-                      rising_tail_verdict.findings.end(),
+    CHECK(std::any_of(rising_tail_verdict.findings.begin(), rising_tail_verdict.findings.end(),
                       [](const auto& finding) { return finding.code == "tail_grows"; }));
 
     const auto clipped = facts_for("click_track.wav");
     CHECK(clipped.clipped_fraction > 0.0);
     const auto clipped_verdict = pulp::audio::check(clipped);
-    CHECK(std::any_of(clipped_verdict.findings.begin(),
-                      clipped_verdict.findings.end(),
+    CHECK(std::any_of(clipped_verdict.findings.begin(), clipped_verdict.findings.end(),
                       [](const auto& finding) { return finding.code == "clipped"; }));
 }
 
@@ -109,7 +107,8 @@ TEST_CASE("facts use K weighted gated loudness instead of RMS", "[audio][facts]"
     std::vector<float> low(frames), mid(frames);
     for (std::size_t i = 0; i < frames; ++i) {
         low[i] = 0.2f * std::sin(2.0 * std::numbers::pi * 60.0 * static_cast<double>(i) / 48000.0);
-        mid[i] = 0.2f * std::sin(2.0 * std::numbers::pi * 1000.0 * static_cast<double>(i) / 48000.0);
+        mid[i] =
+            0.2f * std::sin(2.0 * std::numbers::pi * 1000.0 * static_cast<double>(i) / 48000.0);
     }
     const float* low_channels[] = {low.data()};
     const float* mid_channels[] = {mid.data()};
@@ -133,8 +132,8 @@ TEST_CASE("facts measure intersample true peak above sample peak", "[audio][fact
 TEST_CASE("gate refuses facts whose required measurements are unavailable", "[audio][gate]") {
     std::vector<float> samples(4800, 0.1f);
     std::vector<const float*> channels(17, samples.data());
-    const auto facts = pulp::audio::analyze(
-        {channels.data(), channels.size(), samples.size()}, 7000.0);
+    const auto facts =
+        pulp::audio::analyze({channels.data(), channels.size(), samples.size()}, 7000.0);
     const auto verdict = pulp::audio::check(facts);
     REQUIRE_FALSE(verdict.pass);
     CHECK(std::any_of(verdict.findings.begin(), verdict.findings.end(),
@@ -146,6 +145,36 @@ TEST_CASE("an empty facts snapshot is unavailable", "[audio][gate][negative]") {
     REQUIRE_FALSE(verdict.pass);
     CHECK(std::any_of(verdict.findings.begin(), verdict.findings.end(),
                       [](const auto& finding) { return finding.code == "unavailable"; }));
+}
+
+TEST_CASE("gate refuses non-finite public rule ceilings", "[audio][gate][negative]") {
+    const auto clean = facts_for("clean_sine.wav");
+    const auto refuses = [&](const pulp::audio::GateRules& rules) {
+        const auto verdict = pulp::audio::check(clean, rules);
+        CHECK_FALSE(verdict.pass);
+        CHECK(std::any_of(verdict.findings.begin(), verdict.findings.end(),
+                          [](const auto& finding) { return finding.code == "unavailable"; }));
+    };
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    pulp::audio::GateRules rules;
+    rules.max_dc = nan;
+    refuses(rules);
+    rules = {};
+    rules.max_true_peak_dbtp = inf;
+    refuses(rules);
+    rules = {};
+    rules.max_tail_growth_db = nan;
+    refuses(rules);
+    rules = {};
+    rules.max_clipped_fraction = inf;
+    refuses(rules);
+    rules = {};
+    rules.lufs = pulp::audio::LoudnessRange{nan, 0.0};
+    refuses(rules);
+    rules = {};
+    rules.lufs = pulp::audio::LoudnessRange{0.0, -1.0};
+    refuses(rules);
 }
 
 TEST_CASE("tail growth refuses a non-zero tail with a silent prior window",
@@ -183,8 +212,8 @@ TEST_CASE("required gate facts reject both infinities", "[audio][gate][negative]
         [](pulp::audio::AudioFacts& f, double v) { f.clipped_fraction = v; },
         [](pulp::audio::AudioFacts& f, double v) { f.dc_offset = v; },
     };
-    for (const double infinity : {std::numeric_limits<double>::infinity(),
-                                  -std::numeric_limits<double>::infinity()}) {
+    for (const double infinity :
+         {std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()}) {
         for (const auto set : setters) {
             auto facts = baseline;
             set(facts, infinity);
@@ -195,18 +224,20 @@ TEST_CASE("required gate facts reject both infinities", "[audio][gate][negative]
     }
 }
 
-TEST_CASE("a finite signal falling to silence has unavailable tail growth",
+TEST_CASE("a finite signal falling to silence has measured tail decay",
           "[audio][facts][gate][negative]") {
     std::vector<float> samples(9600, 0.0f);
-    std::fill(samples.begin(), samples.begin() + 4800, 0.1f);
+    for (std::size_t i = 0; i < 4800; ++i)
+        samples[i] =
+            static_cast<float>(0.1 * std::sin(2.0 * std::numbers::pi * 440.0 * i / 48000.0));
     const float* channels[] = {samples.data()};
     const auto facts = pulp::audio::analyze({channels, 1, samples.size()}, 48000.0);
     CHECK(std::isinf(facts.tail_growth_db));
     CHECK(facts.tail_growth_db < 0.0);
     const auto verdict = pulp::audio::check(facts);
-    CHECK_FALSE(verdict.pass);
-    CHECK(std::any_of(verdict.findings.begin(), verdict.findings.end(),
-                      [](const auto& finding) { return finding.code == "unavailable"; }));
+    CHECK(verdict.pass);
+    CHECK_FALSE(std::any_of(verdict.findings.begin(), verdict.findings.end(),
+                            [](const auto& finding) { return finding.code == "unavailable"; }));
 }
 
 TEST_CASE("tail growth distinguishes zero over zero from equal nonzero windows",
@@ -228,7 +259,8 @@ TEST_CASE("correlation is unavailable for zero variance and detects identical va
     constexpr std::size_t frames = 4800;
     std::vector<float> varying(frames), silent(frames, 0.0f);
     for (std::size_t i = 0; i < frames; ++i)
-        varying[i] = static_cast<float>(0.2 * std::sin(2.0 * std::numbers::pi * 440.0 * i / 48000.0));
+        varying[i] =
+            static_cast<float>(0.2 * std::sin(2.0 * std::numbers::pi * 440.0 * i / 48000.0));
     const float* split[] = {varying.data(), silent.data()};
     const auto split_facts = pulp::audio::analyze({split, 2, frames}, 48000.0);
     CHECK_FALSE(std::isfinite(split_facts.stereo_correlation));
@@ -271,15 +303,15 @@ TEST_CASE("non-finite finding reports the sample time", "[audio][gate][timing]")
 
 TEST_CASE("unsupported loudness layouts retain their measurement reason",
           "[audio][facts][negative]") {
-    for (const std::size_t channel_count : {std::size_t{7}, std::size_t{9}, std::size_t{10},
-                                            std::size_t{11}, std::size_t{12}, std::size_t{13},
-                                            std::size_t{14}, std::size_t{15}, std::size_t{16}}) {
+    for (const std::size_t channel_count :
+         {std::size_t{7}, std::size_t{9}, std::size_t{10}, std::size_t{11}, std::size_t{12},
+          std::size_t{13}, std::size_t{14}, std::size_t{15}, std::size_t{16}}) {
         std::vector<std::vector<float>> channels(channel_count, std::vector<float>(4800, 0.1f));
         std::vector<const float*> pointers;
         for (const auto& channel : channels)
             pointers.push_back(channel.data());
-        const auto facts = pulp::audio::analyze(
-            {pointers.data(), pointers.size(), channels[0].size()}, 48000.0);
+        const auto facts =
+            pulp::audio::analyze({pointers.data(), pointers.size(), channels[0].size()}, 48000.0);
         CHECK(facts.lufs_unavailable_reason == "unsupported channel layout");
     }
 
@@ -287,7 +319,7 @@ TEST_CASE("unsupported loudness layouts retain their measurement reason",
     std::vector<const float*> pointers;
     for (const auto& channel : over_capacity)
         pointers.push_back(channel.data());
-    const auto facts = pulp::audio::analyze(
-        {pointers.data(), pointers.size(), over_capacity[0].size()}, 48000.0);
+    const auto facts =
+        pulp::audio::analyze({pointers.data(), pointers.size(), over_capacity[0].size()}, 48000.0);
     CHECK(facts.lufs_unavailable_reason == "unsupported channel count");
 }

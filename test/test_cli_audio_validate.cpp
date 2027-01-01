@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <initializer_list>
 #include <limits>
@@ -267,8 +268,10 @@ TEST_CASE("audio validate list agrees across formats and rejects unknown flags",
     int cli_only = 0;
     bool found_gate = false;
     for (const auto row : json["operations"]) {
-        if (row["mcp"].getBool()) ++paired;
-        else ++cli_only;
+        if (row["mcp"].getBool())
+            ++paired;
+        else
+            ++cli_only;
         if (row["id"].getString() == "gate") {
             found_gate = true;
             CHECK_FALSE(row["mcp"].getBool());
@@ -310,8 +313,8 @@ TEST_CASE("audio validate gate keeps text and JSON exit classes distinct",
           "[cli][shellout][audio-validate][gate]") {
     if (!binary_exists())
         SKIP("pulp not built");
-    const auto clean = write_sine_wav(temp_wav("gate-clean.wav"), 440.0, 48000.0,
-                                      48000, 0.1f, false);
+    const auto clean =
+        write_sine_wav(temp_wav("gate-clean.wav"), 440.0, 48000.0, 48000, 0.1f, false);
     const auto passed = run_pulp({"audio", "validate", "gate", clean.string()});
     REQUIRE(passed.exit_code == 0);
     CHECK(passed.stdout_output.find("Audio gate: PASS") != std::string::npos);
@@ -336,10 +339,9 @@ TEST_CASE("audio validate gate keeps text and JSON exit classes distinct",
     CHECK(measured_report["exit_code"].get<int>() == 1);
     CHECK(measured_report["outcome"]["status"].getString() == "failed");
 
-    const auto unavailable = write_generated_wav(temp_wav("gate-rate.wav"), 7000.0, 7000,
-                                                 [](int i, double) {
-                                                     return 0.1 * std::sin(i * 0.1);
-                                                 });
+    const auto unavailable =
+        write_generated_wav(temp_wav("gate-rate.wav"), 7000.0, 7000,
+                            [](int i, double) { return 0.1 * std::sin(i * 0.1); });
     const auto refused = run_pulp({"audio", "validate", "gate", unavailable.string(), "--json"});
     REQUIRE(refused.exit_code == 2);
     const auto report = choc::json::parse(refused.stdout_output);
@@ -370,8 +372,7 @@ TEST_CASE("audio validate gate keeps text and JSON exit classes distinct",
 
     const auto escaped = write_sine_wav(temp_wav(std::string("gate-escape-\x01\t.wav")), 440.0,
                                         48000.0, 48000, 0.1f, false);
-    const auto escaped_result =
-        run_pulp({"audio", "validate", "gate", escaped.string(), "--json"});
+    const auto escaped_result = run_pulp({"audio", "validate", "gate", escaped.string(), "--json"});
     REQUIRE(escaped_result.exit_code == 0);
     const auto escaped_report = choc::json::parse(escaped_result.stdout_output);
     CHECK(escaped_report["input"]["path"].getString() == escaped.filename().string());
@@ -401,9 +402,65 @@ TEST_CASE("audio validate gate hashes the complete WAV snapshot and refuses a pa
           std::vector<std::string>{"audio", "validate", "gate", partial.string(), "--json"}}) {
         const auto result = run_pulp(args);
         REQUIRE(result.exit_code == 2);
-        CHECK(result.stdout_output.empty());
-        CHECK(result.stderr_output.find("complete WAV") != std::string::npos);
+        if (args.back() == "--json") {
+            REQUIRE(result.stderr_output.empty());
+            const auto report = choc::json::parse(result.stdout_output);
+            CHECK(report["schema"].getString() == "pulp.audio.render-gate.v1");
+            CHECK_FALSE(report["available"].getBool());
+            CHECK_FALSE(report["passed"].getBool());
+            CHECK(report["outcome"]["status"].getString() == "refused");
+            CHECK(report["input"]["sha256"].getString().size() == 64u);
+            CHECK_FALSE(report["facts"]["availability"]["true_peak_dbtp"]["available"].getBool());
+        } else {
+            CHECK(result.stdout_output.empty());
+            CHECK(result.stderr_output.find("complete WAV") != std::string::npos);
+        }
     }
+    const auto malformed = temp_wav("gate-malformed.wav");
+    write_text(malformed, "not a WAV");
+    const auto bad = run_pulp({"audio", "validate", "gate", malformed.string(), "--json"});
+    REQUIRE(bad.exit_code == 2);
+    CHECK(bad.stderr_output.empty());
+    const auto bad_report = choc::json::parse(bad.stdout_output);
+    CHECK(bad_report["schema"].getString() == "pulp.audio.render-gate.v1");
+    CHECK(bad_report["exit_code"].getInt() == 2);
+    CHECK_FALSE(bad_report["available"].getBool());
+    CHECK(bad_report["reason"].getString().find("decode complete WAV") != std::string_view::npos);
+
+    const auto missing = temp_wav("gate-missing.wav");
+    fs::remove(missing);
+    const auto absent = run_pulp({"audio", "validate", "gate", missing.string(), "--json"});
+    REQUIRE(absent.exit_code == 2);
+    CHECK(absent.stderr_output.empty());
+    const auto absent_report = choc::json::parse(absent.stdout_output);
+    CHECK_FALSE(absent_report["available"].getBool());
+    CHECK(absent_report["outcome"]["status"].getString() == "refused");
+    CHECK_FALSE(absent_report["input"].hasObjectMember("sha256"));
+
+    const auto envelope = temp_wav("gate-outer-envelope.wav");
+    fs::copy_file(complete, envelope, fs::copy_options::overwrite_existing);
+    std::fstream stream(envelope, std::ios::in | std::ios::out | std::ios::binary);
+    REQUIRE(stream.is_open());
+    stream.seekg(4);
+    char size_bytes[4]{};
+    stream.read(size_bytes, 4);
+    REQUIRE(stream.good());
+    const auto declared =
+        static_cast<std::uint32_t>(static_cast<unsigned char>(size_bytes[0])) |
+        (static_cast<std::uint32_t>(static_cast<unsigned char>(size_bytes[1])) << 8) |
+        (static_cast<std::uint32_t>(static_cast<unsigned char>(size_bytes[2])) << 16) |
+        (static_cast<std::uint32_t>(static_cast<unsigned char>(size_bytes[3])) << 24);
+    const auto oversized = declared + 4096u;
+    stream.seekp(4);
+    for (unsigned shift = 0; shift < 32; shift += 8)
+        stream.put(static_cast<char>((oversized >> shift) & 0xffu));
+    REQUIRE(stream.good());
+    stream.close();
+    const auto outer = run_pulp({"audio", "validate", "gate", envelope.string(), "--json"});
+    REQUIRE(outer.exit_code == 2);
+    const auto outer_report = choc::json::parse(outer.stdout_output);
+    CHECK_FALSE(outer_report["available"].getBool());
+    CHECK(outer_report["reason"].getString().find("envelope") != std::string_view::npos);
 }
 
 TEST_CASE("audio validate gate preserves typed reasons and non-finite timing in JSON",
@@ -416,18 +473,24 @@ TEST_CASE("audio validate gate preserves typed reasons and non-finite timing in 
     const auto silent_result = run_pulp({"audio", "validate", "gate", silent.string(), "--json"});
     REQUIRE(silent_result.exit_code == 2);
     const auto silent_report = choc::json::parse(silent_result.stdout_output);
+    CHECK(silent_report["facts"]["availability"]["true_peak_dbtp"]["available"].getBool());
     CHECK(silent_report["facts"]["availability"]["true_peak_dbtp"]["reason"].getString() ==
-          "input is silent");
+          "measured digital zero");
+    CHECK_FALSE(silent_report["facts"]["availability"]["tail_growth_db"]["available"].getBool());
     CHECK(silent_report["facts"]["availability"]["lufs_integrated"]["reason"].getString() ==
           "capture is too short or has no gated loudness");
 
-    std::vector<float> falling(9600, 0.0f);
-    std::fill(falling.begin(), falling.begin() + 4800, 0.1f);
+    std::vector<float> falling(48000, 0.0f);
+    for (std::size_t i = 0; i < 43200; ++i)
+        falling[i] =
+            static_cast<float>(0.1 * std::sin(2.0 * std::numbers::pi * 440.0 * i / 48000.0));
     const auto falling_path = write_float_wav(temp_wav("gate-falling-tail.wav"), 48000.0, falling);
     const auto falling_result =
         run_pulp({"audio", "validate", "gate", falling_path.string(), "--json"});
-    REQUIRE(falling_result.exit_code == 2);
+    REQUIRE(falling_result.exit_code == 0);
     const auto falling_report = choc::json::parse(falling_result.stdout_output);
+    CHECK(falling_report["passed"].getBool());
+    CHECK(falling_report["facts"]["availability"]["tail_growth_db"]["available"].getBool());
     CHECK(falling_report["facts"]["availability"]["tail_growth_db"]["reason"].getString() ==
           "tail falls to silence");
 
@@ -458,15 +521,15 @@ TEST_CASE("audio validate gate preserves typed reasons and non-finite timing in 
     right.insert(right.end(), right_window.begin(), right_window.end());
     const auto has_code = [](const auto& report, std::string_view code) {
         for (const auto& finding : report["findings"])
-            if (finding["code"].getString() == code) return true;
+            if (finding["code"].getString() == code)
+                return true;
         return false;
     };
     for (const std::size_t channel_count : {7u, 9u, 17u}) {
         std::vector<std::vector<float>> channels(channel_count, left);
         channels[1] = right;
         const auto path = write_channels_wav(
-            temp_wav("gate-layout-" + std::to_string(channel_count) + ".wav"),
-            48000.0, channels);
+            temp_wav("gate-layout-" + std::to_string(channel_count) + ".wav"), 48000.0, channels);
         const auto result = run_pulp({"audio", "validate", "gate", path.string(), "--json"});
         REQUIRE(result.exit_code == 0);
         const auto report = choc::json::parse(result.stdout_output);
@@ -476,17 +539,19 @@ TEST_CASE("audio validate gate preserves typed reasons and non-finite timing in 
               (channel_count == 17 ? "unsupported channel count" : "unsupported channel layout"));
     }
 
-    const auto identical_path = write_channels_wav(temp_wav("gate-identical-stereo.wav"),
-                                                    48000.0, {left, left});
-    const auto identical = run_pulp({"audio", "validate", "gate", identical_path.string(), "--json"});
+    const auto identical_path =
+        write_channels_wav(temp_wav("gate-identical-stereo.wav"), 48000.0, {left, left});
+    const auto identical =
+        run_pulp({"audio", "validate", "gate", identical_path.string(), "--json"});
     REQUIRE(identical.exit_code == 1);
     const auto identical_report = choc::json::parse(identical.stdout_output);
     CHECK(has_code(identical_report, "mono_collapse"));
     CHECK_FALSE(has_code(identical_report, "unavailable"));
 
-    const auto one_window_path = write_channels_wav(temp_wav("gate-one-window.wav"),
-                                                     48000.0, {left_window, right_window});
-    const auto one_window = run_pulp({"audio", "validate", "gate", one_window_path.string(), "--json"});
+    const auto one_window_path =
+        write_channels_wav(temp_wav("gate-one-window.wav"), 48000.0, {left_window, right_window});
+    const auto one_window =
+        run_pulp({"audio", "validate", "gate", one_window_path.string(), "--json"});
     REQUIRE(one_window.exit_code == 2);
     const auto one_window_report = choc::json::parse(one_window.stdout_output);
     CHECK(has_code(one_window_report, "unavailable"));
@@ -497,8 +562,8 @@ TEST_CASE("audio validate gate preserves typed reasons and non-finite timing in 
 
     const auto short_identical_path = write_channels_wav(temp_wav("gate-short-identical.wav"),
                                                          48000.0, {left_window, left_window});
-    const auto short_identical = run_pulp(
-        {"audio", "validate", "gate", short_identical_path.string(), "--json"});
+    const auto short_identical =
+        run_pulp({"audio", "validate", "gate", short_identical_path.string(), "--json"});
     REQUIRE(short_identical.exit_code == 2);
     const auto short_identical_report = choc::json::parse(short_identical.stdout_output);
     CHECK(has_code(short_identical_report, "unavailable"));

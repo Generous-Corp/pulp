@@ -6,9 +6,9 @@
 #include <optional>
 #include <string>
 
-#include <pulp/audio/buffer.hpp>
-
 namespace pulp::audio {
+
+template <typename SampleType> class BufferView;
 
 /// Options controlling the offline, deterministic facts pass.
 struct AnalyzeOptions {
@@ -54,4 +54,4 @@ struct AudioFacts {
 AudioFacts analyze(BufferView<const float> audio, double sample_rate,
                    const AnalyzeOptions& options = {});
 
-}  // namespace pulp::audio
+} // namespace pulp::audio

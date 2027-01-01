@@ -1,4 +1,5 @@
 #include <pulp/audio/audio_facts.hpp>
+#include <pulp/audio/buffer.hpp>
 
 #include <algorithm>
 #include <array>
@@ -18,16 +19,15 @@ double dbfs(double linear) noexcept {
     return linear > 0.0 && std::isfinite(linear) ? 20.0 * std::log10(linear) : kNegInfinity;
 }
 
-}  // namespace
+} // namespace
 
 AudioFacts analyze(BufferView<const float> audio, double sample_rate,
                    const AnalyzeOptions& options) {
     AudioFacts facts;
     facts.channels = audio.num_channels();
     facts.sample_rate = sample_rate;
-    facts.seconds = sample_rate > 0.0
-                        ? static_cast<double>(audio.num_samples()) / sample_rate
-                        : 0.0;
+    facts.seconds =
+        sample_rate > 0.0 ? static_cast<double>(audio.num_samples()) / sample_rate : 0.0;
     facts.peak_dbfs = kNegInfinity;
     facts.rms_dbfs = kNegInfinity;
 
@@ -84,8 +84,9 @@ AudioFacts analyze(BufferView<const float> audio, double sample_rate,
                 ++clipped;
         }
         if (channel_finite > 0)
-            largest_dc = std::max(largest_dc, std::abs(static_cast<double>(
-                channel_sum / static_cast<long double>(channel_finite))));
+            largest_dc =
+                std::max(largest_dc, std::abs(static_cast<double>(
+                                         channel_sum / static_cast<long double>(channel_finite))));
     }
 
     const double denominator = static_cast<double>(sample_count);
@@ -173,8 +174,8 @@ AudioFacts analyze(BufferView<const float> audio, double sample_rate,
     }
 
     if (frames > 1 && sample_rate > 0.0 && options.tail_window_seconds > 0.0) {
-        const auto window = std::max<std::size_t>(1, static_cast<std::size_t>(
-            std::llround(sample_rate * options.tail_window_seconds)));
+        const auto window = std::max<std::size_t>(
+            1, static_cast<std::size_t>(std::llround(sample_rate * options.tail_window_seconds)));
         const auto tail_start = frames > window ? frames - window : 0;
         const auto prior_end = tail_start;
         const auto prior_start = prior_end > window ? prior_end - window : 0;
@@ -211,4 +212,4 @@ AudioFacts analyze(BufferView<const float> audio, double sample_rate,
     return facts;
 }
 
-}  // namespace pulp::audio
+} // namespace pulp::audio

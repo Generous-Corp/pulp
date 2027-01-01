@@ -2446,6 +2446,7 @@ pulp audio waveform <file> --png <out.png> [--start s --end s --channel n --widt
 pulp audio validate list [--json]
 pulp audio validate doctor capture.wav --loudness --lra-max 15 --json
 pulp audio validate summarize <file.wav> [--json] [--absolute-paths]
+pulp audio validate gate <file.wav> [--json]
 pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
 pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase <hz,...> [--channel <n>] [--group-delay-expect <samples> [--group-delay-tolerance <samples>]] [--json]
 pulp audio validate doctor <file.wav> --aliasing --fundamental <hz> [--harmonics <n>]
@@ -2492,6 +2493,9 @@ pulp audio validate doctor wet.wav --aliasing --fundamental 1000 --json
 pulp audio validate doctor wet.wav --sidebands --carrier 1000 --modulation 7 --json
 pulp audio validate doctor wet.wav --loudness --json
 
+# Check a complete offline WAV against the default render rules
+pulp audio validate gate wet.wav --json
+
 # Compare whole-record spectra rather than sample alignment
 pulp audio validate compare reference.wav candidate.wav --mode spectral --json
 ```
@@ -2503,6 +2507,20 @@ the requested threshold, and exit 2 means the input or measurement was
 unavailable. The command registry in
 [`docs/status/cli-commands.yaml`](../status/cli-commands.yaml) carries the
 machine-readable option and MCP mapping.
+
+`audio validate gate` is CLI-only. Its `pulp.audio.render-gate.v1` JSON report
+binds the whole WAV snapshot by SHA-256 and separates measured failures from
+unavailable facts. Measurement exits 0 for pass, 1 for failure and 2 for
+unavailable input or facts. Invalid syntax can exit 1 before measurement.
+The report describes an offline file, not an inspected plug-in run.
+An exact digital zero has a measured negative-infinity dB reading: its numeric
+field is omitted and `facts.availability` marks it available with a reason.
+Two zero-energy tail windows remain unavailable because their ratio is undefined.
+Missing or incomplete WAVs return the same report family with unavailable facts;
+the input digest is present only when complete encoded bytes were read.
+The launcher still applies its general engine version check to `validate gate`.
+Its specialized validation report for explicit overrides covers `doctor` and
+`compare`; `gate` uses the general release identity path.
 
 **`pulp audio formats --json`** prints one object with a `readers` array and a
 `writers` array, one entry per registered handler in registration order:

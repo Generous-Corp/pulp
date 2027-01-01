@@ -75,7 +75,9 @@ void print_validate_usage() {
                  "      List the available analyzers. This listing starts no measurement engine.\n";
     std::cout << "  pulp audio validate summarize <file.wav> [--json] [--absolute-paths]\n";
     std::cout << "  pulp audio validate gate <file.wav> [--json]\n"
-                 "      Apply the render gate. Exit 0 pass, 1 measured failure, 2 unavailable.\n";
+                 "      Apply the offline render gate. Measurement exits 0 pass, 1 failure, 2 "
+                 "unavailable.\n"
+                 "      Invalid syntax exits 1 before measurement.\n";
     std::cout << "  pulp audio validate doctor <file.wav> [--thd] "
                  "[--response f1,f2,...] [--fundamental <hz>] [--channel <n>]\n";
     std::cout
@@ -345,22 +347,36 @@ std::string gate_json_string(std::string_view value) {
     constexpr char hex[] = "0123456789abcdef";
     for (const unsigned char ch : value) {
         switch (ch) {
-            case '\b': out += "\\b"; break;
-            case '\f': out += "\\f"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            case '\\': out += "\\\\"; break;
-            case '"': out += "\\\""; break;
-            default:
-                if (ch < 0x20) {
-                    out += "\\u00";
-                    out.push_back(hex[(ch >> 4) & 0xf]);
-                    out.push_back(hex[ch & 0xf]);
-                } else {
-                    out.push_back(static_cast<char>(ch));
-                }
-                break;
+        case '\b':
+            out += "\\b";
+            break;
+        case '\f':
+            out += "\\f";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '"':
+            out += "\\\"";
+            break;
+        default:
+            if (ch < 0x20) {
+                out += "\\u00";
+                out.push_back(hex[(ch >> 4) & 0xf]);
+                out.push_back(hex[ch & 0xf]);
+            } else {
+                out.push_back(static_cast<char>(ch));
+            }
+            break;
         }
     }
     out.push_back('"');
@@ -368,27 +384,63 @@ std::string gate_json_string(std::string_view value) {
 }
 
 std::string gate_json_number(double value) {
-    if (!std::isfinite(value)) return "null";
+    if (!std::isfinite(value))
+        return "null";
     std::ostringstream out;
     out << std::setprecision(17) << value;
     return out.str();
+}
+
+int gate_unavailable(const fs::path& input, std::string_view digest, std::string_view reason,
+                     bool json_output) {
+    if (!json_output) {
+        std::cerr << "Error: " << reason << "\n";
+        return kExitCannotMeasure;
+    }
+    std::ostringstream out;
+    out << "{\"schema\":\"pulp.audio.render-gate.v1\",\"schema_version\":1"
+        << ",\"input\":{\"path\":" << gate_json_string(input.filename().string());
+    if (!digest.empty())
+        out << ",\"sha256\":" << gate_json_string(digest);
+    out << ",\"sample_rate_hz\":null,\"channels\":null,\"frames\":null}"
+        << ",\"facts\":{\"availability\":{";
+    bool first = true;
+    for (const auto name :
+         {"peak_dbfs", "true_peak_dbtp", "rms_dbfs", "lufs_integrated", "dc_offset", "crest_db",
+          "silent_fraction", "clipped_fraction", "stereo_correlation", "tail_growth_db"}) {
+        if (!first)
+            out << ',';
+        first = false;
+        out << gate_json_string(name)
+            << ":{\"available\":false,\"reason\":" << gate_json_string(reason) << '}';
+    }
+    out << "}}"
+        << ",\"rules\":{\"forbid_non_finite\":true,\"forbid_silence\":true"
+        << ",\"max_true_peak_dbtp\":0,\"max_dc\":0.01,\"max_tail_growth_db\":0"
+        << ",\"max_clipped_fraction\":0.001}"
+        << ",\"findings\":[],\"available\":false,\"passed\":false,\"exit_code\":2"
+        << ",\"reason\":" << gate_json_string(reason)
+        << ",\"outcome\":{\"status\":\"refused\",\"available\":false,\"passed\":false"
+        << ",\"exit_code\":2,\"reason\":" << gate_json_string(reason) << "}}";
+    std::cout << out.str() << "\n";
+    return kExitCannotMeasure;
 }
 
 int run_gate(const std::vector<std::string>& args) {
     fs::path input;
     bool json_output = false;
     for (const auto& arg : args) {
-        if (arg == "--json") json_output = true;
-        else if (input.empty()) input = arg;
+        if (arg == "--json")
+            json_output = true;
+        else if (input.empty())
+            input = arg;
         else {
             std::cerr << "Error: unknown gate argument: " << arg << "\n";
             return 1;
         }
     }
-    if (input.empty()) {
-        std::cerr << "Error: gate requires a WAV file.\n";
-        return kExitCannotMeasure;
-    }
+    if (input.empty())
+        return gate_unavailable(input, {}, "gate requires a WAV file", json_output);
     // Keep the exact encoded bytes used for decoding: a later path replacement
     // must not change the digest attached to this measurement. Float64 WAV can
     // use twice the decoded float storage; allow bounded container metadata.
@@ -400,45 +452,46 @@ int run_gate(const std::vector<std::string>& args) {
     std::string input_sha256;
     try {
         std::ifstream stream(input, std::ios::binary | std::ios::ate);
-        if (!stream) {
-            std::cerr << "Error: gate could not read " << input.string() << "\n";
-            return kExitCannotMeasure;
-        }
+        if (!stream)
+            return gate_unavailable(input, {}, "gate could not read the WAV file", json_output);
         const auto size = static_cast<std::streamoff>(stream.tellg());
         if (size <= 0 || static_cast<std::uint64_t>(size) > max_encoded_bytes ||
             static_cast<std::uint64_t>(size) > std::numeric_limits<std::size_t>::max() ||
             size > std::numeric_limits<std::streamsize>::max()) {
-            std::cerr << "Error: gate input is empty or exceeds the encoded WAV limit\n";
-            return kExitCannotMeasure;
+            return gate_unavailable(
+                input, {}, "gate input is empty or exceeds the encoded WAV limit", json_output);
         }
         encoded.resize(static_cast<std::size_t>(size));
         if (!stream.seekg(0) || !stream.read(reinterpret_cast<char*>(encoded.data()), size) ||
             stream.peek() != std::char_traits<char>::eof() || stream.bad()) {
-            std::cerr << "Error: gate could not read the complete WAV file\n";
-            return kExitCannotMeasure;
+            return gate_unavailable(input, {}, "gate could not read the complete WAV file",
+                                    json_output);
         }
+        if (json_output)
+            input_sha256 = pulp::runtime::sha256_hex(encoded.data(), encoded.size());
+        const auto layout = pulp::audio::walk_wave_layout(
+            pulp::audio::WaveByteCursor::over(encoded.data(), encoded.size()));
+        if (encoded.size() >= 8 && layout.riff_size > encoded.size() - 8)
+            return gate_unavailable(input, input_sha256,
+                                    "gate could not decode complete WAV envelope", json_output);
         auto strict_limits = limits;
         strict_limits.refuse_truncated = true;
         data = pulp::audio::decode_wav(encoded, strict_limits);
-        if (data && !data->empty() && json_output)
-            input_sha256 = pulp::runtime::sha256_hex(encoded.data(), encoded.size());
     } catch (const std::bad_alloc&) {
-        std::cerr << "Error: gate cannot allocate the WAV snapshot\n";
-        return kExitCannotMeasure;
+        return gate_unavailable(input, {}, "gate cannot allocate the WAV snapshot", json_output);
     } catch (const std::length_error&) {
-        std::cerr << "Error: gate cannot allocate the WAV snapshot\n";
-        return kExitCannotMeasure;
+        return gate_unavailable(input, {}, "gate cannot allocate the WAV snapshot", json_output);
     } catch (const std::ios_base::failure&) {
-        std::cerr << "Error: gate could not read the complete WAV file\n";
-        return kExitCannotMeasure;
+        return gate_unavailable(input, {}, "gate could not read the complete WAV file",
+                                json_output);
     }
-    if (!data || data->empty()) {
-        std::cerr << "Error: gate could not decode complete WAV " << input.string() << "\n";
-        return kExitCannotMeasure;
-    }
+    if (!data || data->empty())
+        return gate_unavailable(input, input_sha256, "gate could not decode complete WAV",
+                                json_output);
     std::vector<const float*> pointers;
     pointers.reserve(data->channels.size());
-    for (const auto& channel : data->channels) pointers.push_back(channel.data());
+    for (const auto& channel : data->channels)
+        pointers.push_back(channel.data());
     const auto facts = pulp::audio::analyze(
         {pointers.data(), pointers.size(), static_cast<std::size_t>(data->num_frames())},
         static_cast<double>(data->sample_rate));
@@ -449,26 +502,32 @@ int run_gate(const std::vector<std::string>& args) {
     const int exit_code = unavailable ? kExitCannotMeasure : (verdict.pass ? 0 : 1);
     if (!json_output) {
         std::cout << "Audio gate: "
-                  << (unavailable ? "UNAVAILABLE" : verdict.pass ? "PASS" : "FAIL") << "\n";
+                  << (unavailable    ? "UNAVAILABLE"
+                      : verdict.pass ? "PASS"
+                                     : "FAIL")
+                  << "\n";
         for (const auto& finding : verdict.findings)
             std::cout << "  [" << finding.code << "] " << finding.sentence << "\n";
         return exit_code;
     }
 
-    const auto reason = unavailable ? "one or more required facts are unavailable"
-                                    : verdict.pass ? "" : "one or more render rules failed";
-    const auto true_peak_reason = facts.silent_fraction >= 1.0
-                                      ? std::string_view{"input is silent"}
-                                      : (facts.sample_rate < 8000.0 ||
-                                                 facts.sample_rate > pulp::signal::TruePeakLimiter64::maximum_supported_sample_rate()
-                                             ? std::string_view{"unsupported sample rate"}
-                                             : std::string_view{"non-finite input or detector failure"});
-    const auto lufs_reason = facts.has_non_finite
-                                ? std::string_view{"input contains non-finite samples"}
-                                : !facts.lufs_unavailable_reason.empty()
-                                      ? std::string_view{facts.lufs_unavailable_reason.data(),
-                                                         facts.lufs_unavailable_reason.size()}
-                                      : std::string_view{"capture is too short or has no gated loudness"};
+    const auto reason = unavailable    ? "one or more required facts are unavailable"
+                        : verdict.pass ? ""
+                                       : "one or more render rules failed";
+    const auto true_peak_reason =
+        facts.silent_fraction >= 1.0
+            ? std::string_view{"input is silent"}
+            : (facts.sample_rate < 8000.0 ||
+                       facts.sample_rate >
+                           pulp::signal::TruePeakLimiter64::maximum_supported_sample_rate()
+                   ? std::string_view{"unsupported sample rate"}
+                   : std::string_view{"non-finite input or detector failure"});
+    const auto lufs_reason =
+        facts.has_non_finite ? std::string_view{"input contains non-finite samples"}
+        : !facts.lufs_unavailable_reason.empty()
+            ? std::string_view{facts.lufs_unavailable_reason.data(),
+                               facts.lufs_unavailable_reason.size()}
+            : std::string_view{"capture is too short or has no gated loudness"};
     const auto tail_reason = std::isinf(facts.tail_growth_db) && facts.tail_growth_db < 0.0
                                  ? std::string_view{"tail falls to silence"}
                                  : std::string_view{"missing non-zero prior analysis window"};
@@ -485,7 +544,8 @@ int run_gate(const std::vector<std::string>& args) {
         // carried by facts.availability below. Never serialize NaN or infinity.
         if (!std::isfinite(value))
             return;
-        if (!first_fact) out << ',';
+        if (!first_fact)
+            out << ',';
         first_fact = false;
         out << gate_json_string(name) << ':' << gate_json_number(value);
     };
@@ -499,47 +559,50 @@ int run_gate(const std::vector<std::string>& args) {
     append_fact("clipped_fraction", facts.clipped_fraction);
     append_fact("stereo_correlation", facts.stereo_correlation);
     append_fact("tail_growth_db", facts.tail_growth_db);
-    if (!first_fact) out << ',';
+    if (!first_fact)
+        out << ',';
     out << "\"has_non_finite\":" << (facts.has_non_finite ? "true" : "false")
         << ",\"availability\":{";
     first_fact = true;
     const auto append_availability = [&](std::string_view name, double value,
                                          std::string_view unavailable_reason = {}) {
-        if (!first_fact) out << ',';
+        if (!first_fact)
+            out << ',';
         first_fact = false;
-        const bool available = std::isfinite(value);
-        const auto report_reason = available
-                                       ? std::string_view{}
-                                       : (unavailable_reason.empty()
-                                              ? std::string_view{"measurement unavailable"}
-                                              : unavailable_reason);
-        out << gate_json_string(name) << ":{\"available\":"
-            << (available ? "true" : "false") << ",\"reason\":"
-            << gate_json_string(report_reason)
-            << '}';
+        const bool measured_zero = value == -std::numeric_limits<double>::infinity() &&
+                                   (name == "peak_dbfs" || name == "true_peak_dbtp" ||
+                                    name == "rms_dbfs" || name == "tail_growth_db");
+        const bool available = std::isfinite(value) || measured_zero;
+        const auto report_reason =
+            measured_zero ? (name == "tail_growth_db" ? std::string_view{"tail falls to silence"}
+                                                      : std::string_view{"measured digital zero"})
+            : available   ? std::string_view{}
+            : unavailable_reason.empty() ? std::string_view{"measurement unavailable"}
+                                         : unavailable_reason;
+        out << gate_json_string(name) << ":{\"available\":" << (available ? "true" : "false")
+            << ",\"reason\":" << gate_json_string(report_reason) << '}';
     };
     append_availability("peak_dbfs", facts.peak_dbfs);
-    append_availability("true_peak_dbtp", facts.true_peak_dbtp,
-                        true_peak_reason);
+    append_availability("true_peak_dbtp", facts.true_peak_dbtp, true_peak_reason);
     append_availability("rms_dbfs", facts.rms_dbfs);
-    append_availability("lufs_integrated", facts.lufs_integrated,
-                        lufs_reason);
+    append_availability("lufs_integrated", facts.lufs_integrated, lufs_reason);
     append_availability("dc_offset", facts.dc_offset);
     append_availability("crest_db", facts.crest_db);
     append_availability("silent_fraction", facts.silent_fraction);
     append_availability("clipped_fraction", facts.clipped_fraction);
     append_availability("stereo_correlation", facts.stereo_correlation);
-    append_availability("tail_growth_db", facts.tail_growth_db,
-                        tail_reason);
+    append_availability("tail_growth_db", facts.tail_growth_db, tail_reason);
     out << "}}"
-        << ",\"rules\":{\"forbid_non_finite\":" << (pulp::audio::GateRules{}.forbid_non_finite ? "true" : "false")
+        << ",\"rules\":{\"forbid_non_finite\":"
+        << (pulp::audio::GateRules{}.forbid_non_finite ? "true" : "false")
         << ",\"forbid_silence\":" << (pulp::audio::GateRules{}.forbid_silence ? "true" : "false")
         << ",\"max_true_peak_dbtp\":0,\"max_dc\":0.01,\"max_tail_growth_db\":0"
         << ",\"max_clipped_fraction\":0.001}"
         << ",\"findings\":[";
     bool first_finding = true;
     for (const auto& finding : verdict.findings) {
-        if (!first_finding) out << ',';
+        if (!first_finding)
+            out << ',';
         first_finding = false;
         out << "{\"code\":" << gate_json_string(finding.code)
             << ",\"sentence\":" << gate_json_string(finding.sentence)
@@ -549,14 +612,14 @@ int run_gate(const std::vector<std::string>& args) {
     out << "]"
         << ",\"available\":" << (unavailable ? "false" : "true")
         << ",\"passed\":" << (verdict.pass && !unavailable ? "true" : "false")
-        << ",\"exit_code\":" << exit_code
-        << ",\"reason\":" << gate_json_string(reason)
+        << ",\"exit_code\":" << exit_code << ",\"reason\":" << gate_json_string(reason)
         << ",\"outcome\":{\"status\":"
-        << gate_json_string(unavailable ? "refused" : verdict.pass ? "passed" : "failed")
+        << gate_json_string(unavailable    ? "refused"
+                            : verdict.pass ? "passed"
+                                           : "failed")
         << ",\"available\":" << (unavailable ? "false" : "true")
         << ",\"passed\":" << (verdict.pass && !unavailable ? "true" : "false")
-        << ",\"exit_code\":" << exit_code
-        << ",\"reason\":" << gate_json_string(reason) << "}}";
+        << ",\"exit_code\":" << exit_code << ",\"reason\":" << gate_json_string(reason) << "}}";
     std::cout << out.str() << "\n";
     return exit_code;
 }
@@ -1992,15 +2055,16 @@ int cmd_audio_validate(const std::vector<std::string>& args) {
     const std::vector<std::string> tail(args.begin() + 1, args.end());
 
     if (tail.size() == 1 && (tail[0] == "--help" || tail[0] == "-h") &&
-        (verb == "list" || verb == "summarize" || verb == "gate" || verb == "doctor" || verb == "compare" ||
-         verb == "assert")) {
+        (verb == "list" || verb == "summarize" || verb == "gate" || verb == "doctor" ||
+         verb == "compare" || verb == "assert")) {
         print_validate_usage();
         return 0;
     }
     if (verb == "list")
         return run_discovery_list(tail);
     if (verb == "summarize") return run_summarize(tail);
-    if (verb == "gate") return run_gate(tail);
+    if (verb == "gate")
+        return run_gate(tail);
     if (verb == "doctor") return run_doctor(tail);
     if (verb == "compare") return run_compare(tail);
     if (verb == "assert") return run_assert(tail);
