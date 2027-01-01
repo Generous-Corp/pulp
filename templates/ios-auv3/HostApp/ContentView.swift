@@ -177,8 +177,11 @@ private struct ParameterRow: View {
                     param.setValue(AUValue(newValue), originator: observerToken)
                 }
             Text(String(format: "%.2f", value))
-                .frame(width: 56, alignment: .trailing)
                 .monospacedDigit()
+                // One line at any value: a second line would move the editor below while a control is dragged.
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(width: 80, alignment: .trailing)
                 .accessibilityIdentifier("parameter-value-\(param.address)")
         }
         .onAppear {
