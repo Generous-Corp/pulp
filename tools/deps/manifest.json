@@ -907,12 +907,12 @@
       "name": "Mbed TLS",
       "category": "runtime",
       "license": "Apache-2.0",
-      "version": "v3.6.2",
+      "version": "v3.6.8",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/Mbed-TLS/mbedtls.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "v3.6.2"
+        "ref": "v3.6.8"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
