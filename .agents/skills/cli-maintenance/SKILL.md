@@ -1601,6 +1601,11 @@ failed activation as a warning and exits 0. Never "fix" a missing runtime
 with a symlink to `~/.pulp/lib`: that directory is an old SDK install prefix holding an unrelated wgpu build,
 and the broker transaction refuses a symlink at the runtime path.
 
+Test Windows installer recovery with `test/test_installer_checksums.ps1`
+under Windows PowerShell 5.1 and PowerShell 7. Keep the staged file ID and
+SHA256 checks together. A failed flush on retry must preserve the backups.
+A successful shell installer test does not cover these Windows paths.
+
 ### A stale installed CLI applies ITS defaults — the stale-CLI guard
 
 Because the configure defaults above live in the binary, a `pulp` on PATH that
