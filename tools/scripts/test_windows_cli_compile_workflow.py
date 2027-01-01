@@ -186,7 +186,7 @@ file(WRITE "${CMAKE_BINARY_DIR}/roots.txt" "${dirs}")
             build = root / "build"
             result = subprocess.run(
                 ["cmake", "-S", tmp, "-B", str(build), f"-DPULP_ROOT={REPO.as_posix()}"],
-                capture_output=True, text=True, timeout=60,
+                capture_output=True, encoding="utf-8", errors="replace", timeout=60,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             roots = (build / "roots.txt").read_text(encoding="utf-8").split(";")
