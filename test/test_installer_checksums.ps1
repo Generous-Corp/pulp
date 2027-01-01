@@ -345,6 +345,61 @@ class Fixture {
         }
         Write-Host "  PASS  $case recovery"
     }
+    # Another program changes the folder after the plan was made. Its file and
+    # its empty directory must both be left as it made them.
+    New-Item -ItemType Directory "$work\payload\lib" | Out-Null
+    Set-Content "$work\payload\lib\note.txt" 'note'
+    Compress-Archive "$work\payload\*" "$work\archive.zip" -Force
+    $right = (Get-FileHash "$work\archive.zip" -Algorithm SHA256).Hash.ToLower()
+    Set-Content "$work\sums" "$right  $name"
+    $dir = "$work\late"
+    New-Item -ItemType Directory $dir | Out-Null
+    [IO.File]::WriteAllText("$dir\pulp-cpp.exe", 'old')
+    $point = '$Swapping = $true'
+    if (!$body.Contains($point)) { throw 'Missing site for a late change.' }
+    $env:PULP_INSTALL_DIR = $dir
+    $env:TEST_INSTALLER = "$work\late.ps1"
+    Set-Content -LiteralPath $env:TEST_INSTALLER -Encoding UTF8 -Value $body.Replace($point, $point +
+        '; [IO.File]::WriteAllText("$Destination\pulp-cpp.exe", "other"); [void][IO.Directory]::CreateDirectory("$Destination\lib")')
+    $ErrorActionPreference = 'Continue'
+    $output = & $shell -NoProfile -ExecutionPolicy Bypass -File "$work\run.ps1" 2>&1 | Out-String
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    $env:TEST_INSTALLER = $original
+    if (!$code -or ($output -replace '\s+') -notmatch 'Filechanged' -or
+        [IO.File]::ReadAllText("$dir\pulp-cpp.exe") -ne 'other' -or !(Test-Path "$dir\lib") -or
+        (Get-ChildItem "$dir\lib") -or (Test-Path "$dir\pulp.exe") -or (Test-Path "$dir\.pulp-install")) {
+        throw "Lost a late change. $output"
+    }
+    Write-Host '  PASS  late change by another program'
+
+    # An install directory that is a junction stays one: everything lands behind it.
+    New-Item -ItemType Directory "$work\real" | Out-Null
+    New-Item -ItemType Junction -Path "$work\link" -Target "$work\real" | Out-Null
+    $env:PULP_INSTALL_DIR = "$work\link"
+    $ErrorActionPreference = 'Continue'
+    $output = & $shell -NoProfile -ExecutionPolicy Bypass -File "$work\run.ps1" 2>&1 | Out-String
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($code -or !(Test-Path "$work\real\pulp-mcp.exe") -or !(Test-Path "$work\real\lib\note.txt") -or
+        (Test-Path "$work\real\.pulp-install") -or
+        !((Get-Item "$work\link" -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Junction install failed. $output" }
+    [IO.Directory]::Delete("$work\link")
+    Write-Host '  PASS  install directory behind a junction'
+
+    # An undo folder can hold the only copy of a file, also without a state file.
+    $stage = "$work\real\.pulp-install"
+    New-Item -ItemType Directory "$stage\undo" | Out-Null
+    [IO.File]::WriteAllText("$stage\pid", 'pulp-v1 99999999')
+    [IO.File]::WriteAllText("$stage\undo\pulp.exe", 'only copy')
+    $env:PULP_INSTALL_DIR = "$work\real"
+    $ErrorActionPreference = 'Continue'
+    $output = & $shell -NoProfile -ExecutionPolicy Bypass -File "$work\run.ps1" 2>&1 | Out-String
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if (!$code -or [IO.File]::ReadAllText("$stage\undo\pulp.exe") -ne 'only copy') { throw "Dropped an undo folder. $output" }
+    Write-Host '  PASS  undo folder without a state file'
+
     foreach ($tool in 'pulp', 'pulp-cpp', 'pulp-mcp') {
         $env:PULP_TEST_OLD = $tool
         Test-Install "wrong $tool release" 200 "$right  $name" 0 $false "$tool.exe does not match"

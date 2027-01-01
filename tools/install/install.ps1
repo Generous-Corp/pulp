@@ -240,7 +240,7 @@ function Install-PulpFiles($Source, $Destination) {
         if (Get-Process -Id $OwnerId -ErrorAction SilentlyContinue) {
             throw "Pulp installer $OwnerId is running. Wait before retrying."
         }
-        if ((Test-Path -LiteralPath "$Stage\state") -or (Test-Path -LiteralPath "$Stage\old")) {
+        if (@('state', 'old', 'undo') | Where-Object { Test-Path -LiteralPath "$Stage\$_" }) {
             try {
                 foreach ($Record in 'plan.json', 'plan.sha256', 'state') {
                     if ([IO.File]::GetAttributes("$Stage\$Record") -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link." }
@@ -311,7 +311,9 @@ function Install-PulpFiles($Source, $Destination) {
             }
             $Plan += [pscustomobject]@{
                 Path = $Live; Staged = $New; Backup = $Old; Undo = "$Stage\undo\$Name"
-                Directory = $Item.PSIsContainer; Exists = [bool]$Previous
+                Directory = $Item.PSIsContainer; Exists = [bool]$Previous; Made = $false
+                PriorId = if ($Previous -and !$Item.PSIsContainer) { Get-PulpFileId $Live }
+                PriorSHA256 = if ($Previous -and !$Item.PSIsContainer) { (Get-FileHash -LiteralPath $Live -Algorithm SHA256).Hash }
                 FileId = if (!$Item.PSIsContainer) { Get-PulpFileId $New }
                 SHA256 = if (!$Item.PSIsContainer) { (Get-FileHash -LiteralPath $New -Algorithm SHA256).Hash }
             }
@@ -327,9 +329,14 @@ function Install-PulpFiles($Source, $Destination) {
         foreach ($Step in $Plan) {
             try {
                 if ($Step.Directory) {
-                    [void][IO.Directory]::CreateDirectory($Step.Path)
+                    if (![IO.Directory]::Exists($Step.Path)) {
+                        [void][IO.Directory]::CreateDirectory($Step.Path)
+                        $Step.Made = $true
+                    }
                 } elseif ($Step.Exists) {
                     [IO.File]::Replace($Step.Staged, $Step.Path, $Step.Backup)
+                    # Another writer may have replaced it since the plan was made.
+                    Confirm-PulpFile @{ FileId = $Step.PriorId; SHA256 = $Step.PriorSHA256 } $Step.Backup
                     Sync-PulpFile $Step.Backup
                 } else {
                     [IO.File]::Move($Step.Staged, $Step.Path)
@@ -354,7 +361,7 @@ function Install-PulpFiles($Source, $Destination) {
                 $Step = $Plan[$Index]
                 try {
                     if ($Step.Directory) {
-                        if ([IO.Directory]::Exists($Step.Path)) { [IO.Directory]::Delete($Step.Path) }
+                        if ($Step.Made -and [IO.Directory]::Exists($Step.Path)) { [IO.Directory]::Delete($Step.Path) }
                     } elseif (![IO.File]::Exists($Step.Staged) -or [IO.File]::Exists($Step.Backup)) {
                         if ([IO.File]::Exists($Step.Path)) {
                             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Step.Undo))
