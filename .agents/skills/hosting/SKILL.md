@@ -1737,6 +1737,12 @@ registry header. Use the family header that owns the DSP you are exposing:
   `forge_space_catalog.hpp`, `forge_synthesis_catalog.hpp`, and
   `forge_sequencing_catalog.hpp` for the remaining Round-2 families.
 
+The recursive lo-fi wrappers treat non-finite signal samples as silence before
+they enter the delay, filter, or gate state. Filter CV also falls back to zero
+modulation. Checking only the output leaves recursive state contaminated.
+Exercise recovery with finite input and render past the prepared delay tap
+before judging delay and ping-pong output.
+
 The space catalog's GPU convolution route is an opt-in host realization, not a
 replacement for the CPU node.  Enable it with
 `PULP_HOST_ENABLE_GPU_CONVOLUTION=ON` only in a GPU/provider-configured SDK

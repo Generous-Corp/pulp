@@ -110,7 +110,8 @@ CustomNodeType make_filter_node(signal::Svf::Mode mode) {
             }
             const float cutoff = params.value_at(kFilterCutoffHz, off);
             s->svf.set_frequency(cutoff); // sample-accurate retune (a tan()/sample)
-            o[static_cast<std::size_t>(k)] = s->svf.process(finite_sample(i[static_cast<std::size_t>(k)]));
+            o[static_cast<std::size_t>(k)] =
+                s->svf.process(finite_sample(i[static_cast<std::size_t>(k)]));
         }
     };
     return t;
@@ -723,7 +724,8 @@ CustomNodeType make_filter_cv_node() {
             float cutoff = base * std::exp2(c * amount);
             cutoff = std::clamp(cutoff, 20.0f, nyq_guard);
             s->svf.set_frequency(cutoff);
-            o[static_cast<std::size_t>(k)] = s->svf.process(finite_sample(sig[static_cast<std::size_t>(k)]));
+            o[static_cast<std::size_t>(k)] =
+                s->svf.process(finite_sample(sig[static_cast<std::size_t>(k)]));
         }
     };
     return t;

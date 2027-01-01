@@ -1131,44 +1131,53 @@ TEST_CASE("Forge lo-fi: dynamics nodes keep output finite and bounded at extreme
     }
 }
 
-// ── Width: stereo ports and the live amount parameter reach shared M/S math ─
 TEST_CASE("Forge lo-fi: non-finite input cannot poison recursive state",
           "[host][baked][forge][forge-lofi]") {
-    const std::vector<float> bad(kFrames, 0.0f);
-    const std::vector<float> finite(kFrames, 0.0f);
-    auto check_mono = [&](const CustomNodeType& type) {
-        BakedFixture fx(type);
-        auto first = bad;
-        first[0] = std::numeric_limits<float>::quiet_NaN();
-        run_block(*fx.result.processor, first);
-        const auto second = run_block(*fx.result.processor, finite);
-        CHECK(std::all_of(second.begin(), second.end(),
-                          [](float sample) { return std::isfinite(sample); }));
+    using pulp::state::ParamID;
+    auto check_recovery = [](const CustomNodeType& type, int input_port, ParamID delay_time = 0) {
+        CAPTURE(type.type_id, input_port);
+        const int inputs = type.num_input_ports;
+        const int outputs = type.num_output_ports;
+        BakedFixture reference(type, inputs, outputs);
+        BakedFixture subject(type, inputs, outputs);
+        if (delay_time != 0) {
+            auto set_delay = [&](BakedFixture& fixture) {
+                auto injector = fixture.baked().claim_param_injection(fixture.custom_node);
+                REQUIRE(injector.valid());
+                // The tap reads the first block during the recovery block.
+                REQUIRE(injector.inject(immediate(delay_time, 4.0f)) == InjectStatus::Ok);
+            };
+            set_delay(reference);
+            set_delay(subject);
+        }
+
+        std::vector<std::vector<float>> finite(static_cast<std::size_t>(inputs),
+                                               std::vector<float>(kFrames));
+        finite.front().assign(kFrames, 0.25f);
+        auto zero_substituted = finite;
+        zero_substituted[static_cast<std::size_t>(input_port)][0] = 0.0f;
+        auto non_finite = zero_substituted;
+        non_finite[static_cast<std::size_t>(input_port)][0] =
+            std::numeric_limits<float>::quiet_NaN();
+        run_block_multi(*reference.result.processor, zero_substituted, outputs);
+        run_block_multi(*subject.result.processor, non_finite, outputs);
+        const auto expected = run_block_multi(*reference.result.processor, finite, outputs);
+        const auto actual = run_block_multi(*subject.result.processor, finite, outputs);
+        REQUIRE(peak(expected.front()) > 0.0f);
+        CHECK(actual == expected);
     };
-    check_mono(lofi::make_delay_node());
-    check_mono(lofi::make_filter_node());
-    check_mono(lofi::make_gate_node());
-    check_mono(lofi::make_delay_cv_node());
 
-    BakedFixture ping(lofi::make_ping_pong_node(), 2, 2);
-    std::vector<std::vector<float>> bad_stereo{bad, finite};
-    bad_stereo[0][0] = std::numeric_limits<float>::quiet_NaN();
-    run_block_multi(*ping.result.processor, bad_stereo, 2);
-    const auto ping_second = run_block_multi(
-        *ping.result.processor, std::vector<std::vector<float>>{finite, finite}, 2);
-    for (const auto& channel : ping_second)
-        CHECK(std::all_of(channel.begin(), channel.end(),
-                          [](float sample) { return std::isfinite(sample); }));
-
-    BakedFixture filter_cv(lofi::make_filter_cv_node(), 2, 1);
-    bad_stereo[1][0] = std::numeric_limits<float>::quiet_NaN();
-    run_block_multi(*filter_cv.result.processor, bad_stereo, 1);
-    const auto filter_cv_second = run_block_multi(
-        *filter_cv.result.processor, std::vector<std::vector<float>>{finite, finite}, 1);
-    CHECK(std::all_of(filter_cv_second.front().begin(), filter_cv_second.front().end(),
-                      [](float sample) { return std::isfinite(sample); }));
+    check_recovery(lofi::make_delay_node(), 0, lofi::kDelayTimeMs);
+    check_recovery(lofi::make_filter_node(), 0);
+    check_recovery(lofi::make_gate_node(), 0);
+    check_recovery(lofi::make_ping_pong_node(), 0, lofi::kPingPongTimeMs);
+    check_recovery(lofi::make_ping_pong_node(), 1, lofi::kPingPongTimeMs);
+    check_recovery(lofi::make_filter_cv_node(), 0);
+    check_recovery(lofi::make_filter_cv_node(), 1);
+    check_recovery(lofi::make_delay_cv_node(), 0, lofi::kDelayCvBaseMs);
 }
 
+// ── Width: stereo ports and the live amount parameter reach shared M/S math ─
 TEST_CASE("Forge lo-fi: width parameter controls the baked stereo image",
           "[host][baked][param-injection][forge][forge-lofi][width]") {
     BakedFixture fx(lofi::make_width_node(), /*input_channels=*/2,
