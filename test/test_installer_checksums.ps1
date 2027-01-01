@@ -96,6 +96,7 @@ if ($env:TEST_PULP_KIND -eq 'Application') {
             $Added = Add-PulpUserPath $Key "$env:TEST_PULP_ROOT\Scripts"
             if ($Added -ne ($Kind -eq 'String')) { throw "Unexpected expansion for $Kind" }
             # A folder whose own name looks like a variable is stored only where Windows keeps it literal.
+            Remove-Item Env:TEST_PULP_UNSET -ErrorAction SilentlyContinue
             foreach ($Percent in 'C:\%TEST_PULP_ROOT%\bin', 'C:\%TEST_PULP_UNSET%\bin') {
                 $Before = $Key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
                 $Added = Add-PulpUserPath $Key $Percent 3>$null
