@@ -822,27 +822,26 @@ commands:
 
   - name: upgrade
     status: usable
-    summary: Update the Pulp CLI install to the latest or a specific version, including companion artifacts such as `pulp-cpp`. The archive is verified against the release's SHA256SUMS before extraction (refused on mismatch, or when a release at or above `checksum_manifest_floor` has no manifest). `--check-only` reports the cached latest release without downloading. `--notes` prints embedded migration notes for the upgrade hop.
+    summary: Use --check-only for discovery on older CLIs or with PULP_USE_CPP. The Rust launcher accepts --no-color. Install with `pulp upgrade --install` or pin the release with `--install --to X.Y.Z`. Positional versions are rejected. Check the installed versions with `pulp doctor --versions --json` and restart MCP. SDK installation and project pins are separate.
     args:
-      - name: version
-        kind: positional
-        required: false
-        description: "Version to install (default: latest)"
+      - name: --install
+        kind: flag
+        description: Download and install the selected CLI release. Omit --to to request the latest release.
       - name: --check-only
         kind: flag
-        description: Report cached latest release and exit; no download.
+        description: Use a fresh cache when available. A stale or missing cache can trigger a network query.
       - name: --notes
         kind: flag
-        description: Print embedded migration notes for the upgrade hop; no binary swap.
+        description: Show the requested hop. Use pulp-cpp upgrade --notes for the embedded migration entries.
       - name: --json
         kind: flag
-        description: With `--notes`, emit stable-shape JSON for agent consumers.
+        description: Emit the check or notes as JSON. Check the process exit status for installation failures.
       - name: --from
         kind: option
-        description: Override the `from` version for `--notes` (default is the installed CLI).
+        description: Override the installed version for the comparison.
       - name: --to
         kind: option
-        description: Override the `to` version for `--notes` (default is the cached latest).
+        description: Select a release for --install or the target of a migration hop.
     docs: reference/cli.md#upgrade
 
   - name: version

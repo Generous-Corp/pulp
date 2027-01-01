@@ -2,16 +2,15 @@
 //!
 //! # Scope
 //!
-//! Rust owns release discovery and installation: check for a newer
-//! release, print the delta, stage a pending-upgrade marker, and
-//! install a release binary when requested. Tests use a dry-run
-//! override so they never hot-swap the running test binary.
+//! The launcher checks for a release by default. Only `--install`
+//! replaces tools.
+//! A test-only dry run writes a marker in place of installing.
 //!
 //! # Flag surface
 //!
 //! ```text
-//! --check-only   Report cached latest-release; do not install.
-//! --notes        Print migration notes for the upgrade hop.
+//! --check-only   Use the cache when fresh, otherwise check for an update.
+//! --notes        Report the requested version hop with empty entries.
 //! --json         Emit structured output on a per-flag basis.
 //! --install      Download and install the selected release.
 //! ```
@@ -39,8 +38,7 @@
 //! }
 //! ```
 //!
-//! `--notes --json` (lightweight — full migration index isn't ported
-//! yet):
+//! `--notes --json` (use the target `pulp-cpp` for migration entries):
 //!
 //! ```json
 //! {
@@ -73,10 +71,9 @@ pub const DEFAULT_REPO: &str = "Generous-Corp/pulp";
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Default, Clone)]
 pub struct UpgradeArgs {
-    /// `--check-only` — report cached latest without any network /
-    /// install action.
+    /// `--check-only` uses fresh cached release information when available.
     pub check_only: bool,
-    /// `--notes` — print migration notes and exit.
+    /// `--notes` reports the version hop without installing.
     pub notes: bool,
     /// `--json` — emit structured output where applicable.
     pub json: bool,
