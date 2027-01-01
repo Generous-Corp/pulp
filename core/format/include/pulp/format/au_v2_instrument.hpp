@@ -312,6 +312,7 @@ private:
     // Lock-free MIDI note input (single producer = host MIDI/render thread via
     // HandleNoteOn/Off; single consumer = Render). No audio-thread mutex.
     runtime::SpscQueue<midi::MidiEvent, 1024> midi_in_queue_;
+    SkippedReleases skipped_releases_;  // render thread, and Initialize()
 
     // MusicDeviceSysEx has no frame offset at the AU v2 callback boundary.
     // Keep the bounded copy shape identical to the other AU v2 adapters so a
