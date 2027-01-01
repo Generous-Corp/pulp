@@ -124,6 +124,19 @@ class SymbolTests(unittest.TestCase):
                         proof.count_copies(changed)
 
 
+class PictureTests(unittest.TestCase):
+    def test_every_uploaded_picture_must_exist_and_hold_something(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            for name in proof.PICTURES:
+                with self.assertRaisesRegex(proof.ProofError, name):
+                    proof.check_pictures(Path(folder))
+                (Path(folder) / f"{name}.png").write_bytes(b"png")
+            proof.check_pictures(Path(folder))
+            (Path(folder) / f"{proof.PICTURES[0]}.png").write_bytes(b"")
+            with self.assertRaisesRegex(proof.ProofError, proof.PICTURES[0]):
+                proof.check_pictures(Path(folder))
+
+
 class SimulatorTests(unittest.TestCase):
     @staticmethod
     def runtime(version: str, *devices: str, **changes: object) -> dict:

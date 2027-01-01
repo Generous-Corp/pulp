@@ -58,6 +58,17 @@ TOUCH_LOG = """- (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
 """
 
 
+PICTURES = ("editor-initial", "editor-landscape", "editor-reopened")
+
+
+def check_pictures(folder: Path) -> None:
+    """The UI test must have written the pictures that the workflow uploads."""
+    missing = [name for name in PICTURES
+               if not (folder / f"{name}.png").is_file() or not (folder / f"{name}.png").stat().st_size]
+    if missing:
+        raise ProofError(f"the UI test wrote no picture for {', '.join(missing)}")
+
+
 class ProofError(RuntimeError):
     pass
 
@@ -195,7 +206,8 @@ class Proof:
         source = (ROOT / CONTROLLER).read_text(encoding="utf-8")
         if source.count(VIEW_GUARD) != 1:
             raise ProofError(f"{CONTROLLER} no longer has the one guard that the order test removes")
-        # The order test replaces everything these headers declare.
+        # Empty headers are enough: the controller source declares PulpAUViewController itself,
+        # and the order test, which includes that source, declares the rest.
         headers = self.output / "empty-headers"
         for header in re.findall(r'^#(?:include|import) [<"]((?:pulp/|au_)[^>"]+)[>"]', source, re.M):
             (headers / header).parent.mkdir(parents=True, exist_ok=True)
@@ -218,6 +230,7 @@ class Proof:
     def test(self, name: str, device: str, *only: str) -> tuple[int, str]:
         pictures = self.output / name
         pictures.mkdir(exist_ok=True)
+        # xcodebuild hands TEST_RUNNER_PROOF_DIR to the test as PROOF_DIR.
         return self.run(f"test-{name}.log", "xcodebuild", "test-without-building", "-project", UI_TEST, "-scheme", "EditorProof",
                         "-derivedDataPath", str(self.products), "-destination", f"id={device}",
                         "-resultBundlePath", str(self.output / f"{name}.xcresult"),
@@ -271,6 +284,7 @@ class Proof:
                 judge(name, status, log)
                 if name == "good":
                     check_log(self.extension_log(device, "extension-good.log"))
+                    check_pictures(self.output / name)
                 print(f"{name}: as expected", flush=True)
         finally:
             self.extension_log(device, "extension.log")
