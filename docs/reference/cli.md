@@ -4343,9 +4343,12 @@ Choose exactly one selector. Both accept an exact engine ID or an alias:
 `membrane` = `membrane.modal`, `string` = `string.karplus-strong`, and
 `zap` = `zap.cz`. The output path is required and cannot be empty. The five
 named controls and `--velocity` accept finite values from 0 to 1. An engine
-can refuse a named control it does not support. The default duration is one
-second, with `--seconds` greater than 0 and at most 30; the default sample rate
-is 48,000 Hz, with `--sample-rate` from 8,000 to 192,000 Hz.
+rejects unsupported controls before writing. See the
+[per-engine control table](percussion-synthesis.md#render-a-named-drum-hit-from-the-cli).
+Use `pulp music drum hit --help` or `pulp music drum hit -h` to print usage.
+The default duration is one second. Set `--seconds` to a value greater than
+0 and at most 30. The default sample rate is 48,000 Hz. Set `--sample-rate`
+to a value from 8,000 to 192,000 Hz.
 The default velocity is 0.85 for `kick.oscillator` and 1 for other engines.
 An explicit `--velocity` always takes precedence.
 

@@ -560,6 +560,10 @@ commands:
             kind: flag
             description: Print typed render metadata on success.
             required: false
+          - name: --help
+            kind: flag
+            description: Print usage when supplied alone. The short form is -h.
+            required: false
     docs: reference/cli.md#music
 
   - name: pr

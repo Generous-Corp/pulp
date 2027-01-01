@@ -290,79 +290,108 @@ bool parse_normalized_control(const std::vector<std::string>& args, std::string_
     return true;
 }
 
-bool apply_drum_hit_controls(pulp::signal::drum::Voice& voice, const DrumHitControls& controls) {
-    using pulp::signal::drum::ClapVoice;
-    using pulp::signal::drum::HatVoice;
-    using pulp::signal::drum::KickVoice;
-    using pulp::signal::drum::SnareVoice;
-    using pulp::signal::drum::TomVoice;
+bool apply_drum_hit_controls(pulp::signal::drum::EngineId engine, pulp::signal::drum::Voice& voice,
+                             const DrumHitControls& controls, double sample_rate) {
+    using namespace pulp::signal::drum;
 
-    if (auto* kick = dynamic_cast<KickVoice*>(&voice)) {
-        if (controls.tone)
-            kick->set_tune_hz(20.0 + *controls.tone * 380.0);
-        if (controls.decay)
-            kick->set_body_decay_ms(10.0 + *controls.decay * 3990.0);
-        if (controls.snap)
-            kick->set_click_level(*controls.snap);
-        if (controls.noise)
-            kick->set_noise_level(*controls.noise);
-        if (controls.pitch_drop)
-            kick->set_pitch_sweep_octaves(*controls.pitch_drop * 6.0);
-        return true;
-    } else if (auto* snare = dynamic_cast<SnareVoice*>(&voice)) {
-        if (controls.tone)
-            snare->set_tune_hz(60.0 + *controls.tone * 740.0);
-        if (controls.decay)
-            snare->set_tone_decay_ms(5.0 + *controls.decay * 1995.0);
-        if (controls.snap)
-            snare->set_snap_level(*controls.snap);
-        if (controls.noise)
-            snare->set_noise_level(*controls.noise);
-        if (controls.pitch_drop)
-            snare->set_pitch_sweep_octaves(*controls.pitch_drop * 6.0);
-        return true;
-    } else if (auto* hat = dynamic_cast<HatVoice*>(&voice)) {
-        if (controls.tone)
-            hat->set_tune_hz(40.0 + *controls.tone * 3960.0);
-        if (controls.decay)
-            hat->set_decay_ms(5.0 + *controls.decay * 7995.0);
-        if (controls.snap)
-            hat->set_grit(*controls.snap);
-        if (controls.noise)
-            hat->set_metal(1.0 - *controls.noise);
-        if (controls.pitch_drop)
+    switch (engine) {
+    case EngineId::kick_oscillator:
+    case EngineId::kick_resonant:
+    case EngineId::kick_circuit: {
+        if (controls.pitch_drop && engine != EngineId::kick_oscillator)
             return false;
-        return true;
-    } else if (auto* tom = dynamic_cast<TomVoice*>(&voice)) {
+        auto& kick = static_cast<KickVoice&>(voice);
         if (controls.tone)
-            tom->set_tune_hz(30.0 + *controls.tone * 1170.0);
-        if (controls.decay)
-            tom->set_decay_ms(10.0 + *controls.decay * 3990.0);
+            kick.set_tune_hz(20.0 + *controls.tone * 380.0);
+        if (controls.decay) {
+            if (engine == EngineId::kick_circuit)
+                kick.set_circuit_feedback(*controls.decay);
+            else
+                kick.set_body_decay_ms(10.0 + *controls.decay * 3990.0);
+        }
         if (controls.snap)
-            tom->set_click_level(*controls.snap);
+            kick.set_click_level(*controls.snap);
         if (controls.noise)
-            tom->set_noise_balance(*controls.noise);
+            kick.set_noise_level(*controls.noise);
         if (controls.pitch_drop)
-            tom->set_bend_octaves(*controls.pitch_drop * 6.0);
-        return true;
-    } else if (auto* clap = dynamic_cast<ClapVoice*>(&voice)) {
-        if (controls.tone)
-            clap->set_body_hz(40.0 + *controls.tone * 1960.0);
-        if (controls.decay)
-            clap->set_tail_decay_ms(10.0 + *controls.decay * 2990.0);
-        if (controls.snap)
-            clap->set_burst_count(1 + static_cast<int>(std::lround(*controls.snap * 7.0)));
-        if (controls.noise)
-            clap->set_tail_level(*controls.noise);
-        if (controls.pitch_drop)
-            return false;
+            kick.set_pitch_sweep_octaves(*controls.pitch_drop * 6.0);
         return true;
     }
-    return !controls.tone && !controls.decay && !controls.snap && !controls.noise &&
-           !controls.pitch_drop;
+    case EngineId::snare: {
+        auto& snare = static_cast<SnareVoice&>(voice);
+        if (controls.tone)
+            snare.set_tune_hz(60.0 + *controls.tone * 740.0);
+        if (controls.decay)
+            snare.set_tone_decay_ms(5.0 + *controls.decay * 1995.0);
+        if (controls.snap)
+            snare.set_snap_level(*controls.snap);
+        if (controls.noise)
+            snare.set_noise_level(*controls.noise);
+        if (controls.pitch_drop)
+            snare.set_pitch_sweep_octaves(*controls.pitch_drop * 4.0);
+        return true;
+    }
+    case EngineId::hat: {
+        if (controls.pitch_drop)
+            return false;
+        auto& hat = static_cast<HatVoice&>(voice);
+        if (controls.tone) {
+            // Keep the fundamental adjustable at the lowest supported sample rate.
+            const auto max_tune = std::min(4000.0, 0.49 * sample_rate);
+            hat.set_tune_hz(40.0 + *controls.tone * (max_tune - 40.0));
+        }
+        if (controls.decay)
+            hat.set_decay_ms(5.0 + *controls.decay * 7995.0);
+        if (controls.snap)
+            hat.set_grit(*controls.snap);
+        if (controls.noise)
+            hat.set_metal(1.0 - *controls.noise);
+        return true;
+    }
+    case EngineId::tom_generic:
+    case EngineId::tom_simmons: {
+        auto& tom = static_cast<TomVoice&>(voice);
+        if (controls.tone)
+            tom.set_tune_hz(30.0 + *controls.tone * 1170.0);
+        if (controls.decay)
+            tom.set_decay_ms(10.0 + *controls.decay * 3990.0);
+        if (controls.snap)
+            tom.set_click_level(*controls.snap);
+        if (controls.noise)
+            tom.set_noise_balance(*controls.noise);
+        if (controls.pitch_drop)
+            tom.set_bend_octaves(*controls.pitch_drop * 6.0);
+        return true;
+    }
+    case EngineId::clap: {
+        if (controls.pitch_drop)
+            return false;
+        auto& clap = static_cast<ClapVoice&>(voice);
+        if (controls.tone) {
+            clap.set_body_level(0.2);
+            clap.set_body_hz(40.0 + *controls.tone * 1960.0);
+        }
+        if (controls.decay)
+            clap.set_tail_decay_ms(10.0 + *controls.decay * 2990.0);
+        if (controls.snap)
+            clap.set_burst_count(
+                1 + static_cast<int>(std::lround(*controls.snap * (ClapVoice::max_bursts - 1))));
+        if (controls.noise)
+            clap.set_tail_level(*controls.noise);
+        return true;
+    }
+    default:
+        return !controls.tone && !controls.decay && !controls.snap && !controls.noise &&
+               !controls.pitch_drop;
+    }
 }
 
 int cmd_music_drum_hit(const std::vector<std::string>& args) {
+    if (args.size() == 3 && (args[2] == "--help" || args[2] == "-h")) {
+        usage(std::cout);
+        return 0;
+    }
+
     const auto engine_arg = option_value(args, "--engine");
     const auto voice_arg = option_value(args, "--voice");
     if (engine_arg && voice_arg) {
@@ -386,7 +415,11 @@ int cmd_music_drum_hit(const std::vector<std::string>& args) {
                                  ? std::optional<std::string>{}
                                  : std::optional<std::string>{engine_name_value};
     const auto output = option_value(args, "-o");
-    if (!output || output->empty()) {
+    if (!output) {
+        std::cerr << "pulp music drum hit: missing -o\n";
+        return 2;
+    }
+    if (output->empty()) {
         std::cerr << "pulp music drum hit: output path must not be empty\n";
         return 2;
     }
@@ -474,7 +507,7 @@ int cmd_music_drum_hit(const std::vector<std::string>& args) {
                   << " has no available implementation\n";
         return 2;
     }
-    if (!apply_drum_hit_controls(*voice, controls)) {
+    if (!apply_drum_hit_controls(metadata->id, *voice, controls, static_cast<double>(sample_rate))) {
         std::cerr << "pulp music drum hit: one or more named controls are unsupported for "
                   << *engine_name << '\n';
         return 2;

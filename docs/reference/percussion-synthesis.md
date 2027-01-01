@@ -102,16 +102,23 @@ pulp music drum hit --voice kick --tone 0.4 --decay 0.7 \
 
 Choose exactly one selector. Both `--voice` and `--engine` accept a registry ID
 or one of the short aliases `kick`, `tom`, `cymbal`, `membrane`, `string` and
-`zap`; aliases select their persistence-safe registry defaults. The controls are normalised
-to `0..1` and map to each voice's existing public setter: `tone` tunes the body,
-`decay` sets its ring, `snap` sets the attack or burst shape, and `noise` sets
-the noise or metal balance. `pitch-drop` is available on kick, snare and tom;
-hat and clap refuse it because their public models have no pitch-bend control.
-Engines without a named-control mapping refuse supplied controls rather than
-silently ignoring them. The mapping is deliberately performed before
-`prepare()`, so the render has the same setup and realtime boundary as a
-processor voice. A license-held engine is reported as unavailable rather than
-silently substituted.
+`zap`. Aliases select the registry defaults. Named controls accept values from
+0 to 1. Each of these engines supports `--tone`, `--decay`, `--snap` and
+`--noise`.
+
+| Engine ID | Tone | Decay | Snap | Noise | Pitch drop |
+| --- | --- | --- | --- | --- | --- |
+| `kick.oscillator` | Body frequency | Body ring | Click level | Noise level | 0 to 6 octaves |
+| `kick.resonant` | Body frequency | Body ring | Click level | Noise level | Unsupported |
+| `kick.circuit` | Body frequency | Circuit feedback | Click level | Noise level | Unsupported |
+| `snare` | Body frequency | Tone decay | Snap level | Wire level | 0 to 4 octaves |
+| `hat` | Metallic oscillator tuning | Envelope decay | Grit | Noise/metal blend | Unsupported |
+| `clap` | Adds and tunes a sine body | Tail decay | Burst count (1 to 8) | Tail level | Unsupported |
+| `tom.generic`, `tom.simmons` | Body frequency | Envelope decay | Click level | Noise/body blend | 0 to 6 octaves |
+
+On hat, the sample rate caps the tone range. Other engines support no named
+controls. Unsupported controls and unavailable engines exit with code `2`
+before writing. The CLI applies supported controls before `prepare()`.
 
 Use `--json` for a machine-readable result containing the selected engine,
 sample rate, frame count and output path. Unknown options, duplicate options,

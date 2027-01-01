@@ -8,10 +8,14 @@
 #include <pulp/audio/audio_file.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace pulp_test_cli;
@@ -145,4 +149,161 @@ TEST_CASE("music help names the drum hit command", "[cli][music]") {
     REQUIRE(result.stdout_output.find("drum hit") != std::string::npos);
     REQUIRE(result.stdout_output.find("--voice <id-or-alias> | --engine <id-or-alias>") !=
             std::string::npos);
+}
+
+TEST_CASE("music drum hit controls match engine support", "[cli][music]") {
+    if (!binary_exists())
+        SKIP("pulp binary not built for this test run; skipping");
+
+    static constexpr std::array flags{"--tone", "--decay", "--snap", "--noise", "--pitch-drop"};
+    constexpr std::array all{true, true, true, true, true};
+    constexpr std::array without_pitch_drop{true, true, true, true, false};
+    constexpr std::array none{false, false, false, false, false};
+    struct Engine {
+        const char* id;
+        std::array<bool, flags.size()> supports;
+    };
+    constexpr Engine engines[]{
+        {"kick.oscillator", all},
+        {"kick.resonant", without_pitch_drop},
+        {"kick.circuit", without_pitch_drop},
+        {"snare", all},
+        {"hat", without_pitch_drop},
+        {"clap", without_pitch_drop},
+        {"tom.generic", all},
+        {"tom.simmons", all},
+        {"cymbal.comb", none},
+        {"membrane.modal", none},
+        {"string.karplus-strong", none},
+        {"zap.cz", none},
+        {"fm2", none},
+        {"fm6", none},
+        {"fm8", none},
+    };
+
+    for (const auto& engine : engines) {
+        DYNAMIC_SECTION(engine.id << " with no named controls") {
+            const pulp::test::ScopedTempDir root("pulp-drum-default");
+            const auto output = (root.path / "hit.wav").string();
+            const auto result = run_pulp(
+                {"music", "drum", "hit", "--engine", engine.id, "--seconds", "0.01", "-o", output});
+            REQUIRE(result.exit_code == 0);
+            CHECK(fs::is_regular_file(output));
+        }
+        for (std::size_t i = 0; i < flags.size(); ++i) {
+            DYNAMIC_SECTION(engine.id << ' ' << flags[i]) {
+                const pulp::test::ScopedTempDir root("pulp-drum-control");
+                const auto output = (root.path / "hit.wav").string();
+                const auto run = [&](const char* value) {
+                    return run_pulp({"music", "drum", "hit", "--engine", engine.id, flags[i], value,
+                                     "--seconds", "0.12", "-o", output});
+                };
+                if (engine.supports[i]) {
+                    const auto render = [&](const char* value) {
+                        const auto result = run(value);
+                        INFO(result.stderr_output);
+                        REQUIRE(result.exit_code == 0);
+                        auto audio = pulp::audio::read_audio_file(output);
+                        REQUIRE(audio.has_value());
+                        REQUIRE(audio->num_channels() == 1);
+                        REQUIRE(audio->num_frames() == 5760);
+                        return std::move(audio->channels.front());
+                    };
+                    const auto lower = render("0");
+                    const auto upper = render("0.8");
+                    const auto maximum = render("1");
+                    CHECK_FALSE(std::equal(lower.begin(), lower.end(), upper.begin(), upper.end()));
+                    CHECK_FALSE(
+                        std::equal(upper.begin(), upper.end(), maximum.begin(), maximum.end()));
+                } else {
+                    write_text(output, "keep this output");
+                    const auto refused = run("0");
+                    CHECK(refused.exit_code == 2);
+                    CHECK(refused.stderr_output.find("unsupported") != std::string::npos);
+                    const bool preserved = read_file(output) == "keep this output";
+                    CHECK(preserved);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("music drum hit hat tone remains adjustable at 8000 Hz", "[cli][music]") {
+    if (!binary_exists())
+        SKIP("pulp binary not built for this test run; skipping");
+
+    const pulp::test::ScopedTempDir root("pulp-drum-hat-tone");
+    const auto output = (root.path / "hit.wav").string();
+    const auto render = [&](const char* tone) {
+        const auto result = run_pulp({"music", "drum", "hit", "--engine", "hat", "--tone", tone,
+                                      "--sample-rate", "8000", "--seconds", "0.05", "-o", output});
+        INFO(result.stderr_output);
+        REQUIRE(result.exit_code == 0);
+        auto audio = pulp::audio::read_audio_file(output);
+        REQUIRE(audio.has_value());
+        REQUIRE(audio->num_channels() == 1);
+        return std::move(audio->channels.front());
+    };
+    const auto upper = render("0.99");
+    const auto maximum = render("1");
+    CHECK_FALSE(std::equal(upper.begin(), upper.end(), maximum.begin(), maximum.end()));
+}
+
+TEST_CASE("music drum hit help works without an output path", "[cli][music]") {
+    if (!binary_exists())
+        SKIP("pulp binary not built for this test run; skipping");
+
+    for (const auto* flag : {"--help", "-h"}) {
+        CAPTURE(flag);
+        const auto result = run_pulp({"music", "drum", "hit", flag});
+        CHECK(result.exit_code == 0);
+        CHECK(result.stdout_output.find("pulp music drum hit") != std::string::npos);
+        CHECK(result.stderr_output.empty());
+    }
+
+    const auto missing = run_pulp({"music", "drum", "hit", "--voice", "kick"});
+    CHECK(missing.exit_code == 2);
+    CHECK(missing.stderr_output.find("missing -o") != std::string::npos);
+}
+
+TEST_CASE("music drum hit reports range and WAV write failures", "[cli][music]") {
+    if (!binary_exists())
+        SKIP("pulp binary not built for this test run; skipping");
+
+    const pulp::test::ScopedTempDir root("pulp-drum-failures");
+    const auto output = root.path / "hit.wav";
+    struct InvalidOption {
+        const char* flag;
+        const char* value;
+        const char* diagnostic;
+    };
+    constexpr InvalidOption invalid_options[]{
+        {"--seconds", "0", "--seconds must be >0 and <=30"},
+        {"--seconds", "30.01", "--seconds must be >0 and <=30"},
+        {"--sample-rate", "7999", "--sample-rate must be 8000..192000"},
+        {"--sample-rate", "192001", "--sample-rate must be 8000..192000"},
+    };
+    for (const auto& invalid : invalid_options) {
+        DYNAMIC_SECTION(invalid.flag << ' ' << invalid.value) {
+            std::vector<std::string> args{"music",       "drum", "hit",
+                                          "--voice",     "kick", invalid.flag,
+                                          invalid.value, "-o",   output.string()};
+            if (std::string_view(invalid.flag) == "--sample-rate")
+                args.insert(args.end(), {"--seconds", "0.01"});
+            const auto result = run_pulp(args);
+            CHECK(result.exit_code == 2);
+            CHECK(result.stderr_output.find(invalid.diagnostic) != std::string::npos);
+            CHECK_FALSE(fs::exists(output));
+        }
+    }
+
+    SECTION("WAV target is an existing directory") {
+        REQUIRE(fs::create_directory(output));
+        const auto result = run_pulp({"music", "drum", "hit", "--voice", "kick", "--seconds",
+                                      "0.01", "-o", output.string(), "--json"});
+        CHECK(result.exit_code == 1);
+        CHECK(result.stderr_output.find("cannot write") != std::string::npos);
+        CHECK(result.stdout_output.empty());
+        CHECK(fs::is_directory(output));
+    }
 }
