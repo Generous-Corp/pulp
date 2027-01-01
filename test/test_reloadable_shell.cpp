@@ -18,6 +18,7 @@
 #include <pulp/view/value_channel_set.hpp>
 
 #include <chrono>
+#include <atomic>
 #include <filesystem>
 #include <thread>
 
@@ -60,6 +61,15 @@ void install(const fs::path& src, const fs::path& watched, int tick) {
     fs::copy_file(src, watched, fs::copy_options::overwrite_existing);
     fs::last_write_time(watched, fs::file_time_type{} + std::chrono::seconds(2000 + tick));
 }
+
+struct HostFactProbe : pulp::format::reload::ReloadableShellCore {
+    using ReloadableShellCore::ReloadableShellCore;
+    std::string logic_reads() const {
+        const auto bytes =
+            with_active_logic([](format::Processor& p) { return p.serialize_plugin_state(); });
+        return {bytes.begin(), bytes.end()};
+    }
+};
 
 }  // namespace
 
@@ -220,4 +230,87 @@ TEST_CASE("ReloadableShell with no logic path runs as passthrough", "[reload][sh
     REQUIRE(render_one(shell) == 1.0f);
     REQUIRE(shell.contention_blocks() >= 1);
     shell.release();
+}
+
+TEST_CASE("ReloadableShell hands the host's facts to its logic", "[reload][shell][host-track]") {
+    // "<host name>|<track name>", read inside the logic library.
+    const fs::path watched = fs::path(RELOAD_WATCH_DIR) / "pulp_shell_watched_track.dylib";
+    install(RELOAD_LOGIC_UNITY, watched, /*tick=*/0);
+    HostFactProbe shell(watched.string());
+    state::StateStore store;
+    shell.define_parameters(store);
+    shell.set_state_store(&store);
+
+    format::HostTrackInfo info;
+    info.name = "Break";
+    shell.set_host_track_info(info); // before the logic is installed in the slot
+    shell.set_host_name("Logic Pro");
+    format::PrepareContext context;
+    context.sample_rate = 48000.0;
+    context.max_buffer_size = 64;
+    context.input_channels = 2;
+    context.output_channels = 2;
+    shell.prepare(context);
+    CHECK(shell.logic_reads() == "Logic Pro|Break");
+
+    shell.set_host_name("MainStage");
+    info.name = "Drums";
+    shell.set_host_track_info(info);
+    CHECK(shell.logic_reads() == "MainStage|Drums");
+
+    // A reloaded logic is a new processor. It is told without waiting for the
+    // host's next change, and still hears that one.
+    install(RELOAD_LOGIC_COMPATIBLE, watched, /*tick=*/1);
+    REQUIRE(shell.reload_now().ok());
+    CHECK(shell.logic_reads() == "MainStage|Drums");
+    info.name = "Bass";
+    shell.set_host_track_info(info);
+    CHECK(shell.logic_reads() == "MainStage|Bass");
+
+    // The same through the background watcher.
+    const auto before = shell.editor_reload_generation();
+    install(RELOAD_LOGIC_UNITY, watched, /*tick=*/2);
+    for (int i = 0; i < 100 && shell.editor_reload_generation() == before; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    REQUIRE(shell.editor_reload_generation() > before);
+    CHECK(shell.logic_reads() == "MainStage|Bass");
+
+    shell.release();
+    std::error_code ec;
+    fs::remove(watched, ec);
+}
+
+TEST_CASE("ReloadableShell serializes host facts with the initial logic handoff",
+          "[reload][shell][host-track]") {
+    const fs::path watched = fs::path(RELOAD_WATCH_DIR) / "pulp_shell_handoff.dylib";
+    install(RELOAD_LOGIC_UNITY, watched, /*tick=*/0);
+    HostFactProbe shell(watched.string());
+    state::StateStore store;
+    shell.define_parameters(store);
+    shell.set_state_store(&store);
+    std::atomic<bool> start{false}, start_timed_out{false};
+    std::thread delivery([&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!start.load(std::memory_order_acquire) &&
+               std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();
+        if (!start.load(std::memory_order_acquire)) {
+            start_timed_out.store(true);
+            return;
+        }
+        for (int i = 0; i < 500; ++i) {
+            shell.set_host_track_info(format::HostTrackInfo{.name = std::to_string(i)});
+        }
+    });
+    format::PrepareContext ctx;
+    ctx.sample_rate = 48000.0;
+    ctx.max_buffer_size = 64;
+    start.store(true, std::memory_order_release);
+    shell.prepare(ctx);
+    delivery.join();
+    REQUIRE_FALSE(start_timed_out.load());
+    CHECK(shell.logic_reads() == "|499");
+    shell.release();
+    std::error_code ec;
+    fs::remove(watched, ec);
 }

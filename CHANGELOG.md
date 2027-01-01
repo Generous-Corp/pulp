@@ -9,6 +9,40 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13370"></a>
+## [1.337.0] - 2027-01-01
+
+- release/version bump ([#14679](https://github.com/Generous-Corp/pulp/pull/14679))
+- lane/pulp ios auv3 proof pr ([#14661](https://github.com/Generous-Corp/pulp/pull/14661))
+- lane/lease start time ([#14677](https://github.com/Generous-Corp/pulp/pull/14677))
+- land/win lv2 ttlgen ([#14675](https://github.com/Generous-Corp/pulp/pull/14675))
+- lane/dsp audit voices 2 ([#14673](https://github.com/Generous-Corp/pulp/pull/14673))
+- lane/audio engine pair 2 ([#14672](https://github.com/Generous-Corp/pulp/pull/14672))
+- feature/plugin permissions declare ([#14650](https://github.com/Generous-Corp/pulp/pull/14650))
+
+<a id="v13360"></a>
+## [1.336.0] - 2027-01-01
+
+- release/version bump ([#14674](https://github.com/Generous-Corp/pulp/pull/14674))
+- lane/pulp coreaudio host time ([#14651](https://github.com/Generous-Corp/pulp/pull/14651))
+- fix/security codeql py cpp ([#14667](https://github.com/Generous-Corp/pulp/pull/14667))
+- lane/pulp gate budgets 1 ([#14649](https://github.com/Generous-Corp/pulp/pull/14649))
+- fix/security actions cache poisoning ([#14663](https://github.com/Generous-Corp/pulp/pull/14663))
+- fix/passive version ([#14668](https://github.com/Generous-Corp/pulp/pull/14668))
+- fix/security npm ws js yaml ([#14666](https://github.com/Generous-Corp/pulp/pull/14666))
+- fix/au v2 refuse midi uninitialized 20261231 ([#14664](https://github.com/Generous-Corp/pulp/pull/14664))
+- lane/dsp audit sampler 7 ([#14662](https://github.com/Generous-Corp/pulp/pull/14662))
+- lane/dsp audit heritage 2 ([#14654](https://github.com/Generous-Corp/pulp/pull/14654))
+- lane/dsp audit stretch 4 ([#14653](https://github.com/Generous-Corp/pulp/pull/14653))
+- fix/main listeners on main 20261231 ([#14655](https://github.com/Generous-Corp/pulp/pull/14655))
+- lane/dsp audit editor aspect ([#14645](https://github.com/Generous-Corp/pulp/pull/14645))
+- release/version bump ([#14658](https://github.com/Generous-Corp/pulp/pull/14658))
+- fix/au v2 bar start check 20261231 ([#14657](https://github.com/Generous-Corp/pulp/pull/14657))
+- fix/au v2 skipped releases 20261231 ([#14656](https://github.com/Generous-Corp/pulp/pull/14656))
+- lane/dsp audit devices 2 ([#14633](https://github.com/Generous-Corp/pulp/pull/14633))
+- lane/pulp ios auv3 vellum pr ([#14646](https://github.com/Generous-Corp/pulp/pull/14646))
+- lane/dsp audit params 6 ([#14640](https://github.com/Generous-Corp/pulp/pull/14640))
+
 <a id="v13350"></a>
 ## [1.335.0] - 2026-12-31
 
@@ -15559,6 +15593,8 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.337.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.337.0
+[1.336.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.336.0
 [1.335.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.335.0
 [1.334.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.334.0
 [1.333.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.333.0

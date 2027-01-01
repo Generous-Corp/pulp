@@ -1568,6 +1568,8 @@ definition, and both curated source lists must include `editor_package.cpp` for
 the image-local hook implementation. Otherwise every WebCLAP module fails at
 `wasm-ld` with an undefined `Processor::editor_factory()` symbol even though
 native editor-host and reload tests pass.
+`~Processor()` is defined in both files as well: whatever the native one releases
+(runtime context, host track info), release here too.
 
 ## The source list covers `core/runtime/` too — not just the adapter's TUs
 
@@ -1673,3 +1675,6 @@ false and asserts in debug. It lives in a side table keyed by `this`, because
 `Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
 `test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
 data member for it. Reference: `docs/reference/runtime-environment.md`.
+
+`PulpWebUi.cmake` also fetches Yoga with its own `GIT_TAG`. Move it together with the pin in
+`PulpDependencies.cmake`; `tools/scripts/check_yoga_oracle_pin.py` fails when the two differ.

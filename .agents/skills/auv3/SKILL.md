@@ -443,7 +443,8 @@ package of either kind:
 - `PULP_AUV3_VIEW_EDITOR=0` removes the ViewBridge editor from
   `au_view_controller_ios.mm`. Anything there that uses `_bridge` or `_viewHost`
   belongs inside that guard. The early returns of `rebuildEditorIfReady` stay
-  outside it: the host may set the audio unit before or after the view loads.
+  outside it: the host may set the audio unit before or after the view loads, and
+  `test/ios/auv3_vellum_ui/controller_order.mm` checks both orders.
 - The generated editor has no maximum size and no fixed aspect on iOS, because the
   host fixes the area. An editor with its own `max_width` or aspect stays at that
   size and leaves the rest of the pane black.
@@ -2057,3 +2058,21 @@ parameters alone. `fullState` is `nil` when Pulp's bytes cannot be written, and
 a view controller calls `WindowAttempt::opened()` only once its editor exists.
 `test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
 "When a save or a load fails" in `docs/guides/formats.md`.
+
+## Track name
+
+`setContextName:` is the only track fact AU v3 has. A set off the main thread is
+queued to the main queue; this file uses manual retain/release, so the block
+retains the unit and it outlives the host's release until the block has run.
+
+## No host name
+
+AU v3 leaves `Processor::host_name()` empty: its
+`runtime_context().host_reported_name` is the wrapper's identifier, not a name
+the host gave.
+
+## Check the type of every value read from `fullState`
+
+A host can pass any object as the state, and any value under `pulpState`.
+`setFullState:` checks the dictionary and the `NSData` before using either;
+anything else is refused like a state that cannot be read.

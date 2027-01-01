@@ -128,6 +128,7 @@ add_executable(pulp-cli
     cmd_bench_hash.cpp
     cmd_bench_parse.cpp
     audio_png_encoder.cpp
+    audio/audio_command_table.cpp
     cmd_audio_plugin_common.cpp
     cmd_audio_render.cpp
     cmd_audio_render_parse.cpp
@@ -306,6 +307,7 @@ pulp_cli_vellum_pin(pulp-cli _pulp_cli_vellum_version)
 target_compile_definitions(pulp-cli PRIVATE
     PULP_ENABLE_PROJECT_PACKAGE=$<BOOL:${PULP_ENABLE_PROJECT_PACKAGE}>
     PULP_ENABLE_DESIGN_IMPORT=$<BOOL:${_pulp_cli_design_import}>
+    PULP_CLI_GRAPH_STEM_TEST_HOOKS=$<BOOL:${PULP_BUILD_TESTS}>
     PULP_CLI_GPU_PROBE_TEST_FAULTS=$<BOOL:${PULP_BUILD_TESTS}>)
 if(TARGET pulp::inspect-client)
     target_link_libraries(pulp-cli PRIVATE pulp::inspect-client)
@@ -356,6 +358,7 @@ foreach(_cli_shellout_suite IN ITEMS
         pulp-test-cli-configure-defaults
         pulp-test-cli-designmd-subcommands
         pulp-test-cli-shellout
+        pulp-test-audio-command-table
         pulp-test-cli-overflow-shellout
         pulp-test-cli-graph-code-parity
         pulp-test-cli-create-shellout

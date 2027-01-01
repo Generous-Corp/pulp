@@ -5,6 +5,7 @@
 #include <pulp/signal/convolver.hpp>
 #include <pulp/signal/fft.hpp>
 
+#include "../core/render/src/software_adapter.hpp"
 #include "support/gpu_software_adapter.hpp"
 
 #include <random>
@@ -87,6 +88,16 @@ TEST_CASE("GpuCompute factory returns non-null", "[render][gpu][compute]") {
 #endif
 }
 
+TEST_CASE("A software adapter is known by its ids when it calls itself a GPU",
+          "[render][gpu][compute]") {
+    using pulp::render::detail::is_software_adapter;
+    STATIC_CHECK(is_software_adapter(false, 0x1414, 0x8c)); // WARP, "integrated"
+    STATIC_CHECK(is_software_adapter(true, 0x10005, 0));    // lavapipe
+    STATIC_CHECK_FALSE(is_software_adapter(false, 0x8086, 0x8c));
+    STATIC_CHECK_FALSE(is_software_adapter(false, 0x1414, 0x8d));
+    STATIC_CHECK_FALSE(is_software_adapter(false, 0x106b, 0));
+}
+
 TEST_CASE("GpuCompute standalone initialization", "[render][gpu][compute]") {
     auto compute = GpuCompute::create();
     if (!compute)
@@ -100,6 +111,11 @@ TEST_CASE("GpuCompute standalone initialization", "[render][gpu][compute]") {
     }
 
     REQUIRE(compute->is_initialized());
+
+    // An adapter whose name says software renderer is not reported as a GPU.
+    const auto caps = compute->capabilities();
+    if (pulp::test::is_software_adapter(caps))
+        CHECK(caps.adapter_type == "cpu");
 }
 
 TEST_CASE("GpuCompute rejects a shared Dawn null adapter",

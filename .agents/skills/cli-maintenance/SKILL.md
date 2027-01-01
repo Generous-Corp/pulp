@@ -22,6 +22,12 @@ headless and discoverable. The reference page should point agents to
 `pulp audio render`, `pulp audio validate doctor`, and `pulp audio validate
 compare`, including the JSON availability/reason and exit-code contract.
 
+Exercise the macOS and Linux shell installer in an isolated home.
+A partial archive must fail
+before it replaces the launcher, engine or MCP server. A cache listing
+needs matching version markers and CMake target declarations. Only a
+consumer build tests the libraries and dependencies.
+
 ## Project design import delegation
 
 `pulp import-design --project` forwards to `vellum import` before resolving
@@ -45,6 +51,14 @@ output as well as the stub arguments and exit codes.
 Keep plain `pulp-cpp version` ahead of update hooks. A measurement or
 installation can probe a binary while an upgrade is pending. The shellout
 test uses `version check` as the positive control for marker consumption.
+
+Keep `audio validate list` ahead of the update hooks. The launcher, `pulp-cpp`
+and `tools/mcp/mcp_audio_tools.cpp` read the rows from
+`tools/audio_validation_catalog.inc`. This listing starts no measurement engine.
+Only the list operation omits `file` in `pulp_audio_validate`.
+`gate` is a CLI-only discovery row. `pulp audio validate gate FILE [--json]`
+checks WAV format, audio data and outer chunks within the declared RIFF end;
+it does not judge descriptive metadata contents or bytes beyond that end.
 
 Keep the installed launcher and MCP version checks ahead of `audio render`
 and `audio validate` execution. Exercise the paired binaries with the
@@ -86,6 +100,22 @@ The coordinator and deterministic replay contract live in
 - Removing or renaming a command
 - Responding to a cli-plugin-sync hook reminder
 - Auditing CLI / plugin / docs consistency
+
+## Music drum hit
+
+`pulp music drum hit` is a nested CLI verb in `tools/cli/cmd_music.cpp`, reached
+through the existing `music` entry in `tools/cli/pulp_cli.cpp`. Keep its exact
+syntax and exit contract in `docs/reference/cli.md#music` and its nested command
+record in `docs/status/cli-commands.yaml` when registration is cleared. The
+selectors `--voice` and `--engine` accept the same engine ID or alias domain;
+exactly one is required. Aliases are `kick`, `tom`, `cymbal`, `membrane`,
+`string`, and `zap`. An engine may be listed but unavailable, and a named
+control may be unsupported by an available engine; both cases must refuse
+before writing the output. Named controls and velocity are finite normalized
+values in `[0,1]`; the duration and sample-rate limits are separate. Cover
+the command's success, invalid input, unavailable engine, unsupported control,
+help, and output-preservation cases in the shell-out test. Keep the existing
+`music rules check` route and reference entry intact.
 
 ## Doctor gating: separate capability-to-BUILD from capability-to-PUBLISH
 
@@ -288,6 +318,13 @@ measured failure, and exit 2 means unavailable or unverified. Reserve exit 1
 for a validated completed measurement: recipe runtime exceptions, invalid
 internal results, and artifact-publication failures are typed `unverified`
 results with exit 2 when `--json` is requested.
+
+For STFT, distinguish software adapter refusal from a forced policy before
+interpreting exit 2. A refused software renderer such as Windows WARP reports
+`stft_software_adapter_refused` and `unverified` on all four stages. Forced
+policy returns `stft_forced_software` or `stft_forced_unavailable` with
+`unavailable` before adapter selection. Check that no stage completed work.
+Neither case measures GPU performance.
 
 The Rust front delegates to its matched `pulp-cpp` sibling. The
 `pulp_gpu_probe` MCP tool must spawn that sibling with an argv API rather than a
@@ -1068,6 +1105,8 @@ Never document a force, wildcard, or accept-all shortcut. `seq` therefore must n
 
 `audio-harness` is a workflow slash command (wraps the audio observability harness `ctest` targets + the `audio-harness` skill) — it is NOT a `pulp` CLI subcommand. Note the distinction from the `pulp audio` CLI: that command owns the model/bundle tooling (model/excerpt-find/read-bundle), the offline `pulp audio validate <verb>` harness CLI (summarize/doctor/compare/assert, `tools/cli/cmd_audio_validate.cpp`, over captured WAVs / `audio-run/` bundles — no live plugin), AND `pulp audio render` (`tools/cli/cmd_audio_render.cpp` driver + `cmd_audio_render_parse.cpp` pure parser + the header-only `cmd_audio_render_step.hpp` block stepper), which DOES load a plugin: it renders an explicit `--plugin <bundle>` offline through `pulp::host::PluginSlot` and emits a WAV + the same metrics manifest the `validate` verbs read. Three `render` gotchas: `--param <id>=<value>` is the **PLAIN** parameter domain (native min..max, NOT normalized `[0,1]` — the `PluginSlot::set_parameter` arg name `normalized_value` is a misnomer; every loader treats it as plain); `--param @frame` is **sample-accurate** — the per-block queue the stepper builds is forwarded straight to `PluginSlot::process` (all four loaders apply `param_events` at the sample offset; LV2 block-rate by its control-port nature) and the driver does NOT also call `set_parameter` (that double-applies); and the stepper is a deliberate callback-driven parallel to `OfflineRenderHost::render` (PluginSlot has no `ProcessContext`, so it can't reuse the core renderer) guarded by a block-partition-invariance test. `pulp audio` intentionally has no slash command of its own; the `/audio-harness` command documents the `validate` and `render` verbs. Keep the live boundary in sync with the `audio-harness` skill: live Audio Inspector use is landed under `/audio-inspect` / `pulp run --audio-inspector`, and live capture-to-WAV is landed in two modes — `pulp run --audio-capture-wav` (earliest-window int16 dump — good for `validate summarize`/`assert`) and `pulp run --audio-capture-rolling` (last-N via `RollingAudioCaptureBuffer` — the steady-state window `doctor`/`compare` want — float by default, or int24 via `--audio-capture-rolling-format int24`). When adding a `run` capture flag, mirror slice A/A2's surfaces: `cmd_run.hpp`/`cmd_run_parse.cpp`/`cmd_run.cpp`, the standalone `detail/standalone_audio_capture_*` writer + `standalone_environment.hpp` env+predicate, `docs/status/cli-commands.yaml` (under `run`), `docs/reference/cli.md#run`, and both the `audio-harness` and this skill. When adding a `validate` or `render` flag, update the matching `cmd_audio_*.cpp`, `docs/status/cli-commands.yaml` (nested under `audio`), `docs/reference/cli.md#audio`, and both skills. WAV writing is `write_wav_file(path, data, WavBitDepth)` — `Int16` (default overload), `Int24`, or `Float32`. `pulp audio render` is also exposed as the `pulp_audio_render` MCP tool (`tools/mcp/mcp_tools.cpp` handler + `pulp_mcp.cpp` tools_list/dispatch + `test/test_mcp_server.cpp` membership/required-arg coverage + the `docs/guides/claude-code-plugin.md` tool table); it takes a single `param`/`midi` token (the hand-rolled MCP JSON has no array extractor), returns the metrics JSON, and defaults `--out` to a temp WAV. When adding a render flag worth exposing, mirror it there too.
 
+The A1 audio dispatch table is a seam only: leave the legacy handlers in place until their named extraction slice. Before declaring a dispatch refactor byte-stable, run every existing public audio verb plus an unknown-command control through both the base and candidate executables and compare raw stdout, raw stderr, and numeric exit code; source-only table string checks do not establish parity.
+
 `pulp ship swap-pack` signs a hot-reload UX bundle (`tools/cli/cmd_ship.cpp`). It is the
 only `ship` subcommand that does NOT require a configured `build/` dir (it signs an
 explicit `--bundle`, gated out of the build-dir check by `sub != "swap-pack"`). It
@@ -1589,6 +1628,14 @@ directory is replaced. The broker is optional, so `install.sh` reports a
 failed activation as a warning and exits 0. Never "fix" a missing runtime
 with a symlink to `~/.pulp/lib`: that directory is an old SDK install prefix holding an unrelated wgpu build,
 and the broker transaction refuses a symlink at the runtime path.
+
+The shell installer runs version probes on the destination volume so a
+non-executable temporary directory can still hold the download.
+
+Test Windows installer recovery with `test/test_installer_checksums.ps1`
+under Windows PowerShell 5.1 and PowerShell 7. Keep the staged file ID and
+SHA256 checks together. A failed flush on retry must preserve the backups.
+A successful shell installer test does not cover these Windows paths.
 
 ### A stale installed CLI applies ITS defaults — the stale-CLI guard
 
@@ -2376,7 +2423,9 @@ compiled down to a typed `capability-unavailable` profile issue instead.
 If you must use `std::system` (e.g. you genuinely need shell features) and the
 command begins with a quoted path, wrap the ENTIRE command in one extra pair of
 double quotes (`command = "\"" + command + "\"";`) so `cmd` strips exactly that
-pair and runs the remainder verbatim.
+pair and runs the remainder verbatim. `popen` has the same rule: `exec_output`
+adds the pair itself (`shell_command_line` in `tools/cli/shell_quote.cpp`), so
+pass it the plain command.
 
 **Binary-command delegation must bypass `cmd.exe` on Windows (2026-08-02):**
 `delegate_to_build_binary` forwards user-controlled arguments, including URLs
@@ -3013,6 +3062,12 @@ remain separate break-glass variables for explicit operator routing.
 
 ## `pulp upgrade --check-only`
 
+Route native checks before the update hook. A current `pulp-cpp` reads only
+local data even with `--json` alone. Keep the launcher’s `.pulp-upgrade.lock`
+name in install help. The engine must never probe nearby tools. Quote its
+own install directory in repair instructions. Test both binaries and forced
+rollback in `test/test_audio_release_pair.py`.
+
 The sandbox E2E harness runs this command with
 `PULP_UPDATE_CHECK_DISABLED=1` and expects a non-silent, network-free result.
 If the update cache is empty in that mode, print the installed CLI version
@@ -3020,22 +3075,12 @@ and an explicit disabled/not-queried latest-version line instead of probing
 GitHub Releases. Otherwise PR sandbox lanes can fail spuriously when GitHub
 release fetches are blocked or rate-limited.
 
-## `pulp upgrade` self-heals PATH
+## Installer paths
 
-After a successful self-update, `cmd_upgrade.cpp` calls
-`upgrade_install::ensure_dir_on_path(install_dir, ...)` to append the CLI's own
-directory to the user's shell profile (`.zshrc` / `.bash_profile` / `.bashrc` /
-fish `config.fish` / `.profile`) when it isn't already on `$PATH`. This closes a
-real gap: the curl `install.sh` adds PATH, but a user who first got `pulp` via a
-source / SDK-prefix install (`cmake --install --prefix ~/pulp-sdk` → the binary
-lands at `~/pulp-sdk/bin/pulp`) could `pulp upgrade` successfully yet still hit
-"command not found" in a fresh shell. The helper is pure on its inputs (env
-passed in, not read from globals) so it is unit-tested in
-`test_cli_upgrade_install.cpp` without mutating the process environment. It
-honors `PULP_NO_MODIFY_PATH=1` (same opt-out as `install.sh`) and is idempotent
-(skips when the profile already references the dir). If you change the
-profile-selection logic, keep it in sync with `tools/install/install.sh`'s PATH
-block so the two install surfaces agree.
+Keep profile edits in the installers. The engine has no install path.
+A direct `pulp-cpp upgrade --install` must leave the CLI, SDK, PATH,
+MCP selection, cache, pending marker and backups untouched. Test both
+a paired engine and one renamed to `pulp` in an isolated directory.
 
 ## `pulp run --headless / screenshot / live audio flags`
 
@@ -3254,12 +3299,26 @@ macOS so cross-platform scripts do not need OS conditionals. Keep this flag in
 
 ## `pulp upgrade` — self-update
 
-Lives in `tools/cli/cmd_upgrade.cpp` (moved out of `cmd_misc.cpp` in
-#547 Slice 2 so the update-check surface can grow independently) and
-calls `pulp::cli::pulp_upgrade_url_for()` from
-`tools/cli/upgrade_url.hpp`. The URL/asset-name convention is **pinned
-by the release workflow** (`.github/workflows/release-cli.yml`) and guarded
-by `test/test_cli_upgrade_url.cpp` — both need to agree.
+The shipped Rust launcher checks for updates by default. Parse `upgrade` in
+Rust even with repeated `--no-color`. Reject positional versions and an empty
+`--to` with exit 2. Keep `upgrade` in Rust even with `PULP_USE_CPP`. A legacy
+engine can treat a query as an install. Preserve the original arguments for
+other commands under rollback. Test upgrade routing with a private
+`PULP_HOME`, a delegate that records its arguments and
+`PULP_UPDATE_CHECK_DISABLED=1` to prevent installation. For the Cargo
+build guard, use a copied launcher inside a literal `target` directory,
+an explicit `--to X.Y.Z` and an empty local `PULP_UPGRADE_INSTALL_TARBALL_DIR`.
+
+For release checks, put the candidate tools in that private archive
+directory and unset `PULP_UPDATE_CHECK_DISABLED` on the isolated child.
+Resolve the launcher before discovery. Verify the incoming release,
+reserve the directory, then publish all payloads. Retain that reservation
+through the optional broker transaction. Keep the parent input readable
+to test that probes receive no input.
+
+The release workflow (`.github/workflows/release-cli.yml`) defines asset
+names. Keep `tools/cli/upgrade_url.hpp` and `test/test_cli_upgrade_url.cpp`
+aligned with the published assets.
 
 Convention (don't drift):
 
@@ -3278,11 +3337,7 @@ Gotchas:
   in the filename because that shape makes every upgrade URL miss the
   uploaded asset.
 - **Use `x64`, not `x86_64`.** The release workflow uploads under `x64`.
-- **Install sibling payloads before replacing `pulp`.** Phase 8+
-  archives contain Rust `pulp`, `pulp-cpp`, and the runtime library.
-  Pre-cutover C++ CLIs still run `cmd_upgrade.cpp` during that hop, so
-  the helper in `upgrade_install.hpp` must copy `pulp-cpp` and other
-  top-level payload files next to the current binary before self-replace.
+- Keep the launcher, engine and MCP server together when upgrading.
 - **If you change `upgrade_url.hpp`, update the regression test in the
   same PR.** Both live at HEAD; drift between them is the whole reason
   the header exists.
@@ -3290,8 +3345,8 @@ Gotchas:
 ## Release floors reach C++ through a generated header
 
 `tools/scripts/release_product_matrix.json` is the single home of release
-floors such as `checksum_manifest_floor`. C++ consumers (`cmd_upgrade.cpp`,
-`cli_sdk.cpp`) never spell the number: `tools/cmake/PulpReleaseMatrix.cmake`
+floors such as `checksum_manifest_floor`. The SDK installer in `cli_sdk.cpp`
+uses the generated value. `tools/cmake/PulpReleaseMatrix.cmake`
 reads it and `release_floors_gen.h.in` is configured into
 `${CMAKE_BINARY_DIR}/tools/cli/release_floors_gen.h`, next to
 `pulp_version_gen.h`. Any target that compiles one of those sources outside
@@ -4921,6 +4976,14 @@ control, and event edge observations. Keep their `edge_kind` and
 `destination_param` schemas aligned when changing graph probe diagnostics.
 
 ### SignalGraph notation tools
+
+For `graph render --stems`, the CLI stages every stereo WAV beside the final
+destination and publishes with hard links that refuse replacement. A late
+collision can leave some names published, and a competing writer may replace
+one afterward. Keep text and JSON errors explicit about the paths linked before
+failure and the failed destination; only exit 0 confirms a complete set. The
+destination filesystem must support hard links. Exercise a late mix collision
+through the test-only interleaving and keep the other writer's mix intact.
 
 `graph catalog` needs no file. `.pat` inputs use the public graph-patch parser;
 `validate` and `fmt --notation` use strict saved-edge validation. Keep diagnostic

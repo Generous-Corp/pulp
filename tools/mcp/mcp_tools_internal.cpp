@@ -1,6 +1,7 @@
 // mcp_tools_internal.cpp — Shared implementation details for MCP tool handlers.
 
 #include "mcp_tools_internal.hpp"
+#include "mcp_shell.hpp"
 
 #include <choc/text/choc_JSON.h>
 
@@ -18,6 +19,7 @@
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <unistd.h>
 #elif defined(_WIN32)
 #include <pulp/platform/win32_sane.hpp>
 #else
@@ -63,7 +65,7 @@ bool valid_import_design_emit(const std::string& value) {
 }
 
 fs::path source_build_cli_path(const fs::path& root) {
-    const auto build_dir = root / "build";
+    const auto build_dir = resolve_build_dir(root);
     const auto cli_dir = build_dir / "tools" / "cli";
     std::vector<fs::path> candidates = {
         cli_dir / "pulp-cpp",
@@ -86,10 +88,21 @@ fs::path source_build_cli_path(const fs::path& root) {
     }
 
     for (const auto& candidate : candidates) {
-        if (fs::exists(candidate))
+        if (executable_file(candidate))
             return candidate;
     }
     return build_dir / "pulp";
+}
+
+bool executable_file(const fs::path& path) {
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec))
+        return false;
+#if defined(_WIN32)
+    return true;
+#else
+    return ::access(path.c_str(), X_OK) == 0;
+#endif
 }
 
 fs::path current_process_executable_path(const fs::path& argv0) {

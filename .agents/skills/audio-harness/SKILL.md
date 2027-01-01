@@ -8,13 +8,20 @@ description: The measurement surface for ALL Pulp DSP and audio-pipeline work â€
 | Agent question | First command | Limit |
 |---|---|---|
 | Which native engine did I install? | Run `pulp-cpp version` by absolute path beside the selected launcher. | The first line identifies its compiled SDK. This probe leaves pending upgrades alone. |
+| What can this installation measure? | `pulp audio validate list --json` or `pulp_audio_validate` with `{"operation":"list"}` | Read `mcp`, `available`, `next_step` and `delegate.installed`. This listing starts no measurement engine. Unknown list flags exit 1. MCP rejects extra list arguments with `exit_code` 2. Measurements require `file` on MCP. |
+| Do I need THD or spectrum magnitude? | `pulp audio validate doctor tone.wav --thd --fundamental 1000` or `--response 1000,2000` | CLI text only. For transfer phase use a dry reference. |
 | Why did a measurement return `version-mismatch`? | `pulp doctor --versions --json` | Restart MCP and check the installed launcher before repairing. Retry a `probe-timeout`. Keep `release_pair` when deliberately measuring with a different checkout or `PULP_RS_CPP_BINARY`. |
+| Can I check a release offline? | `pulp-cpp upgrade --check-only --json` with a current engine | Inspect `source` before trusting `latest`. The native query leaves pending upgrades untouched. With an unknown version, use `--check-only` alone. |
+| How do I repair an incomplete release? | Use the intended current Rust launcher for `pulp upgrade --install --to X.Y.Z`, then `pulp doctor --versions --json`. If the launcher is missing or cannot start, rerun the installer. | The launcher handles upgrade even with `PULP_USE_CPP`. A direct `pulp-cpp upgrade --install` refuses with exit 2. Run one updater at a time. Restart MCP and verify the installed versions before measuring. The project SDK pin stays unchanged. |
 | How do I excite a plug-in? | `pulp audio render --help` â†’ `--input-signal stepped-levels:1000,-36,-6,-36` (MCP `input_signal`) | Use equal frame counts per level. For pink noise always supply a seed. |
+| Did a Windows install stop before measurement? | Close the tools. Keep `.pulp-install` if recovery stopped. Check `plan.json`, `old` and `undo` before retrying. | Preserve changed files. Once installed, restart MCP and run `pulp doctor --versions --json`. |
 | What is the programme loudness? | `pulp audio validate doctor capture.wav --loudness --json` or `pulp_audio_validate` with `{"operation":"loudness","file":"capture.wav"}` | Integrated LUFS needs at least 400 ms and four rounded 100 ms hops of real audio. LRA needs at least 3 s and thirty rounded hops. Zero padding completes a final partial hop for measurement and never grants eligibility. Add `--lra-max 15` or MCP `lra_max: 15` to fail a complete measurement above 15 LU. |
 | Does the filter delay different frequencies? | `pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json` (MCP `pulp_audio_validate`, operation `phase`) | Use aligned impulse captures. Check `availability` for phase and delay separately. Add `--group-delay-expect 7` to test seven samples of lag. |
 | Is the plugin's reported latency real? | `pulp audio validate doctor wet.wav --latency --reference dry.wav --reported-samples 13 --json` (MCP `pulp_audio_validate`, operation `latency`) | Use matched offline WAVs. `delayed-null` needs a broadband passthrough capture, `marker` needs one known onset. A pair cannot prove host-report stability. Exit 2 can retain a measured delay if the host report is missing. |
 | How do I gate aliasing or modulation sidebands? | `pulp audio validate doctor tone.wav --aliasing --fundamental 4100 --harmonics 20 --json` or `--sidebands --carrier 1000 --modulation 64 --json` | Aliasing gates modeled orders only and keeps residual/model-limit evidence. Sideband limits and model-limited examples are in [the CLI reference](../../docs/reference/cli.md). |
+| Did the installer change my project SDK? | Run `pulp doctor --versions --json` in the project, then `pulp sdk status`. | The installer preserves project pins. The cache can contain several versions. Check the build record to see which one the project used. |
 | Did the spectrum change even if phase shifted? | `pulp audio validate compare reference.wav candidate.wav --mode spectral --tolerance -60 --json` (MCP `pulp_audio_validate`, operation `compare`) | Match rates, channels and lengths. Complete tails matter. Use `null` to catch timing and polarity. |
+| Do I need advisory before/after quality axes? | `pulp audio compare --help` | Check `delegate.installed`. A missing delegate exits 1. Run `pulp tool install audio-quality-lab` from a checkout. MCP `pulp_audio_compare` requires a source project. Use `--json PATH` for the advisory report. |
 
 ## Paired plugin measurements
 
@@ -967,15 +974,12 @@ so an offline Quality-Lab script can analyze in-tree oscillator output with no
 bundle in the loop. The pytest `tools/audio/quality-lab/tests/test_osc_wav_bridge.py`
 is the end-to-end readability proof (soundfile loads it, fundamental matches).
 
-## Roadmap
+## Capture choices
 
-The Phase-7 offline-render and live-capture slices have all landed: `pulp audio
-render` (offline plugin render, sample-accurate `--param @frame`), `pulp run
---audio-capture-wav` (earliest-window int16), and `pulp run
---audio-capture-rolling` (last-N, float or int24). The live realtime output tap
-they read from is gated behind `PULP_ENABLE_AUDIO_PROBES` (see *Live inspection*
-above). The harness's offline/live capture surface is feature-complete; further
-work is open-ended (e.g. additional analysis verbs), not a tracked backlog.
+Use `pulp audio render` for offline bundle output. For live capture,
+`pulp run --audio-capture-wav` keeps the first window as int16 and
+`--audio-capture-rolling` keeps the last window as float or int24.
+Live capture requires `PULP_ENABLE_AUDIO_PROBES`.
 
 ## Sibling: the Audio Quality Lab (reference-vs-candidate perceptual artifacts)
 

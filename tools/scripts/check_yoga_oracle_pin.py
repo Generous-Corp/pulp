@@ -20,8 +20,11 @@ Usage::
 
     python3 tools/scripts/check_yoga_oracle_pin.py
 
+The browser build (``tools/cmake/PulpWebUi.cmake``) declares Yoga a second
+time, and that tag must match the pin too.
+
 Exit codes:
-    0 — the oracle's stamped version matches the Yoga pin.
+    0 — the oracle and the browser build both match the Yoga pin.
     1 — drift detected (mismatch printed to stderr).
     2 — an input could not be parsed, or a version stamp is missing entirely
         (a missing stamp would otherwise pass vacuously).
@@ -36,6 +39,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PIN_FILE = REPO_ROOT / "tools" / "cmake" / "PulpDependencies.cmake"
+# The browser build fetches Yoga through its own declaration.
+WEB_UI_PIN_FILE = REPO_ROOT / "tools" / "cmake" / "PulpWebUi.cmake"
 ORACLE_FILE = REPO_ROOT / "tools" / "harness" / "oracles" / "yoga" / "yoga-supported.json"
 
 # The oracle's free-text `source` field cites the upstream tree the property
@@ -110,6 +115,24 @@ def read_pin(path: Path = PIN_FILE) -> str:
     return register_ref
 
 
+def read_web_ui_pin(path: Path = WEB_UI_PIN_FILE) -> str:
+    """Return the Yoga tag the browser build fetches."""
+    if not path.is_file():
+        raise CheckError(f"CMake dependency file not found: {path}")
+    text = path.read_text(encoding="utf-8")
+    tags = []
+    for match in _DECLARE_RE.finditer(text):
+        # A SOURCE_DIR declaration uses a local checkout and names no tag.
+        git_tag = _GIT_TAG_RE.search(_declare_block(text[match.start():], path))
+        if git_tag:
+            tags.append(git_tag.group(1))
+    if len(set(tags)) != 1:
+        raise CheckError(
+            f"{path} must declare exactly one Yoga GIT_TAG, found: {tags}"
+        )
+    return tags[0]
+
+
 def read_oracle(path: Path = ORACLE_FILE) -> dict[str, str]:
     """Return the Yoga refs the oracle claims to describe."""
     if not path.is_file():
@@ -158,9 +181,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         pin = read_pin()
         oracle = read_oracle()
+        web_ui_pin = read_web_ui_pin()
     except CheckError as exc:
         print(f"check_yoga_oracle_pin: ERROR: {exc}", file=sys.stderr)
         return 2
+
+    if web_ui_pin != pin:
+        print(
+            "check_yoga_oracle_pin: the browser build pins another Yoga:\n"
+            f"    tools/cmake/PulpWebUi.cmake:        {web_ui_pin}\n"
+            f"    tools/cmake/PulpDependencies.cmake: {pin}",
+            file=sys.stderr,
+        )
+        return 1
 
     drift = compare(pin, oracle)
     if drift:

@@ -274,10 +274,8 @@ void maybe_print_newer_sdk_banner(const std::string& installed) {
     auto latest = latest_available_sdk_version();
     if (latest.empty()) return;
     if (!semver_strictly_greater(latest, installed)) return;
-    std::cout << "  (Note: Pulp SDK v" << latest
-              << " is available — installed: v" << installed
-              << ". Run `pulp upgrade` or `pulp sdk install --version "
-              << latest << "` to update.)\n";
+    std::cout << "  (Note: Pulp SDK v" << latest << " is available — installed: v" << installed
+              << ". Run `pulp sdk install --version " << latest << "` to update.)\n";
 }
 
 fs::path ensure_sdk(const std::string& version) {
@@ -477,7 +475,6 @@ fs::path ensure_checkout_sdk(const fs::path& repo_root, const std::string& versi
         // keeps Pulp's UI where a source build would default to Vellum's.
         // `pulp sdk install --local --profile forge-dev-vellum` builds the other.
         + " -DPULP_UI_FROM_VELLUM_IN_TREE=OFF";
-    append_windows_visual_studio_generator_args(configure_cmd);
     if (run_with_spinner(configure_cmd, "Configuring local SDK") != 0) {
         return {};
     }
@@ -730,10 +727,10 @@ bool enforce_project_cli_compatibility(const fs::path& project_root,
     }
     std::cerr << "\n";
     if (preflight.required_cli.comparable) {
-        std::cerr << "Run `pulp upgrade " << preflight.required_cli.raw
-                  << "` and retry.\n";
+        std::cerr << "With the Rust launcher, run `pulp upgrade --install --to "
+                  << preflight.required_cli.raw << "` and retry.\n";
     } else {
-        std::cerr << "Run `pulp upgrade` and retry.\n";
+        std::cerr << "With the Rust launcher, run `pulp upgrade --install` and retry.\n";
     }
     std::cerr << "Use `pulp doctor --versions` to inspect the mismatch.\n";
     std::cerr << "If you need to bypass this guard, rerun with "

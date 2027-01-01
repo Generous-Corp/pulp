@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261231-win-probe-software-adapter",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-31T10:16:35Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/render/src/software_adapter.hpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "New internal helper that tells whether a GPU adapter runs on the CPU, used by Pulp's GpuCompute report and Pulp's GPU audio. Vellum's own copies of GpuCompute need the same rule, which the linked issue asks for.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1847",
+  "covers_commits": [
+    "3fe7b115a8944b603f37310934cad7482a63cc1f"
+  ]
+}

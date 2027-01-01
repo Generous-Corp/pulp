@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "tool_registry.hpp"
-#include "powershell_download.hpp"
+#include "../tool_install_paths.hpp"
 #include "json_parser.hpp"
 #include "json_writer.hpp"
+#include "powershell_download.hpp"
 #include "tar_program.hpp"
 #include <pulp/platform/child_process.hpp>
 
@@ -32,6 +33,17 @@
 #endif
 
 namespace pulp::cli::tools {
+
+static bool executable_audio_delegate(const fs::path& path) {
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec))
+        return false;
+#ifdef _WIN32
+    return true;
+#else
+    return ::access(path.c_str(), X_OK) == 0;
+#endif
+}
 
 // ── Colors ──
 
@@ -71,15 +83,7 @@ static bool write_file(const fs::path& path, const std::string& content) {
 //     SDK path treats a missing HOME as an error instead. The two are kept
 //     separate on purpose — do not converge them.
 fs::path tools_install_home() {
-    if (auto env = std::getenv("PULP_HOME")) return env;
-#ifdef __APPLE__
-    if (auto home = std::getenv("HOME")) return fs::path(home) / ".pulp";
-#elif defined(_WIN32)
-    if (auto appdata = std::getenv("LOCALAPPDATA")) return fs::path(appdata) / "Pulp";
-#else
-    if (auto home = std::getenv("HOME")) return fs::path(home) / ".pulp";
-#endif
-    return fs::temp_directory_path() / "pulp";
+    return pulp::tools::managed_home();
 }
 
 fs::path tools_dir() { return tools_install_home() / "tools"; }
@@ -1166,6 +1170,8 @@ ToolLocateResult locate_tool(const ToolDescriptor& tool) {
         // Search recursively for the binary
         for (auto& entry : fs::recursive_directory_iterator(managed_dir)) {
             if (entry.path().filename() == binary_name) {
+                if (tool.id == "audio-quality-lab" && !executable_audio_delegate(entry.path()))
+                    continue;
                 result.found = true;
                 result.path = entry.path();
                 result.source = "pulp-managed";
@@ -1176,13 +1182,9 @@ ToolLocateResult locate_tool(const ToolDescriptor& tool) {
 
     // Check for python_pip tools
     if (tool.install_method == "python_pip") {
-        auto venv_dir = tools_dir() / "python-envs" / tool.id;
-#ifdef _WIN32
-        auto wrapper = venv_dir / "run.bat";
-#else
-        auto wrapper = venv_dir / "run.sh";
-#endif
-        if (fs::exists(wrapper)) {
+        auto wrapper = pulp::tools::python_wrapper(tool.id);
+        if (fs::exists(wrapper) &&
+            (tool.id != "audio-quality-lab" || executable_audio_delegate(wrapper))) {
             result.found = true;
             result.path = wrapper;
             result.source = "pulp-managed";

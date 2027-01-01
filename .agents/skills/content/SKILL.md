@@ -25,6 +25,11 @@ Content packs are valuable because:
 
 `pulp content ...` is for end-user data installed into a plugin-specific content directory.
 
+`pulp graph render --stems --output MIX.wav` writes local WAV files at the
+selected paths. It does not install a content pack, even when those paths are
+inside a project. Use the content validation and install steps only for an
+actual pack.
+
 Trust rules:
 
 - content commands use no `pulp control` session, so none of the control operations a Vellum UI lacks (`docs/reference/capability-control.md`) affects them;
@@ -43,10 +48,22 @@ kind `sample-banks`, and `exports.sampleBanks`. Bank manifests use
 and their lowercase SHA-256 hashes are verified before decode. Preserve future
 edit, analysis, and playback metadata under namespaced `extensions` keys.
 
+A failed release check can mean a tool is missing or cannot load its runtime.
+Keep the sample and project pin unchanged. Use the complete archive for this
+platform and verify the installed tools before rerunning the measurement.
+
+On Windows, close Pulp tools before replacing them with `install.ps1`.
+If recovery stops, keep `.pulp-install`. Leave the verified content pack
+untouched and check the CLI files before retrying the measurement.
+
 To check a verified sample offline, run `pulp audio validate doctor sample.wav --loudness --json`.
 On exit 2, read `reason` and check `availability` for each value. A short sample can have
 integrated loudness even when its loudness range is unavailable. If the reason
-names a version mismatch, check `pulp doctor --versions --json` before retrying.
+names a version mismatch, run `pulp doctor --versions --json`. With the installed
+Rust launcher, run `pulp upgrade --install --to X.Y.Z`
+for the intended release. Restart MCP and retry the same sample.
+For an offline check, a current `pulp-cpp upgrade --check-only --json`
+reports cached data. An empty cache tells you nothing about newer releases.
 
 Sampler Heritage profile JSON is not a content pack: validate, canonicalize,
 inspect, and render it with `pulp audio heritage ...`. Use `pulp content` only
@@ -74,6 +91,9 @@ The `pulp content` command reference lives in the `content` section of
 When you change a content subcommand or flag, update both and run `tools/check-docs.sh`.
 
 ## Agent Workflow
+
+For a WAV from a content pack, run `pulp audio validate list` to choose
+an offline check. A measurement cannot establish pack provenance.
 
 1. Validate the pack.
 2. Preview against the trusted plugin runtime manifest when available, and explain content id, version, capabilities, target plugin, supported kinds, and reload/restart policy.
@@ -107,6 +127,11 @@ the shared contract in
 - [`kits`](../kits/SKILL.md) — reusable Pulp code/UI/templates → a project
 - [`content`](../content/SKILL.md) — data-only packs (presets/samples) → an installed plugin
 - [`installable-tools`](../installable-tools/SKILL.md) — machine-level dev/agent tooling under `~/.pulp/tools/`, plus the shared validate-and-uninstall-from-outside-a-checkout bar
+
+`pulp music drum hit` writes a WAV at its selected `-o` path, which may be inside
+a project. That write does not install a content pack or change project
+configuration. Use the content validation and install steps above when handling
+an actual pack.
 
 ## Archive entry names are screened portably
 

@@ -98,7 +98,10 @@ class ProgramMap {
     /// False when `old_key` is unknown or `new_key` already has a slot.
     bool rekey(const std::string& old_key, const std::string& new_key);
 
+    /// Throws std::bad_alloc rather than return part of it.
     std::string to_json() const;
+    /// Nothing when it is not a program map. Throws std::bad_alloc rather than say
+    /// so of one it had no memory to read.
     static std::optional<ProgramMap> from_json(std::string_view json);
 
     friend bool operator==(const ProgramMap& a, const ProgramMap& b);

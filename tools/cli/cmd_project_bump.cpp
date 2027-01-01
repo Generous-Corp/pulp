@@ -488,7 +488,8 @@ int do_bump(const std::vector<std::string>& args) {
         pb::compare_semver(triple, cli_triple) > 0) {
         std::cerr << "pulp project bump: target SDK v" << opts.to_version
                   << " is newer than this pulp CLI v" << PULP_SDK_VERSION
-                  << ". Run `pulp upgrade " << opts.to_version
+                  << ". With the Rust launcher, run `pulp upgrade --install --to "
+                  << opts.to_version
                   << "` first, or pass --allow-cli-skew for an unsupported bump.\n";
         return 1;
     }
