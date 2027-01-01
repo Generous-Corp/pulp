@@ -3030,7 +3030,7 @@ and an explicit disabled/not-queried latest-version line instead of probing
 GitHub Releases. Otherwise PR sandbox lanes can fail spuriously when GitHub
 release fetches are blocked or rate-limited.
 
-## `pulp upgrade` self-heals PATH
+## Historical C++ upgrade path and PATH
 
 After a successful self-update, `cmd_upgrade.cpp` calls
 `upgrade_install::ensure_dir_on_path(install_dir, ...)` to append the CLI's own
@@ -3264,8 +3264,16 @@ macOS so cross-platform scripts do not need OS conditionals. Keep this flag in
 
 ## `pulp upgrade` — self-update
 
-Lives in `tools/cli/cmd_upgrade.cpp` (moved out of `cmd_misc.cpp` in
-#547 Slice 2 so the update-check surface can grow independently) and
+The shipped Rust launcher checks for updates by default. Parse `upgrade` in
+Rust even with repeated `--no-color`. Reject positional versions and an empty
+`--to` with exit 2. Keep the original arguments for checkout reruns and
+explicit `PULP_USE_CPP` rollback. `--install` uses
+`experimental/pulp-rs/src/cmd/upgrade.rs` to validate the extracted tools
+before replacing any of them. Test with a copied launcher and a private
+`PULP_UPGRADE_INSTALL_TARBALL_DIR`. Always supply `--to X.Y.Z` in that test
+to avoid a release lookup. `PULP_UPDATE_CHECK_DISABLED=1` skips the install.
+
+The older C++ path lives in `tools/cli/cmd_upgrade.cpp` and
 calls `pulp::cli::pulp_upgrade_url_for()` from
 `tools/cli/upgrade_url.hpp`. The URL/asset-name convention is **pinned
 by the release workflow** (`.github/workflows/release-cli.yml`) and guarded

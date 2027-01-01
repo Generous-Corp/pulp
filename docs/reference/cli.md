@@ -912,18 +912,13 @@ doesn't abort the rest. Running inside the Pulp source checkout is
 refused because that is a framework release/version operation, not a
 consumer project SDK bump.
 
-**Migration notes** print after a successful bump so users see any API
-changes the hop introduced.
+Before changing a project pin, check [migration notes](#upgrade) with the
+verified target release. The Rust project command does not print them.
 
-**When to use `pulp upgrade` vs `pulp project pin`:** use
-`pulp upgrade` to replace the installed Pulp CLI/SDK toolchain. Use
-`pulp project pin` after that when the current project should move to
-that SDK. The Claude `/upgrade` flow exposes this as "upgrade the
-tool" vs "upgrade the tool and bump this project's SDK pin".
-
-**Post-upgrade hook:** the `update.bump_projects` config key (prompt
-| auto | off; default prompt) controls whether `pulp upgrade` prints
-a project-pin hint after a successful CLI upgrade.
+Use `pulp upgrade --install` to replace the installed CLI tools. Use
+`pulp sdk install --version X.Y.Z` to download an SDK and `pulp project pin`
+only when the current project should select that SDK. Check the actual
+selection with `pulp doctor --versions --json`.
 
 ### ci-host
 
@@ -3529,24 +3524,54 @@ backend.
 
 **Status**: usable
 
-Update the Pulp CLI binary to the latest (or a specific) version.
+The installed Rust launcher checks for an update by default. To install a
+release, add `--install`. Use the absolute path to the launcher you intend to
+repair when more than one Pulp installation is present. If the launcher
+is missing or cannot start, rerun the installer.
+
+If `PULP_USE_CPP` is nonempty or you have an older native CLI, use
+`pulp upgrade --check-only` and stop before changing files. It may return
+cached text. On older native versions even `upgrade --json` can install.
+The following commands assume the shipped Rust launcher, confirmed with
+`pulp upgrade --help` showing the explicit install flag and no rollback
+override.
+
+The Rust launcher accepts `--no-color` before or after `upgrade`. Supply an
+explicit release as `--install --to X.Y.Z`. A positional version or an empty
+`--to` returns exit 2 without invoking the native installer.
 
 ```bash
-pulp upgrade                                      # upgrade to latest release
-pulp upgrade 0.2.0                                # install specific version
-pulp upgrade --check-only                         # report cached latest release; no download
-pulp upgrade --notes                              # print migration notes for installed -> cached latest
-pulp upgrade --notes --json                       # same, stable-shape JSON (agent-consumable)
-pulp upgrade --notes --from 0.25.0 --to 0.29.0    # explicit hop override
+pulp upgrade                                      # refresh the latest release, no install
+pulp upgrade --check-only --json                  # use fresh cached information if available
+pulp upgrade --install                            # install the latest CLI tools
+pulp upgrade --install --to X.Y.Z                 # replace X.Y.Z with the release to install
+pulp doctor --versions --json                     # verify the selected tools and project pin
 ```
 
-Downloads the release from GitHub, installs the archive's top-level companion payloads next to the current binary, replaces the current binary, and verifies. Current archives install Rust `pulp` plus the `pulp-cpp` fallthrough delegate together. Requires `curl`.
+An upgrade checks the incoming `pulp`, `pulp-cpp` and `pulp-mcp` before
+replacing an installed tool. Missing, unusable or mixed current tools stop
+the upgrade. Retry with a complete archive for the host. The native engine
+is required from 0.78.0 and the server from 0.102.0. Launchers before
+1.310.0 lack the version flag. The upgrader checks those launchers as files
+and probes any companions against the requested release.
+
+Restart a running MCP server after an upgrade. Compare `pulp --version`,
+`pulp-cpp version` and `pulp-mcp --version` in the same installation.
+The project can still pin another SDK. Download an SDK separately with
+`pulp sdk install --version X.Y.Z`. Setting `PULP_UPDATE_CHECK_DISABLED=1`
+disables the Rust upgrade command, including installation. Check the
+reported version even after a zero exit.
 
 Before anything is extracted, the archive is checked against the release's `SHA256SUMS` asset (the manifest every release publishes beside its archives). A digest mismatch, a manifest with no entry for the archive, or a missing manifest on a release at or above the floor in `tools/scripts/release_product_matrix.json` (`checksum_manifest_floor`) refuses the upgrade and prints the expected and observed digests. Older releases without a manifest still install, with a `WARNING:` line saying the archive was not verified. A successful check prints `Verified SHA-256: <digest>`.
 
-`--check-only` reads the on-disk cache written by the on-every-invocation background refresh and prints installed/latest/notes. If the cache is empty (first run), it falls through to a single live GitHub query.
-
-`--notes` filters the embedded migration index (built from `docs/migrations/*.md` at compile time) through each entry's `applies_if` expression and prints only the notes relevant to the upgrade hop. No network, no binary swap. The JSON variant emits a stable-shape document (`from`, `to`, `entries[].{version, breaking, summary, applies_if, body}`) for the `/upgrade` Claude Code skill.
+A stale or missing cache can trigger one release lookup with `--check-only`.
+Use `--install --to X.Y.Z` to install a release you already reviewed.
+For migration entries, use the verified target release’s native engine.
+An old engine can only see the notes embedded when it was built. Before
+changing a project, check the exact hop with
+`pulp-cpp upgrade --notes --json --from X.Y.Z --to A.B.C`. The Rust
+`pulp upgrade --notes` response identifies the hop with an empty entries
+array. It cannot establish that a release has no breaking changes.
 
 ### config
 

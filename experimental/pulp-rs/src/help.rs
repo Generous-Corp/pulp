@@ -133,7 +133,7 @@ pub const COMMANDS: &[Entry] = &[
     },
     Entry {
         name: "upgrade",
-        summary: "Update the CLI to the latest version",
+        summary: "Check for updates or install the CLI tools",
     },
     Entry {
         name: "version",

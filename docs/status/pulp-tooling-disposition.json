@@ -4964,9 +4964,8 @@
         "disposition": "candidate-shared-later",
         "arguments": [
           {
-            "name": "version",
-            "kind": "positional",
-            "required": false
+            "name": "--install",
+            "kind": "flag"
           },
           {
             "name": "--check-only",

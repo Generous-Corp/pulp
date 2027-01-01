@@ -95,6 +95,8 @@ Developer notes:
   `pulp doctor --versions --json` before drawing conclusions about the kit.
   If a CLI archive fails its version check, keep the kit's SDK pin and
   retry the installation with the complete release for this platform.
+  With the installed Rust launcher and no rollback override, use
+  `pulp upgrade --install --to X.Y.Z` for the intended CLI release.
 - Signed `node-pack` kits must not claim iOS/AUv3 support.
 
 ## Agent Workflow

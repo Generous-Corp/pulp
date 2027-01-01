@@ -65,7 +65,7 @@ static const Command commands[] = {
     {"render", "Render a timeline project to WAV", cmd_render},
 #endif
     {"sdk", "Manage the Pulp SDK installation", cmd_sdk},
-    {"upgrade", "Update the CLI to the latest version", cmd_upgrade},
+    {"upgrade", "Check for updates or install the CLI tools", cmd_upgrade},
     {"version", "Show versions without update checks, or bump or check versions", cmd_version},
     {"dev", "Unified dev loop: watch, build, test, run", cmd_dev},
     {"loop", "Leveraged-prototype focus marker + watch loop", cmd_loop},
