@@ -1940,6 +1940,13 @@ def entry_from_registration(test: dict[str, Any], repo: pathlib.Path, build: str
 # --------------------------------------------------------------------------
 
 
+def _time_limit_scale(text: str) -> float:
+    value = float(text)
+    if not 1.0 <= value <= 10.0:
+        raise argparse.ArgumentTypeError("must be between 1 and 10")
+    return value
+
+
 def _run_and_report(args: argparse.Namespace, parser: argparse.ArgumentParser,
                     entries: list[dict[str, Any]], start: float) -> int:
     if getattr(args, "no_compile", False):
@@ -1948,6 +1955,11 @@ def _run_and_report(args: argparse.Namespace, parser: argparse.ArgumentParser,
                   "refuses); CI runs it", flush=True)
         if not entries:
             return 0
+    scale = getattr(args, "time_limit_scale", 1.0)
+    if scale != 1.0:
+        # The base rerun takes the same entries, so both sides get the same limits.
+        entries = [{**e, "timeout": float(e.get("timeout") or DEFAULT_TIMEOUT) * scale}
+                   for e in entries]
     results = run(entries, jobs=args.jobs)
     failed = [r for r in results if r["returncode"] != 0]
     # A step CI marks continue-on-error reports here too, and cannot fail the run.
@@ -2070,6 +2082,14 @@ def main(argv: list[str] | None = None) -> int:
         help="with --ctest-python, leave out the tests carrying a label the required macos gate "
         "excludes (validation, slow, performance, bench, quality-lab, gpu-proof): load-sensitive "
         "timing tests that must not decide a gate-host run",
+    )
+    p_run.add_argument(
+        "--time-limit-scale",
+        type=_time_limit_scale,
+        default=1.0,
+        metavar="N",
+        help="multiply every suite's time limit by N (at least 1). The limits are sized for a CI "
+        "runner; a gate host runs the suites at nice 19 beside VMs",
     )
     p_run.add_argument(
         "--no-compile",

@@ -22,7 +22,7 @@ Commands:
   audio          Render offline audio and validate phase, group delay, latency, loudness, aliasing, sidebands and spectral differences
   sdk            Manage the Pulp SDK installation
   upgrade        Update the CLI to the latest version
-  version        Show, bump, or check version info
+  version        Show versions without update checks, or bump or check versions
   dev            Unified dev loop: watch, build, test, run
   affected       Targets and tests affected by the working diff
   loop           Leveraged-prototype focus marker + watch loop
