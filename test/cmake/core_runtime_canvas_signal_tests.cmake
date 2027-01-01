@@ -1774,9 +1774,16 @@ pulp_add_test_suite(pulp-test-phase-vocoder GROUP pulp-test-group-core-signal
 # Click-free soft-bypass wrapper.
 pulp_add_test_suite(pulp-test-soft-bypass GROUP pulp-test-group-core-signal
     LIBRARIES pulp::signal)
-pulp_add_test_suite(pulp-test-sample-resource
-    SOURCES test_sample_resource.cpp harness/rt_allocation_probe.cpp
-    LIBRARIES pulp::audio pulp::runtime)
+if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    pulp_add_test_suite(pulp-test-sample-resource
+        SOURCES test_sample_resource.cpp native_components/rt_intercept_test_support.cpp
+        LIBRARIES pulp::audio pulp::runtime)
+    target_compile_definitions(pulp-test-sample-resource PRIVATE PULP_SAMPLE_RESOURCE_LOCK_PROBE=1)
+else()
+    pulp_add_test_suite(pulp-test-sample-resource
+        SOURCES test_sample_resource.cpp harness/rt_allocation_probe.cpp
+        LIBRARIES pulp::audio pulp::runtime)
+endif()
 
 # WaveformOverview + WaveformOverviewCache (item 6.12).
 # Links pulp::view so the WaveformView integration smoke compiles.

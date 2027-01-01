@@ -1,10 +1,15 @@
 #include "harness/rt_allocation_probe.hpp"
 #include "support/thread_progress.hpp"
+#if defined(PULP_SAMPLE_RESOURCE_LOCK_PROBE)
+#include "native_components/rt_test_scope.hpp"
+#endif
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/audio/sample_resource.hpp>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -527,4 +532,85 @@ TEST_CASE("SampleResourceService applies handle memory budgets after decode",
     REQUIRE_FALSE(snap.ready());
     REQUIRE(snap.byte_size == 2 * 16 * sizeof(float));
     REQUIRE(snap.memory_budget_bytes == sizeof(float));
+}
+
+#if defined(PULP_SAMPLE_RESOURCE_LOCK_PROBE)
+TEST_CASE("Sample page render reads acquire no locks", "[audio][sample-resource][page-locks]") {
+    using pulp::native_components::test::RtLockAttemptProbe;
+    std::mutex control;
+    std::size_t control_locks = 0;
+    {
+        RtLockAttemptProbe probe;
+        control.lock();
+        control.unlock();
+        control_locks = probe.lock_attempts();
+    }
+    REQUIRE(control_locks > 0);
+
+    SampleResourcePageWindow window;
+    window.pages.push_back(make_page(0, {0.25f, 0.5f}));
+    SampleResourcePageHandoff handoff;
+    handoff.publish(std::move(window));
+    std::array<float, 4> out{};
+    std::size_t locks = 0;
+    float single = 0.0f;
+    {
+        RtLockAttemptProbe probe;
+        single = handoff.sample_or_zero(0, 1);
+        handoff.read_channel(out.data(), 0, 0, out.size());
+        locks = probe.lock_attempts();
+    }
+    CHECK(single == 0.5f);
+    CHECK(out == std::array<float, 4>{0.25f, 0.5f, 0.0f, 0.0f});
+    CHECK(locks == 0);
+}
+#endif
+
+TEST_CASE("Sample page blocks retain one complete window during publication",
+          "[audio][sample-resource][page-publication]") {
+    SampleResourcePageHandoff handoff;
+    const auto owner = std::this_thread::get_id();
+    std::atomic<int> wrong_thread_destructions{0};
+    std::atomic<int> destructions{0};
+    const auto publish = [&](int value) {
+        auto window = std::shared_ptr<SampleResourcePageWindow>(
+            new SampleResourcePageWindow,
+            [&](SampleResourcePageWindow* pointer) {
+                if (std::this_thread::get_id() != owner)
+                    wrong_thread_destructions.fetch_add(1);
+                destructions.fetch_add(1);
+                delete pointer;
+            });
+        SampleResourcePage page;
+        page.data.channels = {std::vector<float>(4096, static_cast<float>(value))};
+        window->pages.push_back(std::move(page));
+        handoff.publish(std::move(window));
+    };
+    publish(1);
+    std::atomic<int> ready{0};
+    std::atomic<bool> start{false};
+    std::atomic<int> inconsistent_blocks{0};
+    const auto read = [&] {
+        std::array<float, 4096> out{};
+        ready.fetch_add(1);
+        if (!pulp::test::wait_for_condition([&] { return start.load(); })) return;
+        for (int block = 0; block < 256; ++block) {
+            handoff.read_channel(out.data(), 0, 0, out.size());
+            if (out[0] < 1.0f || out[0] > 256.0f ||
+                !std::all_of(out.begin(), out.end(), [&](float value) { return value == out[0]; }))
+                inconsistent_blocks.fetch_add(1);
+        }
+    };
+    std::thread first(read), second(read);
+    const bool readers_ready = pulp::test::wait_for_condition([&] { return ready.load() == 2; });
+    start.store(true);
+    for (int value = 2; value <= 256; ++value) publish(value);
+    first.join();
+    second.join();
+    handoff.clear();
+    REQUIRE(readers_ready);
+    CHECK(inconsistent_blocks.load() == 0);
+    CHECK(wrong_thread_destructions.load() == 0);
+    CHECK(destructions.load() == 256);
+    CHECK(handoff.sample_or_zero(0, 0) == 0.0f);
 }
