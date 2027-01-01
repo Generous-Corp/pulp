@@ -4,6 +4,7 @@
 // Vellum.
 #include "recipe_support.hpp"
 
+#include <pulp/gpu_audio/gpu_audio_availability.hpp>
 #include <pulp/gpu_audio/gpu_stft.hpp>
 #include <pulp/render/gpu_compute.hpp>
 #include <pulp/signal/fft.hpp>
@@ -190,6 +191,15 @@ RecipeRun run_gpu_audio_stft_recipe(const RunOptions& options) {
             "Update the STFT negative-control mutation for the current kernel source.");
         return run;
     }
+    // A policy override wins before device selection, even on a software host.
+    const auto forced = gpu_audio::forced_unavailable_reason();
+    if (forced != gpu_audio::GpuAudioUnavailableReason::None) {
+        unavailable_passes(run.result, recipe,
+                           forced == gpu_audio::GpuAudioUnavailableReason::ForcedSoftware
+                               ? "stft_forced_software"
+                               : "stft_forced_unavailable");
+        return run;
+    }
     if (!gpu->initialize_standalone()) {
         unavailable_passes(run.result, recipe, "gpu_stft_adapter_unavailable");
         run.result.recommendations.emplace_back(
@@ -211,6 +221,13 @@ RecipeRun run_gpu_audio_stft_recipe(const RunOptions& options) {
 
     gpu_audio::GpuStft stft;
     const bool prepared = stft.prepare(count, signal::WindowFunction::Type::hann, 0.0f, gpu.get());
+    if (prepared && !stft.gpu_available() && capabilities.adapter_info_authentic &&
+        adapter_class(capabilities.adapter_type) == AdapterClass::software) {
+        unverified_passes(run.result, recipe, "stft_software_adapter_refused");
+        run.result.recommendations.emplace_back(
+            "GPU audio does not run on a software renderer. Repeat on a machine with a GPU.");
+        return run;
+    }
     const auto expected_window = signal::WindowFunction::generate<float>(
         static_cast<int>(count), signal::WindowFunction::Type::hann);
     const bool window_matches = prepared && stft.gpu_available() && stft.fft_size() == count &&

@@ -51,6 +51,7 @@ GpuAudioForce env_force() noexcept {
 
 std::atomic<GpuAudioForce> g_scoped_force{GpuAudioForce::None};
 std::atomic<bool> g_scope_live{false};
+std::atomic<bool> g_software_device_allowed{false};
 
 } // namespace
 
@@ -64,6 +65,14 @@ bool try_enter_force_scope(GpuAudioForce force) noexcept {
         return false;
     g_scoped_force.store(force, std::memory_order_release);
     return true;
+}
+
+void allow_software_device_for_test(bool allowed) noexcept {
+    g_software_device_allowed.store(allowed, std::memory_order_release);
+}
+
+bool software_device_allowed_for_test() noexcept {
+    return g_software_device_allowed.load(std::memory_order_acquire);
 }
 
 void leave_force_scope() noexcept {

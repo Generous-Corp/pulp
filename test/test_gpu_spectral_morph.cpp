@@ -5,6 +5,7 @@
 #include <pulp/render/gpu_compute.hpp>
 #include <pulp/signal/fft.hpp>
 
+#include "support/allow_software_gpu_audio.hpp"
 #include "support/fake_gpu_compute.hpp"
 
 #include <algorithm>
@@ -46,6 +47,7 @@ uint32_t peak_bin(const std::vector<float>& x) {
 }  // namespace
 
 TEST_CASE("GpuSpectralMorph blends two spectra", "[gpu_audio][spectral][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     constexpr uint32_t FFT = 512, KA = 15, KB = 40;
     GpuSpectralMorph m;
     REQUIRE(m.prepare(FFT));
@@ -79,6 +81,7 @@ TEST_CASE("GpuSpectralMorph blends two spectra", "[gpu_audio][spectral][gpu]") {
 }
 
 TEST_CASE("GpuSpectralMorph render before capture fails", "[gpu_audio][spectral][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     GpuSpectralMorph m;
     REQUIRE(m.prepare(256));
     if (!m.gpu_available())
@@ -93,6 +96,7 @@ TEST_CASE("GpuSpectralMorph render before capture fails", "[gpu_audio][spectral]
 // work independently and correctly.
 TEST_CASE("GpuSpectralFreeze and GpuSpectralMorph share one device",
           "[gpu_audio][spectral][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     constexpr uint32_t FFT = 512, HOP = 128, KF = 21, KA = 15, KB = 40;
 
     auto device = pulp::render::GpuCompute::create();
