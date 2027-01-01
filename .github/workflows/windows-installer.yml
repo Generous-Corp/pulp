@@ -47,7 +47,7 @@ jobs:
           $env:TEMP = $env:TMP = "$PSScriptRoot\temp"
           $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
           if ($me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'This user is an administrator.' }
-          Write-Host "Running as $($me.Identity.Name)"
+          Write-Host "Running as $($me.Identity.Name) on $(([IO.DriveInfo]$PSScriptRoot.Substring(0, 1)).DriveFormat)"
           & "$PSScriptRoot\test\test_installer_checksums.ps1"
           exit $LASTEXITCODE
           '@

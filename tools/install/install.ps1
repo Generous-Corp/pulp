@@ -311,7 +311,7 @@ function Install-PulpFiles($Source, $Destination) {
             }
             $Plan += [pscustomobject]@{
                 Path = $Live; Staged = $New; Backup = $Old; Undo = "$Stage\undo\$Name"
-                Directory = $Item.PSIsContainer; Exists = [bool]$Previous; Made = $false
+                Directory = $Item.PSIsContainer; Exists = [bool]$Previous
                 PriorId = if ($Previous -and !$Item.PSIsContainer) { Get-PulpFileId $Live }
                 PriorSHA256 = if ($Previous -and !$Item.PSIsContainer) { (Get-FileHash -LiteralPath $Live -Algorithm SHA256).Hash }
                 FileId = if (!$Item.PSIsContainer) { Get-PulpFileId $New }
@@ -329,10 +329,7 @@ function Install-PulpFiles($Source, $Destination) {
         foreach ($Step in $Plan) {
             try {
                 if ($Step.Directory) {
-                    if (![IO.Directory]::Exists($Step.Path)) {
-                        [void][IO.Directory]::CreateDirectory($Step.Path)
-                        $Step.Made = $true
-                    }
+                    [void][IO.Directory]::CreateDirectory($Step.Path)
                 } elseif ($Step.Exists) {
                     [IO.File]::Replace($Step.Staged, $Step.Path, $Step.Backup)
                     # Another writer may have replaced it since the plan was made.
@@ -360,9 +357,8 @@ function Install-PulpFiles($Source, $Destination) {
             for ($Index = $Plan.Count - 1; $Index -ge 0; $Index--) {
                 $Step = $Plan[$Index]
                 try {
-                    if ($Step.Directory) {
-                        if ($Step.Made -and [IO.Directory]::Exists($Step.Path)) { [IO.Directory]::Delete($Step.Path) }
-                    } elseif (![IO.File]::Exists($Step.Staged) -or [IO.File]::Exists($Step.Backup)) {
+                    # Leave directories: an empty one may belong to another writer.
+                    if (!$Step.Directory -and (![IO.File]::Exists($Step.Staged) -or [IO.File]::Exists($Step.Backup))) {
                         if ([IO.File]::Exists($Step.Path)) {
                             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Step.Undo))
                             [IO.File]::Move($Step.Path, $Step.Undo)
