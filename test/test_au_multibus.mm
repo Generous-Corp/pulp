@@ -365,6 +365,11 @@ TEST_CASE("AU v3 renders at the width the host negotiated", "[au][auv3][bus][for
     }
 }
 
+static void wait_group_or_abort(dispatch_group_t group) {
+    if (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)))
+        std::abort();
+}
+
 TEST_CASE("AUv3 contextName reaches the processor", "[au][auv3][host-track]") {
     static pulp::format::Processor* processor = nullptr;
     ScopedFactoryRegistration factory([]() -> std::unique_ptr<pulp::format::Processor> {
@@ -389,7 +394,7 @@ TEST_CASE("AUv3 contextName reaches the processor", "[au][auv3][host-track]") {
         dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
           unit.contextName = @"Later";
         });
-        dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+        wait_group_or_abort(group);
         CHECK_FALSE(processor->host_track_info().name);
         for (int i = 0; i < 200 && !processor->host_track_info().name; ++i)
             [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
@@ -399,7 +404,7 @@ TEST_CASE("AUv3 contextName reaches the processor", "[au][auv3][host-track]") {
         dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
           unit.contextName = @"Old";
         });
-        dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+        wait_group_or_abort(group);
         dispatch_release(group);
         unit.contextName = @"New";
         __block bool drained = false;
@@ -414,8 +419,7 @@ TEST_CASE("AUv3 contextName reaches the processor", "[au][auv3][host-track]") {
     }
 }
 
-TEST_CASE("AUv3 concurrent context setters publish the latest call",
-          "[au][auv3][host-track]") {
+TEST_CASE("AUv3 concurrent context setters publish the latest call", "[au][auv3][host-track]") {
     static pulp::format::Processor* processor = nullptr;
     ScopedFactoryRegistration factory([]() -> std::unique_ptr<pulp::format::Processor> {
         auto made = create_multibus();
@@ -445,13 +449,18 @@ TEST_CASE("AUv3 concurrent context setters publish the latest call",
         method_setImplementation(setter, delayed);
         dispatch_group_t group = dispatch_group_create();
         dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-          @autoreleasepool { unit.contextName = @"Old"; }
+          @autoreleasepool {
+              unit.contextName = @"Old";
+          }
         });
-        const bool overlapped = dispatch_semaphore_wait(
-            entered, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0;
+        const bool overlapped =
+            dispatch_semaphore_wait(entered, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) ==
+            0;
         if (overlapped) {
             dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-              @autoreleasepool { unit.contextName = @"New"; }
+              @autoreleasepool {
+                  unit.contextName = @"New";
+              }
             });
         }
         // Both calls enter before the stalled superclass setter may return.
@@ -459,7 +468,7 @@ TEST_CASE("AUv3 concurrent context setters publish the latest call",
             [NSThread sleepForTimeInterval:0.01];
         const bool second_entered = tickets->load() >= first_ticket + 2;
         dispatch_semaphore_signal(resume);
-        if (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) std::abort();
+        wait_group_or_abort(group);
         method_setImplementation(setter, original);
         imp_removeBlock(delayed);
         dispatch_release(group);
@@ -468,7 +477,9 @@ TEST_CASE("AUv3 concurrent context setters publish the latest call",
         REQUIRE(overlapped);
         REQUIRE(second_entered);
         __block bool drained = false;
-        dispatch_async(dispatch_get_main_queue(), ^{ drained = true; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+          drained = true;
+        });
         for (int i = 0; i < 200 && !drained; ++i)
             [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         REQUIRE(drained);
@@ -500,7 +511,7 @@ TEST_CASE("AUv3 contextName queued off the main thread survives the host releasi
               unit.contextName = @"Gone";
           }
         });
-        dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+        wait_group_or_abort(group);
         dispatch_release(group);
         [unit release]; // the host is done with it before the main queue runs
     }

@@ -569,7 +569,8 @@ struct PulpWeakUnit {
     const std::uint64_t serial = ++_contextNameSerial;
     {
         std::lock_guard<std::recursive_mutex> lock(_contextNameMutex);
-        if (_contextNameSerial != serial) return;
+        if (_contextNameSerial != serial)
+            return;
         [super setContextName:contextName];
     }
     // Manual retain/release: the block retains both while it is queued.

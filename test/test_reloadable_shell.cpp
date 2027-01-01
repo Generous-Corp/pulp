@@ -288,10 +288,16 @@ TEST_CASE("ReloadableShell serializes host facts with the initial logic handoff"
     state::StateStore store;
     shell.define_parameters(store);
     shell.set_state_store(&store);
-    std::atomic<bool> start{false};
+    std::atomic<bool> start{false}, start_timed_out{false};
     std::thread delivery([&] {
-        while (!start.load(std::memory_order_acquire))
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!start.load(std::memory_order_acquire) &&
+               std::chrono::steady_clock::now() < deadline)
             std::this_thread::yield();
+        if (!start.load(std::memory_order_acquire)) {
+            start_timed_out.store(true);
+            return;
+        }
         for (int i = 0; i < 500; ++i) {
             shell.set_host_track_info(format::HostTrackInfo{.name = std::to_string(i)});
         }
@@ -302,6 +308,7 @@ TEST_CASE("ReloadableShell serializes host facts with the initial logic handoff"
     start.store(true, std::memory_order_release);
     shell.prepare(ctx);
     delivery.join();
+    REQUIRE_FALSE(start_timed_out.load());
     CHECK(shell.logic_reads() == "|499");
     shell.release();
     std::error_code ec;
