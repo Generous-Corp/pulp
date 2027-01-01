@@ -486,10 +486,14 @@ void GraphEditorView::paint_overview_(canvas::Canvas& c) {
     const auto view = local_bounds();
     const auto top_left = screen_to_canvas({view.x, view.y});
     const auto bottom_right = screen_to_canvas({view.right(), view.bottom()});
-    c.set_stroke_color({0.95f, 0.85f, 0.20f, 1.0f});
-    c.stroke_rect(ox + top_left.x * scale, oy + top_left.y * scale,
-                  (bottom_right.x - top_left.x) * scale,
-                  (bottom_right.y - top_left.y) * scale);
+    const float left = std::max(map.x + 1.0f, ox + top_left.x * scale);
+    const float top = std::max(map.y + 1.0f, oy + top_left.y * scale);
+    const float right = std::min(map.right() - 1.0f, ox + bottom_right.x * scale);
+    const float bottom = std::min(map.bottom() - 1.0f, oy + bottom_right.y * scale);
+    if (right > left && bottom > top) {
+        c.set_stroke_color({0.95f, 0.85f, 0.20f, 1.0f});
+        c.stroke_rect(left, top, right - left, bottom - top);
+    }
 }
 
 void GraphEditorView::paint(canvas::Canvas& c) {

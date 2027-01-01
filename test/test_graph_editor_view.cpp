@@ -641,26 +641,40 @@ TEST_CASE("GraphEditorView copies selected nodes and shows groups in its overvie
     REQUIRE(graph.connect(first, 0, second, 0));
     GraphEditorView editor(graph);
     editor.set_bounds({0, 0, 800, 400});
-    editor.set_node_position(first, 10.0f, 10.0f);
-    editor.set_node_position(second, 240.0f, 10.0f);
+    editor.set_node_position(first, 10.0f, 70.0f);
+    editor.set_node_position(second, 240.0f, 70.0f);
 
-    editor.on_mouse_down({30.0f, 50.0f});
-    editor.on_mouse_up({30.0f, 50.0f});
+    editor.on_mouse_down({30.0f, 110.0f});
+    editor.on_mouse_up({30.0f, 110.0f});
     editor.on_mouse_event(modifier_event(kModShift));
-    editor.on_mouse_down({260.0f, 50.0f});
-    editor.on_mouse_up({260.0f, 50.0f});
+    editor.on_mouse_down({260.0f, 110.0f});
+    editor.on_mouse_up({260.0f, 110.0f});
     REQUIRE(editor.selected_nodes().size() == 2);
     const auto group = editor.create_group("Pair");
     REQUIRE(group != 0);
     editor.set_overview_visible(true);
+    editor.set_editor_ink_enabled(true);
 
     RecordingCanvas picture;
     editor.paint(picture);
     REQUIRE(has_text(picture, "Pair"));
     REQUIRE(has_fill_rect(picture, 630.0f, 290.0f, 160.0f, 100.0f));
+    REQUIRE(std::any_of(picture.commands().begin(), picture.commands().end(),
+                        [](const DrawCommand& cmd) {
+                            return cmd.type == DrawCommand::Type::fill_text &&
+                                   cmd.text == "Pair" && cmd.f[1] > 0.0f;
+                        }));
+    REQUIRE(std::any_of(picture.commands().begin(), picture.commands().end(),
+                        [](const DrawCommand& cmd) {
+                            return cmd.type == DrawCommand::Type::stroke_current_path;
+                        }));
+    REQUIRE(std::count_if(picture.commands().begin(), picture.commands().end(),
+                          [](const DrawCommand& cmd) {
+                              return cmd.type == DrawCommand::Type::stroke_rect;
+                          }) >= 3);
     capture_editor(editor, "group-overview.png", 800, 400);
     editor.on_mouse_down({710.0f, 340.0f});
-    REQUIRE(editor.canvas_to_screen({10.0f, 10.0f}).x != 10.0f);
+    REQUIRE(editor.canvas_to_screen({10.0f, 70.0f}).x != 10.0f);
 
     REQUIRE(editor.copy_selection());
     REQUIRE(editor.paste_at({500.0f, 200.0f}));
@@ -675,6 +689,38 @@ TEST_CASE("GraphEditorView copies selected nodes and shows groups in its overvie
     REQUIRE(editor.group_count() == 1);
     REQUIRE(editor.ungroup(group));
     REQUIRE(editor.group_count() == 0);
+}
+
+TEST_CASE("GraphEditorView keeps the overview viewport inside the map while panning",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    graph.add_gain_node("Gain");
+    GraphEditorView editor(graph);
+    editor.set_bounds({0, 0, 800, 400});
+    editor.set_overview_visible(true);
+    const auto check_viewport = [&](bool expected) {
+        RecordingCanvas picture;
+        editor.paint(picture);
+        bool gold = false;
+        int strokes = 0;
+        for (const auto& cmd : picture.commands()) {
+            if (cmd.type == DrawCommand::Type::set_stroke_color)
+                gold = cmd.color.r == 0.95f && cmd.color.g == 0.85f;
+            if (gold && cmd.type == DrawCommand::Type::stroke_rect) {
+                ++strokes;
+                REQUIRE(cmd.f[0] >= 631.0f);
+                REQUIRE(cmd.f[1] >= 291.0f);
+                REQUIRE(cmd.f[0] + cmd.f[2] <= 789.0f);
+                REQUIRE(cmd.f[1] + cmd.f[3] <= 389.0f);
+            }
+        }
+        REQUIRE((strokes == 1) == expected);
+    };
+    check_viewport(true);
+    editor.pan_canvas(250.0f, 100.0f);
+    check_viewport(true);
+    editor.pan_canvas(10000.0f, 10000.0f);
+    check_viewport(false);
 }
 
 TEST_CASE("GraphEditorView paints graph nodes connections and drag ghost",
