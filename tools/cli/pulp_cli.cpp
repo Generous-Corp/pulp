@@ -56,7 +56,8 @@ static const Command commands[] = {
     {"cache", "Manage SDK and asset cache", cmd_cache},
     {"bench", "Compare plugin bundles with paired controls and statistics", cmd_bench},
     {"audio",
-     "Render offline audio and validate phase, group delay, latency, loudness, aliasing, "
+     "List checks with audio validate list, render offline and validate phase, group delay, "
+     "latency, loudness, aliasing, "
      "sidebands and spectral differences",
      cmd_audio},
 #if PULP_ENABLE_PROJECT_PACKAGE
@@ -64,8 +65,8 @@ static const Command commands[] = {
     {"render", "Render a timeline project to WAV", cmd_render},
 #endif
     {"sdk", "Manage the Pulp SDK installation", cmd_sdk},
-    {"upgrade", "Update the CLI to the latest version", cmd_upgrade},
-    {"version", "Show, bump, or check version info", cmd_version},
+    {"upgrade", "Check for updates or install the CLI tools", cmd_upgrade},
+    {"version", "Show versions without update checks, or bump or check versions", cmd_version},
     {"dev", "Unified dev loop: watch, build, test, run", cmd_dev},
     {"loop", "Leveraged-prototype focus marker + watch loop", cmd_loop},
     {"inspect", "Connect to an explicitly hosted inspector fixture", cmd_inspect},
@@ -561,26 +562,34 @@ int main(int argc, char* argv[]) {
     }
     init_color();
 
-    if (argc < 2) {
+    int first = 1;
+    while (first < argc && std::strcmp(argv[first], "--no-color") == 0)
+        ++first;
+    if (first >= argc) {
         print_usage();
         return 0;
     }
 
-    std::string command = argv[1];
+    std::string command = argv[first];
     std::vector<std::string> args;
-    for (int i = 2; i < argc; ++i) {
+    for (int i = first + 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--no-color") == 0)
             continue;
         args.push_back(argv[i]);
     }
 
-    // Authority queries are offline, observational, and machine-readable.
-    // Dispatch before every update hook so they cannot emit a notice, mutate
-    // update state, clean a tombstone, or start a background network refresh.
+    // Installers and audio tools query the native engine before using it.
+    // Leave pending upgrades and their cleanup to a user command.
+    if (command == "version" && args.empty())
+        return cmd_version(args);
+    // Bench and authority queries must also avoid update hooks.
     if (command == "bench")
         return cmd_bench(args);
     if (command == "authority")
         return cmd_authority(args);
+
+    if (command == "audio" && args.size() >= 2 && args[0] == "validate" && args[1] == "list")
+        return cmd_audio(args);
 
     pulp_debug("main: update-banner enter");
     maybe_emit_update_banner_and_refresh(command);

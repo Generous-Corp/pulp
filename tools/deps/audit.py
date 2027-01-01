@@ -2683,12 +2683,20 @@ def pulp_lock_agreement(manifest: list[dict], root: Path = ROOT, read_bytes=None
     return problems
 
 
+class GitLookupFailed(RuntimeError):
+    """`git ls-remote` could not ask, as distinct from asking and matching nothing."""
+
+
 def run_git_ls_remote(repo: str, *refs: str, options: tuple[str, ...] = ()) -> str:
+    """The matching refs, or "" when the repository answered and has none.
+
+    Raises GitLookupFailed on any failure: an unanswered lookup must never be
+    read as an absent ref.
+    """
     # Options must precede the repository; git treats anything AFTER it as a ref
     # pattern. `git ls-remote <repo> --tags --refs` therefore matches no refs and
-    # exits 0 with empty output — which this function cannot distinguish from
-    # "the repo has no such ref", so the latest-version lookup silently returned
-    # None for every dependency and the audit reported a bare "present" forever.
+    # exits 0 with empty output, so the latest-version lookup silently returns
+    # None for every dependency.
     cmd = ["git", "ls-remote", *options, repo, *refs]
     try:
         result = subprocess.run(
@@ -2698,10 +2706,12 @@ def run_git_ls_remote(repo: str, *refs: str, options: tuple[str, ...] = ()) -> s
             text=True,
             check=True,
             timeout=30,
+            # A private or renamed repository must fail, not wait for a password.
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
         )
-        return result.stdout.strip()
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        return ""
+    except (OSError, subprocess.SubprocessError) as error:
+        raise GitLookupFailed(f"git ls-remote: {type(error).__name__}") from None
+    return result.stdout.strip()
 
 
 # Two-component releases are real: pugixml ships `v1.14`, and requiring a patch
@@ -2855,6 +2865,13 @@ def latest_semver_tag(repo: str, tag_pattern: str | None = None) -> str | None:
 
 
 def upstream_status(dep: dict) -> str:
+    try:
+        return _upstream_status(dep)
+    except GitLookupFailed as failed:
+        return f"lookup failed: {failed}"
+
+
+def _upstream_status(dep: dict) -> str:
     kind = dep["upstream"]["kind"]
     repo = dep["repository"]
     if kind == "none":
@@ -2891,6 +2908,9 @@ def upstream_status(dep: dict) -> str:
             latest = released or latest_semver_tag(repo, tag_pattern)
         except ReleaseLookupUnavailable as unavailable:
             latest = latest_semver_tag(repo, tag_pattern)
+            # With no newer tag to show, nothing here says the pin is current.
+            if not latest or latest == ref:
+                return f"{exact}; lookup failed: releases API unavailable: {unavailable}"
             caveat = f" (tag-order guess; releases API unavailable: {unavailable})"
         if latest and latest != ref:
             return f"{exact}; latest={latest}{caveat}"
@@ -2902,7 +2922,9 @@ def upstream_status(dep: dict) -> str:
             sha = line.split(maxsplit=1)[0].lower()
             if sha.startswith(ref) or ref.startswith(sha):
                 return "present"
-        return "missing"
+        # ls-remote lists ref tips only, so a good pin drops out of this list as
+        # soon as its branch moves on.
+        return "commit pin; age not compared" if output else "missing"
     return "unknown"
 
 

@@ -523,7 +523,7 @@ public:
 
     /// Serialize to JSON string.
     /// NOT thread-safe — caller must serialize. Walks every property and
-    /// child of the subtree.
+    /// child of the subtree. Throws std::bad_alloc rather than return part of it.
     std::string to_json() const;
 
     /// Deserialize from JSON string. Returns a freshly created tree, so the

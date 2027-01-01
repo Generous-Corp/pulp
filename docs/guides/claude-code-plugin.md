@@ -263,9 +263,10 @@ redo are MCP-local `DocumentSession` operations with no `pulp seq` session
 subcommands.
 Opening a project returns a bounded in-process session identifier;
 pass it to command application, diff, undo, and redo to iterate without
-re-reading whole documents. Command application accepts only the generated
-typed command envelopes. The MCP process admits at most 32 sessions and applies
-a 64 MiB aggregate admission charge equal to twice each canonical JSON size plus
+re-reading whole documents. For command application, supply exactly one of
+`project` or `session_id` with the typed command envelopes. The MCP process
+admits at most 32 sessions and applies a 64 MiB aggregate admission charge equal
+to twice each canonical JSON size plus
 its fixed history reservation. This deterministic charge is a resource proxy,
 not a direct heap measurement. Each complete encoded result is independently
 capped at 64 MiB, and the oldest session is evicted first when admitting a
@@ -278,11 +279,11 @@ since-revision query. Use
 before/after renders to `pulp_audio_compare` for an advisory judgment. Export
 requires explicit consent for every reported lossy concept; its accepted-loss
 enum is generated from the committed interchange concept authority and offers
-no force or accept-all escape hatch. Call it first with outputless
-`plan_only: true` (and no `accept_losses`) to receive the canonical manifest and
-`required_consent` without writing; publishing requires `output`; refusal
-and successful export return the same manifest shape. SMF export publishes a
-new artifact directory and SMF import consumes a MIDI file. DAWproject export
+no force or accept-all escape hatch. Set `plan_only: true` and omit `output` and
+`accept_losses` to receive the canonical manifest and `required_consent`. To
+publish, provide `output` and omit `plan_only` or set it to false. List each
+accepted loss once. Refusal and successful export return the same manifest shape.
+SMF export publishes a new artifact directory and SMF import consumes a MIDI file. DAWproject export
 atomically publishes a standard `.dawproject` ZIP, and DAWproject import consumes
 that container while rejecting unsafe entries before sealing referenced media
 into the new canonical project directory.

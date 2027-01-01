@@ -54,6 +54,8 @@ void print_render_usage() {
            "Loads the plugin via the host slot, renders it offline (no DAW, no audio\n"
            "device), writes a WAV, and prints/writes the same metrics JSON as\n"
            "`pulp audio validate summarize --json`.\n\n"
+           "The installed launcher and pulp-cpp must match. On version-mismatch, exit 2 "
+           "gives the next step before loading the plugin.\n\n"
            "Required:\n"
            "  --plugin <bundle>            Plugin bundle path\n"
            "  --out <file.wav>             Output WAV (int16)\n"

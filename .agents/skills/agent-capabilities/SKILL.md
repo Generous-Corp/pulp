@@ -107,6 +107,10 @@ updated to the directories.
   `agent_capability_registry.py` still carry their own `fingerprint` literal.
   A comment-only or formatting edit changes it too, so format the header first,
   update the literal, and then run `agent_capability_rederive.py`.
+- **A changed header can still be in the frozen legacy baseline.** Then
+  `--accept-fingerprint` answers that no capability binding names it. Review the
+  header, add a `REVIEWED_HEADERS` row with the new digest and run `--write`.
+  Leave its entry in `legacy-unreviewed-baseline.json` as it is.
 - **Reviewed infrastructure headers carry a literal fingerprint.**
   When reviewing a change to an infrastructure header, update that literal and
   regenerate its header record. Cite the stable include path in exposure rows
@@ -143,6 +147,11 @@ updated to the directories.
   `pulp/signal/modal_bank.hpp` is infrastructure. Check that retunes preserve
   active resonator state and that reactivated modes start silent before
   refreshing its fingerprint.
+- **Freeze-loop capture supports the beat-repeat kernel.**
+  In `pulp/signal/freeze_loop_sampler.hpp`, the effective baked crossfade
+  must fit the selected loop. Keep the short-loop seam regression when
+  changing capture math. Refresh the registry fingerprint and surface record
+  while keeping the existing `signal.beat-repeat-kernel` capability key.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by
@@ -300,7 +309,23 @@ comment edit in a public header, grep `docs/status/sequencer-exposure` and
 `tools/agent-capabilities/legacy-unreviewed-baseline.json` for its current
 fingerprint, and move a comment-only note into the `.cpp` when either holds it.
 
+## Offline phase-vocoder header review
+
+`pulp/signal/phase_vocoder.hpp` is reviewed infrastructure. It allocates whole
+buffers off the audio thread and has no installed agent capability. Preserve
+exact unity and short-buffer bypass, finite phase history, and bounded phase
+angles before narrowing to the sample type. Review numeric regressions before
+refreshing its registry fingerprint and generated surface fragment. Endpoint
+reconstruction needs separate evidence from steady-tone pitch measurements.
+
 ## Public-header fingerprint refresh
+
+The cymbal, Karplus-Strong string and snare are reviewed infrastructure. The
+cymbal and both string render paths read the delay before writing, so their tap
+offset accounts for the pending write. A zero snare layer level ends that layer's
+strike. Positive level changes preserve its envelope. When changing these
+implementations, refresh the affected registry fingerprints and run the numeric
+onset and layer lifecycle tests alongside the manifest check.
 
 A usage note in `pulp/signal/biquad.hpp` still changes its reviewed fingerprint.
 Refresh the `REVIEWED_HEADERS` entry and regenerate its surface record. Keep
@@ -2510,11 +2535,8 @@ that non-finite stream samples cannot enter recursive delay or all-pass state,
 and keep the capability keys empty because these processors are not standalone
 agent bindings.
 
-## Offline phase-vocoder header review
+## Plug-in sandbox permissions are separate
 
-`pulp/signal/phase_vocoder.hpp` is reviewed infrastructure. It allocates whole
-buffers off the audio thread and has no installed agent capability. Preserve
-exact unity and short-buffer bypass, finite phase history, and bounded phase
-angles before narrowing to the sample type. Review numeric regressions before
-refreshing its registry fingerprint and generated surface fragment. Endpoint
-reconstruction needs separate evidence from steady-tone pitch measurements.
+Network, microphone and file access of built plug-ins is not an agent
+capability. It lives in `tools/permissions/permissions.json`, installed beside
+the CMake modules.

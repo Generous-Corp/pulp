@@ -1148,6 +1148,9 @@ install(FILES
     # Included by PulpAuv3.cmake for the per-engine entitlement fragments.
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpAuv3Entitlements.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpIosHostApp.cmake"
+    # Included by PulpAuv3.cmake; reads the mapping installed beside it.
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpPermissions.cmake"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/permissions/permissions.json"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpAppTargets.cmake"
     # Included by PulpAppTargets.cmake, so an installed SDK without it fails
     # the include() outright rather than silently losing the function.

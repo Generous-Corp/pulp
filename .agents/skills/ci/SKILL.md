@@ -54,7 +54,8 @@ on a real PR. Do them in order.
    The build-free Python lanes (source-only selftests, workflow-lint, pr-fast,
    ctest-registered Python, and the sync job's fixture tests) still run there, at
    `nice -n 19` (no `taskpolicy` clamp: that throttles disk reads too), at most two suites at a time
-   (one when `PULP_BUILD_JOBS=1`), each lane under a wall-time cap
+   (one when `PULP_BUILD_JOBS=1`), each suite with three times its registered time
+   limit (`--time-limit-scale 3`; CI keeps the registered one), each lane under a wall-time cap
    (`PULP_GATES_GATE_HOST_CAP_S`, default 600 s, via `run_capped.py`; the cap holds
    if the wrapper is killed, and a descendant that ignores TERM is SIGKILLed).
    Suites that configure or compile something (`--no-compile`: `test_object_deps`,
@@ -1718,6 +1719,20 @@ the server: the Linux plug-in host builds GPU surfaces regardless of
 `Options::use_gpu`, and they make X round trips on resize and paint, so such a
 case sets `PULP_TEST_X11_HOST_CPU_ONLY=1` and stays unattached.
 
+`pulp-test-editor-formats-x11` never skips: with no display it fails, with or
+without a variable. Linux builds with Vellum's UI add it when CLAP, VST3
+and the Xtst development files are available. The dedicated `x11-editor-gate.yml`
+workflow requires the target on x64 and ARM64. A green Linux job of `build.yml` says
+nothing about it. It is not a required check: read its run on main (lane
+`x11-plugin-editor` in `tools/ci/offgate-lanes.json`), where a red run opens a
+PARKED/linux issue. The gate names each case in `tools/ci/x11_editor_cases.py` and
+fails when one is missing, skipped or disabled, so a new or renamed `TEST_CASE`
+in `test/test_editor_formats_x11.cpp` has to be added there. Its editors draw on
+Mesa's software Vulkan driver (`mesa-vulkan-drivers`, `libvulkan1`); without it
+every case fails at the first picture.
+A test that opens a real window must not use `EditorEnvironment`, which sets
+`DISPLAY` to a placeholder.
+
 ## A stacked bump group takes the fast path only under a live ALLGREEN ruleset
 
 A merge group that carries one earlier queue entry ahead of the bump may take the bump fast path only when the ALLGREEN ruleset is live, the earlier entry's head has its own independent build merge-group run, and the verifier loaded from protected main reproduces the cumulative tree. Stacked entries never use the allowlist fallback and never supply their own verifier code. Every `classify` exit leaves a `bump-fast-path` notice, and `bump_fastpath_report.py` counts stacked refusals separately.
@@ -2108,8 +2123,8 @@ What it does **not** cover is GCC *behavior* — nothing is executed, so a
 construct both compilers accept but implement differently is still only caught
 by the Clang test lanes.
 
-MSVC sees PR code in one place: `windows-cli-compile.yml`, scoped to the CLI and
-MCP targets (see "Windows is nightly-only" below). Everything else Windows-only is
+On pull requests, `windows-cli-compile.yml` runs MSVC for the CLI, MCP server
+and LV2 manifest generator (see "Windows is nightly-only" below). Other Windows code is
 compiled by the nightly `cross-platform-check.yml` and by the release legs.
 
 Release-path configurations use `PULP_ENABLE_INSPECTOR=ON` starting at the
@@ -3984,6 +3999,14 @@ the two `scene3d-native-slice-handoff` tests, only one names the plan file in
 its ctest arguments; the other reaches it through a verifier that hardcodes the
 path, so excluding the obvious one alone leaves a permanent red.
 
+## The iOS AUv3 editor proof runs on a hosted Mac and is advisory
+
+`ios-auv3-vellum-simulator.yml` runs nightly, by hand, and for pull requests
+that touch the iOS extension path. It needs a simulator that takes touches, so it
+uses the hosted `macos-26` image. Read `ios-auv3-proof/` in its artifact first: the
+pictures and `test-good.log` separate a broken editor from a simulator that did
+not start. `PROOF-FAIL` lines in the two broken builds are expected.
+
 ## The iOS gate is skipped on a trusted digest receipt — watch the control
 
 The Build step skips the iOS compile gate when `tools/ci/ios_gate_digest.py
@@ -5122,6 +5145,7 @@ out to be non-hardware (a misdiagnosis worth not repeating). Check in this order
    a false pass); raising is not. So: never raise it, always lower it when you
    shrink. A PR that both grows one hotspot and shrinks another needs a
    `Hotspot-Grow:` trailer *and* a `max_loc` reduction.
+   Count blank lines and comments too. The guard counts a final line even if it lacks a newline.
 2b4. **Header fan-out grew?** The `header-fanout` gate
    (`header_fanout_guard.py`, ledger `header_fanout_guard.json`) counts the
    translation units whose `#include` closure holds each tracked header, from the
@@ -6219,11 +6243,12 @@ tag: an MSVC-only error under `#ifdef _WIN32` (a helper defined twice in
 `tools/cli/kit_profile_verification.cpp`, C2668) failed the Windows legs of
 v0.897.3, v0.898.0 and v0.899.0 on 2026-10-03, and the nightly that should have
 caught it had been cancelled on both preceding nights.
-`windows-cli-compile.yml` compiles only `pulp-cli` and `pulp-mcp`, and only when
+
+`windows-cli-compile.yml` compiles `pulp-cli`, `pulp-mcp` and `pulp-lv2-ttlgen` when
 `tools/scripts/windows_cli_compile_scope.py` says the change can reach them
-(`tools/cli/`, `tools/mcp/`, `tools/cmake/`, or C/C++ carrying a Windows/MSVC
-marker) — ~3 merges a day, one hosted Windows job each, against the four jobs per
-PR this section removed. It is advisory. Its main-push runs post a
+(`tools/cli/`, `tools/mcp/`, `tools/lv2-ttlgen/`, its loader headers,
+`tools/cmake/`, or C/C++ carrying a Windows/MSVC marker). Each relevant change
+uses one hosted Windows job. It is advisory. Its main-push runs post a
 `Windows CLI compile verdict` check, which feeds a **blocking** pre-tag check in
 `auto-release.yml` (`windows_cli_release_precheck.py`): while the newest verdict
 for an ancestor of the tagged commit is a failure, the SDK tag is withheld and the
@@ -15092,7 +15117,23 @@ The workflows that check a merge, base, head or review-verdict commit (`build.ym
 ### Manual diagnosis jobs in `cross-platform-check.yml`
 
 The `x11-diagnosis` job runs only on a `workflow_dispatch` that names a ref, on hosted
-`ubuntu-24.04`. A job in a scheduled workflow still needs the schedule fork guard even
+`ubuntu-24.04`. Dispatch it from a throwaway branch at `main`, never from `main`:
+
+```bash
+git push origin origin/main:refs/heads/throwaway/x11-diagnosis
+ghapp workflow run cross-platform-check.yml --ref throwaway/x11-diagnosis \
+  -f x11_ref_a=<before> -f x11_ref_b=<after>
+```
+
+It builds and runs whatever code the refs name, and that code can write the Actions
+cache of the branch the run was started on even with no cache step in the job. Its
+first step therefore refuses the default branch, `release/*`, tags and any protected
+branch. CodeQL's `actions/cache-poisoning/poisonable-step` recognises no guard on a
+`workflow_dispatch`, so it can keep reporting this job, and `build.yml`'s `pr_number`
+path, while the guard holds. Do not rename the ref field to quiet it: that changes
+what the query matches, not what the job can write.
+
+A job in a scheduled workflow still needs the schedule fork guard even
 when its own condition cannot match a schedule, because the guard check reads the job
 entry, not its logic. Its governed build line is counted by
 `tools/ci/test_build_governance_paths.py`, so adding another `governed-build.sh cmake
@@ -15124,6 +15165,24 @@ timings rather than on a runner's scheduler.
 A lane that runs nightly, postsubmit or by dispatch calls `.github/workflows/offgate-report.yml` from a final `offgate-report` job (`needs: [<lane jobs>]`, `if: always()`, `permissions: contents: read, issues: write, actions: read`, `conclusion: ${{ needs.<job>.result }}`). `tools/ci/offgate_report.py` keeps ONE open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<main-broken|release|advisory>`, plus `PARKED/<platform>` for linux or windows): a red, cancelled, startup_failure or timed_out run opens it or comments on it, the next green run comments and closes it, and `skipped` writes nothing. Writes happen only when `report_issue` is true and `github.ref` is `refs/heads/main`, never on the event name, and every write is best effort so the report cannot turn a lane red. Never make the report job a required check.
 
 Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severity, `area`, `max_hours` between runs, optional `watch_job` and `repro`). `area` becomes an `area:<x>` label, so every issue carries exactly `ci-offgate`, `severity:*`, `area:*` and `PARKED/<platform>`; do not add another label scheme. A lane with `"job": null` has no report job yet: the heartbeat reads its newest completed run on main (or just the job named by `watch_job`) and opens, updates and closes the same issue, so a lane can be tracked without editing its workflow. The issue body names the workflow and job, the first failing step with a ~30 line log excerpt, the last green sha with a compare link, the repro command and a Pick up section. `offgate-heartbeat.yml` reads it every 6 hours and reports a lane whose newest run on main is older than `max_hours`, which is how a disabled schedule or a `startup_failure` (no jobs, so no report job) is noticed. `tools/ci/test_offgate_report.py` fails if a manifest lane's job does not call the reusable workflow. Dry-run the issue logic with `python3 tools/ci/offgate_report.py plan <recorded.json>`. A lane that already keeps its own tracker (nightly full build, nightly intel, iOS compile gate, debug-O0, software GPU proof, cross-platform check) moves onto this one when its owning change next touches it.
+
+## The daily dependency drift report
+
+`deps-drift-check.yml` runs `tools/deps/drift_report.py` daily and keeps one
+tracking issue (title `Dependency drift: weekly audit`; the title is how the
+issue is found, so do not rename it). The previous state lives in a hidden
+comment in the issue body, so editing that body by hand resets the baseline. A
+comment means a row newly fell behind, got a newer release in its pinned line,
+or its lookup started failing; unchanged runs are silent.
+
+- A failed lookup is `lookup_failed`, never current or missing.
+  `audit.run_git_ls_remote` raises `GitLookupFailed`; "" means the repository
+  answered with no match.
+- Find the tracker with issue search. The issue list's `creator=` filter returns
+  nothing for `github-actions[bot]`, which reads as "no tracker" and files a
+  duplicate.
+- The `dependency-drift` off-gate lane goes red when the job fails, including
+  when every lookup failed, and reports scheduled runs only.
 
 ## Python test entrypoint last
 

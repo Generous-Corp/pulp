@@ -443,7 +443,8 @@ package of either kind:
 - `PULP_AUV3_VIEW_EDITOR=0` removes the ViewBridge editor from
   `au_view_controller_ios.mm`. Anything there that uses `_bridge` or `_viewHost`
   belongs inside that guard. The early returns of `rebuildEditorIfReady` stay
-  outside it: the host may set the audio unit before or after the view loads.
+  outside it: the host may set the audio unit before or after the view loads, and
+  `test/ios/auv3_vellum_ui/controller_order.mm` checks both orders.
 - The generated editor has no maximum size and no fixed aspect on iOS, because the
   host fixes the area. An editor with its own `max_width` or aspect stays at that
   size and leaves the rest of the pane black.
@@ -794,6 +795,21 @@ You MUST:
    → Pluginkit then registers the embedded extension
 
 The full recipe is in `tools/scripts/sign-notarize-auv3-mac.sh`.
+
+**Access beyond the default** (network, microphone, files) is declared with
+`PERMISSIONS` on `pulp_add_plugin()` / `pulp_add_ios_auv3()`, mapped by
+`tools/permissions/permissions.json`. Do not edit entitlement templates for one
+plug-in. See [Permissions](../../../docs/reference/cmake.md#permissions). A
+written entitlements file does nothing until the bundle is signed with it.
+
+Call `_pulp_permissions_check_arguments()` before parsing. It reads every original
+argument, and refuses a usage sentence with a semicolon, a repeated usage keyword
+and a permission keyword inside a quoted list: expanding `${ARGN}` would turn that
+text into recognized keywords. A `PARSE_ARGV` pass is not enough, because it keeps
+only the last occurrence. Other quoted lists such as `FORMATS "${formats}"` still
+split. When patching a template before
+`configure_file`, register the original in `CMAKE_CONFIGURE_DEPENDS`; tracking
+only the generated copy can leave a revoked entitlement in incremental output.
 
 For a local macOS discovery check, use an ad-hoc signature and the generated
 entitlements. This does not use a real signing identity or produce a release
@@ -2042,3 +2058,15 @@ parameters alone. `fullState` is `nil` when Pulp's bytes cannot be written, and
 a view controller calls `WindowAttempt::opened()` only once its editor exists.
 `test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
 "When a save or a load fails" in `docs/guides/formats.md`.
+
+## Track name
+
+`setContextName:` is the only track fact AU v3 has. A set off the main thread is
+queued to the main queue; this file uses manual retain/release, so the block
+retains the unit and it outlives the host's release until the block has run.
+
+## No host name
+
+AU v3 leaves `Processor::host_name()` empty: its
+`runtime_context().host_reported_name` is the wrapper's identifier, not a name
+the host gave.
