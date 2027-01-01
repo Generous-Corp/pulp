@@ -344,6 +344,7 @@ private:
     // `ProcessContext`. Default-constructed so the first Render() call
     // after Initialize() reports no changes.
     detail::PlayheadSnapshot playhead_prev_{};
+    detail::HostBarStartCheck bar_start_check_{};  // render thread
     // Neutral timing facts for each Render(): the render's mSampleTime, the
     // host transport, and a discontinuity after Initialize(), Reset() or a
     // skipped block without a sample counter.
