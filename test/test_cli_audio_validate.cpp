@@ -413,8 +413,7 @@ TEST_CASE("audio validate gate refuses a pipe promptly and still reads a regular
     fs::create_directories(directory);
     const auto pipe = directory / "unwritten.wav";
     REQUIRE(::mkfifo(pipe.c_str(), 0600) == 0);
-    const auto refused =
-        run_pulp({"audio", "validate", "gate", pipe.string(), "--json"}, 2000);
+    const auto refused = run_pulp({"audio", "validate", "gate", pipe.string(), "--json"}, 2000);
     INFO(refused.stderr_output);
     INFO(refused.stdout_output);
     REQUIRE_FALSE(refused.timed_out);
@@ -424,8 +423,8 @@ TEST_CASE("audio validate gate refuses a pipe promptly and still reads a regular
     CHECK_FALSE(report["available"].getBool());
     CHECK(report["outcome"]["status"].getString() == "refused");
 
-    const auto regular = write_sine_wav(directory / "regular.wav", 440.0, 48000.0,
-                                        48000, 0.1f, false);
+    const auto regular =
+        write_sine_wav(directory / "regular.wav", 440.0, 48000.0, 48000, 0.1f, false);
     const auto passed = gate_report(regular, 0);
     CHECK(passed["input"]["sha256"].getString().size() == 64u);
     CHECK(passed["passed"].getBool());

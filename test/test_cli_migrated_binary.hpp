@@ -18,12 +18,11 @@ inline MigratedCliBinding inspect_migrated_cli(const fs::path& configured,
 
     std::error_code ec;
     if (!fs::is_regular_file(configured, ec))
-        return {false, "configured pulp CLI is missing or not a regular file: " +
-                           configured.string()};
+        return {false,
+                "configured pulp CLI is missing or not a regular file: " + configured.string()};
 
     if (override_path && *override_path && fs::path(override_path) != configured)
-        return {false, "PULP_CLI_PATH does not match configured pulp CLI: " +
-                           configured.string()};
+        return {false, "PULP_CLI_PATH does not match configured pulp CLI: " + configured.string()};
 
     return {true, {}};
 }

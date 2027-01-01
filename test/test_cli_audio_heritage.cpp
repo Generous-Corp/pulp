@@ -260,8 +260,7 @@ TEST_CASE("audio heritage migrated target rejects a foreign CLI override",
         override.set(marker.string());
         const auto result = run_migrated_cli({"audio", "heritage", "--help"});
         REQUIRE(result.exit_code == -1);
-        REQUIRE(result.stderr_output.find("PULP_CLI_PATH does not match") !=
-                std::string::npos);
+        REQUIRE(result.stderr_output.find("PULP_CLI_PATH does not match") != std::string::npos);
     }
     REQUIRE_FALSE(fs::exists(sentinel));
     fs::remove_all(directory);

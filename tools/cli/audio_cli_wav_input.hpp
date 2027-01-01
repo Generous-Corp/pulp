@@ -55,7 +55,7 @@ inline std::string display_name(const std::string& file) {
 }
 
 inline std::optional<std::vector<std::uint8_t>> read_wav_bytes(const std::string& path,
-                                                          std::string& reason) {
+                                                               std::string& reason) {
     const auto limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
     constexpr std::uint64_t kContainerOverhead = 16ull * 1024u * 1024u;
     const auto max_bytes = 2u * limits.max_output_bytes + kContainerOverhead;

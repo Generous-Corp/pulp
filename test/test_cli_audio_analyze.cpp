@@ -96,8 +96,7 @@ TEST_CASE("audio analyze help and route are discoverable without a WAV",
 
     const auto help = run_pulp({"audio", "analyze", "--help"});
     REQUIRE(help.exit_code == 0);
-    CHECK(help.stdout_output.find("pulp audio analyze <file.wav> [--json]") !=
-          std::string::npos);
+    CHECK(help.stdout_output.find("pulp audio analyze <file.wav> [--json]") != std::string::npos);
     CHECK(help.stdout_output.find("pulp.audio.analysis.v1") != std::string::npos);
     CHECK(help.stdout_output.find("Exit 0: complete; 2: unavailable") != std::string::npos);
 

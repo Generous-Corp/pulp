@@ -478,8 +478,8 @@ int run_gate(const std::vector<std::string>& args) {
     auto encoded = std::move(*snapshot);
     const auto limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
     std::optional<pulp::audio::AudioFileData> data;
-    const std::string input_sha256 = json_output
-        ? pulp::runtime::sha256_hex(encoded.data(), encoded.size()) : std::string{};
+    const std::string input_sha256 =
+        json_output ? pulp::runtime::sha256_hex(encoded.data(), encoded.size()) : std::string{};
     try {
         const auto layout = pulp::audio::walk_wave_layout(
             pulp::audio::WaveByteCursor::over(encoded.data(), encoded.size()));

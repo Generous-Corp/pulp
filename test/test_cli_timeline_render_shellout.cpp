@@ -63,8 +63,8 @@ TEST_CASE("pulp render rejects a tail wider than the renderer accepts", "[cli][r
 
     // One past the option's width. Truncating to the low 32 bits would render a
     // tail of zero and report success, which is the failure this rejects.
-    auto r = run_migrated_cli({"render", "project.json", "--out", "out.wav", "--tail-frames",
-                               "4294967296"});
+    auto r = run_migrated_cli(
+        {"render", "project.json", "--out", "out.wav", "--tail-frames", "4294967296"});
 
     REQUIRE_FALSE(r.timed_out);
     REQUIRE(r.exit_code == 2);
@@ -75,8 +75,8 @@ TEST_CASE("pulp render still refuses an unknown option next to a valid tail",
           "[cli][render][tail]") {
     require_migrated_cli();
 
-    auto r = run_migrated_cli({"render", "project.json", "--out", "out.wav", "--tail-frames",
-                               "512", "--tail"});
+    auto r = run_migrated_cli(
+        {"render", "project.json", "--out", "out.wav", "--tail-frames", "512", "--tail"});
 
     REQUIRE_FALSE(r.timed_out);
     REQUIRE(r.exit_code == 2);

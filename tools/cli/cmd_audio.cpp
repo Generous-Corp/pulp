@@ -93,7 +93,8 @@ static void print_audio_usage() {
         << "  pulp audio inspect <file> [--json] [--include-metadata-text] [--absolute-paths] "
            "[--raw --format <fmt> --channels <n> --rate <hz> --endian <le|be> --offset <n>]\n";
     std::cout << "  pulp audio analyze <file> [--json]\n"
-                 "      Estimate key and tempo from a complete finite WAV. Exit 0 on success, 2 when unavailable.\n";
+                 "      Estimate key and tempo from a complete finite WAV. Exit 0 on success, 2 "
+                 "when unavailable.\n";
     std::cout << "  pulp audio heritage <validate|canonicalize|inspect|render> ...\n";
 }
 
