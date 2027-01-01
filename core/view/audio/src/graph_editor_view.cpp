@@ -848,6 +848,26 @@ void GraphEditorView::on_mouse_up(Point pos) {
         cancel_interaction_();
         return;
     }
+    const auto event_before = graph_.graph_event_edge();
+    if (event_before) {
+        host::SignalGraph restore_trial;
+        restore_trial.set_limits(graph_.limits());
+        if (!host::GraphSerializer::copy_custom_node_types(graph_, restore_trial)) {
+            cancel_interaction_();
+            return;
+        }
+        host::GraphLoadOptions options;
+        options.include_default_plugin_roots = false;
+        const auto trial = host::GraphSerializer::from_saved_document(
+            restore_trial, before.document, options);
+        if (!trial.ok || !trial.missing_plugins.empty() ||
+            !trial.missing_custom_node_types.empty() ||
+            !trial.state_restore_failures.empty() || !trial.unrestored_node_ids.empty()) {
+            cancel_interaction_();
+            return;
+        }
+    }
+    const auto rollback_document = event_before ? before.document : std::string{};
     const auto connections_before = graph_.connections();
     if (drag_src_is_output_) {
         if (hit_input_port_(mx, my, other_id, other_port)) {
@@ -889,6 +909,29 @@ void GraphEditorView::on_mouse_up(Point pos) {
                                             edge.dest_node, edge.dest_port);
                 else graph_.connect(edge.source_node, edge.source_port,
                                     edge.dest_node, edge.dest_port);
+            }
+            if (event_before && !graph_.graph_event_edge() &&
+                graph_.connect_graph_event(*event_before) !=
+                    host::GraphEventBindingResult::Accepted) {
+                const auto identities = host::GraphSerializer::saved_node_identities(graph_);
+                const auto selected_before = selected_nodes_;
+                const auto restored = host::GraphSerializer::from_saved_document(
+                    graph_, rollback_document);
+                if (restored.ok) {
+                    positions_.clear();
+                    for (const auto& [id, point] : restored.editor_layout)
+                        positions_[id] = {point.first, point.second};
+                    remap_groups_(identities, restored.identity_node_ids);
+                    selected_nodes_.clear();
+                    for (auto id : selected_before) {
+                        const auto identity = identities.find(id);
+                        if (identity == identities.end()) continue;
+                        const auto replacement = restored.identity_node_ids.find(identity->second);
+                        if (replacement != restored.identity_node_ids.end())
+                            selected_nodes_.insert(replacement->second);
+                    }
+                    open_editors_.clear();
+                }
             }
         }
     }

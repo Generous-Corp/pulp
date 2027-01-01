@@ -3,6 +3,7 @@
 
 #include <pulp/canvas/canvas.hpp>
 #include <pulp/host/signal_graph.hpp>
+#include <pulp/host/custom_node_type.hpp>
 #include <pulp/host/graph_history.hpp>
 #include <pulp/view/input_events.hpp>
 #include <pulp/view/pointer_dispatch.hpp>
@@ -307,6 +308,111 @@ TEST_CASE("GraphEditorView records audio and MIDI edges with the same endpoints"
     REQUIRE(graph.connections().size() == 2);
     REQUIRE(std::count_if(graph.connections().begin(), graph.connections().end(),
                           [](const auto& edge) { return edge.midi; }) == 1);
+}
+
+TEST_CASE("GraphEditorView restores event binding after refused MIDI history",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    pulp::host::CustomNodeType type;
+    type.type_id = "pulp.test.view-event";
+    type.num_input_ports = type.num_output_ports = 1;
+    type.process_events = [](auto& out, const auto& in, int frames, const auto&) {
+        for (int i = 0; i < frames; ++i)
+            out.channel_ptr(0)[i] = in.channel_ptr(0)[i];
+    };
+    REQUIRE(graph.register_custom_node_type(type));
+    const auto producer = graph.add_custom_node(type.type_id, 1, "Producer");
+    const auto consumer = graph.add_custom_node(type.type_id, 1, "Consumer");
+    REQUIRE(graph.connect(producer, 0, consumer, 0));
+    SECTION("direct path") {}
+    SECTION("intermediate bridge") {
+        const auto bridge = graph.add_custom_node(type.type_id, 1, "Bridge");
+        REQUIRE(graph.connect(producer, 0, bridge, 0));
+        REQUIRE(graph.connect(bridge, 0, consumer, 0));
+    }
+    REQUIRE(graph.connect_graph_event({producer, consumer}) ==
+            pulp::host::GraphEventBindingResult::Accepted);
+    const auto original_nodes = graph.nodes().size();
+    const auto original_connections = graph.connections().size();
+
+    GraphEditorView preview(graph);
+    const auto original = pulp::host::GraphSerializer::to_saved_document(
+        graph, preview.editor_layout());
+    REQUIRE_FALSE(original.empty());
+    auto mutation = graph.mutation_checkpoint();
+    const auto temporary = graph.add_gain_node("History");
+    REQUIRE(temporary != 0);
+    preview.set_node_position(temporary, 700.0f, 100.0f);
+    const auto with_gain = pulp::host::GraphSerializer::to_saved_document(
+        graph, preview.editor_layout());
+    REQUIRE_FALSE(with_gain.empty());
+    REQUIRE(graph.remove_node(temporary));
+    mutation.rollback();
+
+    const auto budget = original.size() + with_gain.size() + std::string("add node").size() + 32;
+    GraphEditorView editor(graph, budget);
+    REQUIRE(editor.add_gain_node_at({700.0f, 100.0f}, "History") != 0);
+    const auto stable = pulp::host::GraphSerializer::to_saved_document(
+        graph, editor.editor_layout());
+    REQUIRE(graph.connections().size() == original_connections);
+    const auto event_before = graph.graph_event_edge();
+    REQUIRE(event_before.has_value());
+
+    editor.on_mouse_event(modifier_event(kModAlt));
+    editor.on_mouse_down(output_port(40.0f, 40.0f));
+    editor.on_mouse_up(input_port(260.0f, 40.0f));
+    REQUIRE(graph.connections().size() == original_connections);
+    REQUIRE(std::none_of(graph.connections().begin(), graph.connections().end(),
+                         [](const auto& edge) { return edge.midi; }));
+    const auto event_after = graph.graph_event_edge();
+    REQUIRE(event_after.has_value());
+    REQUIRE(event_after->producer == event_before->producer);
+    REQUIRE(event_after->consumer == event_before->consumer);
+    const auto unchanged = pulp::host::diff_graph_documents(
+        stable, pulp::host::GraphSerializer::to_saved_document(graph, editor.editor_layout()));
+    REQUIRE(unchanged.ok());
+    REQUIRE(unchanged.equal());
+    REQUIRE(unchanged.layout_changed.empty());
+    REQUIRE(editor.can_undo());
+    REQUIRE(editor.undo());
+    REQUIRE(graph.nodes().size() == original_nodes);
+    REQUIRE(graph.connections().size() == original_connections);
+    REQUIRE(graph.graph_event_edge().has_value());
+    REQUIRE_FALSE(editor.can_undo());
+}
+
+TEST_CASE("GraphEditorView Alt adds MIDI on a bound Custom path with undo",
+          "[view][graph_editor]") {
+    SignalGraph graph;
+    pulp::host::CustomNodeType type;
+    type.type_id = "pulp.test.view-event";
+    type.num_input_ports = type.num_output_ports = 1;
+    type.process_events = [](auto& out, const auto& in, int frames, const auto&) {
+        for (int i = 0; i < frames; ++i)
+            out.channel_ptr(0)[i] = in.channel_ptr(0)[i];
+    };
+    REQUIRE(graph.register_custom_node_type(type));
+    const auto producer = graph.add_custom_node(type.type_id, 1, "Producer");
+    const auto consumer = graph.add_custom_node(type.type_id, 1, "Consumer");
+    REQUIRE(graph.connect(producer, 0, consumer, 0));
+    REQUIRE(graph.connect_graph_event({producer, consumer}) ==
+            pulp::host::GraphEventBindingResult::Accepted);
+    GraphEditorView editor(graph);
+    REQUIRE(editor.add_gain_node_at({700.0f, 100.0f}, "History") != 0);
+    editor.on_mouse_event(modifier_event(kModAlt));
+    editor.on_mouse_down(output_port(40.0f, 40.0f));
+    editor.on_mouse_up(input_port(260.0f, 40.0f));
+    REQUIRE(graph.connections().size() == 2);
+    REQUIRE(std::count_if(graph.connections().begin(), graph.connections().end(),
+                          [](const auto& edge) { return edge.midi; }) == 1);
+    REQUIRE(graph.graph_event_edge().has_value());
+    REQUIRE(editor.undo());
+    REQUIRE(graph.connections().size() == 1);
+    REQUIRE_FALSE(graph.connections().front().midi);
+    REQUIRE(graph.graph_event_edge().has_value());
+    REQUIRE(editor.undo());
+    REQUIRE(graph.nodes().size() == 2);
+    REQUIRE_FALSE(editor.can_undo());
 }
 
 TEST_CASE("GraphEditorView connection ink is opt in for wire and drag preview",

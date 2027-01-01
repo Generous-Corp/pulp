@@ -22,6 +22,7 @@
 #define PULP_VIEW_HAS_GRAPH_EDITOR_VIEW 1
 
 #include <functional>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <set>
@@ -38,7 +39,13 @@ namespace pulp::view::widgets {
 
 class GraphEditorView : public View {
   public:
-    explicit GraphEditorView(host::SignalGraph& graph) : graph_(graph) {
+    explicit GraphEditorView(host::SignalGraph& graph)
+        : GraphEditorView(graph, host::GraphEditHistory::default_byte_budget) {}
+
+    /// Bound retained undo documents for this editor instance.
+    GraphEditorView(host::SignalGraph& graph, std::size_t history_byte_budget)
+        : graph_(graph), history_(host::GraphEditHistory::default_capacity,
+                                  history_byte_budget) {
         set_focusable(true);
         auto_layout();
     }
