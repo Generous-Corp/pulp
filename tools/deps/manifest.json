@@ -2258,13 +2258,13 @@
       "name": "Yoga",
       "category": "view",
       "license": "MIT",
-      "version": "v3.2.1",
+      "version": "v3.2.2",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/facebook/yoga.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "v3.2.1",
-        "commit": "042f5013152eb81c1552dec945b88f7b95ca350f"
+        "ref": "v3.2.2",
+        "commit": "8e31207cf5d5e6bd9ec06b55a5a5b2d492dde2d9"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,

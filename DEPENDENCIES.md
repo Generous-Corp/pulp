@@ -87,7 +87,7 @@ Entries are sorted alphabetically (case-insensitive) by name.
 | WebGPU-distribution | 17dcd42a7683 | MIT | WebGPU C API wrapper for Dawn (FetchContent) | pulp-render | 2026-03-25 |
 | wgpu-native | v24.0.3.1 | MIT OR Apache-2.0 | Prebuilt WebGPU runtime (`libwgpu_native`) that WebGPU-distribution links on desktop GPU builds and Pulp stages beside each module. Every release asset is pinned by SHA-256 (archive and extracted tree) in `tools/deps/manifest.json`; `setup.sh` and configure refuse a mismatch. | pulp-render | 2026-10-12 |
 | yaml-cpp | 0.9.0 | MIT | YAML frontmatter parser for the DESIGN.md import source (FetchContent) | pulp-view | 2026-05-13 |
-| Yoga | 3.2.1 | MIT | CSS Flexbox/Grid layout engine (Meta, FetchContent) | pulp-view | 2026-03-29 |
+| Yoga | 3.2.2 | MIT | CSS Flexbox/Grid layout engine (Meta, FetchContent) | pulp-view | 2026-03-29 |
 | zix | 0.8.2 | ISC | Portable data structures and file system helpers used by lilv, serd, and sord. Vendored unmodified in `external/lilv/zix` (tarball SHA-256 `4c73aab0f8cbbfe56b00c8c6d648316021e699c5ae6cbf254391ef309047e67b`) | pulp-host | 2026-11-07 |
 
 ## Open-Source Format SDKs Pulp Can Bootstrap

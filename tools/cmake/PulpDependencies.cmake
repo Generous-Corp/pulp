@@ -747,11 +747,11 @@ if(PULP_ENABLE_SCALA_TUNING)
 endif()
 
 # Facebook Yoga (MIT license) — cross-platform CSS Flexbox/Grid layout engine
-pulp_register_fetchcontent_source(yoga REF v3.2.1)
+pulp_register_fetchcontent_source(yoga REF v3.2.2)
 FetchContent_Declare(
     yoga
     GIT_REPOSITORY https://github.com/facebook/yoga.git
-    GIT_TAG v3.2.1
+    GIT_TAG v3.2.2
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR yoga
 )
