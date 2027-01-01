@@ -5,7 +5,7 @@
   "created_at": "2027-01-01T22:20:25Z",
   "acceptance_id": "full-design-import-render-v1-pulp-watch",
   "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
-  "capability_families": ["design-source-ingest", "design-output-and-packaging"],
+  "capability_families": ["design-output-and-packaging", "design-source-ingest"],
   "rationale": "The CLI manifest lists a local GPU audio reader. The launcher skips broker activation for that command. Design import, rendering and packaging stay unchanged.",
   "tests": ["vellum-expansion-watch", "pulp-test-gpu-audio-transport"],
   "disposition": "watch-only-no-authority",
