@@ -30,7 +30,7 @@ namespace {
 
 constexpr double kSr = 48000.0;
 constexpr int kFrames = 128;
-constexpr std::size_t kParamCount = 10;
+constexpr std::size_t kParamCount = 11;
 
 struct ParamContract {
     pulp::state::ParamID id;
@@ -50,6 +50,7 @@ constexpr std::array<ParamContract, kParamCount> kParams{{
     {catalog::kDuck, 0.0f, 1.0f, 0.0f},
     {catalog::kFreeze, 0.0f, 1.0f, 0.0f},
     {catalog::kReverse, 0.0f, 1.0f, 0.0f},
+    {catalog::kLoopHighCutHz, 200.0f, 20000.0f, 20000.0f},
 }};
 
 struct Realization {
@@ -293,7 +294,8 @@ TEST_CASE("Forge CharacterDelay lowers and accepts every runtime control",
         // A distinct interior value per parameter makes swapped IDs visible.
         const auto& param = kParams[i];
         injected[i] = param.minimum +
-                      (param.maximum - param.minimum) * static_cast<float>(i + 1) / 11.0f;
+                      (param.maximum - param.minimum) * static_cast<float>(i + 1) /
+                          static_cast<float>(kParamCount + 1);
         REQUIRE(all.push(immediate(param.id, injected[i])));
     }
     REQUIRE(injector.inject(all) == InjectStatus::Ok);
@@ -324,6 +326,85 @@ TEST_CASE("Forge CharacterDelay bake produces its default repeat",
     const auto repeat_sample = std::distance(captured.begin(), peak);
     INFO("repeat sample " << repeat_sample);
     CHECK(std::abs(repeat_sample - 16800) <= 96);
+}
+
+TEST_CASE("A baked delay can soften each repeat without moving the echo",
+          "[forge][character-delay][catalog][loop-tone]") {
+    constexpr pulp::state::ParamID cut = 11;
+    const auto descriptor = catalog::character_delay_descriptor();
+    const auto* tone = find_param(descriptor, "loop_high_cut_hz");
+    REQUIRE(tone != nullptr);
+    CHECK(tone->id == cut);
+    CHECK(tone->unit == "Hz");
+    CHECK(tone->curve == ForgeParamCurve::logarithmic);
+    CHECK(tone->kind == ForgeParamKind::continuous);
+
+    // An older saved graph has just the original controls. A fully open
+    // filter must reproduce the exact same signal, including the tail.
+    constexpr int impulse = 48000;
+    constexpr int interval = 18000;  // Dotted eighth at 120 BPM.
+    const auto render = [](float hz, float amount) {
+        BakedDelay fixture(catalog::make_character_delay_node(Character::clean));
+        auto injector = fixture.baked().claim_param_injection(fixture.node);
+        REQUIRE(injector.valid());
+        pulp::state::ParameterEventQueue events;
+        REQUIRE(events.push(immediate(catalog::kTimeMs, 375.0f)));
+        REQUIRE(events.push(immediate(catalog::kFeedback, 0.5f)));
+        REQUIRE(events.push(immediate(catalog::kCharacter, amount)));
+        if (hz > 0) REQUIRE(events.push(immediate(cut, hz)));
+        REQUIRE(injector.inject(events) == InjectStatus::Ok);
+        std::vector<float> samples;
+        while (samples.size() < impulse + 3 * interval + 512) {
+            StereoBlock input;
+            StereoBlock output;
+            if (samples.size() == impulse) input.left[0] = 0.5f;
+            process_block(*fixture.result.processor, input, output);
+            samples.insert(samples.end(), output.left.begin(), output.left.end());
+            REQUIRE(std::all_of(output.right.begin(), output.right.end(),
+                                [](float x) { return x == 0.0f; }));
+        }
+        return samples;
+    };
+
+    // First differences emphasize HF. Compare energy relative to each
+    // echo's own energy so simple volume loss cannot pass for low-pass loss.
+    const auto brightness = [](const std::vector<float>& samples, int repeat) {
+        const int pos = impulse + repeat * interval;
+        double total = 0.0, high = 0.0;
+        int onset = -1;
+        for (int i = pos - 32; i < pos + 512; ++i) {
+            const double sample = samples[i];
+            if (onset == -1 && std::abs(sample) > 1.0e-6) onset = i;
+            total += sample * sample;
+            const double delta = sample - samples[i - 1];
+            high += delta * delta;
+        }
+        CAPTURE(repeat, onset, pos);
+        REQUIRE(std::abs(onset - pos) <= repeat);
+        REQUIRE(total > 1.0e-7);
+        return high / total;
+    };
+    // Clean at 0.5 already has a 12 kHz low-pass in its own loop. Test
+    // the additional tone control both with and without that coloration.
+    for (float amount : {0.0f, 0.5f}) {
+        CAPTURE(amount);
+        const auto legacy = render(0.0f, amount);
+        const auto open = render(20000.0f, amount);
+        const auto filtered = render(3500.0f, amount);
+        REQUIRE(legacy == open);
+
+        const auto reference = brightness(open, 1);
+        auto previous = reference;
+        for (int repeat = 1; repeat <= 3; ++repeat) {
+            const auto current = brightness(filtered, repeat);
+            const auto baseline = brightness(open, repeat);
+            CAPTURE(repeat, current, previous, baseline);
+            CHECK(current < 0.9 * previous);
+            CHECK(current < 0.5 * baseline);
+            if (amount == 0.0f) CHECK(baseline > 0.95 * reference);
+            previous = current;
+        }
+    }
 }
 
 TEST_CASE("Forge CharacterDelay is deterministic after reset",

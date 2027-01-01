@@ -68,20 +68,28 @@ The host catalog exposes six registration-time realizations through
 `delay.clean`, `delay.vintage`, `delay.tape`, `delay.tape_physical`,
 `delay.bbd`, and `delay.diffusion`.
 
-Character, tape tier, and physical-tape speed are construction-time choices,
-not injectable parameters. The character changes buffer topology and active
-stages, so a baked graph cannot automate one realization into another. Importers
-and generators should select the stable type id they need, then automate the ten
-baked parameters: time, time offset, feedback, crossfeed, character amount,
-modulation rate, modulation depth, duck, freeze, and reverse. Catalog nodes are
-also stereo and wet-only; compose them with `make_drywet_node()` instead of
-instancing two mono delays or assuming a built-in mix.
+Pick the character, tape tier and physical-tape speed when building the graph.
+All six realizations use the same node-local parameters. IDs 1–10 retain their
+ranges and defaults for time, time offset, feedback, crossfeed, character amount,
+modulation rate, modulation depth, duck, freeze and reverse.
 
-The independent right-channel time, cross-character diffusion amount, and four
-loop-tone controls are currently direct `CharacterDelay` API controls, not
-additional catalog ports. Do not silently expand the stable ten-parameter graph
-schema when using them; extend the catalog deliberately, with migration and
-generated-patch coverage, if those controls need to become injectable.
+Use `loop_high_cut_hz` (ID 11) to darken each repeat. It takes a frequency in
+Hz, with a logarithmic control from 200 to 20,000. An omitted value or 20,000
+bypasses the filter, so older graphs can be loaded without changing their
+sound. Older SDKs that only declare the first ten parameters need an upgrade
+before a generator can bind ID 11.
+
+For example, choose `delay.clean`, set time to 375 ms, feedback to 0.5,
+character amount to zero and `loop_high_cut_hz` to 3500. At 120 BPM this
+gives a dotted eighth with progressively softer highs. The first repeat passes
+through the filter once and every following repeat passes through it again.
+Keep modulation depth at zero for fixed timing.
+
+Use `delay.tape` when slight drift is part of the sound. All nodes produce
+stereo wet output. Use `make_drywet_node()` to mix the original signal back in.
+
+Independent right-channel time, cross-character diffusion, low cut and the
+two filter resonance settings remain direct `CharacterDelay` controls.
 
 ## Choosing a character
 

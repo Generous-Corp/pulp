@@ -65,6 +65,7 @@ inline constexpr state::ParamID kModDepth = 7;     // %
 inline constexpr state::ParamID kDuck = 8;         // %
 inline constexpr state::ParamID kFreeze = 9;       // stepped 0/1
 inline constexpr state::ParamID kReverse = 10;     // stepped 0/1
+inline constexpr state::ParamID kLoopHighCutHz = 11;  // Hz, fully open bypasses the filter
 
 /// Longest addressable delay, in ms. Matches the DSP's own maximum.
 inline constexpr float kMaxTimeMs = 2000.0f;
@@ -149,6 +150,8 @@ inline CustomNodeType make_character_delay_node(Character character,
     t.baked_params.push_back({kDuck, 0.0f, 1.0f, 0.0f});
     t.baked_params.push_back({kFreeze, 0.0f, 1.0f, 0.0f});
     t.baked_params.push_back({kReverse, 0.0f, 1.0f, 0.0f});
+    // Existing graphs omit this ID. The open endpoint keeps their original signal path.
+    t.baked_params.push_back({kLoopHighCutHz, 200.0f, 20000.0f, 20000.0f});
 
     t.process_instance_baked_param = [](void* p, audio::BufferView<float>& out,
                                         const audio::BufferView<const float>& in, int n,
@@ -175,6 +178,7 @@ inline CustomNodeType make_character_delay_node(Character character,
             s->delay.set_duck(params.value_at(kDuck, offset));
             s->delay.set_freeze(detail::baked_switch_on(params.value_at(kFreeze, offset)));
             s->delay.set_reverse(detail::baked_switch_on(params.value_at(kReverse, offset)));
+            s->delay.set_loop_high_cut_hz(params.value_at(kLoopHighCutHz, offset));
 
             float left = in_left[static_cast<std::size_t>(k)];
             float right = in_right[static_cast<std::size_t>(k)];
@@ -247,6 +251,9 @@ inline ForgeNodeDescriptor character_delay_descriptor() {
          ForgeParamKind::stepped,
          ForgeParamCurve::linear,
          {{"off", "Off", 0.0f}, {"on", "On", 1.0f}}},
+        {"loop_high_cut_hz", kLoopHighCutHz, "Loop High Cut", "Hz",
+         "Softens successive repeats. The filter is bypassed at 20 kHz.",
+         ForgeParamKind::continuous, ForgeParamCurve::logarithmic},
     };
     return d;
 }

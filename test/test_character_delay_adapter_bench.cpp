@@ -56,6 +56,7 @@ struct Controls {
     float duck;
     bool freeze;
     bool reverse;
+    float loop_high_cut_hz;
 };
 
 // Every continuous control moves at the sample rate. The ranges stay moderate
@@ -77,6 +78,7 @@ float control_value_at(pulp::state::ParamID id, std::uint64_t sample) noexcept {
         case catalog::kDuck: return static_cast<float>(0.1 + 0.15 * phase);
         case catalog::kFreeze:
         case catalog::kReverse: return 0.0f;
+        case catalog::kLoopHighCutHz: return static_cast<float>(2500.0 + 8000.0 * triangle);
         default: return 0.0f;
     }
 }
@@ -93,6 +95,7 @@ Controls controls_at(std::uint64_t sample) noexcept {
         control_value_at(catalog::kDuck, sample),
         control_value_at(catalog::kFreeze, sample) != 0.0f,
         control_value_at(catalog::kReverse, sample) != 0.0f,
+        control_value_at(catalog::kLoopHighCutHz, sample),
     };
 }
 
@@ -106,6 +109,7 @@ void apply_controls(pulp::signal::CharacterDelay& delay, const Controls& c) noex
     delay.set_duck(c.duck);
     delay.set_freeze(c.freeze);
     delay.set_reverse(c.reverse);
+    delay.set_loop_high_cut_hz(c.loop_high_cut_hz);
 }
 
 class AutomatedParamView final : public pulp::host::BakedParamView {
