@@ -19,6 +19,10 @@ impl MemoryFileSystem {
 }
 
 impl FileSystem for MemoryFileSystem {
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        Ok(path.to_owned())
+    }
+
     fn is_file(&self, path: &Path) -> bool {
         self.files.borrow().contains_key(path)
     }
@@ -148,6 +152,55 @@ fn canonical_config_uses_home_dot_pulp() {
     let got = ControlBrokerServiceConfig::canonical("/Users/tester", "0.795.0", "/work/project");
     assert_eq!(got.install_root, Path::new("/Users/tester/.pulp"));
     assert!(!got.accept_custom_root);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_home_alias_preserves_default_and_owned_roots_only() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let alias = home.join("alias");
+    symlink(&home, &alias).unwrap();
+    let mut config = ControlBrokerServiceConfig::canonical(&alias, "1.331.0", &home);
+    let check = |c: &ControlBrokerServiceConfig| {
+        validate_root_and_links(c, &SystemFileSystem, &service_paths(c).unwrap())
+    };
+    config.install_root = home.join(".pulp");
+    check(&config).unwrap();
+    let paths = service_paths(&config).unwrap();
+    std::fs::create_dir_all(paths.plist.parent().unwrap()).unwrap();
+    let write_plist = |root: PathBuf| {
+        let mut owner = config.clone();
+        owner.install_root = root;
+        std::fs::write(
+            &paths.plist,
+            render_plist(&service_paths(&owner).unwrap()).unwrap(),
+        )
+        .unwrap();
+    };
+    let mut custom = config.clone();
+    custom.install_root = home.join("tools");
+    assert_eq!(
+        check(&custom).unwrap_err().code(),
+        "custom-root-not-accepted"
+    );
+    write_plist(alias.join("tools"));
+    check(&custom).unwrap();
+    write_plist(alias.join("other"));
+    assert_eq!(
+        check(&custom).unwrap_err().code(),
+        "custom-root-not-accepted"
+    );
+
+    // A link below HOME is not an alternative spelling of HOME.
+    std::fs::create_dir(home.join("tools")).unwrap();
+    symlink(&custom.install_root, &config.install_root).unwrap();
+    write_plist(alias.join(".pulp"));
+    assert_eq!(
+        check(&custom).unwrap_err().code(),
+        "custom-root-not-accepted"
+    );
 }
 
 #[test]
