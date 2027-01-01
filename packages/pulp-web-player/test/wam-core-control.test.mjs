@@ -24,6 +24,7 @@ const wam = await PulpWAM.createInstance(ctx, null, { processor: "http://localho
 assert.equal(lastNode.options.outputChannelCount[0], 2, "legacy physical bus remains stereo");
 assert.equal(lastNode.options.channelCountMode, undefined,
   "default input negotiation preserves a mono source without speaker upmix");
+assert.equal(lastNode.options.channelCount, undefined, "legacy input channel count remains browser-negotiated");
 const state = wam.getState();
 const reqId = lastNode.messages.at(-1).reqId;
 wam._onMessage({ type: "paramValue", reqId, value: 8 });
@@ -43,10 +44,12 @@ await assert.rejects(wam.getState(), /not available/);
 descriptor = null;
 const slow = PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js" });
 const rejectedSlow = assert.rejects(slow, /timed out|descriptor/, "missing metadata cannot produce a usable node");
-await new Promise((resolve) => setTimeout(resolve, 1550));
+await Promise.resolve();
 const lateNode = lastNode;
+const lateHandler = lateNode.port.onmessage;
+await new Promise((resolve) => setTimeout(resolve, 1550));
 await rejectedSlow;
-lateNode.port.onmessage?.({ data: { type: "descriptor", json: JSON.stringify({ inputChannels: 4, outputChannels: 4 }) } });
+lateHandler({ data: { type: "descriptor", json: JSON.stringify({ inputChannels: 4, outputChannels: 4 }) } });
 assert.equal(lateNode.disconnected, true, "late metadata cannot revive a rejected node");
 
 descriptor = { type: "descriptor", json: JSON.stringify({ inputChannels: 4, outputChannels: 4 }) };
