@@ -3477,6 +3477,77 @@
               }
             ],
             "subcommands": []
+          },
+          {
+            "name": "drum hit",
+            "arguments": [
+              {
+                "name": "--voice",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--engine",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--tone",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--decay",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--snap",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--noise",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--pitch-drop",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--velocity",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--seconds",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--sample-rate",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "-o",
+                "kind": "option",
+                "required": true
+              },
+              {
+                "name": "--json",
+                "kind": "flag",
+                "required": false
+              },
+              {
+                "name": "--help",
+                "kind": "flag",
+                "required": false
+              }
+            ],
+            "subcommands": []
           }
         ]
       },

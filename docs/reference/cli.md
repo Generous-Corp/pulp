@@ -4346,6 +4346,36 @@ pulp music rules check path/to/rules.json
 pulp music rules check path/to/rules.json --json
 ```
 
+Render one synthesized drum hit to a mono 32-bit float WAV:
+
+```text
+pulp music drum hit (--voice <id-or-alias> | --engine <id-or-alias>) [--tone T] [--decay D] [--snap S] [--noise N] [--pitch-drop P] [--velocity V] [--seconds S] [--sample-rate Hz] -o <out.wav> [--json]
+```
+
+```bash
+pulp music drum hit --voice kick --tone 0.4 -o kick.wav
+```
+
+Choose exactly one selector. Both accept an exact engine ID or an alias:
+`kick` = `kick.oscillator`, `tom` = `tom.generic`, `cymbal` = `cymbal.comb`,
+`membrane` = `membrane.modal`, `string` = `string.karplus-strong`, and
+`zap` = `zap.cz`. The output path is required and cannot be empty. The five
+named controls and `--velocity` accept finite values from 0 to 1. An engine
+rejects unsupported controls before writing. See the
+[per-engine control table](percussion-synthesis.md#render-a-named-drum-hit-from-the-cli).
+Use `pulp music drum hit --help` or `pulp music drum hit -h` to print usage.
+The default duration is one second. Set `--seconds` to a value greater than
+0 and at most 30. The default sample rate is 48,000 Hz. Set `--sample-rate`
+to a value from 8,000 to 192,000 Hz.
+The default velocity is 0.85 for `kick.oscillator` and 1 for other engines.
+An explicit `--velocity` always takes precedence.
+
+On success, exit 0 writes the WAV and prints a summary, or a JSON object with
+`engine`, `velocity`, `sample_rate`, `frames`, and `output` when `--json` is set.
+An output write failure returns exit 1. Invalid or duplicate options, a
+missing or empty selector/output, an unknown or unavailable engine, and an
+unsupported control/engine pairing return exit 2 with a diagnostic on stderr.
+
 ## Global Flags
 
 | Flag | Description |
