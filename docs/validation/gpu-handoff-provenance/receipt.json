@@ -2,7 +2,7 @@
   "schema": "pulp.gpu-handoff-provenance-receipt.v1",
   "generator": "tools/scripts/gpu_handoff_provenance.py",
   "handoff_path": "docs/status/gpu-vellum-handoff.yaml",
-  "source_commit": "06e02e5a5358e6b2bd1b905936757d7023d45168",
+  "source_commit": "d0f187b6a9768664a5940ed088abc6119f2bb8f2",
   "source_repository": "Generous-Corp/pulp",
   "canonical_path_count": 93,
   "canonical_paths": [
@@ -101,5 +101,5 @@
     "tools/scripts/verify_gpu_probe_acceptance.py"
   ],
   "canonical_path_sha256": "fa17585305accadfc9898606bde5963d729063f2d6f5bfd551062e0dcf4ca2be",
-  "handoff_sha256": "60c8b4ee35ff2fdcad3f5c137c75da5783db92181f3c973c9950f2cf6ff66edb"
+  "handoff_sha256": "1faea7d593e0efef59c818c2d8a65d21538e3c8b820e527b64a469bb0f475d33"
 }

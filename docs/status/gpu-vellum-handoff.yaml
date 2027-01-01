@@ -2775,16 +2775,16 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/view-bridge/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "cb999b3f2e51b08f625ca0abf12901c59e9edf79",
-          "object_id": "93068b5d56a883741162c301b53aadcf9f364a44",
+          "revision": "c4ec7fb449ebfc70a8ee14ddd00955f45967217c",
+          "object_id": "94c9d6e6fa97fbb78a7a64a207957a065f254101",
           "object_type": "blob"
         },
         {
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/web-plugins/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "d48c505954871a451d5429a78b87b9f0cc90084e",
-          "object_id": "a2ab7fa1159de08b759464e97e9bdf767144f55f",
+          "revision": "4a091df9490039c5a09b067ef6397530e881cdaa",
+          "object_id": "ca7846bd94ac6006b82e082f802ba49b9376914d",
           "object_type": "blob"
         },
         {
@@ -3018,8 +3018,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "experimental/pulp-rs/src/cmd/upgrade.rs",
           "state": "pulp-owned-retained",
-          "revision": "bb5e570bf5684cea9b6a0ad363075df15e9e82f8",
-          "object_id": "9ecb5cd9941d6e1def39e2aa3468fb972ad64dee",
+          "revision": "dbed93d188c4d3b4163fa71d57af26b0898ca25e",
+          "object_id": "e13fe2e76585be1fa8aa6d55dbc89c4b038e6428",
           "object_type": "blob"
         },
         {
