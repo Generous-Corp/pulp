@@ -354,6 +354,10 @@ CLAP_EVENT_MIDI2               → self->ump_buffer.add(packet)
                                   preprocessor macro; see Gotchas)
 ```
 
+The MIDI 1.0 conversion rounds normalized note velocity to the nearest byte,
+clamps note-on to 1–127 and note-off to 0–127, and maps non-finite input to
+the corresponding minimum.
+
 **Note-expression → MIDI 1.0 mapping.** `MpeVoiceTracker` only ingests
 MIDI 1.0, so per-note expressions are synthesised to channel-wide
 equivalents and narrowed back per-voice by the tracker:
