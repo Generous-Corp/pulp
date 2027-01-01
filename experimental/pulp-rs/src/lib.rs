@@ -75,6 +75,7 @@
 // in idiomatic error-composition code. Allowed per-site, not globally,
 // to avoid suppressing real issues.
 
+mod audio_catalog;
 mod audio_pair;
 pub mod build_info;
 pub mod build_context;

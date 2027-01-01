@@ -97,6 +97,9 @@ Developer notes:
 
 ## Agent Workflow
 
+To check a captured kit example, use `pulp audio validate list` to find
+WAV checks without loading the kit or starting a host.
+
 1. Search only local roots with `pulp kit search` when discovery is needed; do not treat results like curated `pulp add` packages.
 2. Validate or inspect the kit. If the result is `lane: content` or `kind: content-pack`, switch to the `pulp content` workflow before preview/install.
 3. Explain capabilities, licenses, dependency package ids, paths, and validation issues.

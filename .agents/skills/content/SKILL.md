@@ -75,6 +75,9 @@ When you change a content subcommand or flag, update both and run `tools/check-d
 
 ## Agent Workflow
 
+For a WAV from a content pack, run `pulp audio validate list` to choose
+an offline check. A measurement cannot establish pack provenance.
+
 1. Validate the pack.
 2. Preview against the trusted plugin runtime manifest when available, and explain content id, version, capabilities, target plugin, supported kinds, and reload/restart policy.
 3. Preview the install root using `reveal` or the install plan text.
