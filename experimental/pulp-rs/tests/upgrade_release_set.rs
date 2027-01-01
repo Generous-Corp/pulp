@@ -219,6 +219,89 @@ fn verifies_unexpected_companions_in_an_old_archive() {
     exercise("0.101.0", "wrong-server");
 }
 
+// macOS may report a launcher symlink from current_exe(). The private cache
+// pipe gives the test a deterministic point inside release discovery.
+#[cfg(target_os = "macos")]
+#[test]
+fn changing_a_launcher_link_during_discovery_cannot_change_the_target() {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let active = root.join("active");
+    let other = root.join("other");
+    let archive = root.join("incoming");
+    for folder in [&active, &other, &archive] {
+        fs::create_dir(folder).unwrap();
+    }
+    fs::copy(env!("CARGO_BIN_EXE_pulp"), active.join("pulp")).unwrap();
+    for name in TOOLS {
+        fs::write(other.join(name), b"untouched").unwrap();
+    }
+    let before = identities(&other);
+    let link = root.join("launcher");
+    symlink(active.join("pulp"), &link).unwrap();
+    script(&archive.join("pulp"), "echo 1.331.0");
+    script(
+        &archive.join("pulp-cpp"),
+        "echo 'Pulp SDK version: 1.331.0'",
+    );
+    script(&archive.join("pulp-mcp"), "echo 'pulp-mcp 1.331.0'");
+    let cache = root.join("update-cache.json");
+    assert!(Command::new("/usr/bin/mkfifo")
+        .arg(&cache)
+        .status()
+        .unwrap()
+        .success());
+    let mut child = Command::new(&link)
+        .env_clear()
+        .env("PATH", "/bin:/usr/bin")
+        .env("HOME", root)
+        .env("PULP_HOME", root)
+        .env("PULP_UPGRADE_INSTALL_TARBALL_DIR", &archive)
+        .current_dir(root)
+        .args(["upgrade", "--install", "--to", "1.331.0"])
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    let writer = loop {
+        match fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&cache)
+        {
+            Ok(file) => break file,
+            Err(e)
+                if e.raw_os_error() == Some(libc::ENXIO)
+                    && start.elapsed() < Duration::from_secs(10) =>
+            {
+                assert!(
+                    child.try_wait().unwrap().is_none(),
+                    "launcher exited before discovery"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("discovery never opened its cache: {e}");
+            }
+        }
+    };
+    fs::remove_file(&link).unwrap();
+    symlink(other.join("pulp"), &link).unwrap();
+    fs::remove_file(cache).unwrap();
+    drop(writer);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(identities(&other), before);
+    for name in TOOLS {
+        assert_eq!(
+            fs::read(active.join(name)).unwrap(),
+            fs::read(archive.join(name)).unwrap()
+        );
+    }
+}
+
 #[test]
 fn launcher_link_changes_only_the_real_installation() {
     exercise("1.330.0", "alias");

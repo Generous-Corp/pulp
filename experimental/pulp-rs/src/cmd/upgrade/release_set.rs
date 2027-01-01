@@ -72,32 +72,45 @@ fn probe(tool: &Path, flag: &str, home: &Path, timeout: Duration) -> io::Result<
             .stderr
             .take()
             .ok_or_else(|| io::Error::other("no stderr"))?;
+        // Publish the prefix as it arrives. A helper can inherit stderr
+        // and keep the pipe open after the actual tool has exited.
+        let (send, received) = std::sync::mpsc::channel();
         let detail = std::thread::Builder::new().spawn(move || {
-            let mut prefix = Vec::new();
-            errors.by_ref().take(1200).read_to_end(&mut prefix)?;
-            io::copy(&mut errors, &mut io::sink())?;
-            Ok::<_, io::Error>(
-                String::from_utf8_lossy(&prefix)
-                    .chars()
-                    .take(300)
-                    .map(|c| if c.is_control() { ' ' } else { c })
-                    .collect::<String>(),
-            )
+            let mut buf = [0; 1200];
+            let mut left = buf.len();
+            while left > 0 {
+                let n = errors.read(&mut buf[..left])?;
+                if n == 0 {
+                    return Ok::<_, io::Error>(());
+                }
+                let _ = send.send(buf[..n].to_vec());
+                left -= n;
+            }
+            io::copy(&mut errors, &mut io::sink()).map(drop)
         })?;
         let start = Instant::now();
-        while start.elapsed() < timeout {
-            if let Some(status) = child.try_wait()? {
-                if reader.is_finished() && detail.is_finished() {
-                    if !status.success() {
-                        let message = detail.join().ok().and_then(|r| r.ok()).unwrap_or_default();
-                        return Err(io::Error::other(format!(
-                            "version query exited with {status} {message}"
-                        )));
-                    }
+        loop {
+            let expired = start.elapsed() >= timeout;
+            if let Some(status) = child.inner().try_wait()? {
+                if !status.success() && (detail.is_finished() || expired) {
+                    let prefix = received.try_iter().flatten().collect::<Vec<_>>();
+                    let message = String::from_utf8_lossy(&prefix)
+                        .chars()
+                        .take(300)
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .collect::<String>();
+                    return Err(io::Error::other(format!(
+                        "version query exited with {status} {message}"
+                    )));
+                }
+                if status.success() && reader.is_finished() && detail.is_finished() {
                     return reader
                         .join()
                         .map_err(|_| io::Error::other("version reader stopped"))?;
                 }
+            }
+            if expired {
+                break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -178,6 +191,32 @@ pub(super) fn check(archive: &ExtractedArchive, version: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_helper_holding_stderr_does_not_hide_the_loader_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("probe");
+    fs::write(
+        &script,
+        "echo missing-library >&2\n/bin/sleep 10 >/dev/null &\nexit 127\n",
+    )
+    .unwrap();
+    let start = Instant::now();
+    let err = probe(
+        Path::new("/bin/sh"),
+        "probe",
+        dir.path(),
+        Duration::from_secs(1),
+    )
+    .unwrap_err();
+    assert_ne!(err.kind(), io::ErrorKind::TimedOut);
+    assert!(
+        err.to_string().contains("127") && err.to_string().contains("missing-library"),
+        "{err}"
+    );
+    assert!(start.elapsed() < Duration::from_secs(6));
 }
 
 #[cfg(all(test, unix))]

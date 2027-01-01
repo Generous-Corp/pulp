@@ -431,6 +431,106 @@ fn install_extracted_replaces_siblings_when_archive_has_them() {
     assert_eq!(fs::read(&mcp_dst).unwrap(), b"new-mcp");
 }
 
+fn full_archive(arch_dir: &tempfile::TempDir) -> ExtractedArchive {
+    fs::write(arch_dir.path().join(pulp_basename()), b"new-pulp").unwrap();
+    fs::write(arch_dir.path().join(cpp_basename()), b"new-cpp").unwrap();
+    fs::write(arch_dir.path().join(mcp_basename()), b"new-mcp").unwrap();
+    fs::write(
+        arch_dir.path().join(shared_runtime_basename()),
+        b"new-runtime",
+    )
+    .unwrap();
+    fs::write(
+        arch_dir.path().join(import_design_basename()),
+        b"new-import",
+    )
+    .unwrap();
+    let incoming_runtime = arch_dir.path().join("browser_capture");
+    fs::create_dir_all(&incoming_runtime).unwrap();
+    for filename in super::install_import_design::BROWSER_CAPTURE_RUNTIME_FILES {
+        fs::write(incoming_runtime.join(filename), filename.as_bytes()).unwrap();
+    }
+    let incoming_contract = arch_dir
+        .path()
+        .join("jsx-runtime")
+        .join("materialized_binding_contract.mjs");
+    fs::create_dir_all(incoming_contract.parent().unwrap()).unwrap();
+    fs::write(&incoming_contract, b"new-contract").unwrap();
+    locate_binaries_in_archive(arch_dir.path()).unwrap()
+}
+
+#[test]
+fn preflight_refuses_conflicting_payloads_before_publishing_anything() {
+    let source = tempfile::tempdir().unwrap();
+    let archive = full_archive(&source);
+    for (name, directory) in [
+        (import_design_basename(), true),
+        (shared_runtime_basename(), true),
+        ("browser_capture-v1", false),
+        ("jsx-runtime", false),
+        ("jsx-runtime/materialized_binding_contract.mjs", true),
+    ] {
+        let bin = tempfile::tempdir().unwrap();
+        let plan = runtime_plan(bin.path());
+        fs::write(&plan.self_path, b"old").unwrap();
+        let conflict = bin.path().join(name);
+        let sentinel = if directory {
+            fs::create_dir_all(&conflict).unwrap();
+            conflict.join("keep")
+        } else {
+            conflict.clone()
+        };
+        fs::write(&sentinel, b"user data").unwrap();
+        let err = install_extracted_with_observer(&plan, &archive, |path| {
+            panic!("published {} despite {name}", path.display())
+        })
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("Unsafe tool destination"),
+            "{name}: {err}"
+        );
+        assert_eq!(fs::read(&plan.self_path).unwrap(), b"old");
+        assert_eq!(fs::read(&sentinel).unwrap(), b"user data");
+        assert!(!bin.path().join(".pulp-upgrade.lock").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_contract_directory_cannot_redirect_publication() {
+    let source = tempfile::tempdir().unwrap();
+    let archive = full_archive(&source);
+    let bin = tempfile::tempdir().unwrap();
+    let plan = runtime_plan(bin.path());
+    let other = tempfile::tempdir().unwrap();
+    let sentinel = other.path().join("materialized_binding_contract.mjs");
+    fs::write(&sentinel, b"unrelated").unwrap();
+    std::os::unix::fs::symlink(other.path(), bin.path().join("jsx-runtime")).unwrap();
+    let err = install_extracted_with_observer(&plan, &archive, |path| {
+        panic!("unexpected publication {}", path.display())
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("Unsafe tool destination"), "{err}");
+    assert_eq!(fs::read(sentinel).unwrap(), b"unrelated");
+}
+
+#[test]
+fn the_optional_broker_keeps_the_tool_reservation_until_it_returns() {
+    let bin = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let plan = runtime_plan(bin.path());
+    let archive = full_archive(&source);
+    let (_, result) = install_with_broker(&plan, &archive, || {
+        assert_eq!(fs::read(&plan.self_path).unwrap(), b"new-pulp");
+        let err = install_extracted(&plan, &archive).unwrap_err();
+        assert!(err.to_string().contains(".pulp-upgrade.lock"), "{err}");
+        ControlBrokerInstall::Replaced
+    })
+    .unwrap();
+    assert_eq!(result, ControlBrokerInstall::Replaced);
+    install_extracted(&plan, &archive).unwrap();
+}
+
 #[test]
 fn install_extracted_rolls_back_every_payload_after_late_publish_failure() {
     let bin_dir = tempfile::tempdir().unwrap();
@@ -459,31 +559,6 @@ fn install_extracted_rolls_back_every_payload_after_late_publish_failure() {
     fs::create_dir_all(contract_dst.parent().unwrap()).unwrap();
     fs::write(&contract_dst, b"old-contract").unwrap();
 
-    fs::write(arch_dir.path().join(pulp_basename()), b"new-pulp").unwrap();
-    fs::write(arch_dir.path().join(cpp_basename()), b"new-cpp").unwrap();
-    fs::write(arch_dir.path().join(mcp_basename()), b"new-mcp").unwrap();
-    fs::write(
-        arch_dir.path().join(shared_runtime_basename()),
-        b"new-runtime",
-    )
-    .unwrap();
-    fs::write(
-        arch_dir.path().join(import_design_basename()),
-        b"new-import",
-    )
-    .unwrap();
-    let incoming_runtime = arch_dir.path().join("browser_capture");
-    fs::create_dir_all(&incoming_runtime).unwrap();
-    for filename in super::install_import_design::BROWSER_CAPTURE_RUNTIME_FILES {
-        fs::write(incoming_runtime.join(filename), filename.as_bytes()).unwrap();
-    }
-    let incoming_contract = arch_dir
-        .path()
-        .join("jsx-runtime")
-        .join("materialized_binding_contract.mjs");
-    fs::create_dir_all(incoming_contract.parent().unwrap()).unwrap();
-    fs::write(&incoming_contract, b"new-contract").unwrap();
-
     let plan = InstallPlan {
         version: "0.50.0".into(),
         url: "ignored".into(),
@@ -493,7 +568,7 @@ fn install_extracted_rolls_back_every_payload_after_late_publish_failure() {
         mcp_path: Some(mcp_dst.clone()),
         is_zip: false,
     };
-    let archive = locate_binaries_in_archive(arch_dir.path()).unwrap();
+    let archive = full_archive(&arch_dir);
     let error = install_extracted_with_observer(&plan, &archive, |path| {
         if path.file_name().is_some_and(|name| name == pulp_basename()) {
             Err(CliError::Other("injected late publish failure".into()))

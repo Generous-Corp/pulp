@@ -58,7 +58,12 @@ The installed Rust launcher checks for a release when you run `pulp upgrade`.
 For a chosen release, use `pulp upgrade --install --to X.Y.Z`. The Rust
 launcher accepts `--no-color` before or after the command. A positional
 version or empty `--to` exits 2. Use the absolute path to the intended
-installation after resolving any symlinks. Run one updater at a time.
+installation after resolving any symlinks. The Rust launcher verifies
+the incoming tools, reserves the original installation, then publishes
+the files. A missing or mismatched current tool stops replacement.
+Run one updater at a time. If `.pulp-upgrade.lock` remains, confirm no
+updater is active. Keep the backups, inspect the installation and remove
+only the empty lock directory before retrying.
 Compare `pulp --version`, `pulp-cpp version` and `pulp-mcp --version`
 in that directory. Restart MCP. If the launcher is missing
 or cannot start, rerun the installer. Where PATH selects an older copy,

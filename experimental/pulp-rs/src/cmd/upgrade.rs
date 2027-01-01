@@ -351,15 +351,15 @@ fn do_install<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Write)
         .ok()
         .as_deref()
         == Some("1");
-    if !dry_run {
-        // Fail before any network request when someone invokes the
-        // live install path from cargo's target/ tree. The version is
-        // irrelevant for this guard; it only needs the current exe.
-        let guard_plan = crate::install::InstallPlan::from_version(
-            args.to_override.as_deref().unwrap_or("0.0.0"),
-        )?;
-        crate::install::check_build_artifact_guard(&guard_plan)?;
-    }
+    // Resolve once, before discovery. A launcher symlink may be retargeted
+    // while we wait for a response. Keep writing to the guarded installation.
+    let launcher = if dry_run {
+        None
+    } else {
+        let path = crate::install::InstallPlan::resolve_launcher()?;
+        crate::install::check_launcher_path(&path)?;
+        Some(path)
+    };
 
     // Resolve target version via the discovery path. For real installs,
     // if the user did not provide an explicit `--to`, bypass the 24h TTL
@@ -372,20 +372,10 @@ fn do_install<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Write)
     // write can fail or another process can refresh it between calls.
     let target = do_check_only(&discovery_args, fetcher, out)?;
 
-    // Test / sandbox short-circuit. Leaves the legacy
-    // pending-upgrade marker so existing test contracts still pass.
-    if dry_run {
+    let Some(launcher) = launcher else {
         return write_pending_marker(args, out);
-    }
-
-    let plan = crate::install::InstallPlan::from_version(&target)?;
-
-    // Pre-flight: refuse to install if the running binary lives under
-    // cargo's `target/` directory. Fail fast so an accidental
-    // `cargo test` invocation doesn't waste a network round-trip
-    // downloading a release tarball just to refuse the swap. Set
-    // `PULP_UPGRADE_INSTALL_LIVE=1` to override.
-    crate::install::check_build_artifact_guard(&plan)?;
+    };
+    let plan = crate::install::InstallPlan::for_launcher(&target, launcher);
 
     // Test seam: when set, treat the directory as a pre-extracted
     // archive. Skips download + tar — used by the sandbox-e2e dual-
@@ -403,8 +393,10 @@ fn do_install<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Write)
     release_set::check(&archive, &plan.version)?;
     let broker_config = verified_broker_config(&plan, &archive)?;
 
-    let report = crate::install::install_extracted(&plan, &archive)?;
-    let broker_install = if let Some(broker_config) = broker_config {
+    let (report, broker_install) = crate::install::install_with_broker(&plan, &archive, || {
+        let Some(broker_config) = broker_config else {
+            return crate::install::ControlBrokerInstall::NotPresent;
+        };
         optional_broker_outcome(
             crate::install::install_control_broker_with(&plan, &archive, |_, rollback_binary| {
                 crate::control_broker_service::reconcile_control_broker_service_transactional(
@@ -421,9 +413,7 @@ fn do_install<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Write)
             }),
             &mut std::io::stderr(),
         )
-    } else {
-        crate::install::ControlBrokerInstall::NotPresent
-    };
+    })?;
     persist_successful_install_cache(&target);
 
     if !args.json {
