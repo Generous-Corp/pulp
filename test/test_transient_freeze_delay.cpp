@@ -10,14 +10,15 @@
 // from the in-loop processor's latency, feedback stays bounded at the
 // stability clamp, and freeze gates feedback recirculation.
 
+#include <atomic>
+#include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <cmath>
+#include <complex>
 #include <pulp/signal/pitched_feedback_delay.hpp>
 #include <pulp/signal/realtime_pitch_time_processor.hpp>
 #include <pulp/signal/transient_phase_policy.hpp>
-#include <atomic>
-#include <cmath>
-#include <complex>
 #include <random>
 #include <vector>
 
@@ -479,6 +480,77 @@ TEST_CASE("PitchedFeedbackDelay computes min delay from the loop processor's lat
     REQUIRE(std::abs(best - (50 + 101)) <= 1);
 }
 
+TEST_CASE("PitchedFeedbackDelay reconciles processor latency above the configured maximum",
+          "[signal][pitched-delay][bounds]") {
+    PitchedFeedbackDelay delay;
+    PitchedFeedbackDelay::Config config;
+    config.max_delay_seconds = 0.01f; // 480 samples at 48 kHz
+    delay.prepare(kSr, config);
+    FakeLoop loop(500); // minimum legal delay is 501, above the configured maximum
+    delay.set_loop_processor(&loop);
+    delay.set_feedback(0.0f);
+
+    std::vector<float> in(2048, 0.0f), out(2048, 0.0f);
+    in[0] = 1.0f;
+    const float* ip[1] = {in.data()};
+    float* op[1] = {out.data()};
+    delay.process(ip, op, static_cast<int>(out.size()));
+
+    int best = 0;
+    for (int i = 1; i < static_cast<int>(out.size()); ++i)
+        if (std::abs(out[static_cast<std::size_t>(i)]) >
+            std::abs(out[static_cast<std::size_t>(best)]))
+            best = i;
+    REQUIRE(std::abs(best - 501) <= 1);
+}
+
+TEST_CASE("PitchedFeedbackDelay rejects processor latency beyond ring storage",
+          "[signal][pitched-delay][bounds]") {
+    PitchedFeedbackDelay delay;
+    PitchedFeedbackDelay::Config config;
+    config.max_delay_seconds = 0.01f;
+    delay.prepare(kSr, config);
+    FakeLoop loop(1000); // the prepared ring cannot hold latency + one sample
+    REQUIRE_FALSE(delay.set_loop_processor(&loop));
+    REQUIRE(delay.min_delay_samples() == 1);
+
+    std::vector<float> in(2048, 0.0f), out(2048, 0.0f);
+    in[0] = 1.0f;
+    const float* ip[1] = {in.data()};
+    float* op[1] = {out.data()};
+    delay.process(ip, op, static_cast<int>(out.size()));
+
+    int best = 0;
+    for (int i = 1; i < static_cast<int>(out.size()); ++i)
+        if (std::abs(out[static_cast<std::size_t>(i)]) >
+            std::abs(out[static_cast<std::size_t>(best)]))
+            best = i;
+    REQUIRE(std::abs(best - 480) <= 1);
+}
+
+TEST_CASE("PitchedFeedbackDelay honors a short configured maximum delay",
+          "[signal][pitched-delay][bounds]") {
+    PitchedFeedbackDelay delay;
+    PitchedFeedbackDelay::Config config;
+    config.max_delay_seconds = 0.01f;
+    delay.prepare(kSr, config);
+    delay.set_delay_ms(1000.0f);
+    delay.set_feedback(0.0f);
+
+    std::vector<float> input(2048, 0.0f), output(2048, 0.0f);
+    input[0] = 1.0f;
+    const float* inputs[] = {input.data()};
+    float* outputs[] = {output.data()};
+    delay.process(inputs, outputs, static_cast<int>(output.size()));
+
+    int peak = 0;
+    for (int i = 1; i < static_cast<int>(output.size()); ++i)
+        if (std::abs(output[static_cast<std::size_t>(i)]) >
+            std::abs(output[static_cast<std::size_t>(peak)]))
+            peak = i;
+    REQUIRE(std::abs(peak - static_cast<int>(kSr * config.max_delay_seconds)) <= 1);
+}
+
 TEST_CASE("PitchedFeedbackDelay stays bounded at maximum feedback",
           "[signal][pitched-delay]") {
     PitchedFeedbackDelay delay;
@@ -564,4 +636,56 @@ TEST_CASE("Phase-4 primitives allocate nothing after prepare",
     proc.process(ip, mp, 4096);
     delay.process(mp_const, op, 4096);
     REQUIRE(g_alloc_count.load() == before);
+}
+
+TEMPLATE_TEST_CASE("Transient refractory time includes silent frames", "[transient][refractory]",
+                   float, double) {
+    TransientPhasePolicyT<TestType> detector;
+    typename TransientPhasePolicyT<TestType>::Config config;
+    config.fft_size = 256;
+    config.refractory_frames = 3;
+    detector.prepare(config);
+    std::vector<std::complex<TestType>> frame(129);
+    const std::complex<TestType>* channels[] = {frame.data()};
+    const auto analyze = [&](TestType magnitude) {
+        std::fill(frame.begin(), frame.end(), std::complex<TestType>(magnitude, 0));
+        return detector.analyze(channels, 1, 129);
+    };
+    for (int run = 0; run < 2; ++run) {
+        detector.reset();
+        for (int i = 0; i < 32; ++i)
+            REQUIRE(analyze(0) == 0);
+        REQUIRE(analyze(1) == 1);
+        REQUIRE(analyze(0) == 0);
+        REQUIRE(analyze(1) == 0);
+        REQUIRE(analyze(0) == 0);
+        REQUIRE(analyze(1) == 1);
+        for (int i = 0; i < 32; ++i)
+            REQUIRE(analyze(0) == 0);
+        REQUIRE(analyze(1) == 1);
+    }
+}
+
+TEMPLATE_TEST_CASE("Transient refractory suppresses the third frame after reset",
+                   "[transient][refractory]", float, double) {
+    TransientPhasePolicyT<TestType> detector;
+    typename TransientPhasePolicyT<TestType>::Config config;
+    config.fft_size = 256;
+    config.refractory_frames = 3;
+    detector.prepare(config);
+    std::vector<std::complex<TestType>> frame(129);
+    const std::complex<TestType>* channels[] = {frame.data()};
+    const auto analyze = [&](TestType magnitude) {
+        std::fill(frame.begin(), frame.end(), std::complex<TestType>(magnitude, 0));
+        return detector.analyze(channels, 1, 129);
+    };
+
+    for (int i = 0; i < 32; ++i)
+        REQUIRE(analyze(0) == 0);
+    REQUIRE(analyze(1) == 1); // reset frame
+    REQUIRE(analyze(0) == 0); // refractory frame 1
+    REQUIRE(analyze(0) == 0); // refractory frame 2
+    REQUIRE(analyze(1) == 0); // refractory frame 3: boundary regression
+    REQUIRE(analyze(0) == 0);
+    REQUIRE(analyze(1) == 1); // next frame may fire
 }

@@ -216,9 +216,23 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         "capability_keys": [],
         "rationale": "Existing drum catalog voice implementation; zero layer levels clear their envelope while positive level updates preserve the current strike. No new authoring capability.",
     },
+    {
+        'include': 'pulp/signal/pitched_feedback_delay.hpp',
+        'fingerprint': 'sha256:466619552673703a8ecb665c58b8efaaedc57f0920b4c093604ebe1ae9b15219',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Prepared feedback delay infrastructure with bounded ring storage and optional in-loop processing; no independent installed agent capability.',
+    },
     {'include': 'pulp/signal/character_delay/primitives.hpp', 'fingerprint': 'sha256:8f6d360cc5ff62363b96182a1bc32fec9f17dd16e6ebc2a2b6369285f94c8851', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Shared delay-loop filter and state primitives; inverse shelves preserve the forward cutoff clamp and invert the prewarped pole without changing sample loops.'},
     {'include': 'pulp/audio/sample_heritage_engine.hpp', 'fingerprint': 'sha256:be05157c7cc2d5d1d48f418e78f80350a96db7376e7ebf3996c359d8365487d1', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Prepared sampler heritage execution and fixed-capacity filter state; processing infrastructure behind the sampler rather than an independent authoring capability.'},
     {'include': 'pulp/audio/sample_heritage_voice_dsp.hpp', 'fingerprint': 'sha256:ce2acce9f6864255ae7d1c3734bd8f69d0e25b184e6eea42f94c39b4d0f3c623', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Typed per-voice heritage block execution with prepared coefficients and fixed filter storage; shared sampler processing infrastructure.'},
+    {
+        'include': 'pulp/signal/transient_phase_policy.hpp',
+        'fingerprint': 'sha256:cd0c79e7d294f06c7c35fdfac4f65f8ccdfca65321d0f383a8d48f824b33837a',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Prepared spectral-flux detector for phase reset control; counts silent analysis frames toward its refractory interval without allocating. No independent generator capability.',
+    },
     {
         "include": "pulp/signal/dc_blocker.hpp",
         "fingerprint": "sha256:da3409d6883d50cdf79ac7c55b9d3eb6d78ed3d9f43cdd1a13629227f62745b8",
@@ -361,7 +375,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
 
     {'include': 'pulp/midi/synthesiser.hpp', 'fingerprint': 'sha256:2611124e14f31cf1481b9605e99d6bdff7c46fe751073ff1922b01e73e97522c', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Polyphonic voice allocator used by instrument processors; reviewed when panic() was added. Not a generator-facing capability.'},
     {'include': 'pulp/midi/panic.hpp', 'fingerprint': 'sha256:5de1b463081d7a2bb4c01c83886bc2b341d54b492c43259dace4a944b67e5495', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Pure MIDI 1.0 panic message generation and held-note offs used by processors and adapters; not a generator-facing capability.'},
-    {'include': 'pulp/audio/audio_device_manager.hpp', 'fingerprint': 'sha256:f6a0109662da123a56a199f8581b5a3d8160b1c44701a283ecb4665c5eabdb6b', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Application-level audio and MIDI device manager: persistence, enabled-input reconnection and hotplug policy used by hosts; not a generator-facing capability.'},
+    {'include': 'pulp/audio/audio_device_manager.hpp', 'fingerprint': 'sha256:affdc69a4cd096da5abe3cb8d74acc1f40b7cbcd65e2d6a9d0bc866821db36c1', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Application-level audio and MIDI device manager: persistence, enabled-input reconnection and hotplug policy used by hosts; not a generator-facing capability.'},
     {'include': 'pulp/audio/output_device_session.hpp', 'fingerprint': 'sha256:b1535a471e5e3531a8bacb5fa55ffb109190dda2f340982d143d6ee53aa878fa', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Host-side output device session: keeps one output device open on the system default or a named device across unplug and replug; application plumbing, not a generator-facing capability.'},
     {'include': 'pulp/audio/pcm_capabilities.hpp', 'fingerprint': 'sha256:d52260fa3447b8c4b48ca1a52e2113cf9c6a3b37b73f2ec0e7ebd43da78d6ed3', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Pure conversion of driver-reported PCM ranges into DeviceInfo lists for the ALSA backend; not a generator-facing capability.'},
     {'include': 'pulp/midi/keyboard_state.hpp', 'fingerprint': 'sha256:34651c7b16a73f0fcc14469e5652039d8350319f4907febad08db449fea8cc34', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Held-key tracker for on-screen keyboards; now also honours All Sound Off and All Notes Off. Not a generator-facing capability.'},
@@ -1115,12 +1129,12 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/audio/format_reader_source.hpp",
-        "fingerprint": "sha256:b8260c9dde67d55ca647c8bbbdcbb802bcc2d4383e048e4b8abbbb1e9a6245e4",
+        "fingerprint": "sha256:00cdd9b407088ee153884b90bab0eb4de9b10b984ca54bd42d2d5f5ad6817924",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
-            "Seekable file-source adapter with prepared channel pointers and silent "
-            "unused output lanes. Decoder costs remain outside an RT guarantee."
+            "Seekable file-source adapter that decodes a control-thread snapshot and "
+            "copies samples during callback playback without reader access."
         ),
     },
     {
@@ -1779,6 +1793,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
+        "include": "pulp/signal/lookup_table.hpp",
+        "fingerprint": "sha256:b40b63effebd97304479ec5c968f88f4245fdb360966add9fd26e89c2f10fefb",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Prepared scalar interpolation for signal shaping with no independent agent capability.",
+    },
+    {
         "include": "pulp/signal/chorus.hpp",
         "fingerprint": "sha256:0227c94d012397ab78d35d97aa89ac3e10922cfa4d219de4bf7e74cb6a7ac62c",
         "disposition": "infrastructure",
@@ -2238,6 +2259,37 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         "rationale": (
             "Character delay engine shared by delay effects. Input samples that are not finite "
             "enter the loop as silence; the header advertises no generator capability."
+        ),
+    },
+    {
+        "include": "pulp/signal/spatial/binaural_panner.hpp",
+        "fingerprint": "sha256:28ce1ddb0fb8215876553cc2314d07e13ecba5722aad8f02eebcfae04bfbd644",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Fixed-capacity binaural panner support for spatial rendering, with prepared delay "
+            "and filter state. It is a realtime DSP primitive and does not advertise a separate "
+            "installed agent capability."
+        ),
+    },
+    {
+        "include": "pulp/signal/spatial/hrtf.hpp",
+        "fingerprint": "sha256:43fb302e821efeb8ddc67dc1c1d6ac1da531fddcc60143913a342d10587b1727",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Compact HRTF data and computed spherical-head fallback used by the spatial panner. "
+            "This is fixed DSP support with no independent installed agent capability claim."
+        ),
+    },
+    {
+        "include": "pulp/signal/spatial/spatial_models.hpp",
+        "fingerprint": "sha256:efc68d46c43912f004eab62cb8fd612d231d680e381f41b47ace648304d81308",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Prepared distance, occlusion, Doppler and first-order room geometry models for the "
+            "spatial renderer. They are realtime support primitives without a separate capability."
         ),
     },
 ]

@@ -99,6 +99,8 @@ target_link_libraries(pulp-dsp-series-header-self-containment PRIVATE pulp::sign
 
 pulp_dsp_series_signal_suite(pulp-test-signal-fractional-delay
                              test_signal_fractional_delay.cpp)
+pulp_dsp_series_signal_suite(pulp-test-signal-spatial
+                             test_signal_spatial.cpp)
 pulp_dsp_series_signal_suite(pulp-test-signal-filter-morph
                              test_signal_filter_morph.cpp)
 

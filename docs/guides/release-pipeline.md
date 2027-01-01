@@ -160,6 +160,10 @@ PR merge to main
 └─────────────────────────────────────────────────────────┘
 ```
 
+Failed-release spacing and alarm deadlines are described in
+[version-at-land cutover](version-at-land-cutover.md). Evidence reads require
+`actions: read` and `checks: read` for runs, logs and timeout annotations.
+
 ## Where each release leg runs (and how to move it)
 
 Routing is **data**, not code. `release-cli.yml`'s resolver
@@ -364,7 +368,8 @@ the versions the legs build with. It links and runs a
 headless consumer from the extracted SDK archive. The
 [Linux trial script](../../tools/scripts/trial_linux_vellum_sdk.sh) runs these
 steps from a clean checkout with the release toolchain installed. UI launch
-coverage is still open. See the [cutover checklist](vellum-release-cutover-checklist.md).
+coverage is still open. The recipe also stages and smokes a Windows SDK, without
+the ELF check, but the Windows legs do not call it and ship Pulp UI. See the [cutover checklist](vellum-release-cutover-checklist.md).
 
 ### Platform names and Intel testing
 

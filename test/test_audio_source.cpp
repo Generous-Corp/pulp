@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace pulp::audio;
@@ -61,6 +62,7 @@ TEST_CASE("AudioFormatReaderSource decodes blocks, offsets, EOF, loop, channel f
     REQUIRE(reader->open(path.string()));
 
     AudioFormatReaderSource src(reader);
+    REQUIRE(src.prepare_file());
     src.prepare_to_play(64, 48000.0);
     REQUIRE(src.get_total_length() == total);  // guards the num_frames field fix
     REQUIRE(src.get_next_read_position() == 0);
@@ -104,6 +106,15 @@ TEST_CASE("AudioFormatReaderSource decodes blocks, offsets, EOF, loop, channel f
             REQUIRE(fr_near(tail[ch][i], fr_sample(total - 10 + i, ch)));
         for (int i = 10; i < 40; ++i) REQUIRE(tail[ch][i] == 0.0f);
     }
+    REQUIRE(src.get_next_read_position() == total);
+
+    // A callback after a partial EOF tail stays silent instead of repeating
+    // the tail, and the non-looping read head remains at EOF.
+    auto after_tail = run_block(channels, 0, 8);
+    for (const auto& channel : after_tail)
+        for (float sample : channel)
+            REQUIRE(sample == 0.0f);
+    REQUIRE(src.get_next_read_position() == total);
 
     // Looping wraps the read head to 0 mid-block.
     src.set_looping(true);
@@ -128,7 +139,7 @@ TEST_CASE("AudioFormatReaderSource decodes blocks, offsets, EOF, loop, channel f
     for (float sample : wide[2])
         REQUIRE(sample == 0.0f);
 
-    // Detached source (no reader) zero-fills regardless of scratch state.
+    // Detached source (no reader) zero-fills without a prepared snapshot.
     AudioFormatReaderSource detached;
     detached.prepare_to_play(32, 48000.0);
     REQUIRE(detached.get_total_length() == 0);
@@ -139,6 +150,119 @@ TEST_CASE("AudioFormatReaderSource decodes blocks, offsets, EOF, loop, channel f
     for (int i = 0; i < 16; ++i) { REQUIRE(l[i] == 0.0f); REQUIRE(r[i] == 0.0f); }
 
     reader->close();
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("AudioFormatReaderSource callback uses prepared data without reader access",
+          "[audio][source][format-reader][rt]") {
+    const auto path = fr_tmp_wav();
+    std::filesystem::remove(path);
+    AudioFileData data;
+    data.sample_rate = 48000;
+    data.channels = {{0.1f, 0.2f, 0.3f, 0.4f}};
+    REQUIRE(write_wav_file(path.string(), data));
+
+    auto reader = std::make_shared<MemoryMappedAudioReader>();
+    REQUIRE(reader->open(path.string()));
+    AudioFormatReaderSource source(reader);
+    REQUIRE(source.prepare_file());
+    source.prepare_to_play(4, 48000.0);
+    reader->close();
+
+    Buffer<float> output(1, 4);
+    source.get_next_audio_block(output.view(), 0, 4);
+    REQUIRE_THAT(output.channel(0)[0], WithinAbs(0.1f, 3e-4f));
+    REQUIRE_THAT(output.channel(0)[3], WithinAbs(0.4f, 3e-4f));
+
+    source.set_looping(true);
+    source.set_next_read_position(3);
+    source.get_next_audio_block(output.view(), 0, 4);
+    REQUIRE(source.get_total_length() == 4);
+    REQUIRE_THAT(output.channel(0)[0], WithinAbs(0.4f, 3e-4f));
+    REQUIRE_THAT(output.channel(0)[1], WithinAbs(0.1f, 3e-4f));
+    REQUIRE_THAT(output.channel(0)[2], WithinAbs(0.2f, 3e-4f));
+    REQUIRE_THAT(output.channel(0)[3], WithinAbs(0.3f, 3e-4f));
+    REQUIRE(source.get_next_read_position() == 3);
+
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("AudioSourcePlayer keeps a prepared file across callback re-preparation",
+          "[audio][source-player][format-reader][rt-safety]") {
+    const auto path = fr_tmp_wav();
+    AudioFileData data;
+    data.sample_rate = 48000;
+    data.channels = {{0.1f, 0.2f, 0.3f, 0.4f}};
+    REQUIRE(write_wav_file(path.string(), data));
+
+    auto reader = std::make_shared<MemoryMappedAudioReader>();
+    REQUIRE(reader->open(path.string()));
+    AudioFormatReaderSource source(reader);
+    REQUIRE(source.prepare_file());
+    reader->close();
+
+    AudioSourcePlayer player;
+    player.set_source(&source);
+    Buffer<float> output(1, 4);
+    {
+        pulp::test::RtAllocationProbe probe;
+        player.audio_callback(output.view(), 4, 48000.0);
+        REQUIRE(probe.allocation_count() == 0);
+    }
+    REQUIRE_THAT(output.channel(0)[0], WithinAbs(0.1f, 3e-4f));
+    REQUIRE_THAT(output.channel(0)[3], WithinAbs(0.4f, 3e-4f));
+
+    source.set_next_read_position(0);
+    {
+        pulp::test::RtAllocationProbe probe;
+        player.audio_callback(output.view(), 4, 96000.0);
+        REQUIRE(probe.allocation_count() == 0);
+    }
+    REQUIRE_THAT(output.channel(0)[0], WithinAbs(0.1f, 3e-4f));
+    REQUIRE_THAT(output.channel(0)[3], WithinAbs(0.4f, 3e-4f));
+
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("AudioFormatReaderSource publishes snapshots across concurrent callbacks",
+          "[audio][source][format-reader][concurrency]") {
+    const auto path = fr_tmp_wav();
+    AudioFileData data;
+    data.sample_rate = 48000;
+    data.channels = {{0.25f, 0.5f, 0.75f, 1.0f}};
+    REQUIRE(write_wav_file(path.string(), data));
+
+    auto reader = std::make_shared<MemoryMappedAudioReader>();
+    REQUIRE(reader->open(path.string()));
+    AudioFormatReaderSource source(reader);
+    REQUIRE(source.prepare_file());
+
+    std::atomic<bool> running{true};
+    std::atomic<bool> invalid_sample{false};
+    std::thread callback([&] {
+        Buffer<float> output(1, 4);
+        while (running.load(std::memory_order_relaxed)) {
+            const auto length = source.get_total_length();
+            if (length != 0 && length != 4)
+                invalid_sample.store(true, std::memory_order_relaxed);
+            source.get_next_audio_block(output.view(), 0, 4);
+            for (float sample : output.channel(0)) {
+                if (!fr_near(sample, 0.25f) && !fr_near(sample, 0.5f) && !fr_near(sample, 0.75f) &&
+                    !fr_near(sample, 1.0f) && sample != 0.0f)
+                    invalid_sample.store(true, std::memory_order_relaxed);
+            }
+            source.set_next_read_position(0);
+        }
+    });
+
+    for (int i = 0; i < 200; ++i) {
+        source.set_reader(reader);
+        REQUIRE(source.prepare_file());
+    }
+    running.store(false, std::memory_order_relaxed);
+    callback.join();
+    REQUIRE_FALSE(invalid_sample.load(std::memory_order_relaxed));
+
     std::filesystem::remove(path);
 }
 
@@ -505,9 +629,10 @@ TEST_CASE("AudioFormatReaderSource preserves prepared playback across block shap
         auto reader = std::make_shared<MemoryMappedAudioReader>();
         REQUIRE(reader->open(path.string()));
         AudioFormatReaderSource source(reader);
+        REQUIRE(source.prepare_file());
         source.prepare_to_play(1025, rate);
         source.set_looping(true);
-        // Decoder setup is separate from the source's channel-pointer storage.
+        // File decoding is separate from the host callback lifecycle.
         Buffer<float> warm(1, 257);
         source.get_next_audio_block(warm.view(), 0, 257);
 
@@ -577,8 +702,8 @@ TEST_CASE("AudioFormatReaderSource silences an unprepared reader channel change"
         channel.assign(32, 0.25f);
     REQUIRE(write_wav_file(path.string(), data));
 
-    // Construct and prepare before opening the reader. Its channel count is
-    // therefore unknown when the source sizes its persistent pointer scratch.
+    // Prepare before opening the reader. No file snapshot exists until the
+    // reader is explicitly prepared after opening.
     auto reader = std::make_shared<MemoryMappedAudioReader>();
     AudioFormatReaderSource source(reader);
     source.prepare_to_play(32, 48000.0);

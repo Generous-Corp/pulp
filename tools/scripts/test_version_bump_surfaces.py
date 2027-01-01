@@ -471,8 +471,8 @@ class VersionBumpSurfacesTests(GateFixtureTestCase):
         # web-module helpers stay outside the surface.
         vbc = self._import_gate_module("version_bump_check")
         cfg_path = VBC.parents[2] / "tools/scripts/versioning.json"
-        surface = next(s for s in vbc.load_config(cfg_path).surfaces
-                       if s.name == "sdk")
+        config = vbc.load_config(cfg_path)
+        surface = next(s for s in config.surfaces if s.name == "sdk")
         with mock.patch.object(
             vbc, "git_diff_ignore_whitespace_nonempty", return_value=True
         ):
@@ -503,9 +503,11 @@ class VersionBumpSurfacesTests(GateFixtureTestCase):
             }
             for path, expected in expected_levels.items():
                 with self.subTest(path=path):
+                    # Every caller drops generated paths before it scores.
+                    changed = vbc.filter_generated([path], config.generated_globs)
                     self.assertEqual(
                         vbc.heuristic_for_surface(
-                            surface, [path], "base", "head"
+                            surface, changed, "base", "head"
                         ),
                         expected,
                     )

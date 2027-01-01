@@ -42,6 +42,7 @@
 #include <pulp/runtime/fixed_function.hpp>
 #include <pulp/runtime/log_sink.hpp>
 #include <pulp/runtime/node_abi.hpp>
+#include <pulp/runtime/problem.hpp>
 #include <pulp/runtime/scope_guard.hpp>
 #include <pulp/runtime/spsc_queue.hpp>
 #include <pulp/runtime/system.hpp>

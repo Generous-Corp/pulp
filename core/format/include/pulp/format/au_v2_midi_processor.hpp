@@ -20,6 +20,7 @@
 #include <pulp/state/parameter_event_queue.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 
@@ -144,6 +145,12 @@ public:
 
     OSStatus SaveState(CFPropertyListRef* outData) override;
     OSStatus RestoreState(CFPropertyListRef plist) override;
+    /// Host SysEx messages refused so far, because they were longer than
+    /// `kMaxSysexInputBytes` or too many were waiting. Any thread.
+    std::uint32_t refused_sysex_count() const noexcept {
+        return refused_sysex_.load(std::memory_order_relaxed);
+    }
+
     /// One check of Processor::flag_state_dirty(), as the paced poll makes it.
     void publish_state_dirty() {
         state_dirty_.poll();
@@ -225,6 +232,8 @@ private:
     state::ListenerToken ui_push_listener_;
     ParameterDisplayNamePublisher parameter_display_names_;
     detail::StateDirtyWatch state_dirty_;
+    // Keeps saved work from being replaced by less than it was.
+    plugin_state_io::StateKeeper state_keeper_;
 
     // Parameter-event sidecar, set on the Processor each block so the
     // param-events contract is uniform across formats. AU v2 has no scheduled /
@@ -238,7 +247,7 @@ private:
     // effect adapter so behavior is uniform across formats.
     static constexpr std::size_t kMaxEventsPerBlock = kMaxMidiEventsPerBlock;
     static constexpr std::size_t kMaxSysexPerBlock = 64;
-    static constexpr std::size_t kMaxSysexPayloadBytes = 512;
+    static constexpr std::size_t kMaxSysexPayloadBytes = kMaxSysexInputBytes;
     midi::MidiBuffer midi_in_;
     midi::MidiBuffer midi_out_;
 
@@ -247,11 +256,13 @@ private:
     // the audio thread; under flood, excess events are dropped rather than
     // blocking the render.
     runtime::SpscQueue<midi::MidiEvent, 1024> midi_in_queue_;
+    SkippedReleases skipped_releases_; // render thread, and Initialize()
     struct SysexChunk {
         std::array<uint8_t, kMaxSysexPayloadBytes> bytes{};
         uint16_t length = 0;
     };
     runtime::SpscQueue<SysexChunk, 32> sysex_in_queue_;
+    std::atomic<std::uint32_t> refused_sysex_{0};
 
     // MIDI output: the host installs a callback via
     // kAudioUnitProperty_MIDIOutputCallback (main thread) that the render path
@@ -264,6 +275,7 @@ private:
     // Default-constructed so the first Render() after Initialize() reports no
     // changes.
     detail::PlayheadSnapshot playhead_prev_{};
+    detail::HostBarStartCheck bar_start_check_{}; // render thread
     // Neutral timing facts for each Render(): the render's mSampleTime, the
     // host transport, and a discontinuity after Initialize(), Reset() or a
     // skipped block without a sample counter.

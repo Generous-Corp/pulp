@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -370,12 +371,15 @@ class SpacingAlignedLivenessTests(unittest.TestCase):
         return self._intent_epoch
 
     def _assess(self, zero: int, at_min: int, *, spacing: int,
-                bump_known: bool = True) -> dict:
+                bump_known: bool = True, failed: bool = False) -> dict:
         bump = zero + self.BUMP_AT_MIN * 60 if bump_known else None
         return pil.assess(self.repo, self.cfg, "HEAD", grace_minutes=210,
                           now_epoch=zero + at_min * 60, route="pr",
                           spacing_minutes=spacing,
-                          landing_reader=lambda repo, cfg, head: bump)
+                          landing_reader=lambda repo, cfg, head: bump,
+                          spacing_reader=lambda r, c, h, t, m, now:
+                          (None if t is None else t + (60 if failed else m) * 60,
+                           "failed" if failed else "published"))
 
     def test_a_late_merged_intent_waits_for_spacing_eligibility(self) -> None:
         zero = self._fixture()
@@ -387,6 +391,30 @@ class SpacingAlignedLivenessTests(unittest.TestCase):
         due = self.BUMP_AT_MIN + 360 + 210
         self.assertFalse(self._assess(zero, due - 1, spacing=360)["overdue"])
         self.assertTrue(self._assess(zero, due + 1, spacing=360)["overdue"])
+
+    def test_failed_release_starts_grace_after_one_hour(self) -> None:
+        zero = self._fixture()
+        due = self.BUMP_AT_MIN + 60 + 210
+        self.assertFalse(self._assess(zero, due - 1, spacing=360, failed=True)["overdue"])
+        self.assertTrue(self._assess(zero, due, spacing=360, failed=True)["overdue"])
+
+    def test_pending_and_unknown_use_normal_deadline_without_late_reads(self) -> None:
+        zero = self._fixture()
+        bump = zero + self.BUMP_AT_MIN * 60
+        import version_at_land as val
+        with unittest.mock.patch.object(val, "_verified_last_bump", return_value=("bump", bump)), \
+             unittest.mock.patch.object(val, "_current_at_base", side_effect=lambda sha, sdk: "1.2.0" if sha == "bump" else "1.1.0"), \
+             unittest.mock.patch.object(val, "_release_outcome") as evidence:
+            for state in ("pending", "unverified", "failed"):
+                evidence.return_value = (state, bump + 3600)
+                for minute in (59, 60, 270, 359, 360, 569, 570):
+                    evidence.reset_mock()
+                    result = pil.assess(self.repo, self.cfg, "HEAD", grace_minutes=210,
+                        now_epoch=bump + minute * 60, route="pr", spacing_minutes=360,
+                        landing_reader=lambda *args: bump)
+                    self.assertEqual(bool(result["overdue"]),
+                                     minute >= 570 or (state == "failed" and 270 <= minute < 360))
+                    self.assertEqual(evidence.call_count, int(60 <= minute < 360))
 
     def test_a_daily_spacing_moves_the_alarm_with_it(self) -> None:
         zero = self._fixture()

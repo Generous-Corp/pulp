@@ -36,7 +36,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -68,6 +70,18 @@ class RtInstrumentProcessor : public format::Processor {
     // Events delivered to the most recent process() call, in delivery order.
     std::array<SeenMidi, 32> seen_midi{};
     std::size_t seen_midi_count = 0;
+
+    // A restore that meets a render, the way a host makes one: the hook renders
+    // from inside deserialize_plugin_state(), so that block must be skipped.
+    static inline std::function<void()> while_restoring;
+    std::vector<std::uint8_t> serialize_plugin_state() const override {
+        return while_restoring ? std::vector<std::uint8_t>{1} : std::vector<std::uint8_t>{};
+    }
+    bool deserialize_plugin_state(std::span<const std::uint8_t>) override {
+        if (while_restoring)
+            while_restoring();
+        return true;
+    }
 
     // Panic requests serviced by the adapter before a block.
     int panic_calls = 0;
@@ -159,7 +173,10 @@ struct ScopedFactoryRegistration {
         : previous(format::registered_factory()) {
         format::register_plugin(factory);
     }
-    ~ScopedFactoryRegistration() { format::register_plugin(previous); }
+    ~ScopedFactoryRegistration() {
+        format::register_plugin(previous);
+        RtInstrumentProcessor::while_restoring = nullptr;
+    }
     format::ProcessorFactory previous;
 };
 
@@ -177,6 +194,17 @@ AudioStreamBasicDescription make_float_format(double sample_rate,
     fmt.mChannelsPerFrame = channels;
     fmt.mBitsPerChannel = 32;
     return fmt;
+}
+
+// What a host sends in a block that is skipped, and what must survive it.
+template <class Unit> void send_skipped_events(Unit& unit) {
+    REQUIRE(unit.MIDIEvent(0x80, 60, 0, 5) == noErr);
+    REQUIRE(unit.MIDIEvent(0x91, 62, 0, 6) == noErr); // a note-off by velocity 0
+    REQUIRE(unit.MIDIEvent(0xB0, 64, 0, 7) == noErr);
+    REQUIRE(unit.MIDIEvent(0x90, 70, 100, 8) == noErr); // these two are dropped
+    REQUIRE(unit.MIDIEvent(0xB0, 1, 99, 9) == noErr);
+    REQUIRE(unit.MIDIEvent(0xB2, 123, 0, 10) == noErr);
+    REQUIRE(unit.MIDIEvent(0xB2, 120, 0, 11) == noErr);
 }
 
 }  // namespace
@@ -314,11 +342,23 @@ TEST_CASE("AU v2 instrument delivers MusicDeviceSysEx to the audio processor",
     REQUIRE(std::equal(performance_dump.begin(), performance_dump.end(),
                        g_last_rt_processor->observed_sysex.begin()));
 
+    // The longest message taken in still arrives whole.
+    std::vector<UInt8> longest(1024, 0x05);
+    longest.front() = 0xF0;
+    longest.back() = 0xF7;
+    REQUIRE(instrument.SysEx(longest.data(), static_cast<UInt32>(longest.size())) == noErr);
+    REQUIRE(instrument.Render(flags, timestamp, kFrames) == noErr);
+    REQUIRE(g_last_rt_processor->observed_sysex_size == longest.size());
+    REQUIRE(
+        std::equal(longest.begin(), longest.end(), g_last_rt_processor->observed_sysex.begin()));
+
     std::vector<UInt8> oversized(1025, 0x03);
     oversized.front() = 0xF0;
     oversized.back() = 0xF7;
+    REQUIRE(instrument.refused_sysex_count() == 0);
     REQUIRE(instrument.SysEx(oversized.data(), static_cast<UInt32>(oversized.size())) ==
             kAudio_ParamError);
+    REQUIRE(instrument.refused_sysex_count() == 1);
 
     // A full lock-free mailbox must fail closed as well; success cannot mean
     // that a patch was silently dropped.
@@ -328,7 +368,71 @@ TEST_CASE("AU v2 instrument delivers MusicDeviceSysEx to the audio processor",
     }
     REQUIRE(instrument.SysEx(valid_dump.data(), static_cast<UInt32>(valid_dump.size())) ==
             kAudio_ParamError);
+    REQUIRE(instrument.refused_sysex_count() == 2);
     REQUIRE(instrument.Render(flags, timestamp, kFrames) == noErr);
+
+    instrument.DoCleanup();
+}
+
+TEST_CASE("AU v2 instrument keeps the note-offs of a block skipped by a restore",
+          "[au][au-v2][instrument][state][skipped]") {
+    ScopedFactoryRegistration registration(create_rt_instrument);
+    constexpr UInt32 kFrames = 256;
+    format::au::PulpAUInstrument instrument(nullptr);
+    instrument.CreateElements();
+    REQUIRE(instrument.GetOutput(0)->SetStreamFormat(make_float_format(48000.0, 2)) == noErr);
+    UInt32 max_frames = kFrames;
+    REQUIRE(instrument.DispatchSetProperty(kAudioUnitProperty_MaximumFramesPerSlice,
+                                           kAudioUnitScope_Global, 0, &max_frames,
+                                           sizeof(max_frames)) == noErr);
+    REQUIRE(instrument.DoInitialize() == noErr);
+    AudioUnitRenderActionFlags flags = 0;
+    AudioTimeStamp timestamp{};
+    timestamp.mFlags = kAudioTimeStampSampleTimeValid;
+    REQUIRE(instrument.Render(flags, timestamp, kFrames) == noErr);
+    REQUIRE(instrument.Render(flags, timestamp, kFrames) == noErr);
+    REQUIRE(g_last_rt_processor != nullptr);
+
+    RtInstrumentProcessor::while_restoring = [&] {
+        g_last_rt_processor->seen_midi_count = 99; // untouched by a skipped block
+        for (int block = 0; block < 2; ++block) {
+            send_skipped_events(instrument);
+            OSStatus status = noErr;
+            {
+                pulp::test::ScopedRtProcessProbe probe;
+                status = instrument.Render(flags, timestamp, kFrames);
+            }
+            REQUIRE(status == noErr);
+        }
+        REQUIRE(g_last_rt_processor->seen_midi_count == 99);
+    };
+    CFPropertyListRef saved = nullptr;
+    REQUIRE(instrument.SaveState(&saved) == noErr);
+    REQUIRE(instrument.RestoreState(saved) == noErr);
+    CFRelease(saved);
+
+    // Ahead of the next block's own events, even one for the same key.
+    REQUIRE(instrument.MIDIEvent(0x90, 60, 100, 0) == noErr);
+    std::size_t allocations = 0;
+    OSStatus status = noErr;
+    {
+        pulp::test::ScopedRtProcessProbe probe;
+        status = instrument.Render(flags, timestamp, kFrames);
+        allocations = probe.allocation_count();
+    }
+    REQUIRE(status == noErr);
+    REQUIRE(allocations == 0);
+    const std::vector<std::array<std::uint8_t, 3>> expected{{{0x80, 60, 0}},  {{0xB0, 64, 0}},
+                                                            {{0x81, 62, 0}},  {{0xB2, 123, 0}},
+                                                            {{0xB2, 120, 0}}, {{0x90, 60, 100}}};
+    REQUIRE(g_last_rt_processor->seen_midi_count == expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        CAPTURE(i);
+        REQUIRE(g_last_rt_processor->seen_midi[i].bytes == expected[i]);
+        REQUIRE(g_last_rt_processor->seen_midi[i].offset == 0);
+    }
+    REQUIRE(instrument.Render(flags, timestamp, kFrames) == noErr);
+    REQUIRE(g_last_rt_processor->seen_midi_count == 0); // once only
 
     instrument.DoCleanup();
 }

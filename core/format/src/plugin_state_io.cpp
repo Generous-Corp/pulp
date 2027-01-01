@@ -3,9 +3,11 @@
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/assert.hpp>
 #include <pulp/runtime/exceptions.hpp>
+#include <pulp/runtime/log.hpp>
 #include <pulp/state/store.hpp>
 #include <choc/memory/choc_Endianness.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -81,14 +83,50 @@ void clone_schema(const state::StateStore& source, state::StateStore& dest) {
 struct ParsedBlob {
     std::span<const uint8_t> store_blob;
     std::span<const uint8_t> plugin_blob;
+    bool store_is_newer = false;
 };
 
-std::vector<uint8_t> safe_serialize_plugin_state(const Processor& processor) noexcept {
+constexpr std::size_t kStoreEntrySize = 8;
+
+/// Says that the store is newer than the payload saved beside it by repeating
+/// the store's last entry. StateStore never writes one ID twice, and every
+/// release that reads the repeat sets the same value again.
+void mark_store_newer(std::vector<uint8_t>& store_blob) {
+    const auto count = choc::memory::readLittleEndian<uint32_t>(store_blob.data() + 8);
+    if (count == 0)
+        return;
+    store_blob.resize(store_blob.size() - 4); // the CRC
+    const std::vector<uint8_t> last(store_blob.end() - kStoreEntrySize, store_blob.end());
+    store_blob.insert(store_blob.end(), last.begin(), last.end());
+    choc::memory::writeLittleEndian(store_blob.data() + 8, count + 1);
+    append_u32(store_blob, crc32(store_blob));
+}
+
+bool store_marked_newer(std::span<const uint8_t> store_blob) {
+    if (store_blob.size() < 12 + 2 * kStoreEntrySize + 4 || // header, entries, CRC
+        !has_magic(store_blob, kStateStoreMagic))
+        return false;
+    const auto last = store_blob.last(kStoreEntrySize + 4).first(kStoreEntrySize);
+    const auto before = store_blob.last(2 * kStoreEntrySize + 4).first(kStoreEntrySize);
+    return std::equal(last.begin(), last.end(), before.begin());
+}
+
+/// Null when the author's code threw, which an empty payload does not mean.
+std::shared_ptr<const std::vector<uint8_t>>
+try_serialize_plugin_state(const Processor& processor) noexcept {
     PULP_TRY {
-        return processor.serialize_plugin_state();
-    } PULP_CATCH_ALL {
-        return {};
+        return std::make_shared<const std::vector<uint8_t>>(processor.serialize_plugin_state());
     }
+    PULP_CATCH_ALL {
+        return nullptr;
+    }
+}
+
+/// plugin_state_payload(), but null when the author's code threw.
+std::shared_ptr<const std::vector<uint8_t>> try_plugin_state_payload(const Processor& processor) {
+    if (auto published = processor.published_plugin_state_snapshot())
+        return published;
+    return try_serialize_plugin_state(processor);
 }
 
 bool safe_deserialize_plugin_state(Processor& processor,
@@ -311,12 +349,12 @@ bool parse_blob(std::span<const uint8_t> bytes,
     parsed.store_blob = bytes.subspan(kEnvelopeHeaderSize, sizes.store_size);
     parsed.plugin_blob = bytes.subspan(kEnvelopeHeaderSize + sizes.store_size,
                                        sizes.plugin_size);
+    parsed.store_is_newer = store_marked_newer(parsed.store_blob);
     return true;
 }
 
 bool restore_previous_state(const std::vector<uint8_t>& store_blob,
-                            const std::vector<uint8_t>& plugin_blob,
-                            state::StateStore& store,
+                            const std::vector<uint8_t>* plugin_blob, state::StateStore& store,
                             Processor& processor) {
     const bool store_restored = store.deserialize(store_blob);
     PULP_ASSERT(store_restored, "StateStore rollback must succeed");
@@ -324,7 +362,12 @@ bool restore_previous_state(const std::vector<uint8_t>& store_blob,
         return false;
     }
 
-    const bool plugin_restored = safe_deserialize_plugin_state(processor, plugin_blob);
+    // The processor could not say what it held. An empty payload would mean
+    // "reset to defaults" and wipe it, so leave the processor as it is.
+    if (!plugin_blob)
+        return false;
+
+    const bool plugin_restored = safe_deserialize_plugin_state(processor, *plugin_blob);
     // Author restore code may reject or throw for both the requested payload
     // and the rollback payload. Never turn that into a host-process abort; the
     // StateStore has still been restored and the adapter reports failure.
@@ -491,10 +534,11 @@ std::vector<uint8_t> serialize(const state::StateStore& store,
     return serialize(store, processor, StoreLayout::full);
 }
 
-std::vector<uint8_t> serialize(const state::StateStore& store, const Processor& processor,
-                               StoreLayout layout) {
-    auto published = processor.published_plugin_state_snapshot();
-    auto plugin_blob = published ? *published : safe_serialize_plugin_state(processor);
+namespace {
+
+std::vector<uint8_t> wrap_state(const state::StateStore& store, const Processor& processor,
+                                StoreLayout layout, const std::vector<uint8_t>& plugin_blob,
+                                bool store_is_newer = false) {
     std::vector<uint8_t> store_blob;
     if (layout == StoreLayout::processor_owned_when_declared && !plugin_blob.empty() &&
         processor.plugin_state_carries_parameters()) {
@@ -509,9 +553,11 @@ std::vector<uint8_t> serialize(const state::StateStore& store, const Processor& 
     if (plugin_blob.empty()) {
         return store_blob;
     }
+    if (store_is_newer)
+        mark_store_newer(store_blob);
 
-    const auto max_u32 = static_cast<std::size_t>(std::numeric_limits<uint32_t>::max());
-    if (store_blob.size() > max_u32 || plugin_blob.size() > max_u32) {
+    const std::size_t limit = detail::max_section_bytes.load(std::memory_order_relaxed);
+    if (store_blob.size() > limit || plugin_blob.size() > limit) {
         return {};
     }
 
@@ -529,15 +575,25 @@ std::vector<uint8_t> serialize(const state::StateStore& store, const Processor& 
     return out;
 }
 
-std::shared_ptr<const std::vector<uint8_t>> plugin_state_payload(const Processor& processor) {
-    if (auto published = processor.published_plugin_state_snapshot()) {
-        return published;
-    }
-    return std::make_shared<const std::vector<uint8_t>>(safe_serialize_plugin_state(processor));
+} // namespace
+
+std::vector<uint8_t> serialize(const state::StateStore& store, const Processor& processor,
+                               StoreLayout layout) {
+    return wrap_state(store, processor, layout, *plugin_state_payload(processor));
 }
 
-bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint8_t> plugin_blob,
-                       state::StateStore& store, Processor& processor) {
+std::shared_ptr<const std::vector<uint8_t>> plugin_state_payload(const Processor& processor) {
+    if (auto payload = try_plugin_state_payload(processor))
+        return payload;
+    return std::make_shared<const std::vector<uint8_t>>();
+}
+
+namespace {
+
+/// A payload may set parameters. When the store is newer than the payload, the
+/// store is applied again after it, whatever the processor declares.
+bool restore_parts(std::span<const uint8_t> store_blob, std::span<const uint8_t> plugin_blob,
+                   bool store_is_newer, state::StateStore& store, Processor& processor) {
     state::StateStore probe;
     clone_schema(store, probe);
     if (!probe.deserialize(store_blob)) {
@@ -545,21 +601,27 @@ bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint
     }
 
     const auto previous_store_blob = store.serialize();
-    const auto previous_plugin_blob = safe_serialize_plugin_state(processor);
+    const auto previous_plugin_blob = try_serialize_plugin_state(processor);
 
     if (!store.deserialize(store_blob)) {
-        restore_previous_state(previous_store_blob, previous_plugin_blob,
-                               store, processor);
+        restore_previous_state(previous_store_blob, previous_plugin_blob.get(), store, processor);
         return false;
     }
 
-    if (safe_deserialize_plugin_state(processor, plugin_blob)) {
+    if (safe_deserialize_plugin_state(processor, plugin_blob) &&
+        (!store_is_newer || store.deserialize(store_blob))) {
         return true;
     }
 
-    restore_previous_state(previous_store_blob, previous_plugin_blob,
-                           store, processor);
+    restore_previous_state(previous_store_blob, previous_plugin_blob.get(), store, processor);
     return false;
+}
+
+} // namespace
+
+bool deserialize_parts(std::span<const uint8_t> store_blob, std::span<const uint8_t> plugin_blob,
+                       state::StateStore& store, Processor& processor) {
+    return restore_parts(store_blob, plugin_blob, false, store, processor);
 }
 
 bool deserialize(std::span<const uint8_t> bytes, state::StateStore& store, Processor& processor) {
@@ -568,7 +630,305 @@ bool deserialize(std::span<const uint8_t> bytes, state::StateStore& store, Proce
     if (!parse_blob(bytes, parsed, migrated_storage)) {
         return false;
     }
-    return deserialize_parts(parsed.store_blob, parsed.plugin_blob, store, processor);
+    return restore_parts(parsed.store_blob, parsed.plugin_blob, parsed.store_is_newer, store,
+                         processor);
+}
+
+namespace {
+void log_given_up() {
+    runtime::log_warn("State: the plug-in has changed since it refused its saved state, "
+                      "so that state is no longer kept");
+}
+} // namespace
+
+std::shared_ptr<const StateKeeper::Snapshot> StateKeeper::capture(const state::StateStore& store,
+                                                                  const Processor& processor) {
+    return std::make_shared<const Snapshot>(
+        Snapshot{store.serialize(), try_plugin_state_payload(processor)});
+}
+
+void StateKeeper::start() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    used_.store(false, std::memory_order_relaxed);
+    baseline_.reset();
+    provisional_baseline_.reset();
+    refused_.reset();
+    last_good_.reset();
+    window_opened_ = false;
+    refused_load_ = 0;
+    dirty_pending_from_restore_ = false;
+}
+
+void StateKeeper::window_opening(const state::StateStore& store, const Processor& processor) {
+    window_probing(store, processor);
+    window_opened();
+}
+
+void StateKeeper::window_probing(const state::StateStore& store, const Processor& processor) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (baseline_ || provisional_baseline_ || used_.load(std::memory_order_relaxed))
+            return;
+    }
+    auto now = capture(store, processor);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!baseline_ && !provisional_baseline_)
+        provisional_baseline_ = std::move(now);
+}
+
+void StateKeeper::window_opened() noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!baseline_)
+        baseline_ = std::move(provisional_baseline_);
+    else
+        provisional_baseline_.reset();
+    window_opened_ = true;
+}
+
+void StateKeeper::window_probe_cancel() noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    provisional_baseline_.reset();
+}
+
+void StateKeeper::change_reported(bool from_restore) {
+    bool gave_up = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        // A report raised before the active restore has refused its bytes
+        // belongs to that restore. Once this restore has recorded a refusal,
+        // a later report is a real edit even before the Loading scope ends.
+        if (loads_running_ != 0 && (!refused_ || refused_load_ != loads_begun_))
+            return;
+        if (from_restore && refused_ && dirty_pending_from_restore_ && processor_ &&
+            !processor_->state_dirty_since_mark())
+            dirty_pending_from_restore_ = false;
+        else if (refused_)
+            gave_up = forget_refused();
+        else
+            used_.store(true, std::memory_order_relaxed);
+    }
+    if (gave_up)
+        log_given_up();
+}
+
+bool StateKeeper::edited_since_refusal(const Processor& processor) const {
+    return processor.state_dirty_pending() &&
+           (!dirty_pending_from_restore_ || processor.state_dirty_since_mark());
+}
+
+bool StateKeeper::forget_refused() {
+    used_.store(true, std::memory_order_relaxed);
+    baseline_.reset();
+    provisional_baseline_.reset();
+    refused_load_ = 0;
+    dirty_pending_from_restore_ = false;
+    return std::exchange(refused_, nullptr) != nullptr;
+}
+
+StateKeeper::Loading::Loading(StateKeeper& keeper, const state::StateStore& store,
+                              const Processor& processor)
+    : keeper_(keeper) {
+    untouched_ = keeper.untouched(store, processor);
+    std::lock_guard<std::mutex> lock(keeper.mutex_);
+    holding_ = keeper.refused_ != nullptr;
+    begun_ = ++keeper.loads_begun_;
+    ++keeper.loads_running_;
+    keeper.processor_ = &processor;
+}
+
+StateKeeper::Loading::~Loading() {
+    std::lock_guard<std::mutex> lock(keeper_.mutex_);
+    --keeper_.loads_running_;
+}
+
+bool StateKeeper::untouched(const state::StateStore& store, const Processor& processor,
+                            std::shared_ptr<const Snapshot>* observed) {
+    std::shared_ptr<const Snapshot> before;
+    bool holding = false;
+    bool gave_up = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        before = baseline_;
+        holding = refused_ != nullptr;
+        if (holding && edited_since_refusal(processor))
+            gave_up = forget_refused();
+    }
+    if (gave_up) {
+        log_given_up();
+        return false;
+    }
+    if (!holding) {
+        if (used_.load(std::memory_order_relaxed) || processor.state_dirty_pending())
+            return false;
+        for (const auto& param : store.all_params()) {
+            if (store.get_value(param.id) != param.range.default_value)
+                return false;
+        }
+    }
+    if (!before)
+        return true;
+
+    const auto now = capture(store, processor);
+    if (observed)
+        *observed = now;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        bool same_payload = !now->payload;
+        if (now->payload && before->payload)
+            same_payload = *now->payload == *before->payload;
+        // Not known until now, and there is nothing in it that a refused state
+        // could replace, unless the user emptied it.
+        const bool first_known_empty =
+            holding && now->payload && !before->payload && now->payload->empty() && !window_opened_;
+        if (now->store == before->store && (same_payload || first_known_empty)) {
+            // Without a payload, changes made in the window can no longer be
+            // ruled out, so its own data must win once it can say what that is.
+            if (((!now->payload && !holding) || first_known_empty) && baseline_ == before)
+                baseline_ = now;
+            return true;
+        }
+        if (baseline_ == before)
+            gave_up = forget_refused();
+    }
+    if (gave_up)
+        log_given_up();
+    return false;
+}
+
+StateKeeper::Save StateKeeper::prepare_save(const state::StateStore& store,
+                                            const Processor& processor) {
+    Save out;
+    bool gave_up = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        // The adapter may not have delivered a pending dirty edge yet. Check
+        // it before copying refused_ so a post-refusal edit cannot be saved
+        // as the rejected bytes.
+        if (refused_ && edited_since_refusal(processor))
+            gave_up = forget_refused();
+    }
+    if (gave_up)
+        log_given_up();
+    std::uint64_t begun = 0;
+    bool loading = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        out.refused = refused_;
+        begun = loads_begun_;
+        loading = loads_running_ != 0;
+    }
+    if (out.refused) {
+        std::shared_ptr<const Snapshot> comparison;
+        if (untouched(store, processor, &comparison))
+            return out;
+        out.refused.reset();
+        if (comparison && comparison->payload)
+            out.payload = comparison->payload;
+    }
+
+    if (!out.payload)
+        out.payload = try_plugin_state_payload(processor);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (out.payload) {
+            // Read beside a load, it can be of the state before it or half of
+            // the new one.
+            if (!loading && begun == loads_begun_)
+                last_good_ = out.payload;
+            return out;
+        }
+        out.payload = last_good_;
+    }
+    out.payload_is_older = true;
+    if (out.payload) {
+        runtime::log_warn("State: the plug-in failed to save its own data; "
+                          "its last good data was saved with the current parameters");
+    } else {
+        runtime::log_warn("State: the plug-in failed to save its own data; "
+                          "only its parameters were saved");
+        out.payload = std::make_shared<const Bytes>();
+    }
+    return out;
+}
+
+std::vector<uint8_t> StateKeeper::save(const state::StateStore& store, const Processor& processor,
+                                       StoreLayout layout) {
+    const auto state = prepare_save(store, processor);
+    if (state.refused)
+        return state.refused->bytes;
+    return wrap(state, store, processor, layout);
+}
+
+std::vector<uint8_t> StateKeeper::wrap(const Save& state, const state::StateStore& store,
+                                       const Processor& processor, StoreLayout layout) {
+    // An older payload does not carry the current parameters, so write them.
+    if (state.payload_is_older && !state.payload->empty())
+        return wrap_state(store, processor, StoreLayout::full, *state.payload, true);
+    return wrap_state(store, processor, state.payload_is_older ? StoreLayout::full : layout,
+                      *state.payload);
+}
+
+bool StateKeeper::load(std::span<const uint8_t> bytes, state::StateStore& store,
+                       Processor& processor, const Loading& loading, int container) {
+    ParsedBlob parsed{};
+    std::vector<uint8_t> migrated_storage;
+    if (parse_blob(bytes, parsed, migrated_storage) &&
+        restore_parts(parsed.store_blob, parsed.plugin_blob, parsed.store_is_newer, store,
+                      processor)) {
+        accepted(parsed.plugin_blob);
+        return true;
+    }
+    refused(bytes, store, processor, loading, container);
+    return false;
+}
+
+void StateKeeper::accepted(std::span<const uint8_t> payload) {
+    auto good = std::make_shared<const Bytes>(payload.begin(), payload.end());
+    bool gave_up = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        gave_up = forget_refused();
+        last_good_ = std::move(good);
+    }
+    if (gave_up)
+        log_given_up();
+}
+
+void StateKeeper::accepted_without_payload() {
+    bool gave_up = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        gave_up = forget_refused();
+    }
+    if (gave_up)
+        log_given_up();
+}
+
+void StateKeeper::refused(std::span<const uint8_t> bytes, const state::StateStore& store,
+                          Processor& processor, const Loading& loading, int container) {
+    if (!loading.untouched_ || !loading.keep_ || bytes.empty())
+        return;
+    // The first block may have run since the load began. The adapter holds its
+    // restore gate here, so none can start now.
+    if (!loading.holding_ && used_.load(std::memory_order_relaxed))
+        return;
+    // Untouched before the load, so a waiting report is a restore's, not an edit.
+    // Marked before the snapshot: a report raised beside it must count as an edit.
+    processor.mark_state_dirty_seen();
+    auto now = capture(store, processor);
+    auto kept =
+        std::make_shared<const Refused>(Refused{Bytes(bytes.begin(), bytes.end()), container});
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (baseline_ && !baseline_->payload)
+            now = std::make_shared<const Snapshot>(Snapshot{now->store, nullptr});
+        refused_ = std::move(kept);
+        refused_load_ = loading.begun_;
+        dirty_pending_from_restore_ = processor.state_dirty_pending();
+        baseline_ = std::move(now);
+    }
+    runtime::log_warn("State: the plug-in could not read its saved state; "
+                      "it is kept and saved unchanged until something changes");
 }
 
 } // namespace pulp::format::plugin_state_io

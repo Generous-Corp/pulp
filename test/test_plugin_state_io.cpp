@@ -1,3 +1,4 @@
+#include "support/state_keeper_scenarios.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <choc/memory/choc_Endianness.h>
@@ -62,7 +63,8 @@ public:
 
     std::vector<uint8_t> serialize_plugin_state() const override {
         ++serialize_calls;
-        if (throw_on_serialize) throw std::runtime_error("serialize");
+        if (throw_on_serialize)
+            throw std::runtime_error("serialize");
         return std::vector<uint8_t>(plugin_state.begin(), plugin_state.end());
     }
 
@@ -979,3 +981,243 @@ TEST_CASE("plugin_state_io contains author callback exceptions",
         envelope, restored.store, restored.processor));
 }
 #endif
+
+namespace {
+using Loading = pulp::format::plugin_state_io::StateKeeper::Loading;
+
+struct KeeperRig {
+    pulp::state::StateStore store;
+    pulp::test::StateKeeperProcessor processor;
+    pulp::format::plugin_state_io::StateKeeper keeper;
+    std::vector<uint8_t> song;
+
+    KeeperRig() {
+        processor.set_state_store(&store);
+        processor.define_parameters(store);
+        processor.work = "song";
+        song = pulp::format::plugin_state_io::serialize(store, processor);
+        processor.work.clear();
+    }
+    bool untouched() {
+        return Loading(keeper, store, processor).was_untouched();
+    }
+    bool load(const std::vector<uint8_t>& bytes) {
+        return keeper.load(bytes, store, processor, Loading(keeper, store, processor));
+    }
+    std::vector<uint8_t> save() {
+        return keeper.save(store, processor);
+    }
+    std::string failed_save() {
+        processor.fail_to_save = true;
+        const auto bytes = save();
+        processor.fail_to_save = false;
+        KeeperRig later;
+        REQUIRE(later.load(bytes));
+        return later.processor.work;
+    }
+};
+} // namespace
+
+TEST_CASE("StateKeeper notices what changed while a window was open before the first load",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    SECTION("nothing changed") {
+        rig.keeper.window_opening(rig.store, rig.processor);
+        CHECK_FALSE(rig.load(rig.song));
+        CHECK(rig.save() == rig.song);
+    }
+    SECTION("the plug-in's own data changed, unreported") {
+        rig.keeper.window_opening(rig.store, rig.processor);
+        rig.processor.work = "mine";
+        CHECK_FALSE(rig.untouched());
+    }
+    SECTION("the plug-in reported a change") {
+        rig.keeper.window_opening(rig.store, rig.processor);
+        rig.processor.flag_state_dirty();
+        CHECK_FALSE(rig.untouched());
+    }
+    SECTION("a parameter moved") {
+        rig.keeper.window_opening(rig.store, rig.processor);
+        rig.processor.set_amount(4.0f);
+        CHECK_FALSE(rig.untouched());
+    }
+    SECTION("the plug-in could not say what changed until later") {
+        rig.keeper.window_opening(rig.store, rig.processor);
+        rig.processor.work = "mine";
+        rig.processor.fail_to_save = true;
+        rig.processor.during_load = [&] { rig.processor.fail_to_save = false; };
+        CHECK_FALSE(rig.load(rig.song));
+        CHECK(rig.save() != rig.song);
+    }
+}
+
+TEST_CASE("StateKeeper does not take a payload read beside a load for the last good one",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.keeper.rendering();
+    rig.processor.work = "old";
+    rig.save();
+    SECTION("the load is taken") {
+        {
+            Loading loading(rig.keeper, rig.store, rig.processor);
+            rig.save();
+            REQUIRE(rig.keeper.load(rig.song, rig.store, rig.processor, loading));
+            rig.processor.work = "half";
+            rig.save();
+            rig.processor.work = "song";
+        }
+        CHECK(rig.failed_save() == "song");
+    }
+    SECTION("the load is refused") {
+        rig.processor.refused = "song";
+        rig.processor.during_load = [&] {
+            const auto real = std::exchange(rig.processor.work, "half");
+            rig.save();
+            rig.processor.work = real;
+        };
+        CHECK_FALSE(rig.load(rig.song));
+        CHECK(rig.failed_save() == "old");
+    }
+}
+
+TEST_CASE("StateKeeper notices a block that ran after a load began",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    {
+        Loading loading(rig.keeper, rig.store, rig.processor);
+        REQUIRE(loading.was_untouched());
+        rig.keeper.rendering();
+        rig.processor.work = "mine";
+        CHECK_FALSE(rig.keeper.load(rig.song, rig.store, rig.processor, loading));
+    }
+    CHECK(rig.save() != rig.song);
+}
+
+TEST_CASE("StateKeeper drops a refusal when a dirty report follows it during the load",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    {
+        Loading loading(rig.keeper, rig.store, rig.processor);
+        REQUIRE(loading.was_untouched());
+        REQUIRE_FALSE(rig.keeper.load(rig.song, rig.store, rig.processor, loading));
+        rig.keeper.change_reported();
+    }
+    CHECK(rig.save() != rig.song);
+}
+
+TEST_CASE("StateKeeper remembers dirty reports without refused bytes",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    if (GENERATE(false, true))
+        REQUIRE_FALSE(rig.load({}));
+    rig.keeper.change_reported();
+    CHECK_FALSE(rig.untouched());
+    rig.processor.refused = "song";
+    REQUIRE_FALSE(rig.load(rig.song));
+    CHECK(rig.save() != rig.song);
+}
+
+TEST_CASE("StateKeeper keeps the last of two refused states",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    CHECK_FALSE(rig.load(rig.song));
+    const std::vector<uint8_t> damaged{'P', 'L', 'S', 'T', 1};
+    CHECK_FALSE(rig.load(damaged));
+    CHECK(rig.save() == damaged);
+}
+
+TEST_CASE("StateKeeper keeps a refused state when the plug-in can save again but has nothing",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    rig.processor.fail_to_save = true;
+    SECTION("nothing happened") {
+        CHECK_FALSE(rig.load(rig.song));
+        rig.processor.fail_to_save = false;
+        CHECK(rig.save() == rig.song);
+        CHECK(rig.save() == rig.song);
+        // Known from here on, so anything new in it wins.
+        rig.processor.work = "mine";
+        CHECK(rig.save() != rig.song);
+    }
+    SECTION("a parameter moved") {
+        CHECK_FALSE(rig.load(rig.song));
+        rig.processor.fail_to_save = false;
+        rig.processor.set_amount(4.0f);
+        CHECK(rig.save() != rig.song);
+    }
+    SECTION("a window was opened after the refusal") {
+        CHECK_FALSE(rig.load(rig.song));
+        rig.keeper.window_opening(rig.store, rig.processor);
+        rig.processor.fail_to_save = false;
+        CHECK(rig.save() != rig.song);
+    }
+    SECTION("a window was opened before the load") {
+        rig.keeper.window_opening(rig.store, rig.processor);
+        CHECK_FALSE(rig.load(rig.song));
+        rig.processor.fail_to_save = false;
+        CHECK(rig.save() != rig.song);
+    }
+}
+
+TEST_CASE("StateKeeper reuses the payload captured while checking a changed refusal",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    REQUIRE_FALSE(rig.load(rig.song));
+    CHECK(rig.save() == rig.song);
+    rig.processor.work = "mine";
+    rig.processor.throw_after_serialize = rig.processor.saves + 1;
+    const auto saved = rig.save();
+    KeeperRig reopened;
+    REQUIRE(reopened.load(saved));
+    CHECK(reopened.processor.work == "mine");
+}
+
+TEST_CASE("plugin_state_io restores current parameters after an older payload that sets them",
+          "[format][plugin-state][state-keeper][owned-state]") {
+    const pulp::test::PayloadSetsAmount payload(GENERATE(false, true));
+    const bool failed = GENERATE(false, true);
+    KeeperRig rig;
+    rig.processor.set_amount(2.5f); // the payload rounds it to 2
+    REQUIRE_FALSE(rig.save().empty());
+    rig.processor.fail_to_save = failed;
+    KeeperRig later;
+    REQUIRE(pulp::format::plugin_state_io::deserialize(rig.save(), later.store, later.processor));
+    CHECK(later.processor.amount() == (failed ? 2.5f : 2.0f));
+}
+
+TEST_CASE("plugin_state_io keeps the whole 32-bit length range and reports what exceeds it",
+          "[format][plugin-state][state-keeper]") {
+    namespace io = pulp::format::plugin_state_io;
+    KeeperRig rig;
+    auto large = rig.song;
+    large[15] |= 0x80; // 2 GiB more than there is
+    CHECK(io::inspect_restore_blob(large).status ==
+          io::RestoreDiagnosticStatus::payload_size_mismatch);
+    CHECK_FALSE(rig.load(large));
+
+    rig.processor.work = std::string(100, 'w');
+    const auto restore =
+        pulp::runtime::make_scope_guard([] { io::detail::max_section_bytes.store(UINT32_MAX); });
+    io::detail::max_section_bytes.store(100);
+    CHECK_FALSE(rig.save().empty());
+    io::detail::max_section_bytes.store(99);
+    CHECK(rig.save().empty());
+}
+
+TEST_CASE("StateKeeper cancels an unsuccessful provisional window probe",
+          "[format][plugin-state][state-keeper]") {
+    KeeperRig rig;
+    rig.processor.refused = "song";
+    rig.processor.fail_to_save = true;
+    rig.keeper.window_probing(rig.store, rig.processor);
+    rig.keeper.window_probe_cancel();
+    rig.processor.fail_to_save = false;
+    REQUIRE_FALSE(rig.load(rig.song));
+    CHECK(rig.save() == rig.song);
+}

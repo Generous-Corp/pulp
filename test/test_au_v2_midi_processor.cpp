@@ -8,6 +8,7 @@
 // here — an inactive output bus that makes `process()` never run, a MIDI queue
 // that never drains, a sample offset dropped on the floor.
 
+#include "support/state_keeper_au_host.hpp"
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/format/au_v2_midi_processor.hpp>
@@ -24,7 +25,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -108,6 +111,18 @@ public:
         }
     }
 
+    // A restore that meets a render, the way a host makes one: the hook renders
+    // from inside deserialize_plugin_state(), so that block must be skipped.
+    static inline std::function<void()> while_restoring;
+    std::vector<std::uint8_t> serialize_plugin_state() const override {
+        return while_restoring ? std::vector<std::uint8_t>{1} : std::vector<std::uint8_t>{};
+    }
+    bool deserialize_plugin_state(std::span<const std::uint8_t>) override {
+        if (while_restoring)
+            while_restoring();
+        return true;
+    }
+
     int process_calls = 0;
     format::ProcessMode last_process_mode = format::ProcessMode::Realtime;
     std::size_t seen_output_channels = 99;
@@ -131,6 +146,7 @@ struct ScopedFactoryRegistration {
     }
     ~ScopedFactoryRegistration() {
         format::register_plugin(previous);
+        TransposeProcessor::while_restoring = nullptr;
         g_live_processor = nullptr;
     }
     format::ProcessorFactory previous;
@@ -227,6 +243,17 @@ struct LiveMidiProcessor {
 
     format::au::PulpAUMidiProcessor unit;
 };
+
+// What a host sends in a block that is skipped, and what must survive it.
+template <class Unit> void send_skipped_events(Unit& unit) {
+    REQUIRE(unit.MIDIEvent(0x80, 60, 0, 5) == noErr);
+    REQUIRE(unit.MIDIEvent(0x91, 62, 0, 6) == noErr); // a note-off by velocity 0
+    REQUIRE(unit.MIDIEvent(0xB0, 64, 0, 7) == noErr);
+    REQUIRE(unit.MIDIEvent(0x90, 70, 100, 8) == noErr); // these two are dropped
+    REQUIRE(unit.MIDIEvent(0xB0, 1, 99, 9) == noErr);
+    REQUIRE(unit.MIDIEvent(0xB2, 123, 0, 10) == noErr);
+    REQUIRE(unit.MIDIEvent(0xB2, 120, 0, 11) == noErr);
+}
 
 }  // namespace
 
@@ -367,6 +394,68 @@ TEST_CASE("AU v2 MIDI processor round-trips SysEx",
     REQUIRE(g_capture.packets.size() == 1);
     REQUIRE(g_capture.packets[0].bytes ==
             std::vector<std::uint8_t>(payload.begin(), payload.end()));
+}
+
+// Cut short, a SysEx would reach the plug-in and the next one without its F7.
+TEST_CASE("AU v2 MIDI processor passes a long SysEx whole or refuses it",
+          "[au][au-v2][midi-processor][sysex]") {
+    ScopedFactoryRegistration registration;
+    LiveMidiProcessor live;
+    const auto message = [](std::size_t size) {
+        std::vector<std::uint8_t> bytes(size, 0x11);
+        bytes.front() = 0xF0;
+        bytes.back() = 0xF7;
+        return bytes;
+    };
+    for (const std::size_t size : {408, 512, 600, 1024}) {
+        CAPTURE(size);
+        const auto sent = message(size);
+        g_capture.packets.clear();
+        REQUIRE(live.unit.SysEx(sent.data(), static_cast<UInt32>(sent.size())) == noErr);
+        REQUIRE(live.render() == noErr);
+        std::vector<std::uint8_t> got;
+        for (const auto& packet : g_capture.packets) {
+            REQUIRE(packet.bytes.size() <= 256);
+            got.insert(got.end(), packet.bytes.begin(), packet.bytes.end());
+        }
+        REQUIRE(got == sent);
+    }
+    const auto too_long = message(1025);
+    g_capture.packets.clear();
+    REQUIRE(live.unit.refused_sysex_count() == 0);
+    REQUIRE(live.unit.SysEx(too_long.data(), static_cast<UInt32>(too_long.size())) != noErr);
+    REQUIRE(live.unit.refused_sysex_count() == 1);
+    REQUIRE(live.render() == noErr);
+    REQUIRE(g_capture.packets.empty());
+}
+
+// A full queue refuses the next message; the ones already in it arrive whole.
+TEST_CASE("AU v2 MIDI processor refuses a SysEx when too many are waiting",
+          "[au][au-v2][midi-processor][sysex]") {
+    ScopedFactoryRegistration registration;
+    LiveMidiProcessor live;
+    std::vector<std::uint8_t> sent;
+    std::vector<std::uint8_t> message(1024);
+    message.front() = 0xF0;
+    message.back() = 0xF7;
+    for (int i = 0; i < 32; ++i) {
+        CAPTURE(i);
+        std::fill(message.begin() + 1, message.end() - 1, static_cast<std::uint8_t>(i));
+        REQUIRE(live.unit.SysEx(message.data(), static_cast<UInt32>(message.size())) == noErr);
+        sent.insert(sent.end(), message.begin(), message.end());
+    }
+    REQUIRE(live.unit.refused_sysex_count() == 0);
+    REQUIRE(live.unit.SysEx(message.data(), static_cast<UInt32>(message.size())) != noErr);
+    REQUIRE(live.unit.refused_sysex_count() == 1);
+
+    REQUIRE(live.render() == noErr);
+    std::vector<std::uint8_t> got;
+    for (const auto& packet : g_capture.packets)
+        got.insert(got.end(), packet.bytes.begin(), packet.bytes.end());
+    REQUIRE(got == sent);
+
+    // The queue has room again.
+    REQUIRE(live.unit.SysEx(message.data(), static_cast<UInt32>(message.size())) == noErr);
 }
 
 // CoreMIDI packet lists are expected time-ordered, but short messages and SysEx
@@ -622,6 +711,42 @@ TEST_CASE("AU v2 MIDI processor round-trips its state through an AU preset",
     CFRelease(saved);
 }
 
+// A block that meets a state restore is skipped, and its MIDI is gone from the
+// queue by then. The note-offs in it must still arrive, or their notes hang.
+TEST_CASE("AU v2 MIDI processor keeps the note-offs of a block skipped by a restore",
+          "[au][au-v2][midi-processor][state][skipped]") {
+    ScopedFactoryRegistration registration;
+    LiveMidiProcessor live;
+    TransposeProcessor::while_restoring = [&] {
+        for (int block = 0; block < 2; ++block) {
+            send_skipped_events(live.unit);
+            REQUIRE(live.render() == noErr);
+        }
+    };
+    CFPropertyListRef saved = nullptr;
+    REQUIRE(live.unit.SaveState(&saved) == noErr);
+    const int calls = g_live_processor->process_calls;
+    REQUIRE(live.unit.RestoreState(saved) == noErr);
+    CFRelease(saved);
+    REQUIRE(g_live_processor->process_calls == calls);
+    REQUIRE(g_capture.packets.empty());
+
+    // Ahead of the next block's own events, even one for the same key.
+    REQUIRE(live.unit.MIDIEvent(0x90, 60, 100, 0) == noErr);
+    REQUIRE(live.render() == noErr);
+    std::vector<std::uint8_t> got;
+    for (const auto& packet : g_capture.packets) {
+        REQUIRE(packet.timestamp == 0);
+        got.insert(got.end(), packet.bytes.begin(), packet.bytes.end());
+    }
+    REQUIRE(got == std::vector<std::uint8_t>{0x80, 60, 0, 0xB0, 64, 0, 0x81, 62, 0, 0xB2, 123, 0,
+                                             0xB2, 120, 0, 0x90, 60, 100});
+
+    g_capture.packets.clear();
+    REQUIRE(live.render() == noErr);
+    REQUIRE(g_capture.packets.empty()); // once only
+}
+
 // A MIDI processor that delays events (a quantizer, a humanizer with lookahead)
 // reports that latency so the host can compensate.
 TEST_CASE("AU v2 MIDI processor reports its latency in seconds",
@@ -804,4 +929,20 @@ TEST_CASE("AU v2 MIDI processor announces the plug-in's bundle once, before defi
     }
     CHECK(g_midi_processor_announced_at_define_parameters == 1);
     CHECK(midi_processor_announcements_of("com.pulp.test.au-midi-processor") == 1);
+}
+
+TEST_CASE("AU v2 MIDI processor state keeps saved work through a failed save and a refused load",
+          "[au][au-v2][midi-processor][state][state-keeper]") {
+    pulp::test::StateKeeperProcessor::category = pulp::format::PluginCategory::MidiEffect;
+    const auto previous = pulp::format::registered_factory();
+    pulp::format::register_plugin(pulp::test::create_state_keeper_processor);
+    struct Reset {
+        pulp::format::ProcessorFactory previous;
+        ~Reset() {
+            pulp::format::register_plugin(previous);
+            pulp::test::StateKeeperProcessor::category = pulp::format::PluginCategory::Effect;
+        }
+    } reset{previous};
+    using Host = pulp::test::StateKeeperAuHost<pulp::format::au::PulpAUMidiProcessor>;
+    pulp::test::check_state_keeper([] { return std::make_unique<Host>(); });
 }

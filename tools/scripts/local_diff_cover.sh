@@ -57,6 +57,10 @@
 
 set -euo pipefail
 
+# As in gates.sh: `pulp` commands started by tests must not ask GitHub for the
+# latest release.
+export PULP_UPDATE_CHECK_DISABLED=1
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 CONFIG_JSON="${REPO_ROOT}/tools/scripts/coverage_config.json"
