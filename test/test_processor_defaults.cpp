@@ -1783,8 +1783,7 @@ TEST_CASE("Arming one opted-out monitor keeps another monitor's recorded read",
     CHECK(second.read_while_opted_out());
 }
 
-// The host-track value type, its string sanitizer, and delivery through
-// Processor. Each format adapter's own suite covers its delivery.
+// Host-track values, sanitizers, and Processor delivery.
 namespace host_track_tests {
 
 using namespace pulp;
@@ -1825,8 +1824,7 @@ TEST_CASE("host strings are made safe", "[format][host-track]") {
     // C0, DEL, C1 and the line separator go; NUL ends the string.
     CHECK(sanitize_host_string("a\x01\t\n\x7F\xC2\x85\xE2\x80\xA8z") == "az");
     CHECK(sanitize_host_string(std::string_view("ab\0cd", 5)) == "ab");
-    // Bad input becomes U+FFFD: stray continuation, overlong, encoded
-    // surrogate, past U+10FFFF, truncated sequence.
+    // Invalid UTF-8 becomes U+FFFD.
     const std::string bad = "\xEF\xBF\xBD";
     CHECK(sanitize_host_string("\x80") == bad);
     CHECK(sanitize_host_string("\xC0\xAF") == bad);
@@ -1852,7 +1850,6 @@ TEST_CASE("UTF-16 host strings convert, surrogates included", "[format][host-tra
     CHECK(convert({u'a', char16_t{0xD800}, u'b'}) == "a" + bad + "b");
     CHECK(convert({char16_t{0xDC00}}) == bad);
     CHECK(convert({u'a', char16_t{0xD83E}}) == "a" + bad);
-    // A pair split by the unit limit is a lone high surrogate.
     const std::u16string pair = u"\U0001F941";
     CHECK(sanitize_host_string_utf16(pair.data(), 1) == bad);
     CHECK(convert({u'a', u'\u0001', u'b', u'\0', u'c'}) == "ab");
@@ -1863,7 +1860,6 @@ TEST_CASE("a processor the host has told nothing reports nothing", "[format][hos
     Plain processor;
     CHECK(processor.host_track_info().empty());
     CHECK_FALSE(processor.host_track_info().name.has_value());
-    // "Not provided" and "provided as empty" stay apart.
     REQUIRE(processor.set_host_track_info(named("")));
     REQUIRE(processor.host_track_info().name.has_value());
     CHECK(processor.host_track_info().name->empty());
@@ -1876,7 +1872,6 @@ TEST_CASE("track changes reach the processor and subscribers once", "[format][ho
     CHECK(processor.host_track_info().name == "Break");
 
     auto subscription = processor.subscribe_host_track_info([&](const HostTrackInfo& info) {
-        // The processor was told first and the getter already agrees.
         CHECK(processor.seen.back() == info);
         CHECK(processor.host_track_info() == info);
         heard.push_back(info.name.value_or("-"));
@@ -1921,8 +1916,7 @@ TEST_CASE("a subscriber may unsubscribe or publish from its callback", "[format]
     CHECK(first_calls == 1);
     CHECK(later == std::vector<std::string>{"a", "b"});
 
-    // A newer value published mid-delivery replaces the older one for the
-    // listeners not yet called.
+    // A newer value replaces the older one for remaining listeners.
     later.clear();
     other.reset();
     auto rename = processor.subscribe_host_track_info([&](const HostTrackInfo& info) {
@@ -1945,9 +1939,7 @@ TEST_CASE("a track subscription may outlive its processor", "[format][host-track
     subscription.reset();
 }
 
-// A host may deliver off the main thread while the editor is closing. Once
-// reset() returns, the editor may be freed, so no callback may still be running.
-// `subscribe` gets the callback body; `publish` makes the host deliver.
+// reset() finishes off-thread callbacks before the editor can be freed.
 template <typename Subscribe, typename Publish>
 bool reset_waits_for_running_callback(Subscribe subscribe, Publish publish) {
     std::mutex mutex;
@@ -1960,7 +1952,6 @@ bool reset_waits_for_running_callback(Subscribe subscribe, Publish publish) {
         std::unique_lock<std::mutex> lock(mutex);
         entered = true;
         changed.notify_all();
-        // Stay inside long enough for a reset() that does not wait to return.
         changed.wait_for(lock, std::chrono::milliseconds(200), [&] { return reset_returned; });
         finished = true;
     });
@@ -2014,15 +2005,13 @@ TEST_CASE("host callbacks on two threads may unsubscribe each other",
         std::thread other([&] { processor.set_host_name("Logic Pro"); });
         processor.set_host_track_info(named("Break"));
         other.join();
-        // Whichever ran first removed the other.
         REQUIRE(calls == 1);
     }
 }
 
 TEST_CASE("destroying a processor frees its subscribers' captures without a lock held",
           "[format][host-track][host-name]") {
-    // A capture may use another processor's host information as it goes away.
-    // The other thread is left behind if that deadlocks, so it owns what it uses.
+    // A capture may read another processor during its own destruction.
     struct Shared {
         Plain other;
         std::promise<std::string> seen;
@@ -2059,7 +2048,6 @@ TEST_CASE("the processor hears the newest host value last from two threads",
         void on_host_name_changed(const std::string& name) override {
             record(name);
         }
-        // "old" stays inside long enough for a "new" that does not wait to overtake it.
         void record(const std::string& value) {
             std::unique_lock<std::mutex> lock(mutex);
             entered = true;

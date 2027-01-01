@@ -3,9 +3,8 @@
 /// @file host_track_info.hpp
 /// What the host says about the track (channel strip) a plug-in sits on.
 ///
-/// Every field is optional. An empty optional means the host did not report
-/// that fact through this format; an engaged optional holding an empty string
-/// or `false` is something the host did say. Adapters never fill in defaults.
+/// Every field is optional: disengaged means unreported, while an empty
+/// string or `false` is reported. Adapters never fill defaults.
 ///
 /// Read it with `Processor::host_track_info()`, or be told with
 /// `Processor::on_host_track_info_changed()` or
@@ -26,9 +25,8 @@ namespace pulp::format {
 /// are cut on a code point boundary.
 inline constexpr std::size_t kMaxHostTrackStringBytes = 512;
 
-/// A track colour: 8-bit channels, straight (not premultiplied) alpha.
-/// Neither VST3 (`ColorSpec`, ARGB) nor CLAP (`clap_color_t`) names a colour
-/// space, so treat the values as sRGB.
+/// 8-bit sRGB channels with straight alpha. VST3 and CLAP leave colour
+/// space unspecified.
 struct HostTrackColor {
     std::uint8_t red = 0;
     std::uint8_t green = 0;
@@ -68,10 +66,8 @@ struct HostTrackInfo {
     friend bool operator==(const HostTrackInfo&, const HostTrackInfo&) = default;
 };
 
-/// Make a host-supplied byte string safe to show and to store: each invalid
-/// UTF-8 sequence becomes U+FFFD, control characters (C0, DEL, C1) and the
-/// line and paragraph separators are removed, the text ends at the first NUL,
-/// and the result is at most `max_bytes` long.
+/// Sanitize host UTF-8: replace invalid sequences, remove controls and line
+/// separators, stop at NUL, and bound the result to `max_bytes`.
 std::string sanitize_host_string(std::string_view text,
                                  std::size_t max_bytes = kMaxHostTrackStringBytes);
 
@@ -84,12 +80,10 @@ namespace detail {
 struct HostTrackInfoState;
 }
 
-/// Keeps one `subscribe_host_track_info()` callback registered. Destroying or
-/// resetting it removes the callback, first waiting for a call that is running
-/// on another thread, so what the callback uses may be freed afterwards. A
-/// callback may reset any subscription of the same processor, its own included.
-/// It must not wait for another thread, which could be the one resetting. The
-/// subscription may outlive the processor.
+/// Registers one callback. Reset waits for calls on another thread, so
+/// captured state can then be freed. A callback may reset any subscription
+/// on this processor, but must not wait for another thread. Subscriptions
+/// may outlive the processor.
 class [[nodiscard]] HostTrackInfoSubscription {
   public:
     HostTrackInfoSubscription() = default;
