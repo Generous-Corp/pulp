@@ -326,22 +326,25 @@ TEST_CASE("Forge CharacterDelay bake produces its default repeat",
     CHECK(std::abs(repeat_sample - 16800) <= 96);
 }
 
-TEST_CASE("Forge tape delay starts at the first baked time without a warm-up",
+TEST_CASE("Forge delay starts at the first baked time without a warm-up",
           "[forge][character-delay][catalog][initial-time]") {
-    DirectDelay delay(catalog::make_character_delay_node(Character::tape));
-    FixedParamView params;
-    // Only time changes. A fresh instance and a reset with targets already
-    // published must produce the same stereo tape motion, sample for sample.
-    for (float time_ms : {250.0f, 500.0f}) {
-        CAPTURE(time_ms);
-        params.set(catalog::kTimeMs, time_ms);
-        const auto first = deterministic_render(delay, params);
-        delay.type.reset(delay.instance);
-        const auto reference = deterministic_render(delay, params);
-        REQUIRE(std::any_of(reference.begin(), reference.end(),
-                            [](float sample) { return std::abs(sample) > 0.01f; }));
-        CHECK((first == reference));
-        delay.type.reset(delay.instance);
+    // Only time changes. Compare with the same character, including all its
+    // modulation, when the same time was already known at reset.
+    for (const auto& mode : kRealizations) {
+        CAPTURE(mode.type_id);
+        DirectDelay delay(catalog::make_character_delay_node(mode.character, mode.tier));
+        FixedParamView params;
+        for (float time_ms : {250.0f, 500.0f}) {
+            CAPTURE(time_ms);
+            params.set(catalog::kTimeMs, time_ms);
+            const auto first = deterministic_render(delay, params);
+            delay.type.reset(delay.instance);
+            const auto reference = deterministic_render(delay, params);
+            REQUIRE(std::any_of(reference.begin(), reference.end(),
+                                [](float sample) { return std::abs(sample) > 0.01f; }));
+            CHECK((first == reference));
+            delay.type.reset(delay.instance);
+        }
     }
 }
 
