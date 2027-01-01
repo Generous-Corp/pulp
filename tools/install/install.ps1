@@ -433,6 +433,11 @@ function Add-PulpUserPath($Key, [string]$Directory) {
     }
     $Search = if ($Kind -eq 'ExpandString') { [Environment]::ExpandEnvironmentVariables($Raw) } else { [string]$Raw }
     if ([StringComparer]::Ordinal.Equals((Add-PulpPathEntry $Search $Directory), $Search)) { return $false }
+    # A folder may be named %NAME%. This value type would expand that name.
+    if ($Kind -eq 'ExpandString' -and [Environment]::ExpandEnvironmentVariables($Directory) -cne $Directory) {
+        Write-Warning "Windows would expand part of $Directory in the user PATH. Leaving it unchanged. Use the full command below."
+        return $false
+    }
     $Value = if ($Raw) { "$Directory;$Raw" } else { $Directory }
     $Key.SetValue("Path", $Value, $Kind)
     return $true
