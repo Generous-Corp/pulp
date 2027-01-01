@@ -664,6 +664,8 @@ target_include_directories(pulp-test-cli-upgrade-install PRIVATE ${CMAKE_SOURCE_
 target_compile_definitions(pulp-test-cli-upgrade-install PRIVATE
     PULP_REPO_ROOT="${CMAKE_SOURCE_DIR}")
 target_link_libraries(pulp-test-cli-upgrade-install PRIVATE Catch2::Catch2WithMain)
+pulp_test_spawns(pulp-test-cli-upgrade-install NONE
+    REASON "names process APIs only as text to search for in the CLI sources")
 catch_discover_tests(pulp-test-cli-upgrade-install)
 
 # Release-archive checksum verifier shared by `pulp upgrade` and
