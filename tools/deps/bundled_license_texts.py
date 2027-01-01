@@ -83,8 +83,13 @@ def source_address(remote: str, commit: str, path: str) -> str:
 def read_source(address: str) -> str:
     if on_github(address):
         parts = urllib.parse.urlsplit(address)
-        return download(parts._replace(netloc="raw.githubusercontent.com",
-                                       path=parts.path.replace("/blob/", "/", 1)).geturl()).decode()
+        match = re.fullmatch(r"/([^/]+/[^/]+)/blob/([^/]+/[^/].*)", parts.path)
+        if match is None:
+            raise ValueError("expected a GitHub blob path with an owner, repository, ref and file")
+        repository, pinned_file = match.groups()
+        raw_address = parts._replace(netloc="raw.githubusercontent.com",
+                                     path=f"/{repository}/{pinned_file}").geturl()
+        return download(raw_address).decode()
     return base64.b64decode(download(address + "?format=TEXT")).decode()
 
 
