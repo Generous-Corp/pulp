@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cli_command_inventory import extract_rust_commands_from_main as extract_rust_commands
+from cli_sync_check import extract_yaml_commands
 
 
 # ── Constants ────────────────────────────────────────────────────────────
@@ -69,8 +70,39 @@ OFFLINE_ABILITY_FILES = (
     "audio/validate-loudness.yaml",
     "graph/catalog.yaml",
     "graph/render.yaml",
+    "music/drum-hit.yaml",
     "music/rules-check.yaml",
 )
+
+CLI_ROUTE_REQUIREMENTS = {
+    "audio render": (
+        ("tools/cli/cmd_audio.cpp", r'if\s*\(args\[0\]\s*==\s*"render"\)\s*\{\s*return\s+cmd_audio_render\('),
+    ),
+    "audio validate doctor": (
+        ("tools/cli/cmd_audio.cpp", r'if\s*\(args\[0\]\s*==\s*"validate"\)\s*\{\s*return\s+cmd_audio_validate\('),
+        ("tools/cli/cmd_audio_validate.cpp", r'if\s*\(verb\s*==\s*"doctor"\)\s*return\s+run_doctor\(tail\)'),
+        ("tools/cli/cmd_audio_validate.cpp", r'if\s*\(std::any_of\(args\.begin\(\),\s*args\.end\(\),\s*loudness_option\)\)\s*return\s+run_loudness\(args\)'),
+    ),
+    "graph catalog": (
+        ("tools/cli/cmd_graph.cpp", r'if\s*\(op\s*==\s*"catalog"\)\s*\{\s*std::cout\s*<<\s*pulp::host::GraphPatchCatalog\{\}\.to_json\(\)'),
+    ),
+    "graph render": (
+        ("tools/cli/cmd_graph.cpp", r'if\s*\(op\s*==\s*"render"\)\s*return\s+render_graph\('),
+    ),
+    "music drum hit": (
+        ("tools/cli/cmd_music.cpp", r'if\s*\(args\[0\]\s*==\s*"drum"\s*&&\s*args\.size\(\)\s*>=\s*2\s*&&\s*args\[1\]\s*==\s*"hit"\)\s*return\s+cmd_music_drum_hit\(args\)'),
+    ),
+    "music rules check": (
+        ("tools/cli/cmd_music.cpp", r'if\s*\(args\[0\]\s*==\s*"rules"\s*&&\s*args\.size\(\)\s*>=\s*2\s*&&\s*args\[1\]\s*==\s*"check"\)\s*return\s+cmd_music_rules_check\(args\)'),
+    ),
+}
+
+CLI_TOP_LEVEL_HANDLERS = {"audio": "cmd_audio", "graph": "cmd_graph", "music": "cmd_music"}
+MCP_HANDLERS = {
+    "pulp_audio_render": ("handle_audio_render", "tools/mcp/mcp_audio_tools.cpp"),
+    "pulp_audio_validate": ("handle_audio_validate", "tools/mcp/mcp_audio_tools.cpp"),
+    "pulp_graph": ("pulp_mcp::handle_graph", "tools/mcp/mcp_tools.cpp"),
+}
 
 
 # ── Repo helpers ─────────────────────────────────────────────────────────
@@ -171,12 +203,15 @@ def extract_mcp_tools(mcp_cpp: Path) -> set[str]:
 
 def check_offline_abilities(repo: Path) -> list[str]:
     """Check documented offline command coverage without claiming broker authority."""
-    if not (repo / "docs" / "status" / "cli-commands.yaml").exists():
+    # Small extractor fixtures do not carry the complete command inventory.
+    # A source checkout with command help or a CLI reference must carry it.
+    if not any((repo / path).exists() for path in (
+        "docs/reference/cli.md", "tools/cli/cmd_audio.cpp", "tools/cli/cmd_graph.cpp"
+    )):
         return []
 
     errors: list[str] = []
     ability_root = repo / "docs" / "abilities"
-    mcp_source = (repo / "tools" / "mcp" / "pulp_mcp.cpp").read_text()
     expected = set(OFFLINE_ABILITY_FILES)
     actual = {str(path.relative_to(ability_root)) for path in ability_root.glob("*/*.yaml")}
     for missing in sorted(expected - actual):
@@ -189,6 +224,49 @@ def check_offline_abilities(repo: Path) -> list[str]:
             return ""
         return path.read_text()
 
+    inventory_path = repo / "docs" / "status" / "cli-commands.yaml"
+    inventory_text = source_text("docs/status/cli-commands.yaml", "CLI inventory", "all")
+    inventory_commands = extract_yaml_commands(repo) if inventory_path.is_file() else set()
+    cli_commands = extract_repo_cli_commands(repo)
+    if not inventory_commands:
+        errors.append("CLI inventory is missing or empty")
+    if not cli_commands:
+        errors.append("CLI registration inventory is empty")
+    for name in sorted(cli_commands - inventory_commands):
+        errors.append(f"CLI command missing from full inventory: {name}")
+    for name in sorted(inventory_commands - cli_commands):
+        errors.append(f"inventory command has no CLI registration: {name}")
+
+    cli_entry = source_text("tools/cli/pulp_cli.cpp", "CLI command table", "all")
+    command_table = re.search(
+        r"static const Command commands\[\] = \{(.*?)\n\};", cli_entry, re.DOTALL
+    )
+    command_table_text = command_table.group(1) if command_table else ""
+    if not command_table or "return commands[i].handler(args);" not in cli_entry:
+        errors.append("CLI command table dispatch missing")
+
+    def inventory_has_route(command: str) -> bool:
+        parent, _, child = command.partition(" ")
+        block = re.search(
+            rf"^  - name: {re.escape(parent)}[ \t]*$(.*?)(?=^  - name: |\Z)",
+            inventory_text, re.MULTILINE | re.DOTALL,
+        )
+        if not block:
+            return False
+        item = "operation" if parent == "graph" else child
+        return re.search(rf"^      - name: {re.escape(item)}[ \t]*$", block.group(1), re.MULTILINE) is not None
+
+    def registered_handler(parent: str) -> bool:
+        start = re.search(rf'\{{\s*"{re.escape(parent)}"\s*,', command_table_text)
+        if not start:
+            return False
+        end = command_table_text.find("},", start.start())
+        if end < 0:
+            return False
+        row = command_table_text[start.start():end + 1]
+        return re.search(rf"\b{CLI_TOP_LEVEL_HANDLERS[parent]}\s*\}}", row) is not None
+
+    mcp_source = source_text("tools/mcp/pulp_mcp.cpp", "MCP registration", "all")
     for relative in sorted(expected & actual):
         try:
             ability = json.loads((ability_root / relative).read_text())
@@ -202,6 +280,17 @@ def check_offline_abilities(repo: Path) -> list[str]:
                 errors.append(f"{relative}: example does not call its command")
             if not ability.get("id") or not ability.get("summary") or not ability.get("intents"):
                 errors.append(f"{relative}: id, summary, and intents are required")
+            parent = command.split(" ", 1)[0]
+            if command not in CLI_ROUTE_REQUIREMENTS or parent not in CLI_TOP_LEVEL_HANDLERS:
+                errors.append(f"{relative}: command has no checked CLI route: {command}")
+            else:
+                if not registered_handler(parent):
+                    errors.append(f"{relative}: CLI command table handler missing: {parent}")
+                if not inventory_has_route(command):
+                    errors.append(f"{relative}: command missing from CLI inventory: {command}")
+                for path, route in CLI_ROUTE_REQUIREMENTS[command]:
+                    if re.search(route, source_text(path, "CLI dispatch", relative), re.DOTALL) is None:
+                        errors.append(f"{relative}: CLI subcommand dispatch missing: {command}")
             help_text = source_text(help_row["path"], "help", relative)
             if help_row["marker"] not in help_text:
                 errors.append(f"{relative}: CLI help marker missing")
@@ -213,16 +302,53 @@ def check_offline_abilities(repo: Path) -> list[str]:
                     errors.append(f"{relative}: CLI-only ruling missing")
             else:
                 name = mcp["tool"]
+                handler_spec = MCP_HANDLERS.get(name)
                 descriptor = next(
                     (line for line in mcp_source.splitlines() if f'{{"name":"{name}"' in line),
                     "",
                 )
                 if not descriptor:
                     errors.append(f"{relative}: MCP tools/list descriptor missing: {name}")
-                if f'name == "{name}"' not in mcp_source:
-                    errors.append(f"{relative}: MCP dispatch missing: {name}")
-                if mcp.get("operation") and f'"{mcp["operation"]}"' not in descriptor:
-                    errors.append(f"{relative}: MCP operation not listed: {mcp['operation']}")
+                else:
+                    match = re.search(r'R"JSON\((\{.*\}),\)JSON"', descriptor)
+                    if not match:
+                        errors.append(f"{relative}: MCP descriptor cannot be parsed: {name}")
+                    else:
+                        listed = json.loads(match.group(1))
+                        if listed.get("name") != name:
+                            errors.append(f"{relative}: MCP tools/list name mismatch: {name}")
+                        operation = mcp.get("operation")
+                        if operation and operation not in (
+                            listed.get("inputSchema", {}).get("properties", {})
+                            .get("operation", {}).get("enum", [])
+                        ):
+                            errors.append(f"{relative}: MCP operation not listed: {operation}")
+                if not handler_spec:
+                    errors.append(f"{relative}: MCP tool has no checked handler: {name}")
+                else:
+                    handler, path = handler_spec
+                    dispatch = rf'else\s+if\s*\(name\s*==\s*"{re.escape(name)}"\)\s*result\s*=\s*{re.escape(handler)}\(args_json\);'
+                    if re.search(dispatch, mcp_source) is None:
+                        errors.append(f"{relative}: MCP dispatch missing: {name}")
+                    handler_name = handler.rsplit("::", 1)[-1]
+                    handler_source = source_text(path, "MCP handler", relative)
+                    if re.search(rf"std::string\s+{handler_name}\s*\(const\s+std::string&\s+params_json\)\s*\{{", handler_source) is None:
+                        errors.append(f"{relative}: MCP operation handler missing: {handler_name}")
+                    operation = mcp.get("operation")
+                    if name == "pulp_audio_validate" and operation:
+                        branch = rf'if\s*\(operation\s*==\s*"{re.escape(operation)}"\)\s*return\s+validate_{re.escape(operation)}\(params,\s*file\);'
+                        if re.search(branch, handler_source) is None:
+                            errors.append(f"{relative}: MCP operation handler missing: {operation}")
+                    if name == "pulp_graph" and operation:
+                        if (f'op != "{operation}"' not in handler_source or
+                            "shell_quote(op)" not in handler_source or
+                            'exec_with_status(command + " 2>&1")' not in handler_source):
+                            errors.append(f"{relative}: MCP operation handler missing: {operation}")
+                        if operation == "render" and re.search(
+                            r'if\s*\(op\s*==\s*"render"\)\s*\{\s*const auto input = extract_string\(params_json, "input"\)',
+                            handler_source,
+                        ) is None:
+                            errors.append(f"{relative}: MCP render input route missing")
                 if not mcp.get("scope"):
                     errors.append(f"{relative}: MCP scope missing")
             operation_id = control.get("operation_id")

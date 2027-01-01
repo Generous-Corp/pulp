@@ -13,6 +13,7 @@ dispatch when applicable.
 | Measure a captured WAV | [Audio loudness validation](audio/validate-loudness.yaml) | CLI and `pulp_audio_validate` with `operation=loudness` |
 | Find graph nodes | [Graph catalog](graph/catalog.yaml) | CLI and `pulp_graph` with `operation=catalog` |
 | Render a saved graph | [Graph render](graph/render.yaml) | CLI file output; `pulp_graph` returns a read-only result |
+| Render one drum hit | [Drum hit](music/drum-hit.yaml) | CLI only |
 | Check a music rule file | [Music rules check](music/rules-check.yaml) | CLI only |
 
 The `control` field in each description records whether a grantable unified
