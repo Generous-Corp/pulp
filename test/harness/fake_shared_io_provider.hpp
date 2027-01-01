@@ -747,12 +747,13 @@ class FakeSharedIoProvider : public pulp::gpu_audio::detail::SharedIoArenaProvid
             std::memcpy(request.output, request.input, bytes);
             return;
         }
-        const auto values = bytes / sizeof(float);
-        for (std::size_t index = 0; index < values; ++index) {
+        // A trailing partial sample is left untouched.
+        const auto whole_bytes = bytes - bytes % sizeof(float);
+        for (std::size_t offset = 0; offset < whole_bytes; offset += sizeof(float)) {
             float sample = 0.0f;
-            std::memcpy(&sample, request.input + index * sizeof(float), sizeof(float));
+            std::memcpy(&sample, request.input + offset, sizeof(float));
             sample = sample * scale_value + bias_value;
-            std::memcpy(request.output + index * sizeof(float), &sample, sizeof(float));
+            std::memcpy(request.output + offset, &sample, sizeof(float));
         }
     }
 
