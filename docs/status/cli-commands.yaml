@@ -899,7 +899,7 @@ commands:
         description: Show what --fix would do without doing it
       - name: --versions
         kind: flag
-        description: Print CLI/SDK/Plugin version diagnostics and advisory skew warnings (always exits 0)
+        description: Report CLI, SDK and plugin versions and advisory mismatches. After a Windows CLI installation, restart MCP and check the installed tools separately from the project SDK pin.
       - name: --validators
         kind: flag
         description: Discover auval / pluginval / clap-validator across well-known paths, verify each candidate's code signature is intact (catches the "ripped out of .app bundle" signature drift that causes amfid to SIGKILL pluginval mid-run), and report ✓/✗/⚠. Exit 0 only when every validator is Healthy.
