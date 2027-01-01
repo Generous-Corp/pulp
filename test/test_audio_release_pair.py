@@ -23,6 +23,7 @@ TOOLS = ()
 COMPARE = ["audio", "validate", "compare", "a.wav", "b.wav", "--mode"]
 ARGS = dict(operation="compare", reference="a.wav", file="b.wav", tolerance=-60)
 FAKE_VERSION = "0.1.2"
+INSTALLER = Path(__file__).resolve().parents[1] / "tools" / "install" / "install.sh"
 
 
 class AudioRelease(unittest.TestCase):
@@ -112,7 +113,8 @@ class AudioRelease(unittest.TestCase):
         self.assertIn("If the Rust launcher works, run: pulp " + " ".join(install), q.stderr)
         repair = ["curl", "-fsSL", "https://www.generouscorp.com/pulp/install.sh", "|", "sh",
                   "-s", "--", "--dir=" + str(self.bin)]
-        self.assertEqual(shlex.split(q.stderr.splitlines()[-1]), repair + ["--version", self.version])
+        printed = q.stderr.splitlines()[-1]
+        self.assertEqual(shlex.split(printed), repair + ["--version=" + self.version])
         self.assertEqual(self.install_snapshot(), before)
         # An older neighbouring tool may change state even for a version query.
         self.cli.rename(self.home / self.cli.name)
@@ -130,6 +132,19 @@ class AudioRelease(unittest.TestCase):
         self.assertFalse(self.marker.exists())
         self.assertEqual(self.run_cli(command=curl).returncode, 91)
         self.assertTrue(self.marker.is_file())
+        # Run the printed line through the real installer; only its downloads are trapped.
+        self.marker.unlink()
+        curl.write_text('#!/bin/sh\ncase "$*" in *pulp/install.sh) exec cat "$INSTALLER" ;; esac\n'
+                        'printf "%s\\n" "$@" >> "$HOME/invoked"\nexit 91\n', encoding="utf-8")
+        self.env.update(PATH=f"{self.home}:/usr/bin:/bin", INSTALLER=str(INSTALLER))
+        before = self.install_snapshot()
+        q = self.run_cli("-c", printed, command="/bin/sh")
+        self.assertEqual(q.returncode, 1, q)
+        requests = [arg for arg in self.marker.read_text(encoding="utf-8").splitlines() if "://" in arg]
+        self.marker.unlink()
+        self.assertEqual(len(requests), 1, requests)
+        self.assertIn(f"/releases/download/v{self.version}/pulp-", requests[0])
+        self.assertEqual(self.install_snapshot(), before)
 
     def install_snapshot(self):
         # Include file identity as well as bytes to catch replacement with an identical copy.

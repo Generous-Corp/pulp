@@ -578,7 +578,7 @@ fn do_bump(args: &BumpArgs, env: &Env, out: &mut impl Write) -> Result<i32> {
         {
             return Err(CliError::Other(format!(
                 "pulp project bump: target SDK v{target} is newer than this pulp CLI v{cli}. \
-                 Run `pulp upgrade {target}` first, or pass --allow-cli-skew to proceed anyway.",
+                 Run `pulp upgrade --install --to {target}` first, or pass --allow-cli-skew to proceed anyway.",
                 cli = env.cli_version,
             )));
         }
@@ -2159,6 +2159,10 @@ mod tests {
         assert!(
             msg.contains("--allow-cli-skew") || msg.contains("newer than this pulp CLI"),
             "expected CLI-skew refusal, got: {msg}"
+        );
+        assert!(
+            msg.contains("`pulp upgrade --install --to 0.41.0`"),
+            "the suggested command must parse, got: {msg}"
         );
     }
 
