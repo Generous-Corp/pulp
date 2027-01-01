@@ -127,14 +127,9 @@ HttpResponse perform(const HttpRequest& request, const std::string& ca_pem) {
     try {
         httplib::Client client(base);
         if (scheme == "https") {
-            // Keep chain verification on for an IP-literal host. Without a
-            // verifier httplib's mbedTLS backend drops to VERIFY_NONE for an
-            // IP host (it has no hostname to pin), the handshake records no
-            // verify flags, and the post-handshake check passes vacuously, so
-            // any self-signed certificate carrying the IP in its SAN is
-            // accepted. With a verifier installed the backend runs the chain
-            // check and reports the result per certificate; accepting exactly
-            // the backend's verdict restores the hostname-URL behavior.
+            // The vendored httplib checks the chain for an IP-literal host too.
+            // Accepting exactly its per-certificate verdict keeps that check
+            // in place even if a replaced httplib.h drops the local change.
             client.set_server_certificate_verifier(
                 [](const httplib::tls::VerifyContext& context) { return context.preverify_ok; });
         }

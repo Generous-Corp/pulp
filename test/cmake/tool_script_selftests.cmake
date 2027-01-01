@@ -126,6 +126,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME deps-audit-extra-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/deps/test_audit_extra.py")
     set_tests_properties(deps-audit-extra-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    add_test(NAME deps-drift-report-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/deps/test_drift_report.py")
+    set_tests_properties(deps-drift-report-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME deps-audit-vellum-drift-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/deps/test_audit_vellum_drift.py" "${CMAKE_SOURCE_DIR}/pulp.lock")
     set_tests_properties(deps-audit-vellum-drift-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120

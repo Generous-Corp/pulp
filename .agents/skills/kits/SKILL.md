@@ -93,9 +93,14 @@ Developer notes:
   Exit 1 means the peak difference exceeded the example limit of −60 dBFS.
   Exit 2 means the comparison was unavailable. For `version-mismatch`, run
   `pulp doctor --versions --json` before drawing conclusions about the kit.
+  If a CLI archive fails its version check, keep the kit's SDK pin and
+  retry the installation with the complete release for this platform.
 - Signed `node-pack` kits must not claim iOS/AUv3 support.
 
 ## Agent Workflow
+
+To check a captured kit example, use `pulp audio validate list` to find
+WAV checks without loading the kit or starting a host.
 
 1. Search only local roots with `pulp kit search` when discovery is needed; do not treat results like curated `pulp add` packages.
 2. Validate or inspect the kit. If the result is `lane: content` or `kind: content-pack`, switch to the `pulp content` workflow before preview/install.

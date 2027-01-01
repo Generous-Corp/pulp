@@ -99,19 +99,16 @@ struct CliProjectRoot {
         }
         if (const char* home = std::getenv("PULP_HOME"))
             previous_home = home;
-        set_home((temp.path / "home").string());
+        set_env("PULP_HOME", (temp.path / "home").string());
+        // The fixture builds into its own `build` folder.
+        if (const char* build = std::getenv("PULP_BUILD_DIR"))
+            previous_build = build;
+        set_env("PULP_BUILD_DIR", "");
     }
 
     ~CliProjectRoot() {
-        if (previous_home) {
-            set_home(*previous_home);
-        } else {
-#if defined(_WIN32)
-            _putenv_s("PULP_HOME", "");
-#else
-            unsetenv("PULP_HOME");
-#endif
-        }
+        restore("PULP_HOME", previous_home);
+        restore("PULP_BUILD_DIR", previous_build);
     }
 
     CliProjectRoot(const CliProjectRoot&) = delete;
@@ -120,16 +117,27 @@ struct CliProjectRoot {
     const std::filesystem::path& path() const { return temp.path; }
 
   private:
-    static void set_home(const std::string& value) {
+    static void set_env(const char* name, const std::string& value) {
 #if defined(_WIN32)
-        _putenv_s("PULP_HOME", value.c_str());
+        _putenv_s(name, value.c_str());
 #else
-        setenv("PULP_HOME", value.c_str(), 1);
+        setenv(name, value.c_str(), 1);
 #endif
+    }
+
+    static void restore(const char* name, const std::optional<std::string>& value) {
+#if !defined(_WIN32)
+        if (!value) {
+            unsetenv(name);
+            return;
+        }
+#endif
+        set_env(name, value.value_or(""));
     }
 
     TempDir temp;
     std::optional<std::string> previous_home;
+    std::optional<std::string> previous_build;
 };
 
 // What the real `pulp audio compare` prints when the opt-in Audio Quality Lab
