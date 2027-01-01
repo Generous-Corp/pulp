@@ -293,9 +293,7 @@ TEST_CASE("ReloadableShell serializes host facts with the initial logic handoff"
         while (!start.load(std::memory_order_acquire))
             std::this_thread::yield();
         for (int i = 0; i < 500; ++i) {
-            format::HostTrackInfo info;
-            info.name = std::to_string(i);
-            shell.set_host_track_info(std::move(info));
+            shell.set_host_track_info(format::HostTrackInfo{.name = std::to_string(i)});
         }
     });
     format::PrepareContext ctx;

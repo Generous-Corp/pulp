@@ -18,6 +18,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -433,8 +434,7 @@ TEST_CASE("AUv3 concurrent context setters publish the latest call",
         const IMP original = method_getImplementation(setter);
         dispatch_semaphore_t entered = dispatch_semaphore_create(0);
         dispatch_semaphore_t resume = dispatch_semaphore_create(0);
-        // Stall the earlier call inside the superclass setter. Its later return
-        // must not give it a newer publication ticket than the second call.
+        // Stall the earlier call inside the superclass setter.
         IMP delayed = imp_implementationWithBlock(^(id self, NSString* name) {
           if ([name isEqualToString:@"Old"]) {
               dispatch_semaphore_signal(entered);
@@ -459,7 +459,7 @@ TEST_CASE("AUv3 concurrent context setters publish the latest call",
             [NSThread sleepForTimeInterval:0.01];
         const bool second_entered = tickets->load() >= first_ticket + 2;
         dispatch_semaphore_signal(resume);
-        dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+        if (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) std::abort();
         method_setImplementation(setter, original);
         imp_removeBlock(delayed);
         dispatch_release(group);
