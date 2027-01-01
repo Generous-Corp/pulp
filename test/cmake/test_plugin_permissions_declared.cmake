@@ -210,7 +210,16 @@ foreach(_platform macos ios)
         _refused_on("${_platform}-${_usage}-semicolon" "${_platform}"
             "PERMISSIONS microphone local-network MICROPHONE_USAGE Record LOCAL_NETWORK_USAGE Discover ${_usage} \"one;PERMISSIONS;microphone\""
             "${_usage} cannot contain")
+        # The same sentence hidden behind a later clean one is refused as well.
+        _refused_on("${_platform}-${_usage}-semicolon-first" "${_platform}"
+            "${_usage} \"one;PERMISSIONS;microphone\" ${_usage} Clean"
+            "${_usage} cannot contain")
+        _refused_on("${_platform}-${_usage}-twice" "${_platform}"
+            "${_usage} One ${_usage} Two" "${_usage} is given twice")
     endforeach()
+    _refused_on("${_platform}-keyword-in-list" "${_platform}"
+        "MICROPHONE_USAGE Record SOURCES \"extra.cpp;PERMISSIONS;microphone\""
+        "PERMISSIONS must be an argument of its own")
 endforeach()
 
 set(_PERM_AU_PLIST "<plist version=\"1.0\"><dict/></plist>\n")

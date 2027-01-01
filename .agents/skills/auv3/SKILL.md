@@ -801,10 +801,12 @@ The full recipe is in `tools/scripts/sign-notarize-auv3-mac.sh`.
 plug-in. See [Permissions](../../../docs/reference/cmake.md#permissions). A
 written entitlements file does nothing until the bundle is signed with it.
 
-Read usage sentences in their own `cmake_parse_arguments(PARSE_ARGV ...)` pass
-and reject semicolons before processing permissions: expanding `${ARGN}` first
-can turn sentence text into recognized keywords. Parse everything else from
-`${ARGN}`, so a quoted list such as `FORMATS "${formats}"` still splits. When patching a template before
+Call `_pulp_permissions_check_arguments()` before parsing. It reads every original
+argument, and refuses a usage sentence with a semicolon, a repeated usage keyword
+and a permission keyword inside a quoted list: expanding `${ARGN}` would turn that
+text into recognized keywords. A `PARSE_ARGV` pass is not enough, because it keeps
+only the last occurrence. Other quoted lists such as `FORMATS "${formats}"` still
+split. When patching a template before
 `configure_file`, register the original in `CMAKE_CONFIGURE_DEPENDS`; tracking
 only the generated copy can leave a revoked entitlement in incremental output.
 

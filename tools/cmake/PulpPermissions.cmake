@@ -87,17 +87,39 @@ function(_pulp_permissions_usage_entries target platform indent out)
     set(${out} "${_xml}" PARENT_SCOPE)
 endfunction()
 
-# A usage sentence with a semicolon would split when the caller's arguments are
-# parsed, and its tail could be read as further keywords. Callers read the two
-# sentences unsplit with PARSE_ARGV and pass them here before anything else.
-function(_pulp_permissions_check_usage context microphone_usage local_network_usage)
-    foreach(_usage IN ITEMS microphone_usage local_network_usage)
-        if("${${_usage}}" MATCHES ";")
-            string(TOUPPER "${_usage}" _argument)
-            message(FATAL_ERROR "${context}: ${_argument} cannot contain ';'")
-        endif()
-    endforeach()
-endfunction()
+# Check a public helper's original arguments before ${ARGN} splits them. A usage
+# sentence with a semicolon, or a permission keyword inside a quoted list, would
+# otherwise become further keywords. This is a macro so that ${ARGV<n>} names the
+# calling function's arguments. Every occurrence is checked, not only the last.
+#   _pulp_permissions_check_arguments(<context> <first index> ${ARGC})
+macro(_pulp_permissions_check_arguments context first count)
+    set(_perm_seen "")
+    set(_perm_index ${first})
+    while(_perm_index LESS ${count})
+        set(_perm_argument "${ARGV${_perm_index}}")
+        math(EXPR _perm_index "${_perm_index} + 1")
+        foreach(_perm_keyword IN ITEMS PERMISSIONS MICROPHONE_USAGE
+                LOCAL_NETWORK_USAGE AU_SANDBOX_DECLARATION)
+            if(NOT _perm_keyword IN_LIST _perm_argument)
+                continue()
+            endif()
+            if(_perm_argument MATCHES ";")
+                message(FATAL_ERROR
+                    "${context}: ${_perm_keyword} must be an argument of its own, "
+                    "not part of a quoted list")
+            endif()
+            if(_perm_keyword MATCHES "_USAGE$")
+                if(_perm_index LESS ${count} AND "${ARGV${_perm_index}}" MATCHES ";")
+                    message(FATAL_ERROR "${context}: ${_perm_keyword} cannot contain ';'")
+                endif()
+                if(_perm_keyword IN_LIST _perm_seen)
+                    message(FATAL_ERROR "${context}: ${_perm_keyword} is given twice")
+                endif()
+                list(APPEND _perm_seen "${_perm_keyword}")
+            endif()
+        endforeach()
+    endwhile()
+endmacro()
 
 # Validate a declaration and record it for the format helpers. Always called, so
 # a reconfigure that drops PERMISSIONS also drops the recorded values.
