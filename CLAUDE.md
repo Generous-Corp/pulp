@@ -1078,10 +1078,10 @@ for the real guidance. If nothing here fits, say so — then hand-roll.
 **audio** — prove what the audio actually did
 - A render clicks or drops out and you need the sample, the host block that rendered it, and the work inside that block -- or per-block time against the deadline -- from one command. → `tools/audio/glitch_trace.py`
 - Decide whether a DSP change made a sound WORSE — and at which timestamp. *(needs install)* → `python -m quality_lab.cli compare`
-- Render a plugin bundle offline — no DAW, no audio device — to a WAV + metrics. → `pulp audio render`
+- Render a plugin bundle offline to a WAV and metrics. A mismatched installed pulp-cpp returns exit 2 before plugin load. → `pulp audio render`
 - Look at a sample window of a WAV — waveform/spectrum — as JSON or PNG. → `pulp audio scope`
 - Look at a file's spectrum over time as a PNG an agent can read — never to measure or gate. → `pulp audio spectrogram`
-- Measure transfer phase and group delay, paired-file latency evidence, modeled alias folds, modulation sidebands or loudness (integrated LUFS, separately gated LRA, sample peak and true peak). Summarize and compare WAVs. MCP pulp_audio_validate supports phase, latency, aliasing, sidebands, loudness and compare. → `pulp audio validate doctor wet.wav`
+- Measure transfer phase and group delay, paired-file latency evidence, modeled alias folds, modulation sidebands or loudness (integrated LUFS, separately gated LRA, sample peak and true peak). Summarize and compare WAVs. MCP pulp_audio_validate supports phase, latency, aliasing, sidebands, loudness and compare. A mismatched installed pulp-cpp returns exit 2. Restart MCP and check the installed launcher with pulp doctor --versions --json. → `pulp audio validate doctor wet.wav`
 - Look at a file's envelope and where it clips, as a PNG — never to measure or gate. → `pulp audio waveform`
 - Check a built .clap against host-visible contracts without a DAW - scan cost, parameter echo, missing input ports, state round trip. → `tools/audio/clap-conformance/run.sh`
 - Validate complete matched GPU-audio trial captures and summarize their declared CPU, latency, transfer, and disposition evidence. → `tools/scripts/gpu_audio_p4_evidence.py`

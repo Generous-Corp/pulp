@@ -54,12 +54,12 @@ TEST_CASE("native version probes preserve a pending upgrade for the next command
     REQUIRE_FALSE(version_probe.timed_out);
     REQUIRE(version_probe.exit_code == 0);
     constexpr std::string_view sdk_prefix = "Pulp SDK version: ";
-    const auto sdk_start = version_probe.stdout_output.find(sdk_prefix);
-    REQUIRE(sdk_start != std::string::npos);
-    const auto sdk_value_start = sdk_start + sdk_prefix.size();
-    const auto sdk_end = version_probe.stdout_output.find_first_of("\r\n", sdk_value_start);
+    REQUIRE(version_probe.stdout_output.starts_with(sdk_prefix));
+    const auto sdk_end = version_probe.stdout_output.find_first_of("\r\n");
     REQUIRE(sdk_end != std::string::npos);
-    const auto sdk = version_probe.stdout_output.substr(sdk_value_start, sdk_end - sdk_value_start);
+    const auto sdk_line = version_probe.stdout_output.substr(0, sdk_end);
+    const auto sdk = sdk_line.substr(sdk_prefix.size());
+    REQUIRE_FALSE(sdk.empty());
     const auto marker = home / "pending-upgrade";
     const auto pending = "{\"version\":\"" + sdk + "\",\"staged_at\":1,\"binary\":\"\"}\n";
     const auto binary = home / pulp_binary().filename();
@@ -72,7 +72,7 @@ TEST_CASE("native version probes preserve a pending upgrade for the next command
         const auto probe = exec(binary.string(), {"version"}, 30000);
         REQUIRE_FALSE(probe.timed_out);
         REQUIRE(probe.exit_code == 0);
-        CHECK(probe.stdout_output.find("Pulp SDK version: " + sdk) != std::string::npos);
+        CHECK(probe.stdout_output.substr(0, probe.stdout_output.find_first_of("\r\n")) == sdk_line);
         CHECK(probe.stderr_output.empty());
         CHECK(read_file(marker) == pending);
         CHECK(read_file(tombstone) == "old binary");

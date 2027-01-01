@@ -338,6 +338,15 @@ if(PULP_BUILD_TESTS)
     set_tests_properties(rust-cli-build-edge-selftest PROPERTIES
         LABELS "rust")
 
+    # The installed launcher, native audio engine and stdio server form one
+    # measurement path. Exercise their release layout outside the source tree.
+    add_test(NAME pulp-audio-release-pair COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/test/test_audio_release_pair.py"
+        "${_pulp_rs_dest_bin}" "$<TARGET_FILE:pulp-cli>" "$<TARGET_FILE:pulp-mcp>")
+    set_tests_properties(pulp-audio-release-pair PROPERTIES
+        LABELS "audio;cli;rust;mcp" TIMEOUT 120
+        PULP_SELECT_WITH_TARGETS "pulp-rust-cli;pulp-cli;pulp-mcp")
+
     # This is the installed user-facing CLI (unlike the C++ pulp-cpp delegate).
     # Keep its bytes inside the Product B absence boundary after cargo stages it.
     add_test(NAME control-product-b-rust-cli-absence COMMAND ${Python3_EXECUTABLE}
