@@ -2404,7 +2404,9 @@ compiled down to a typed `capability-unavailable` profile issue instead.
 If you must use `std::system` (e.g. you genuinely need shell features) and the
 command begins with a quoted path, wrap the ENTIRE command in one extra pair of
 double quotes (`command = "\"" + command + "\"";`) so `cmd` strips exactly that
-pair and runs the remainder verbatim.
+pair and runs the remainder verbatim. `popen` has the same rule: `exec_output`
+adds the pair itself (`shell_command_line` in `tools/cli/shell_quote.cpp`), so
+pass it the plain command.
 
 **Binary-command delegation must bypass `cmd.exe` on Windows (2026-08-02):**
 `delegate_to_build_binary` forwards user-controlled arguments, including URLs
