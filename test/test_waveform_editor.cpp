@@ -1143,7 +1143,8 @@ TEST_CASE("WaveformSnapResolver rejects implicit boundary snaps from out-of-rang
 TEST_CASE("WaveformEditor captures default and optional detail pictures",
           "[view][waveform_editor][render]") {
     const char* proof_dir = std::getenv("PULP_WAVEFORM_PROOF_DIR");
-    if (!proof_dir) return;
+    if (!proof_dir)
+        return;
 
     WaveformEditor editor;
     editor.set_bounds({0, 0, 960, 240});
@@ -1179,8 +1180,8 @@ static bool has_visible_hour_peak(WaveformEditor& editor) {
     RecordingCanvas canvas;
     editor.paint(canvas);
     for (const auto& command : canvas.commands()) {
-        if (command.type == DrawCommand::Type::stroke_line &&
-            command.f[0] > 8.0f && std::abs(command.f[0] - command.f[2]) < 0.1f &&
+        if (command.type == DrawCommand::Type::stroke_line && command.f[0] > 8.0f &&
+            std::abs(command.f[0] - command.f[2]) < 0.1f &&
             std::abs(command.f[1] - command.f[3]) > 10.0f)
             return true;
     }
@@ -1191,7 +1192,8 @@ TEST_CASE("WaveformEditor measures first and full picture for an hour file",
           "[view][waveform_editor][render]") {
     const char* file = std::getenv("PULP_WAVEFORM_HOUR_FILE");
     const char* proof_dir = std::getenv("PULP_WAVEFORM_PROOF_DIR");
-    if (!file || !proof_dir) return;
+    if (!file || !proof_dir)
+        return;
 
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
@@ -1224,7 +1226,8 @@ TEST_CASE("WaveformEditor measures first and full picture for an hour file",
     };
     save_picture("hour-first.png");
     const auto first = Clock::now();
-    while (editor.load_state() == WaveformLoadState::loading) loader.pump();
+    while (editor.load_state() == WaveformLoadState::loading)
+        loader.pump();
     REQUIRE(editor.load_state() == WaveformLoadState::complete);
     REQUIRE(loader.frames_read() == 44100u * 3600u);
     save_picture("hour-full.png");
@@ -1245,12 +1248,12 @@ TEST_CASE("WaveformEditor measures first and full picture for an hour file",
     const int total = editor.total_samples();
     for (int i = 0; i < 24; ++i) {
         const double fraction = static_cast<double>(i) / 23.0;
-        const int length = std::max(128, static_cast<int>(
-            std::round(static_cast<double>(total) * std::pow(128.0 / total, fraction))));
+        const int length =
+            std::max(128, static_cast<int>(std::round(static_cast<double>(total) *
+                                                      std::pow(128.0 / total, fraction))));
         const int start_sample = std::max(0, total / 2 - length / 2);
         editor.set_visible_range(start_sample, length);
-        save_picture("hour-frame-" + std::string(i < 10 ? "0" : "") +
-                     std::to_string(i) + ".png");
+        save_picture("hour-frame-" + std::string(i < 10 ? "0" : "") + std::to_string(i) + ".png");
     }
 }
 
@@ -1270,7 +1273,8 @@ TEST_CASE("WaveformEditor ruler labels increase across minute and sample scales"
     int count = 0;
     bool saw_next_minute = false;
     for (const auto& command : minute_canvas.commands()) {
-        if (command.type != DrawCommand::Type::fill_text) continue;
+        if (command.type != DrawCommand::Type::fill_text)
+            continue;
         const auto colon = command.text.find(':');
         REQUIRE(colon != std::string::npos);
         const int minute = std::stoi(command.text.substr(0, colon));
@@ -1290,7 +1294,8 @@ TEST_CASE("WaveformEditor ruler labels increase across minute and sample scales"
     editor.paint(sample_canvas);
     std::set<std::string> labels;
     for (const auto& command : sample_canvas.commands()) {
-        if (command.type != DrawCommand::Type::fill_text) continue;
+        if (command.type != DrawCommand::Type::fill_text)
+            continue;
         REQUIRE(command.text.find("smp") != std::string::npos);
         REQUIRE(labels.insert(command.text).second);
     }
@@ -1313,8 +1318,7 @@ TEST_CASE("WaveformEditor hour overview needs real peak coverage away from playh
     REQUIRE(has_visible_hour_peak(editor));
 }
 
-TEST_CASE("WaveformEditor optional marker keeps visible contrast",
-          "[view][waveform_editor]") {
+TEST_CASE("WaveformEditor optional marker keeps visible contrast", "[view][waveform_editor]") {
     WaveformEditor editor;
     editor.set_bounds({0, 0, 960, 240});
     float samples[960]{};
@@ -1325,9 +1329,8 @@ TEST_CASE("WaveformEditor optional marker keeps visible contrast",
     editor.paint(canvas);
     bool opaque_marker = false;
     for (const auto& command : canvas.commands()) {
-        if (command.type == DrawCommand::Type::set_stroke_color &&
-            command.color.r > 0.9f && command.color.g > 0.7f &&
-            command.color.a >= 0.85f)
+        if (command.type == DrawCommand::Type::set_stroke_color && command.color.r > 0.9f &&
+            command.color.g > 0.7f && command.color.a >= 0.85f)
             opaque_marker = true;
     }
     REQUIRE(opaque_marker);
@@ -1354,8 +1357,7 @@ TEST_CASE("WaveformEditor ruler keeps time and sample labels inside the view",
                 REQUIRE(command.f[0] + canvas.measure_text(command.text) <= 958.0f);
                 ++labels;
             }
-            if (command.type == DrawCommand::Type::stroke_line &&
-                command.f[0] >= 900.0f &&
+            if (command.type == DrawCommand::Type::stroke_line && command.f[0] >= 900.0f &&
                 std::abs(command.f[1] - command.f[3]) == 5.0f)
                 right_tick = true;
         }
@@ -1380,9 +1382,8 @@ TEST_CASE("WaveformEditor legacy impulse keeps its original pixel",
     editor.paint(commands);
     int impulse_x = -1;
     for (const auto& command : commands.commands()) {
-        if (command.type == DrawCommand::Type::stroke_line &&
-            command.f[0] > 8.0f && command.f[0] == command.f[2] &&
-            std::abs(command.f[1] - command.f[3]) > 20.0f)
+        if (command.type == DrawCommand::Type::stroke_line && command.f[0] > 8.0f &&
+            command.f[0] == command.f[2] && std::abs(command.f[1] - command.f[3]) > 20.0f)
             impulse_x = static_cast<int>(command.f[0]);
     }
     if (const char* proof_dir = std::getenv("PULP_WAVEFORM_COMPAT_DIR")) {
@@ -1414,9 +1415,8 @@ TEST_CASE("WaveformEditor streaming bins retain precise pixel boundaries",
     editor.paint(commands);
     int impulse_x = -1;
     for (const auto& command : commands.commands()) {
-        if (command.type == DrawCommand::Type::stroke_line &&
-            command.f[0] > 8.0f && command.f[0] == command.f[2] &&
-            std::abs(command.f[1] - command.f[3]) > 20.0f)
+        if (command.type == DrawCommand::Type::stroke_line && command.f[0] > 8.0f &&
+            command.f[0] == command.f[2] && std::abs(command.f[1] - command.f[3]) > 20.0f)
             impulse_x = static_cast<int>(command.f[0]);
     }
     REQUIRE(impulse_x == 129);

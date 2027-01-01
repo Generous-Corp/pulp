@@ -2668,17 +2668,14 @@ TEST_CASE("WaveformDropView keeps the default boundary impulse pixel",
     view.paint(commands);
     int impulse_x = -1;
     for (const auto& command : commands.commands()) {
-        if (command.type == canvas::DrawCommand::Type::stroke_line &&
-            command.f[0] > 8.0f && command.f[0] == command.f[2] &&
-            std::abs(command.f[1] - command.f[3]) > 20.0f)
+        if (command.type == canvas::DrawCommand::Type::stroke_line && command.f[0] > 8.0f &&
+            command.f[0] == command.f[2] && std::abs(command.f[1] - command.f[3]) > 20.0f)
             impulse_x = static_cast<int>(command.f[0]);
     }
     if (const char* proof_dir = std::getenv("PULP_WAVEFORM_COMPAT_DIR")) {
-        auto png = view::render_to_png(view, 820, 200, 1.0f,
-                                       view::ScreenshotBackend::skia);
+        auto png = view::render_to_png(view, 820, 200, 1.0f, view::ScreenshotBackend::skia);
         REQUIRE_FALSE(png.empty());
-        std::ofstream out(std::filesystem::path(proof_dir) / "tempo-impulse.png",
-                          std::ios::binary);
+        std::ofstream out(std::filesystem::path(proof_dir) / "tempo-impulse.png", std::ios::binary);
         REQUIRE(out.good());
         out.write(reinterpret_cast<const char*>(png.data()),
                   static_cast<std::streamsize>(png.size()));
