@@ -86,6 +86,12 @@ class CheckTests(unittest.TestCase):
         row = check(dep(ref="mbedtls-3.6.0"), released=None,
                     refs=tag_listing("mbedtls-3.6.0", "mbedos-16.03-release"))
         self.assertEqual((row["state"], row["latest_overall"]), ("current", "mbedtls-3.6.0"))
+        self.assertIn("higher tag in another series: mbedos-16.03-release, not compared", row["detail"])
+
+    def test_lower_tag_in_another_series_is_not_mentioned(self) -> None:
+        row = check(dep(ref="v3.6.0"), released=None,
+                    refs=tag_listing("v3.6.0", "mbedtls-2.28.0"))
+        self.assertNotIn("another series", row["detail"])
 
     def test_date_version_is_not_compared_as_a_commit(self) -> None:
         row = check(dep("git-branch", "master") | {"version": "20260101"},

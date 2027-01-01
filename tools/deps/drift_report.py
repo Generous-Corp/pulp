@@ -231,8 +231,13 @@ def check_release(dep: dict, sleep) -> dict:
     else:
         # Tag order alone cannot tell a release from a stray tag of another
         # series, so stay with the pinned tag's own prefix.
-        overall = highest([c for c in candidates if tag_prefix(c[1]) == tag_prefix(ref)])
+        series = tag_prefix(ref)
+        overall = highest([c for c in candidates if tag_prefix(c[1]) == series])
         note = "newest release taken from tag order"
+        # A project can rename its series, so say what was left out.
+        other = highest([c for c in candidates if tag_prefix(c[1]) != series])
+        if other is not None and newer(other[0], overall[0] if overall else key):
+            note += f"; higher tag in another series: {other[1]}, not compared"
     overall_tag = overall[1] if overall else ref
     behind = in_line_newer or (overall is not None and newer(overall[0], key))
     if behind:
