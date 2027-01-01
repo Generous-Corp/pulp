@@ -7,10 +7,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <string_view>
 
 namespace pulp::cli::local_sdk {
 namespace {
@@ -59,6 +61,54 @@ int profile_revision_for(const Identity& i) {
         break;
     }
     return kForgeProfileRevision;
+}
+
+// Vellum's web toolchain emits regular GNU ar files. Inspect every object,
+// including repeated names. A native or unknown format must still pass lipo.
+bool contains_only_wasm(const fs::path& path) {
+    std::error_code error;
+    if (!fs::is_regular_file(fs::symlink_status(path, error)))
+        return false;
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    std::streamoff remaining = in.tellg();
+    char magic[8];
+    if (!in.seekg(0) || !in.read(magic, 8) || std::string_view(magic, 8) != "!<arch>\n")
+        return false;
+    remaining -= 8;
+    bool found = false;
+    while (remaining > 0) {
+        char bytes[60];
+        if (!in.read(bytes, 60))
+            return false;
+        const std::string_view header(bytes, 60);
+        if (!header.ends_with("`\n"))
+            return false;
+        auto field = header.substr(48, 10);
+        field = field.substr(0, field.find_last_not_of(' ') + 1);
+        if (field.empty() || field.front() == '-')
+            return false;
+        std::streamoff size = 0;
+        const auto end = field.data() + field.size();
+        auto [next, ec] = std::from_chars(field.data(), end, size);
+        remaining -= 60;
+        if (ec != std::errc{} || next != end || size > remaining)
+            return false;
+        auto name = header.substr(0, 16);
+        name = name.substr(0, name.find_last_not_of(' ') + 1);
+        const bool table = name == "/" || name == "//" || name == "/SYM64/";
+        if (!table) {
+            if (name.empty() || size < 8 || !in.read(magic, 8) ||
+                std::string_view(magic, 8) != std::string_view("\0asm\1\0\0\0", 8))
+                return false;
+            found = true;
+        }
+        if (!in.seekg(table ? size : size - 8, std::ios::cur))
+            return false;
+        if (size % 2 && in.get() != '\n')
+            return false;
+        remaining -= size + size % 2;
+    }
+    return found && remaining == 0;
 }
 
 bool vellum_mode(const Identity& i) {
@@ -291,7 +341,8 @@ InstallRequest parse_install_arguments(const std::vector<std::string>& args,
     return out;
 }
 
-bool is_pinned_vellum_web_archive(const fs::path& relative_archive, const Identity& identity) {
+bool is_pinned_vellum_web_archive(const fs::path& prefix, const fs::path& relative_archive,
+                                  const Identity& identity) {
     const auto& digest = identity.vellum_sdk_digest;
     if (!vellum_mode(identity) || relative_archive.extension() != ".a" || digest.size() != 64 ||
         !std::all_of(digest.begin(), digest.end(),
@@ -304,7 +355,7 @@ bool is_pinned_vellum_web_archive(const fs::path& relative_archive, const Identi
         version.find_first_of("/\\:") != std::string::npos)
         return false;
     const auto web = fs::path("share/pulp/vellum-sdk") / version / "web/view/lib";
-    return relative_archive.parent_path() == web;
+    return relative_archive.parent_path() == web && contains_only_wasm(prefix / relative_archive);
 }
 
 ArchiveSliceAction archive_slice_action(const fs::path& relative_archive,

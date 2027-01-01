@@ -104,9 +104,10 @@ enum class ArchiveSliceAction {
 
 InstallRequest parse_install_arguments(const std::vector<std::string>& args,
                                        const std::string& default_version);
-// Only the locked Vellum web target contains WebAssembly archives. Its
-// publisher checks their exact bytes against the pinned release after staging.
-bool is_pinned_vellum_web_archive(const fs::path& relative_archive, const Identity& identity);
+// Only archives of WebAssembly objects in the locked Vellum web directory
+// may skip the native check. Staging must also match the pinned release bytes.
+bool is_pinned_vellum_web_archive(const fs::path& prefix, const fs::path& relative_archive,
+                                  const Identity& identity);
 // Prebuilt Skia/Dawn archives are copied from a locked provider asset. They
 // still need an arm64 slice, but changing their bytes invalidates that lock.
 ArchiveSliceAction archive_slice_action(const fs::path& relative_archive,

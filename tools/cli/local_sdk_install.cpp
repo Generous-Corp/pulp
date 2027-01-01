@@ -305,7 +305,7 @@ bool normalize_installed_archives_for_arm64(const fs::path& prefix,
         const auto relative = entry.path().lexically_relative(prefix);
         // lipo reports valid Wasm objects as an empty archive. Leave these
         // files to stage_and_verify_pinned_vellum's mandatory byte comparison.
-        if (local_sdk::is_pinned_vellum_web_archive(relative, identity))
+        if (local_sdk::is_pinned_vellum_web_archive(prefix, relative, identity))
             continue;
         ++checked;
         const auto archs =

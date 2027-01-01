@@ -4039,8 +4039,9 @@ Gotchas:
   the exact bytes of copied, lock-bound `external/skia-build` archives.
   A missing native arm64 slice fails publication. The `forge-dev-vellum`
   profile also bundles WebAssembly libraries under the pinned Vellum
-  version's `web/view/lib`. Leave those files to the mandatory byte comparison
-  with the release archive. Never thin them with `lipo` or skip the comparison. The profile also enables and validates WebView,
+  version's `web/view/lib`. Only archives containing exclusively WebAssembly
+  objects skip `lipo`. Inspect each object and keep the mandatory byte
+  comparison with the release archive. The profile also validates WebView,
   and records `features.webview=true` in `sdk-provenance.json`, so imported
   WebView-backed designs can be built by downstream forge consumers without
   silently relying on the source checkout.

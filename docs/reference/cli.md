@@ -3173,8 +3173,9 @@ from the configure. The staged install is rejected unless:
 
 On Apple silicon, every native archive must include an arm64 slice. The
 WebAssembly libraries in the pinned Vellum SDK's `web/view/lib` directory
-remain byte-identical to the release. The installer verifies those files
-against the pinned archive and runs `lipo` only on native libraries.
+remain byte-identical to the release. An archive skips `lipo` only when
+every object has a WebAssembly header. The installer also verifies the
+complete directory against the pinned archive before publishing the SDK.
 
 The other profiles are rejected if they serve UI from Vellum.
 `sdk-provenance.json` records `"profile": "forge-dev-vellum"`,

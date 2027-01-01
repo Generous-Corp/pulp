@@ -675,12 +675,46 @@ bool says(const local_sdk::Validation& v, const std::string& needle) {
 
 TEST_CASE("only pinned Vellum web archives are verified outside the native ARM slice pass",
           "[cli][sdk][forge-dev][web]") {
-    using local_sdk::is_pinned_vellum_web_archive;
+    const TempDir dir;
+    auto member = [](std::string name, const std::string& contents) {
+        name.resize(48, ' ');
+        auto header = name + std::to_string(contents.size());
+        header.resize(58, ' ');
+        return header + "`\n" + contents + (contents.size() % 2 ? "\n" : "");
+    };
+    const std::string ar = "!<arch>\n";
+    const std::string object("\0asm\1\0\0\0", 8);
+    const auto web =
+        ar + member("/", "symbols") + member("//", "engine.o/\n") + member("/0", object);
+    const auto pinned = [&](const fs::path& file, const local_sdk::Identity& sdk) {
+        return local_sdk::is_pinned_vellum_web_archive(dir.path, file, sdk);
+    };
     auto expected = vellum_identity();
     const fs::path root = "share/pulp/vellum-sdk/0.2.5";
     const auto wasm = root / "web/view/lib/libskresources.a";
-    CHECK(is_pinned_vellum_web_archive(wasm, expected));
-    CHECK(is_pinned_vellum_web_archive(root / "web/view/lib/libvellum_web_view.a", expected));
+    CHECK_FALSE(pinned(wasm, expected));
+    const std::string x86("\xcf\xfa\xed\xfe\x07\0\0\x01", 8);
+    const auto intel = member("native.o/", x86);
+    const auto second = member("/0", object + "x");
+    for (const auto& invalid :
+         {ar, ar + member("/", "symbols"), ar + intel, web + intel, web + member("/0", x86),
+          web + member("/ native.o/", x86), web + second.substr(0, second.size() - 1) + "x",
+          web + member("old.o/", std::string("\0asm\2\0\0\0", 8)),
+          web + member("bad/", object).replace(48, 10, "8invalid  "),
+          web + member("bad/", object).replace(48, 10, "-1        "),
+          web + member("bad/", object).replace(48, 10, "9999999999"),
+          web + member("w.o/", object.substr(0, 7)), web + second.substr(0, second.size() - 1),
+          web + "x", web.substr(0, web.size() - 1), ar + std::string(58, ' ') + "`\n",
+          std::string("!<thin>\n") + member("w.o/", object)}) {
+        write_file(dir.path / wasm, invalid);
+        CHECK_FALSE(pinned(wasm, expected));
+    }
+    CHECK(local_sdk::archive_slice_action(wasm, "x86_64") == local_sdk::ArchiveSliceAction::Reject);
+    write_file(dir.path / wasm, web + second);
+    CHECK(pinned(wasm, expected));
+    const auto view = root / "web/view/lib/libvellum_web_view.a";
+    write_file(dir.path / view, ar + member("v.o/", object));
+    CHECK(pinned(view, expected));
     for (const auto& path :
          {root / "sdk/lib/libskresources.a", root / "web/view/lib-copy/libskresources.a",
           root / "web/view/lib/child/libskresources.a", root / "web/view/lib/libskresources.so",
@@ -690,30 +724,31 @@ TEST_CASE("only pinned Vellum web archives are verified outside the native ARM s
           fs::path("external/skia-build/web/view/lib/libskresources.a"),
           fs::path("lib/libskresources.a")}) {
         CAPTURE(path);
-        CHECK_FALSE(is_pinned_vellum_web_archive(path, expected));
+        write_file(dir.path / path, web);
+        CHECK_FALSE(pinned(path, expected));
         CHECK(local_sdk::archive_slice_action(path, "") == local_sdk::ArchiveSliceAction::Reject);
     }
     for (const auto profile : {local_sdk::Profile::forge_dev, local_sdk::Profile::trace}) {
         auto other = expected;
         other.profile = profile;
-        CHECK_FALSE(is_pinned_vellum_web_archive(wasm, other));
+        CHECK_FALSE(pinned(wasm, other));
     }
     for (const auto* tag : {"", "v", "v.", "v..", "v/foo", "v0.2.6", "v../0.2.5"}) {
         auto other = expected;
         other.vellum_tag = tag;
-        CHECK_FALSE(is_pinned_vellum_web_archive(wasm, other));
+        CHECK_FALSE(pinned(wasm, other));
     }
     for (const auto& digest : {std::string{}, std::string(63, 'a'), std::string(64, 'X')}) {
         auto other = expected;
         other.vellum_sdk_digest = digest;
-        CHECK_FALSE(is_pinned_vellum_web_archive(wasm, other));
+        CHECK_FALSE(pinned(wasm, other));
     }
     for (const auto* invalid : {"beta/0.2.5", "a\\b", "C:drive", ".."}) {
         auto other = expected;
         other.vellum_tag = "v" + std::string(invalid);
         const auto nested =
             fs::path("share/pulp/vellum-sdk") / invalid / "web/view/lib/libskresources.a";
-        CHECK_FALSE(is_pinned_vellum_web_archive(nested, other));
+        CHECK_FALSE(pinned(nested, other));
     }
 }
 
