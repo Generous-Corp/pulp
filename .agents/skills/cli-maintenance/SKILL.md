@@ -3044,6 +3044,11 @@ release fetches are blocked or rate-limited.
 
 ## Installer paths
 
+Check `install.sh` with a complete second set of tools earlier on PATH.
+Record launches and confirm the other tools stay idle. Check the printed
+path with a space and an apostrophe, then repeat the install. A quoted
+directory ending in a space and `#1` is a different PATH entry.
+
 Keep profile edits in the installers. The engine has no install path.
 A direct `pulp-cpp upgrade --install` must leave the CLI, SDK, PATH,
 MCP selection, cache, pending marker and backups untouched. Test both

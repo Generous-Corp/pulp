@@ -158,6 +158,7 @@ run_installer() {
             HOME="$case_root/home" \
             SHELL="$shell_path" \
             PATH="$MOCK_BIN:$PATH" \
+            PULP_MCP_BINARY= \
             PULP_VERSION="0.0.0-test" \
             PULP_SKIP_SDK_INSTALL=1 \
             PULP_INSTALL_DIR="$install_dir" \
@@ -189,6 +190,7 @@ managed_output="$managed_root/output.txt"
         HOME="$managed_root/home" \
         SHELL=/bin/zsh \
         PATH="$MOCK_BIN:$managed_install:$PATH" \
+        PULP_MCP_BINARY= \
         PULP_VERSION=0.0.0-test \
         PULP_SKIP_SDK_INSTALL=1 \
         PULP_INSTALL_DIR="custom install/bin" \

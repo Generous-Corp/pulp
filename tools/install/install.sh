@@ -36,7 +36,7 @@ while [ "$#" -gt 0 ]; do
     arg=$1
     shift
     case "$arg" in
-        --version=)  echo "Error: --version needs a value." >&2; exit 2 ;;
+        --version=|--version=-*) echo "Error: --version needs a value." >&2; exit 2 ;;
         --version=*) VERSION="${arg#*=}" ;;
         --version)
             case "${1:-}" in ""|-*) echo "Error: --version needs a value." >&2; exit 2 ;; esac
@@ -45,6 +45,10 @@ while [ "$#" -gt 0 ]; do
         --dir=)      echo "Error: --dir needs a value. Use --dir=. for the current directory." >&2
                      exit 2 ;;
         --dir=*)     INSTALL_DIR="${arg#*=}" ;;
+        --dir)
+            case "${1:-}" in ""|-*) echo "Error: --dir needs a value." >&2; exit 2 ;; esac
+            INSTALL_DIR=$1
+            shift ;;
         --no-modify-path) NO_MODIFY_PATH=1 ;;
         --help|-h)
             echo "Pulp CLI Installer"
@@ -54,6 +58,9 @@ while [ "$#" -gt 0 ]; do
             echo "Options:"
             echo "  --version <ver>    Install specific version (default: latest)"
             echo "  --dir=<path>       Install directory (default: ~/.pulp/bin)"
+            echo "  --dir <path>       Same option. Use --dir=. for the current directory."
+            echo "                     Use a directory without colons or control characters."
+            echo "                     If PATH selects another copy, use the printed command."
             echo "  --no-modify-path   Don't modify PATH or PULP_MCP_BINARY"
             echo ""
             echo "Environment variables:"
@@ -76,6 +83,7 @@ while [ "$#" -gt 0 ]; do
             echo "  Does not install Shipyard or GitHub CLI (gh)."
             exit 0
             ;;
+        *) echo "Error: unknown option. Run with --help for usage." >&2; exit 2 ;;
     esac
 done
 
@@ -83,6 +91,11 @@ done
 case "$INSTALL_DIR" in
     /*) ;;
     *) INSTALL_DIR="$(pwd)/$INSTALL_DIR" ;;
+esac
+
+# Do not turn a directory into extra profile lines or multiple PATH entries.
+case "$INSTALL_DIR" in
+    *[[:cntrl:]]*|*:*) echo "Error: choose a --dir without control characters or colons." >&2; exit 2 ;;
 esac
 
 # ── Platform detection ───────────────────────────────────────────────────────
@@ -487,6 +500,27 @@ mv -f "$stage/done" "$stage/state"
 sync
 swapping=0
 
+quote_sh_profile_value() {
+    QUOTED_VALUE=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
+    printf "'%s'" "$QUOTED_VALUE"
+}
+
+quote_fish_profile_value() {
+    QUOTED_VALUE=$(printf '%s' "$1" |
+        sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")
+    printf "'%s'" "$QUOTED_VALUE"
+}
+
+quote_for_shell() {
+    case "$SHELL_NAME" in
+        fish) quote_fish_profile_value "$1" ;;
+        *) quote_sh_profile_value "$1" ;;
+    esac
+}
+
+SHELL_NAME=$(basename "${SHELL:-/bin/sh}")
+PULP_COMMAND=$(quote_for_shell "$INSTALL_DIR/pulp")
+
 # The broker is deliberately health-only here. The hidden Rust reconciler
 # owns codesign/plist/launchctl validation and rollback; this shell installer
 # never duplicates those security-sensitive operations.
@@ -524,7 +558,7 @@ if [ -n "$CONTROL_BROKER_STAGE" ]; then
     if [ "$CONTROL_BROKER_RECONCILE_FAILED" = "1" ]; then
         echo "Warning: Pulp CLI installed, but control broker activation failed."
         echo "The optional health-only broker is not running; the CLI works without it."
-        echo "Run 'pulp doctor --only Control broker' after correcting the reported error."
+        printf "After correcting the error, run %s doctor --only 'Control broker'\n" "$PULP_COMMAND"
     fi
 fi
 
@@ -543,11 +577,6 @@ echo "Installed: pulp $INSTALLED_VERSION"
 #
 # Skippable for power users who want to manage SDKs manually
 # (PULP_SKIP_SDK_INSTALL=1).
-
-quote_sh_profile_value() {
-    QUOTED_VALUE=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
-    printf "'%s'" "$QUOTED_VALUE"
-}
 
 # sdk status names the cache directory. A partial extraction can have
 # that name and even a version file without a usable package entry point.
@@ -581,37 +610,60 @@ if [ "${PULP_SKIP_SDK_INSTALL:-0}" != "1" ]; then
     ); then
         SDK_VERIFIED=1
         echo "Verified SDK v$SDK_TARGET package metadata at $SDK_CACHE."
-        echo "A project can still select another SDK. Check its pin with pulp doctor --versions."
+        printf 'Check the project SDK pin with %s doctor --versions.\n' "$PULP_COMMAND"
     else
         echo "Warning: CLI installed, but the downloaded SDK v$SDK_TARGET could not be confirmed."
         if [ -e "$SDK_CACHE" ] && ! sdk_files_match; then
             echo "Incomplete or mismatched SDK cache at $SDK_CACHE."
             echo "Move only this version directory aside before retrying. Keep other versions and project pins."
         fi
-        echo "Retry with: $(quote_sh_profile_value "$INSTALL_DIR/pulp") sdk install --version $SDK_TARGET"
+        printf 'Retry with: %s sdk install --version %s\n' "$PULP_COMMAND" "$SDK_TARGET"
         tail -5 "$SDK_LOG" 2>/dev/null | sed 's/^/    /'
     fi
 fi
 
 # ── Shell environment ────────────────────────────────────────────────────────
 
-quote_fish_profile_value() {
-    QUOTED_VALUE=$(printf '%s' "$1" |
-        sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")
-    printf "'%s'" "$QUOTED_VALUE"
-}
+PATH_VALUE=$(quote_for_shell "$INSTALL_DIR")
+MCP_VALUE=$(quote_for_shell "$INSTALL_DIR/pulp-mcp")
+PATH_LINE="export PATH=$PATH_VALUE:\$PATH"
+MCP_LINE="export PULP_MCP_BINARY=$MCP_VALUE"
+if [ "$SHELL_NAME" = fish ]; then
+    PATH_LINE="set -gx PATH $PATH_VALUE \$PATH"
+    MCP_LINE="set -gx PULP_MCP_BINARY $MCP_VALUE"
+fi
+
+# This is the installer's current search path. Never run a different program
+# for its version, even if it has files named pulp-cpp and pulp-mcp beside it.
+winner=$(command -v pulp 2>/dev/null || :)
+if [ -n "$winner" ] && ! [ "$winner" -ef "$INSTALL_DIR/pulp" ]; then
+    printf 'Warning: PATH selects %s (version unknown).\n' "$winner" >&2
+    printf 'Installed %s (%s).\n' "$INSTALL_DIR/pulp" "$EXPECTED_VERSION" >&2
+    if [ -z "$LAYOUT" ]; then flag=--version; else flag=--help; fi
+    printf 'Run: /usr/bin/env -u PULP_USE_CPP -u PULP_RS_CLI_VERSION -u PULP_RS_CPP_BINARY %s %s\n' \
+        "$PULP_COMMAND" "$flag" >&2
+fi
+
+has_server=0
+if [ -x "$TMP_DIR/verify/pulp-mcp" ] && [ -x "$INSTALL_DIR/pulp-mcp" ]; then
+    has_server=1
+fi
+keep_server=0
+if [ "$has_server" = 1 ] && [ -n "${PULP_MCP_BINARY:-}" ] &&
+   ! [ "$PULP_MCP_BINARY" -ef "$INSTALL_DIR/pulp-mcp" ]; then
+    keep_server=1
+    printf 'PULP_MCP_BINARY selects %s. Installed server: %s. Check the client before restarting MCP.\n' \
+        "$PULP_MCP_BINARY" "$INSTALL_DIR/pulp-mcp" >&2
+fi
 
 if [ "$NO_MODIFY_PATH" = "1" ]; then
     echo ""
     echo "Skipping shell-profile modification. Add manually:"
-    PATH_VALUE=$(quote_sh_profile_value "$INSTALL_DIR")
-    printf '  export PATH=%s:$PATH\n' "$PATH_VALUE"
-    if [ -x "$TMP_DIR/verify/pulp-mcp" ] && [ -x "$INSTALL_DIR/pulp-mcp" ]; then
-        MCP_VALUE=$(quote_sh_profile_value "$INSTALL_DIR/pulp-mcp")
-        printf '  export PULP_MCP_BINARY=%s\n' "$MCP_VALUE"
+    printf '  %s\n' "$PATH_LINE"
+    if [ "$has_server" = 1 ] && [ "$keep_server" = 0 ]; then
+        printf '  %s\n' "$MCP_LINE"
     fi
 else
-    SHELL_NAME=$(basename "${SHELL:-/bin/sh}")
     case "$SHELL_NAME" in
         zsh)  PROFILE="$HOME/.zshrc" ;;
         bash)
@@ -625,48 +677,50 @@ else
         *)    PROFILE="$HOME/.profile" ;;
     esac
 
-    PATH_VALUE=$(quote_sh_profile_value "$INSTALL_DIR")
-    MCP_VALUE=$(quote_sh_profile_value "$INSTALL_DIR/pulp-mcp")
-    PATH_LINE="export PATH=${PATH_VALUE}:\$PATH"
-    MCP_LINE="export PULP_MCP_BINARY=${MCP_VALUE}"
-    if [ "$SHELL_NAME" = "fish" ]; then
-        PATH_VALUE=$(quote_fish_profile_value "$INSTALL_DIR")
-        MCP_VALUE=$(quote_fish_profile_value "$INSTALL_DIR/pulp-mcp")
-        PATH_LINE="set -gx PATH ${PATH_VALUE} \$PATH"
-        MCP_LINE="set -gx PULP_MCP_BINARY ${MCP_VALUE}"
-    elif [ "$SHELL_NAME" = "bash" ]; then
-        # Bash may read both files when .bash_profile sources .bashrc. Keep the
-        # installer-owned fallback from overriding an assignment in either
-        # profile, regardless of their source order.
-        MCP_LINE="if [ -z \"\${PULP_MCP_BINARY+x}\" ]; then export PULP_MCP_BINARY=${MCP_VALUE}; fi"
+    if [ "$SHELL_NAME" = "bash" ]; then
+        # Both Bash profiles can run. An earlier assignment takes precedence.
+        MCP_LINE="if [ -z \"\${PULP_MCP_BINARY+x}\" ]; then $MCP_LINE; fi"
     fi
 
+    # Parse literal PATH entries without sourcing a profile. A space inside
+    # quotes belongs to the path. A quote ending before a suffix is not a boundary.
     profile_has_install_path() {
-        PULP_PROFILE_INSTALL_DIR="$INSTALL_DIR" awk '
-            /^[[:space:]]*#/ { next }
-            {
-                statement = $0
-                sub(/^[[:space:]]+/, "", statement)
-                if (statement ~ /^export[[:space:]]+/) {
-                    sub(/^export[[:space:]]+/, "", statement)
-                }
-                if (statement ~ /^PATH[[:space:]]*=/ &&
-                    index(statement, ENVIRON["PULP_PROFILE_INSTALL_DIR"])) {
-                    found = 1
-                }
-                token_count = split(statement, tokens, /[[:space:]]+/)
-                if (tokens[1] == "set") {
-                    for (i = 2; i <= token_count; ++i) {
-                        if (substr(tokens[i], 1, 1) != "-") {
-                            if (tokens[i] == "PATH" &&
-                                index(statement,
-                                      ENVIRON["PULP_PROFILE_INSTALL_DIR"])) {
-                                found = 1
-                            }
-                            break
+        PULP_PROFILE_INSTALL_DIR="$INSTALL_DIR" PULP_PROFILE_SHELL="$SHELL_NAME" awk '
+            BEGIN {
+                want = ENVIRON["PULP_PROFILE_INSTALL_DIR"]
+                fish = ENVIRON["PULP_PROFILE_SHELL"] == "fish"
+                sq = sprintf("%c", 39)
+            }
+            function matches(line,    i,c,q,n,part) {
+                for (i = 1; i <= length(line); ++i) {
+                    c = substr(line, i, 1)
+                    if (c == "\\" && (q != sq || fish)) {
+                        n = substr(line, i + 1, 1)
+                        if (q == "" || n == "\\" || n == q ||
+                            (q == "\"" && (n == "$" || n == sprintf("%c", 96)))) {
+                            part = part n
+                            ++i
+                            continue
                         }
                     }
+                    if (q != "" && c == q) { q = ""; continue }
+                    if (q == "" && (c == sq || c == "\"")) { q = c; continue }
+                    if (q == "" && (c == ";" || (fish && c == "#" && part == ""))) break
+                    if (q == "" && c ~ /[[:space:]]/ && !fish) break
+                    if (c == ":" || (fish && q == "" && c ~ /[[:space:]]/)) {
+                        if (part == want) return 1
+                        part = ""
+                        continue
+                    }
+                    part = part c
                 }
+                return q == "" && part == want
+            }
+            {
+                if (fish) {
+                    if (!sub(/^[[:space:]]*set[[:space:]]+(-[^[:space:]]+[[:space:]]+)*PATH[[:space:]]+/, "")) next
+                } else if (!sub(/^[[:space:]]*(export[[:space:]]+)?PATH=/, "")) next
+                if (matches($0)) { found = 1; exit }
             }
             END { exit(found ? 0 : 1) }
         ' "$PROFILE" 2>/dev/null
@@ -676,7 +730,7 @@ else
         echo "" >> "$PROFILE"
         echo "# Pulp CLI" >> "$PROFILE"
         printf '%s\n' "$PATH_LINE" >> "$PROFILE"
-        echo "Added $INSTALL_DIR to PATH in $PROFILE"
+        printf 'Added %s to PATH in %s\n' "$INSTALL_DIR" "$PROFILE"
     fi
     ensure_mcp_profile() {
         MCP_PROFILE="$1"
@@ -765,7 +819,7 @@ else
         fi
     }
 
-    if [ -x "$TMP_DIR/verify/pulp-mcp" ] && [ -x "$INSTALL_DIR/pulp-mcp" ]; then
+    if [ "$has_server" = 1 ] && [ "$keep_server" = 0 ]; then
         if [ "$SHELL_NAME" = "bash" ]; then
             ensure_mcp_profile "$HOME/.bashrc"
             if [ -f "$HOME/.bash_profile" ]; then
@@ -786,20 +840,22 @@ echo "Pulp installed successfully!"
 if [ "$SDK_VERIFIED" = 1 ]; then
     echo "Pulp CLI + matching SDK metadata confirmed. Build your project to verify its dependencies."
 else
-    echo "Pulp CLI installed. Check SDK versions with pulp sdk status."
+    printf 'Pulp CLI installed. Check SDK versions with %s sdk status.\n' "$PULP_COMMAND"
 fi
 echo "(Shipyard and GitHub CLI are NOT installed by this script.)"
 echo ""
 echo "Get started:"
-echo "  pulp create MyPlugin     # create your first plugin"
-echo "  pulp doctor              # check your environment"
-echo "  pulp sdk status          # see installed SDK versions"
+printf '  %s create MyPlugin     # create your first plugin\n' "$PULP_COMMAND"
+printf '  %s doctor              # check your environment\n' "$PULP_COMMAND"
+printf '  %s sdk status          # see installed SDK versions\n' "$PULP_COMMAND"
 echo ""
 echo "Stay current (or pin a project):"
-echo "  pulp upgrade --check-only  # check for a newer release"
-echo "  pulp upgrade --install     # install CLI tools with the Rust launcher"
-echo "  pulp sdk install         # add the latest SDK (if newer than installed)"
-echo "  pulp project bump <ver>  # pin THIS project to a specific SDK"
+printf '  %s upgrade --check-only  # check for a newer release\n' "$PULP_COMMAND"
+if [ -z "$LAYOUT" ] && [ -z "${PULP_USE_CPP:-}" ]; then
+    printf '  %s upgrade --install     # install CLI tools with the Rust launcher\n' "$PULP_COMMAND"
+fi
+printf '  %s sdk install         # add the latest SDK\n' "$PULP_COMMAND"
+printf '  %s project pin X.Y.Z   # replace X.Y.Z with the project SDK version\n' "$PULP_COMMAND"
 echo ""
 echo "Or clone the framework:"
 echo "  git clone https://github.com/$REPO.git"
@@ -807,5 +863,8 @@ echo "  cd pulp && ./setup.sh"
 echo "  ./tools/install-shipyard.sh   # optional: source-checkout PR/CI tooling"
 echo ""
 if [ "$NO_MODIFY_PATH" != "1" ]; then
-    echo "Restart your shell or run: source $PROFILE"
+    case "$SHELL_NAME" in
+        fish) echo "Restart your shell and run type -a pulp to check the launcher." ;;
+        *) echo "Restart your shell and run command -v pulp to check the launcher." ;;
+    esac
 fi

@@ -188,6 +188,12 @@ a Rust CLI that predates this fix, run `pulp upgrade --install` from PowerShell.
 
 ### Shell installer on macOS and Linux
 
+Use `--dir "/absolute/path"` to choose a directory. An empty `--dir=`
+stops installation. If PATH selects another program, use the quoted
+launcher in the output. Preserve a separate `PULP_MCP_BINARY` selection
+until the client owner chooses a server. Set `PULP_NO_MODIFY_PATH=1` to
+leave shell profiles intact.
+
 For current releases the shell installer checks `pulp`, `pulp-cpp` and `pulp-mcp`
 before replacing any of them. Retry a refused archive with the complete
 release. Close running tools first. If recovery stops, keep `.pulp-install`.
