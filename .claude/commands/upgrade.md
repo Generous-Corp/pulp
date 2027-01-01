@@ -147,8 +147,7 @@ approval of the latest release, use the same launcher as in step 2.
 "$BIN/pulp" doctor --versions --json
 ```
 
-Stop on a failed upgrade. If the CLI rejects an incomplete release, retry
-with a complete archive. Check that the reported version matches the
+Stop on a failed upgrade. Check that the reported version matches the
 requested one, then restart any running MCP server. SDK installation and
 project pinning are separate actions. Before changing the project, verify
 that the sibling `"$BIN/pulp-cpp" version` also reports the target release.
@@ -190,4 +189,4 @@ execute the grep eagerly — wait for explicit consent.
 
 - Skill: `.agents/skills/upgrade/SKILL.md` (full decision tree, common patterns, bypass trailers)
 - CLI: `tools/cli/cmd_upgrade.cpp` (`--notes --json` output)
-- Design: `planning/release-discovery-ux-design-2026-04-20.md` Section C + Slice 4
+- Launcher upgrade logic in `experimental/pulp-rs/src/cmd/upgrade.rs`

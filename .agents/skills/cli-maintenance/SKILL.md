@@ -3268,14 +3268,11 @@ macOS so cross-platform scripts do not need OS conditionals. Keep this flag in
 The shipped Rust launcher checks for updates by default. Parse `upgrade` in
 Rust even with repeated `--no-color`. Reject positional versions and an empty
 `--to` with exit 2. Keep the original arguments for checkout reruns and
-explicit `PULP_USE_CPP` rollback. `--install` uses
-`experimental/pulp-rs/src/cmd/upgrade.rs` to validate the extracted tools
-before replacing any of them. Test with a copied launcher and a private
-`PULP_UPGRADE_INSTALL_TARBALL_DIR`. Always supply `--to X.Y.Z` in that test
-to avoid a release lookup. `PULP_UPDATE_CHECK_DISABLED=1` skips the install.
-Test a symlink to a disposable launcher with independent neighbors. Upgrades
-resolve it strictly, reserve the real installation and refuse unsafe tool
-slots. Keep a readable input stream on the parent to exercise probe isolation.
+explicit `PULP_USE_CPP` rollback. Test upgrade routing with a private
+`PULP_HOME`, a delegate that records its arguments and
+`PULP_UPDATE_CHECK_DISABLED=1` to prevent installation. For the Cargo
+build guard, use a copied launcher inside a literal `target` directory,
+an explicit `--to X.Y.Z` and an empty local `PULP_UPGRADE_INSTALL_TARBALL_DIR`.
 
 The older C++ path lives in `tools/cli/cmd_upgrade.cpp` and
 calls `pulp::cli::pulp_upgrade_url_for()` from

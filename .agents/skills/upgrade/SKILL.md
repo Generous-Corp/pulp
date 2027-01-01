@@ -57,13 +57,10 @@ commands below.
 The installed Rust launcher checks for a release when you run `pulp upgrade`.
 For a chosen release, use `pulp upgrade --install --to X.Y.Z`. The Rust
 launcher accepts `--no-color` before or after the command. A positional
-version or empty `--to` exits 2. The installer checks the incoming launcher,
-native engine and MCP server together for current releases. A symlink
-selects the installation it points to. Keep other updaters stopped. If
-`.pulp-upgrade.lock` remains, verify no upgrade is active, retain the backups
-and check the tools before removing only the empty lock. On refusal, keep
-the working installation and retry with a complete archive. Verify the three
-versions in one directory and restart MCP. If the launcher is missing
+version or empty `--to` exits 2. Use the absolute path to the intended
+installation after resolving any symlinks. Run one updater at a time.
+Compare `pulp --version`, `pulp-cpp version` and `pulp-mcp --version`
+in that directory. Restart MCP. If the launcher is missing
 or cannot start, rerun the installer. Where PATH selects an older copy,
 use both tools by absolute path from the intended installation.
 
@@ -576,7 +573,7 @@ skill AND the slash command AND the test in the same PR.
 
 ## References
 
-- Design: `planning/release-discovery-ux-design-2026-04-20.md` Section C
+- Launcher upgrade logic in `experimental/pulp-rs/src/cmd/upgrade.rs`
 - CLI surface: `tools/cli/cmd_upgrade.cpp`, `tools/cli/migration_index.hpp`
 - Migration doc schema: `docs/migrations/README.md`
 - Diagnostics: `pulp doctor --versions`

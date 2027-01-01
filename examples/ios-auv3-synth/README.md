@@ -27,8 +27,9 @@ xcodebuild -project build-ios-sim/Pulp.xcodeproj \
 
 ## Validate
 
-Run in AUM, GarageBand, or Cubasis on an iPad. For the simulator, launch
-the host app and confirm it loads its own extension.
+`python3 tools/scripts/test_ios_auv3_vellum_simulator.py` installs the app in a
+new simulator, drags a control in the editor and reads the parameter back. See
+[the iOS product guide](../../docs/guides/ios-vellum-product.md).
 
 ## Structure
 
