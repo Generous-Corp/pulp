@@ -206,7 +206,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/audio/render_gate.hpp",
-        "fingerprint": "sha256:4f7953aea551c951bc500258d84940d9eef0bd1b7dc68d71caa4dcd503e64633",
+        "fingerprint": "sha256:d5f5aebaa6fdc168529e9227dd6e1f955574bdccecacb36acbd250653bae0162",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": "Evaluates render rules against an offline audio facts snapshot.",

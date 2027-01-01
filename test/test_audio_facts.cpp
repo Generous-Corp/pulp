@@ -56,9 +56,7 @@ TEST_CASE("audio facts describe a clean sine", "[audio][facts]") {
 }
 
 TEST_CASE("render gate refuses the four bad fixtures and passes clean sine", "[audio][gate]") {
-    const auto clean = facts_for("clean_sine.wav");
-    CHECK(pulp::audio::check(clean).pass);
-
+    CHECK(pulp::audio::check(facts_for("clean_sine.wav")).pass);
     for (const auto& [name, code] : {std::pair{"silence.wav", "silent"},
                                      {"non_finite.wav", "non_finite"},
                                      {"rising_tail.wav", "tail_grows"},
@@ -101,19 +99,12 @@ TEST_CASE("tail growth allows steady ripple and silence after a signal", "[audio
 TEST_CASE("decoded fixtures exercise each intended negative control", "[audio][facts][gate]") {
     const auto non_finite = facts_for("non_finite.wav");
     CHECK(non_finite.has_non_finite);
-    const auto non_finite_verdict = pulp::audio::check(non_finite);
-    CHECK(has_finding(non_finite_verdict, "non_finite"));
 
     const auto rising_tail = facts_for("rising_tail.wav");
-    REQUIRE(std::isfinite(rising_tail.tail_growth_db));
-    CHECK(rising_tail.tail_growth_db > 0.0);
-    const auto rising_tail_verdict = pulp::audio::check(rising_tail);
-    CHECK(has_finding(rising_tail_verdict, "tail_grows"));
+    CHECK(rising_tail.tail_growth_db == Catch::Approx(20.0 * std::log10(0.25 / 0.02)));
 
     const auto clipped = facts_for("click_track.wav");
     CHECK(clipped.clipped_fraction > 0.0);
-    const auto clipped_verdict = pulp::audio::check(clipped);
-    CHECK(has_finding(clipped_verdict, "clipped"));
 }
 
 TEST_CASE("facts retain the largest per-channel DC offset", "[audio][facts]") {
