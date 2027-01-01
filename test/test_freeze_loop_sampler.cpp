@@ -317,9 +317,8 @@ TEST_CASE("FreezeLoopSampler completes the seam fade inside short loops",
             const int fade = std::min(crossfade, length);
             for (int frame = 0; frame < length; ++frame) {
                 const double t = fade > 1 ? static_cast<double>(frame) / (fade - 1) : 1.0;
-                const double gain = frame < fade ? std::sin(kPi * 0.5 * t) +
-                                                      std::cos(kPi * 0.5 * t)
-                                                : 1.0;
+                const double gain =
+                    frame < fade ? std::sin(kPi * 0.5 * t) + std::cos(kPi * 0.5 * t) : 1.0;
                 CHECK_THAT(sampler.loop_sample(0, frame), WithinAbs(0.25 * gain, 1e-7));
                 CHECK_THAT(sampler.loop_sample(1, frame), WithinAbs(-0.5 * gain, 2e-7));
             }
