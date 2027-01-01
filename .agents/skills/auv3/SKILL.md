@@ -59,6 +59,10 @@ target.
 
 ## Core conventions
 
+The iOS audio-session bridge copies its listener under a mutex before invoking
+it. Tests that replace listeners concurrently must use a bounded worker loop so
+an emission or replacement failure reports as a test failure instead of hanging.
+
 ### `AUAudioUnit`, not `AUEffectBase`
 
 AU v3 uses `AUAudioUnit` as the plugin base class — Apple's modern,

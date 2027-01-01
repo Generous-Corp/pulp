@@ -1004,14 +1004,16 @@ class BaseFailureTests(unittest.TestCase):
         self.assertFalse(on_base)
         self.assertIn("load timeout", why)
 
-    def test_timeout_with_a_quick_base_keeps_branch_attribution(self) -> None:
+    def test_timeout_with_a_quick_base_fails_without_blaming_the_branch(self) -> None:
         branch = self._r(None, "\nTIMEOUT after 120s\n")
         branch.update(timeout=120, seconds=120.0)
         base = self._r(0, "")
         base["seconds"] = 20.0
         on_base, why = lane.base_verdict(branch, base)
         self.assertFalse(on_base)
-        self.assertEqual(why, "passes on the base")
+        self.assertTrue(why.startswith("unexplained timeout: over its 120s cap here, 20.00s on the base"), why)
+        # Control: a failure that is not a timeout keeps the plain attribution.
+        self.assertEqual(lane.base_verdict(self._r(1, self.UNITTEST_A), base), (False, "passes on the base"))
 
     def test_an_unnamed_failure_identical_on_base_is_pre_existing(self) -> None:
         branch = self._r(1, "[Errno 2] No such file: /work/branch/planning/plan.md (0.08s)")

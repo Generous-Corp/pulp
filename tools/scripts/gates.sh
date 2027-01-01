@@ -409,12 +409,12 @@ if [ "${early_compile_policy:-unchecked}" = reserved ] ||
         gate_host_python_lanes=0
         gate_host_skipped_what="$gate_host_skipped_what and the source-selftest suites (source-only, workflow-lint, pr-fast ctest, ctest-registered Python, sync-job fixtures)"
     else
-        # nice 19 and background QoS, never above two concurrent suites (or the
+        # nice 19 (no QoS clamp: run_capped.py says why), never above two concurrent suites (or the
         # operator's lower PULP_BUILD_JOBS), and no suite that compiles. There is
         # no tartci lease here: the configure-only lane takes one, these do not.
         gate_host_jobs=2
         case "${PULP_BUILD_JOBS:-}" in 1) gate_host_jobs=1 ;; esac
-        gate_python_runner=("$PYTHON" "$ROOT/tools/scripts/run_capped.py" --seconds "$gate_host_cap_s" --nice 19 --background --)
+        gate_python_runner=("$PYTHON" "$ROOT/tools/scripts/run_capped.py" --seconds "$gate_host_cap_s" --nice 19 --)
         gate_python_jobs=(--jobs "$gate_host_jobs" --no-compile --shared-host-labels)
     fi
     pulp_gate_host_skip_line "$gate_host_skipped_what" "tools/scripts/gates.sh $BASE"
