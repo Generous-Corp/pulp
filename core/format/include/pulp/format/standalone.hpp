@@ -316,7 +316,8 @@ public:
     // The plug-in state blob kept next to the persisted device selection (the
     // host-facing blob plugin_state_io produces, base64 in the settings file).
     // load returns nullopt when nothing is saved or the stored text is not valid
-    // base64; save returns false for an empty app name, a blob over
+    // base64, and throws std::bad_alloc when memory ran out, so that a state that
+    // was not read is not taken for none; save returns false for an empty app name, a blob over
     // kMaxPersistedStateBytes, or a settings location that cannot be written.
     static constexpr std::size_t kMaxPersistedStateBytes = 8u * 1024u * 1024u;
     static std::optional<std::vector<uint8_t>> load_persisted_state(std::string_view app_name);

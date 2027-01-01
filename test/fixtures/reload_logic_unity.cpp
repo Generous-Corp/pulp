@@ -13,6 +13,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
 
 using namespace pulp;
 
@@ -46,6 +49,13 @@ public:
     }
 
     view::ValueChannelSet* value_channels() override { return &channels_; }
+
+    // What this library itself reads about the host, for the shell's test:
+    // it links its own copy of Pulp, so asking from the test would not show it.
+    std::vector<uint8_t> serialize_plugin_state() const override {
+        const std::string text = host_name() + "|" + host_track_info().name.value_or("-");
+        return {text.begin(), text.end()};
+    }
 
 private:
     view::ValueChannelSet channels_;

@@ -309,6 +309,15 @@ comment edit in a public header, grep `docs/status/sequencer-exposure` and
 `tools/agent-capabilities/legacy-unreviewed-baseline.json` for its current
 fingerprint, and move a comment-only note into the `.cpp` when either holds it.
 
+## Offline phase-vocoder header review
+
+`pulp/signal/phase_vocoder.hpp` is reviewed infrastructure. It allocates whole
+buffers off the audio thread and has no installed agent capability. Preserve
+exact unity and short-buffer bypass, finite phase history, and bounded phase
+angles before narrowing to the sample type. Review numeric regressions before
+refreshing its registry fingerprint and generated surface fragment. Endpoint
+reconstruction needs separate evidence from steady-tone pitch measurements.
+
 ## Public-header fingerprint refresh
 
 The cymbal, Karplus-Strong string and snare are reviewed infrastructure. The

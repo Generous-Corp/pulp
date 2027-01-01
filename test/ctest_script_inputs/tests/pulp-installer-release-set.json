@@ -1,0 +1,11 @@
+{
+ "name": "pulp-installer-release-set",
+ "record": {
+  "entry": "test/test_install_release_set.py",
+  "inputs": [
+   "test/test_install_release_set.py",
+   "tools/install/install.sh"
+  ],
+  "kind": "python"
+ }
+}

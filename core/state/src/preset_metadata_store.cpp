@@ -1,13 +1,13 @@
 #include <pulp/state/preset_metadata_store.hpp>
 
-#include <choc/text/choc_JSON.h>
+#include <pulp/runtime/json_text.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
-#include <sstream>
+#include <new>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -82,12 +82,12 @@ class DirLock {
 };
 
 std::string join_strings(const std::vector<std::string>& values) {
-    std::ostringstream out;
+    runtime::CheckedTextStream out;
     out << "[";
     for (std::size_t i = 0; i < values.size(); ++i) {
         if (i > 0)
             out << ", ";
-        out << choc::json::getEscapedQuotedString(values[i]);
+        out << runtime::json_quoted(values[i]);
     }
     out << "]";
     return out.str();
@@ -146,11 +146,12 @@ bool PresetMetadataStore::read_file(Disk& disk) const {
     std::error_code ec;
     if (!fs::exists(file_, ec))
         return true;
-    std::ifstream in(file_);
-    if (!in.is_open())
-        return false;
-    std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     try {
+        std::ifstream in(file_);
+        if (!in.is_open())
+            return false;
+        const std::string body((std::istreambuf_iterator<char>(in)),
+                               std::istreambuf_iterator<char>());
         auto doc = choc::json::parse(body);
         if (!doc.isObject() || !doc.hasObjectMember("records"))
             return false;
@@ -160,7 +161,7 @@ bool PresetMetadataStore::read_file(Disk& disk) const {
         // The stamp is decoded on its own: a cleared map persists as a stamp with
         // no payload, and that stamp must still outrank an older map elsewhere.
         if (doc.hasObjectMember("program_map") && doc["program_map"].isObject())
-            disk.program_map_json = choc::json::toString(doc["program_map"]);
+            disk.program_map_json = runtime::json_text(doc["program_map"]);
         if (doc.hasObjectMember("program_map_updated") && is_int(doc["program_map_updated"]))
             disk.program_map_updated_ms = as_int(doc["program_map_updated"]);
         for (std::uint32_t i = 0; i < records.size(); ++i) {
@@ -183,6 +184,10 @@ bool PresetMetadataStore::read_file(Disk& disk) const {
                 rec.deleted = r["deleted"].getBool();
             out[rec.key] = std::move(rec);
         }
+    } catch (const std::bad_alloc&) {
+        disk = {};
+        disk.out_of_memory = true;
+        return false;
     } catch (...) {
         disk = {};
         return false;
@@ -206,7 +211,7 @@ bool PresetMetadataStore::write_file() {
     if (file_.has_parent_path())
         fs::create_directories(file_.parent_path(), ec);
 
-    std::ostringstream out;
+    runtime::CheckedTextStream out;
     out << "{\n  \"schema\": " << kSchema << ",\n  \"revision\": " << (revision_ + 1)
         << ",\n  \"records\": [";
     bool first = true;
@@ -216,13 +221,13 @@ bool PresetMetadataStore::write_file() {
             continue; // compact old tombstones
         out << (first ? "\n" : ",\n");
         first = false;
-        out << "    {\"key\": " << choc::json::getEscapedQuotedString(rec.key);
+        out << "    {\"key\": " << runtime::json_quoted(rec.key);
         if (!rec.digest.empty())
-            out << ", \"digest\": " << choc::json::getEscapedQuotedString(rec.digest);
+            out << ", \"digest\": " << runtime::json_quoted(rec.digest);
         if (rec.favourite)
             out << ", \"favourite\": true";
         if (!rec.display_name.empty())
-            out << ", \"display_name\": " << choc::json::getEscapedQuotedString(rec.display_name);
+            out << ", \"display_name\": " << runtime::json_quoted(rec.display_name);
         if (!rec.tags_add.empty())
             out << ", \"tags_add\": " << join_strings(rec.tags_add);
         if (!rec.tags_remove.empty())
@@ -268,6 +273,9 @@ bool PresetMetadataStore::write_file() {
 bool PresetMetadataStore::load() {
     Disk disk;
     const bool ok = read_file(disk);
+    unread_ = disk.out_of_memory;
+    if (unread_)
+        return false; // not marked as seen, so that the next look reads it
     records_ = std::move(disk.records);
     program_map_json_ = std::move(disk.program_map_json);
     program_map_updated_ms_ = disk.program_map_updated_ms;
@@ -280,19 +288,21 @@ bool PresetMetadataStore::load() {
     return ok;
 }
 
-bool PresetMetadataStore::reload_if_changed() {
+bool PresetMetadataStore::reload_if_changed() try {
     if (file_.empty())
         return false;
     std::error_code ec;
     const bool exists = fs::exists(file_, ec);
     if (!exists && !seen_file_)
-        return false;
-    if (exists && seen_file_ && fs::last_write_time(file_, ec) == seen_mtime_ &&
+        return unread_ = false;
+    if (exists && seen_file_ && !unread_ && fs::last_write_time(file_, ec) == seen_mtime_ &&
         fs::file_size(file_, ec) == seen_size_)
         return false;
     Disk disk;
-    if (!read_file(disk))
+    if (!read_file(disk)) {
+        unread_ = disk.out_of_memory;
         return false;
+    }
     // Keep edits made here that have not reached the file.
     auto merged = std::move(disk.records);
     merge_into(merged, records_);
@@ -309,12 +319,16 @@ bool PresetMetadataStore::reload_if_changed() {
         program_map_json_ = std::move(disk.program_map_json);
         program_map_updated_ms_ = disk.program_map_updated_ms;
     }
+    unread_ = false;
     seen_file_ = exists;
     if (exists) {
         seen_mtime_ = fs::last_write_time(file_, ec);
         seen_size_ = fs::file_size(file_, ec);
     }
     return changed;
+} catch (const std::bad_alloc&) {
+    unread_ = true;
+    return false;
 }
 
 const PresetRecord* PresetMetadataStore::find(const std::string& key) const {
@@ -340,14 +354,31 @@ std::int64_t PresetMetadataStore::next_stamp(std::int64_t after) const {
 
 // `apply` makes the change and returns false when, against the merged state,
 // there is nothing to change; the file is then left alone and commit() fails.
-template <typename Apply> bool PresetMetadataStore::commit(Apply&& apply) {
+// Memory can run out in the middle of any step, so what was here before goes back.
+template <typename Apply> bool PresetMetadataStore::commit(Apply&& apply) try {
+    Disk before{records_, program_map_json_, program_map_updated_ms_, unread_};
+    try {
+        return merge_apply_write(apply);
+    } catch (...) {
+        records_.swap(before.records);
+        program_map_json_.swap(before.program_map_json);
+        program_map_updated_ms_ = before.program_map_updated_ms;
+        unread_ = before.out_of_memory;
+        throw;
+    }
+} catch (const std::bad_alloc&) {
+    return false;
+}
+
+template <typename Apply> bool PresetMetadataStore::merge_apply_write(Apply&& apply) {
     if (file_.empty())
         return apply();
     std::error_code ec;
     if (file_.has_parent_path()) {
         fs::create_directories(file_.parent_path(), ec);
         if (!fs::is_directory(file_.parent_path(), ec)) {
-            apply(); // the edit lasts for the session
+            if (!unread_)
+                apply(); // the edit lasts for the session
             return false;
         }
     }
@@ -355,7 +386,8 @@ template <typename Apply> bool PresetMetadataStore::commit(Apply&& apply) {
     lock_path += ".lock";
     DirLock lock(lock_path);
     if (!lock.acquire()) {
-        apply();
+        if (!unread_)
+            apply();
         return false;
     }
 
@@ -364,9 +396,14 @@ template <typename Apply> bool PresetMetadataStore::commit(Apply&& apply) {
     // Lamport clock per record: an edit always outranks the state it was made
     // over, even when both share a clock tick or this machine's clock is behind.
     Disk disk;
-    if (!read_file(disk))
+    if (!read_file(disk)) {
+        // The file may be good. An edit made without it would outrank it later.
+        if (disk.out_of_memory)
+            return false;
         disk = {}; // a corrupt file is replaced by the merged state
+    }
     merge_disk(disk);
+    unread_ = false;
     if (!apply())
         return false;
     return write_file();

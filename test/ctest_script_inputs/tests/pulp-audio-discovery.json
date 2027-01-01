@@ -1,0 +1,13 @@
+{
+ "name": "pulp-audio-discovery",
+ "record": {
+  "entry": "test/test_audio_discovery.py",
+  "inputs": [
+   "test/test_audio_discovery.py",
+   "tools/cli/cmd_audio_validate.cpp",
+   "tools/cli/pulp_cli.cpp",
+   "tools/mcp/mcp_audio_tools.cpp"
+  ],
+  "kind": "python"
+ }
+}

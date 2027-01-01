@@ -1568,6 +1568,8 @@ definition, and both curated source lists must include `editor_package.cpp` for
 the image-local hook implementation. Otherwise every WebCLAP module fails at
 `wasm-ld` with an undefined `Processor::editor_factory()` symbol even though
 native editor-host and reload tests pass.
+`~Processor()` is defined in both files as well: whatever the native one releases
+(runtime context, host track info), release here too.
 
 ## The source list covers `core/runtime/` too — not just the adapter's TUs
 

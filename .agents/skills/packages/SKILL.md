@@ -38,6 +38,10 @@ existing updater identity and feed unless a separate migration has been tested.
 
 ## Package Discovery
 
+Check `delegate.installed` in `pulp audio validate list --json` before
+using advisory comparison. Listing reads local tool paths without
+installing the optional `audio-quality-lab` package.
+
 Search the registry for packages matching a need:
 
 ```bash

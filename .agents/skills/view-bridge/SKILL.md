@@ -59,6 +59,7 @@ it and closes it before the main editor detaches. This is where a plug-in's
 settings sections show once its editor comes from a factory: the
 `settings_sections()` tabs exist only in the create_view() window. Tests open it
 with `StandaloneApp::set_test_hooks({.open_plugin_settings_frame = N})`; the contract window's test controls live in `detail/standalone_test_hooks.hpp`, never in the public `StandaloneConfig`.
+Standalone persistence tests link `pulp::standalone-contract` without `pulp::format` so GPU libraries cannot supply string routines that lack unwind tables.
 
 The host's own Audio/MIDI settings have a native window on macOS only. For the
 other platforms a UI package installs a form, an `EditorFactory` for
@@ -4652,3 +4653,13 @@ through a window, so every VST3 or CLAP path that opens an editor calls
 `window_probing()` first, then `window_opened()` once the editor exists or
 `window_probe_cancel()` when it could not be made: VST3 `createView()` and both
 CLAP `gui_create()` functions. A new path must do the same.
+
+## Host track name and colour
+
+An editor subscribes with `Processor::subscribe_host_track_info()`, which does
+not replay the current value, and then reads `host_track_info()`. Every
+field is optional. Under AU v2 and AAX the callback may arrive off the main
+thread; unsubscribing waits for it, so it must not wait for the UI thread.
+
+`Processor::host_name()` and `subscribe_host_name()` work the same way; the
+name is empty until the host says, and under AU v2 it can arrive late.

@@ -954,14 +954,20 @@ TEST_CASE("timeline MCP export and import publish new directories atomically",
 
     const auto daw_exported = temp.path / "daw-exported.dawproject";
     const auto daw_export_args =
-        "{\"accept_losses\":[\"media.provenance\",\"media.provenance\"],"
+        "{\"accept_losses\":[\"media.provenance\"],\"plan_only\":false,"
         "\"format\":\"dawproject\",\"output\":" +
         pulp::timeline::quote_json_string(
             pulp::tools::timeline::filesystem_path_to_utf8(daw_exported)) +
-        ",\"project\":" + pulp::timeline::quote_json_string(
-                                   pulp::tools::timeline::filesystem_path_to_utf8(
-                                       daw_imported / "project.json")) +
+        ",\"project\":" +
+        pulp::timeline::quote_json_string(
+            pulp::tools::timeline::filesystem_path_to_utf8(daw_imported / "project.json")) +
         "}";
+    auto duplicate_loss = daw_export_args;
+    duplicate_loss.insert(duplicate_loss.find(']'), R"(,"media.provenance")");
+    require_contains(handle_timeline_export(duplicate_loss),
+                     "accept_losses entries must be unique");
+    REQUIRE_FALSE(std::filesystem::exists(daw_exported));
+
     require_contains(handle_timeline_export(daw_export_args), R"JSON("ok":true)JSON");
     REQUIRE(std::filesystem::is_regular_file(daw_exported));
     const auto exported_xml_bytes = read_zip_entry(daw_exported, "project.xml");
@@ -992,6 +998,18 @@ TEST_CASE("timeline MCP interchange rejects malformed boundaries without publish
     require_contains(handle_timeline_export(
                          R"json({"format":"smf","output":"unused","plan_only":"yes","project":"{}"})json"),
                      "plan_only must be a boolean");
+
+    require_contains(handle_timeline_export(R"({"format":"smf","plan_only":false,"project":"{}"})"),
+                     "output is required when publishing an export");
+    require_contains(
+        handle_timeline_export(R"({"format":"smf","plan_only":true,"project":"{}","output":null})"),
+        "output must be absent when plan_only is true");
+    require_contains(handle_timeline_export(
+                         R"({"format":"smf","plan_only":true,"project":"{}","accept_losses":[]})"),
+                     "accept_losses must be absent when plan_only is true");
+    require_contains(
+        handle_timeline_export(R"({"format":"smf","plan_only":true,"project":"{}","force":true})"),
+        "unexpected timeline argument");
 
     const auto invalid_export = pulp::tools::timeline::export_project(
         pulp::tools::timeline::ProjectSource::inline_json("{}"), "unknown",
