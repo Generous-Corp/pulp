@@ -5,6 +5,7 @@
 
 #include <pulp/host/graph_serializer.hpp>
 #include <pulp/host/isolated_plugin_slot.hpp>
+#include <pulp/runtime/base64.hpp>
 #include <pulp/runtime/detail/durable_file_replacement.hpp>
 #include <pulp/runtime/json_text.hpp>
 
@@ -46,32 +47,8 @@ using detail::valid_authored_id;
 std::atomic<bool> g_fail_next_write{false};
 std::atomic<bool> g_fail_next_replace{false};
 
-// Minimal base64 encoder (no padding stripping), good enough for state
-// blobs in JSON; choc::json escapes inline strings already.
 std::string b64_encode(const std::vector<uint8_t>& bytes) {
-    static const char* kAlphabet =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    out.reserve((bytes.size() + 2) / 3 * 4);
-    size_t i = 0;
-    for (; i + 3 <= bytes.size(); i += 3) {
-        uint32_t v =
-            (uint32_t)bytes[i] << 16 | (uint32_t)bytes[i + 1] << 8 | (uint32_t)bytes[i + 2];
-        out.push_back(kAlphabet[(v >> 18) & 0x3f]);
-        out.push_back(kAlphabet[(v >> 12) & 0x3f]);
-        out.push_back(kAlphabet[(v >> 6) & 0x3f]);
-        out.push_back(kAlphabet[v & 0x3f]);
-    }
-    if (i < bytes.size()) {
-        uint32_t v = (uint32_t)bytes[i] << 16;
-        if (i + 1 < bytes.size())
-            v |= (uint32_t)bytes[i + 1] << 8;
-        out.push_back(kAlphabet[(v >> 18) & 0x3f]);
-        out.push_back(kAlphabet[(v >> 12) & 0x3f]);
-        out.push_back(i + 1 < bytes.size() ? kAlphabet[(v >> 6) & 0x3f] : '=');
-        out.push_back('=');
-    }
-    return out;
+    return runtime::base64_encode(bytes.data(), bytes.size());
 }
 
 } // namespace
