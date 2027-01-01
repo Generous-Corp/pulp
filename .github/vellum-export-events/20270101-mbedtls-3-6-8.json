@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "20270101-mbedtls-3-6-8",
+  "kind": "exported-path-change",
+  "created_at": "2027-01-01T10:08:18Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/runtime/src/http.cpp",
+    "external/cpp-httplib/httplib.h"
+  ],
+  "vellum_inherits": false,
+  "rationale": "The vendored httplib.h takes upstream's client-side security fixes, which the update to Mbed TLS 3.6.8 also depends on. Vellum is past its framework transfer and keeps its own copies of these files and its own Mbed TLS pin, so no re-export carries this edit. The same update is needed there.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum@49808f3ee21e074b5cb15545184398ae47bf2836",
+  "covers_commits": [
+    "f6bf340a73535462672246d2bfd68d6b3600487d"
+  ]
+}
