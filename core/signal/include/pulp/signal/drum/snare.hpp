@@ -67,7 +67,12 @@ public:
     /// sit; further apart the pair stops beating and reads as two drums.
     void set_tone_ratio(double ratio) { tone_ratio_ = std::clamp(ratio, 1.0, 4.0); }
 
-    void set_tone_level(double level) { tone_level_ = std::max(level, 0.0); }
+    /// Zero level ends the current layer so it cannot resume an old strike.
+    void set_tone_level(double level) {
+        tone_level_ = std::max(level, 0.0);
+        if (tone_level_ == 0.0)
+            tone_env_.reset();
+    }
     void set_tone_decay_ms(double ms) { tone_decay_ms_ = std::clamp(ms, 5.0, 2000.0); }
 
     /// Depth and time constant of the shared downward pitch sweep, in octaves.
@@ -86,7 +91,12 @@ public:
 
     // -- Snares (the wires) --------------------------------------------------
 
-    void set_noise_level(double level) { noise_level_ = std::max(level, 0.0); }
+    /// Zero level ends the current layer so it cannot resume an old strike.
+    void set_noise_level(double level) {
+        noise_level_ = std::max(level, 0.0);
+        if (noise_level_ == 0.0)
+            noise_env_.reset();
+    }
     void set_noise_decay_ms(double ms) { noise_decay_ms_ = std::clamp(ms, 5.0, 3000.0); }
     void set_noise_color(NoiseColor color) { noise_.set_color(color); }
 

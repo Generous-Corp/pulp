@@ -56,6 +56,10 @@ constexpr int kMaxSidebandFftLength = 1 << 20;
 
 void print_validate_usage() {
     std::cout << "pulp audio validate — offline analysis of captured audio\n\n";
+    std::cout
+        << "For version-mismatch, follow the exit 2 report. Retry probe-timeout. "
+           "The launcher and pulp-cpp must match. Project SDK pins are separate.\n"
+           "For companion-report-unavailable, check the selected engine's JSON and exit code.\n\n";
     std::cout << "Usage:\n";
     std::cout << "  pulp audio validate summarize <file.wav> [--json] [--absolute-paths]\n";
     std::cout << "  pulp audio validate doctor <file.wav> [--thd] "

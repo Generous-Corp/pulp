@@ -46,6 +46,11 @@ Keep plain `pulp-cpp version` ahead of update hooks. A measurement or
 installation can probe a binary while an upgrade is pending. The shellout
 test uses `version check` as the positive control for marker consumption.
 
+Keep the installed launcher and MCP version checks ahead of `audio render`
+and `audio validate` execution. Exercise the paired binaries with the
+`pulp-audio-release-pair` test. Discovery must remain independent of a render
+or analysis run.
+
 Keep `--input-signal` and MCP `input_signal` in sync. Validate time and
 frequency fields after resolving duration and rate so flag order is immaterial.
 Keep legacy noise on its original sequence when adding seeded generators.

@@ -231,7 +231,7 @@ class BuildGovernancePathTests(unittest.TestCase):
         ]
         self.assertEqual(len(build_lines), 1)
         self.assertIn(
-            "bash tools/ci/governed-build.sh cmake --build build-win-cli --target pulp-cli pulp-mcp -- -k 0",
+            "bash tools/ci/governed-build.sh cmake --build build-win-cli --target pulp-cli pulp-mcp pulp-lv2-ttlgen -- -k 0",
             build_lines[0],
         )
         self.assertNotRegex(
