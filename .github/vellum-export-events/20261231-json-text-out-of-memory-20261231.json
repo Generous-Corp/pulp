@@ -24,12 +24,14 @@
     "core/state/src/state_tree.cpp"
   ],
   "vellum_inherits": false,
-  "rationale": "Settings, preset edits and program numbers are no longer cut short or replaced when memory runs out while they are written or read: JSON that is kept is written without CHOC's stream, which swallows std::bad_alloc, and a file that could not be read for want of memory is not saved over. Vellum is past its framework transfer and keeps its own copies of these files under framework/core, so no re-export carries this edit. Its copies at the linked commit still write through CHOC's stream and need the same change there.",
+  "rationale": "Pulp now preserves settings, preset edits and program numbers when JSON parsing or writing runs out of memory. Vellum maintains separate copies under framework/core. At the linked commit those copies still use CHOC streams that can drop text, so Vellum needs its own fix.",
   "vellum_needs_basis": "vellum_ref",
   "vellum_ref": "Generous-Corp/vellum@1ea08973cb24e887c75899e696682e87ffd1f76b",
   "covers_commits": [
     "355eeb522d82f50cc97c9d547816651bf1bded3f",
+    "4a51915717f1ece55ddb074c2885b3ec198521bc",
     "4e869ae6f4ce3314103b1021aad82f58068eb68b",
+    "66c1279c5914b27e31c0bb7743e7b58ba83fc626",
     "9460f8f44a3455e335987f11709a2d42801a03fe",
     "b04750b8b9e0fdb2addf3e715f30097c6e3006fb",
     "c627168882bfdca07610394520ac9265a2cd809f"
