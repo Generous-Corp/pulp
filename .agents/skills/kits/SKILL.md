@@ -95,6 +95,9 @@ Developer notes:
   `pulp doctor --versions --json` before drawing conclusions about the kit.
   If a CLI archive fails its version check, keep the kit's SDK pin and
   retry the installation with the complete release for this platform.
+- On Windows, close Pulp tools before reinstalling. Preserve `.pulp-install`
+  if recovery stops. Start MCP again after the repair and compare the same
+  kit fixtures before changing project settings.
 - Signed `node-pack` kits must not claim iOS/AUv3 support.
 
 ## Agent Workflow

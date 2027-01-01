@@ -43,6 +43,10 @@ kind `sample-banks`, and `exports.sampleBanks`. Bank manifests use
 and their lowercase SHA-256 hashes are verified before decode. Preserve future
 edit, analysis, and playback metadata under namespaced `extensions` keys.
 
+On Windows, close Pulp tools before replacing them with `install.ps1`.
+If recovery stops, keep `.pulp-install`. Leave the verified content pack
+untouched and check the CLI files before retrying the measurement.
+
 To check a verified sample offline, run `pulp audio validate doctor sample.wav --loudness --json`.
 On exit 2, read `reason` and check `availability` for each value. A short sample can have
 integrated loudness even when its loudness range is unavailable. If the reason
