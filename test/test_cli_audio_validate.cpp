@@ -134,6 +134,15 @@ fs::path temp_wav(const std::string& name) {
     return fs::temp_directory_path() / ("pulp-cli-audio-validate-" + name);
 }
 
+void set_riff_size(const fs::path& path, std::uint32_t size) {
+    std::fstream stream(path, std::ios::in | std::ios::out | std::ios::binary);
+    REQUIRE(stream.is_open());
+    stream.seekp(4);
+    for (unsigned shift = 0; shift < 32; shift += 8)
+        stream.put(static_cast<char>((size >> shift) & 0xffu));
+    REQUIRE(stream.good());
+}
+
 pulp_test_cli::ProcessResult run_doctor(const fs::path& file,
                                         const std::vector<std::string>& options) {
     std::vector<std::string> args{"audio", "validate", "doctor", file.string()};
@@ -437,30 +446,38 @@ TEST_CASE("audio validate gate hashes the complete WAV snapshot and refuses a pa
     CHECK(absent_report["outcome"]["status"].getString() == "refused");
     CHECK_FALSE(absent_report["input"].hasObjectMember("sha256"));
 
+#if !defined(_WIN32)
+    const auto invalid_name =
+        temp_wav(std::string("gate-byte-") + static_cast<char>(0xff) + ".wav");
+    const auto invalid = run_pulp({"audio", "validate", "gate", invalid_name.string(), "--json"});
+    REQUIRE(invalid.exit_code == 2);
+    CHECK(invalid.stdout_output.find("\\u00ff") != std::string::npos);
+    const auto invalid_report = choc::json::parse(invalid.stdout_output);
+    CHECK(invalid_report["outcome"]["status"].getString() == "refused");
+#endif
+
     const auto envelope = temp_wav("gate-outer-envelope.wav");
     fs::copy_file(complete, envelope, fs::copy_options::overwrite_existing);
-    std::fstream stream(envelope, std::ios::in | std::ios::out | std::ios::binary);
-    REQUIRE(stream.is_open());
-    stream.seekg(4);
-    char size_bytes[4]{};
-    stream.read(size_bytes, 4);
-    REQUIRE(stream.good());
-    const auto declared =
-        static_cast<std::uint32_t>(static_cast<unsigned char>(size_bytes[0])) |
-        (static_cast<std::uint32_t>(static_cast<unsigned char>(size_bytes[1])) << 8) |
-        (static_cast<std::uint32_t>(static_cast<unsigned char>(size_bytes[2])) << 16) |
-        (static_cast<std::uint32_t>(static_cast<unsigned char>(size_bytes[3])) << 24);
-    const auto oversized = declared + 4096u;
-    stream.seekp(4);
-    for (unsigned shift = 0; shift < 32; shift += 8)
-        stream.put(static_cast<char>((oversized >> shift) & 0xffu));
-    REQUIRE(stream.good());
-    stream.close();
+    set_riff_size(envelope, static_cast<std::uint32_t>(fs::file_size(envelope) - 8 + 4096));
     const auto outer = run_pulp({"audio", "validate", "gate", envelope.string(), "--json"});
     REQUIRE(outer.exit_code == 2);
     const auto outer_report = choc::json::parse(outer.stdout_output);
     CHECK_FALSE(outer_report["available"].getBool());
     CHECK(outer_report["reason"].getString().find("envelope") != std::string_view::npos);
+
+    const auto chunk =
+        write_sine_wav(temp_wav("gate-incomplete-list.wav"), 440.0, 48000.0, 48000, 0.1f, false);
+    {
+        std::ofstream stream(chunk, std::ios::binary | std::ios::app);
+        constexpr char trailer[] = {'L', 'I', 'S', 'T', 16, 0, 0, 0, 'I', 'N', 'F', 'O'};
+        stream.write(trailer, sizeof(trailer));
+    }
+    set_riff_size(chunk, static_cast<std::uint32_t>(fs::file_size(chunk) - 8));
+    const auto incomplete = run_pulp({"audio", "validate", "gate", chunk.string(), "--json"});
+    REQUIRE(incomplete.exit_code == 2);
+    const auto incomplete_report = choc::json::parse(incomplete.stdout_output);
+    CHECK_FALSE(incomplete_report["available"].getBool());
+    CHECK(incomplete_report["reason"].getString().find("chunk") != std::string_view::npos);
 }
 
 TEST_CASE("audio validate gate preserves typed reasons and non-finite timing in JSON",

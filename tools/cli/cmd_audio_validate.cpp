@@ -345,7 +345,22 @@ int run_summarize(const std::vector<std::string>& args) {
 std::string gate_json_string(std::string_view value) {
     std::string out{"\""};
     constexpr char hex[] = "0123456789abcdef";
+    bool escape_high_bytes =
+        !value.empty() && choc::text::findInvalidUTF8Data(value.data(), value.size());
+    for (std::size_t i = 0; i + 1 < value.size(); ++i) {
+        const auto ch = static_cast<unsigned char>(value[i]);
+        const auto next = static_cast<unsigned char>(value[i + 1]);
+        escape_high_bytes |= ch == 0xc0 || ch == 0xc1 || ch >= 0xf5 ||
+                             (ch == 0xe0 && next < 0xa0) || (ch == 0xed && next >= 0xa0) ||
+                             (ch == 0xf0 && next < 0x90) || (ch == 0xf4 && next >= 0x90);
+    }
     for (const unsigned char ch : value) {
+        if (escape_high_bytes && ch >= 0x80) {
+            out += "\\u00";
+            out.push_back(hex[(ch >> 4) & 0xf]);
+            out.push_back(hex[ch & 0xf]);
+            continue;
+        }
         switch (ch) {
         case '\b':
             out += "\\b";
@@ -474,6 +489,9 @@ int run_gate(const std::vector<std::string>& args) {
         if (encoded.size() >= 8 && layout.riff_size > encoded.size() - 8)
             return gate_unavailable(input, input_sha256,
                                     "gate could not decode complete WAV envelope", json_output);
+        if (layout.has_warning(pulp::audio::LayoutWarningKind::chunk_past_eof))
+            return gate_unavailable(input, input_sha256, "gate could not decode complete WAV chunk",
+                                    json_output);
         auto strict_limits = limits;
         strict_limits.refuse_truncated = true;
         data = pulp::audio::decode_wav(encoded, strict_limits);
