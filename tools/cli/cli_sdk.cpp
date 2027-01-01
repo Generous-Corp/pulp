@@ -274,10 +274,8 @@ void maybe_print_newer_sdk_banner(const std::string& installed) {
     auto latest = latest_available_sdk_version();
     if (latest.empty()) return;
     if (!semver_strictly_greater(latest, installed)) return;
-    std::cout << "  (Note: Pulp SDK v" << latest
-              << " is available — installed: v" << installed
-              << ". Run `pulp upgrade` or `pulp sdk install --version "
-              << latest << "` to update.)\n";
+    std::cout << "  (Note: Pulp SDK v" << latest << " is available — installed: v" << installed
+              << ". Run `pulp sdk install --version " << latest << "` to update.)\n";
 }
 
 fs::path ensure_sdk(const std::string& version) {
@@ -730,10 +728,10 @@ bool enforce_project_cli_compatibility(const fs::path& project_root,
     }
     std::cerr << "\n";
     if (preflight.required_cli.comparable) {
-        std::cerr << "Run `pulp upgrade " << preflight.required_cli.raw
-                  << "` and retry.\n";
+        std::cerr << "With the Rust launcher, run `pulp upgrade --install --to "
+                  << preflight.required_cli.raw << "` and retry.\n";
     } else {
-        std::cerr << "Run `pulp upgrade` and retry.\n";
+        std::cerr << "With the Rust launcher, run `pulp upgrade --install` and retry.\n";
     }
     std::cerr << "Use `pulp doctor --versions` to inspect the mismatch.\n";
     std::cerr << "If you need to bypass this guard, rerun with "

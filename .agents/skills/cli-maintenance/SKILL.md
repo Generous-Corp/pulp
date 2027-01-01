@@ -3024,6 +3024,12 @@ remain separate break-glass variables for explicit operator routing.
 
 ## `pulp upgrade --check-only`
 
+Route native checks before the update hook. A current `pulp-cpp` reads only
+local data even with `--json` alone. Keep the launcher’s `.pulp-upgrade.lock`
+name in install help. The native repair hint checks that capability and the
+adjacent launcher’s version. Exercise both real binaries, including forced
+rollback, in `test/test_audio_release_pair.py`.
+
 The sandbox E2E harness runs this command with
 `PULP_UPDATE_CHECK_DISABLED=1` and expects a non-silent, network-free result.
 If the update cache is empty in that mode, print the installed CLI version

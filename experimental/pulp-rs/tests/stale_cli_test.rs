@@ -373,7 +373,7 @@ fn upgrade_checks_and_parse_errors_cannot_reach_a_native_installer() {
     let help = run_with_color(root, false, &["--no-color", "upgrade", "--help"]);
     assert!(help.status.success());
     let usage = String::from_utf8_lossy(&help.stdout);
-    for term in ["--install", "--to X.Y.Z", "--no-color"] {
+    for term in ["--install", "--to X.Y.Z", "--no-color", ".pulp-upgrade.lock"] {
         assert!(usage.contains(term), "missing {term} in {usage}");
     }
     for args in [

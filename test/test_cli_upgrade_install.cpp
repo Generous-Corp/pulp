@@ -448,6 +448,62 @@ TEST_CASE("upgrade install rolls back all siblings after a publish failure",
     fs::remove_all(install);
 }
 
+TEST_CASE("upgrade install keeps the old set when primary commit fails and retries",
+          "[cli][upgrade][transaction][negative]") {
+    auto extracted = make_tmpdir("primary-commit-failure-extracted");
+    auto install = make_tmpdir("primary-commit-failure-install");
+    const auto primary = extracted / ui::primary_binary_name();
+    const auto archive = extracted / "pulp-test.tar.gz";
+    const auto cpp = ui::cpp_binary_name();
+    const auto mcp = ui::mcp_binary_name();
+    write_file(primary, "new-primary");
+    write_file(archive, "archive");
+    write_file(extracted / cpp, "new-cpp");
+    write_file(extracted / mcp, "new-mcp");
+    const auto original = install / primary.filename();
+    write_file(original, "old-primary");
+    write_file(install / cpp, "old-cpp");
+    write_file(install / mcp, "old-mcp");
+
+    const auto publish = [&](auto observe) {
+        return ui::install_sibling_payloads_impl(extracted, install, primary, archive, observe,
+                                                 ui::PrimaryInstall::replace_last);
+    };
+    const auto fail = exception_message([&] {
+        publish([&](ui::SiblingInstallPhase phase) {
+            if (phase == ui::SiblingInstallPhase::primary_published) {
+                REQUIRE(read_file(original) == "new-primary");
+                REQUIRE(read_file(install / cpp) == "new-cpp");
+                REQUIRE(read_file(install / mcp) == "new-mcp");
+                throw std::runtime_error("injected primary commit failure");
+            }
+        });
+    });
+    REQUIRE(fail == "injected primary commit failure");
+    REQUIRE(read_file(original) == "old-primary");
+    REQUIRE(read_file(install / cpp) == "old-cpp");
+    REQUIRE(read_file(install / mcp) == "old-mcp");
+    REQUIRE_FALSE(has_import_design_transaction(install));
+
+    fs::create_directory(extracted / "conflict");
+    write_file(install / "conflict", "user data");
+    REQUIRE(exception_message([&] {
+                publish([](ui::SiblingInstallPhase) {});
+            }).find("conflicting upgrade destination") != std::string::npos);
+    CHECK(read_file(install / "conflict") == "user data");
+    CHECK(read_file(original) == "old-primary");
+    fs::remove(extracted / "conflict");
+    const auto installed = publish([](ui::SiblingInstallPhase) {});
+    REQUIRE(installed.size() == 3);
+    REQUIRE(read_file(original) == "new-primary");
+    REQUIRE(read_file(install / cpp) == "new-cpp");
+    REQUIRE(read_file(install / mcp) == "new-mcp");
+    REQUIRE_FALSE(has_import_design_transaction(install));
+
+    fs::remove_all(extracted);
+    fs::remove_all(install);
+}
+
 TEST_CASE("upgrade install allocates unique import-design staging roots",
           "[cli][upgrade][import-design]") {
     auto install = make_tmpdir("unique-import-staging");

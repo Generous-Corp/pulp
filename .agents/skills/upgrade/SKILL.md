@@ -50,9 +50,11 @@ Check for a nonempty `PULP_USE_CPP` first. It sends even an absolute
 launcher path to C++. With that override or an unknown launcher, use
 `pulp upgrade --check-only` and stop before making changes. The response can
 be cached text. Older native commands may install even with `--json`.
-Keep explicit overrides intact. Confirm the Rust launcher has `--install`
-in its upgrade help and that rollback is inactive before using the Rust
-commands below.
+Keep explicit overrides intact. A current `pulp-cpp` reads the cache
+with `upgrade --check-only --json`. Read `source` for empty or disabled
+checks. A paired engine refuses to install with exit 2. Confirm the Rust
+launcher's `--install` help mentions `.pulp-upgrade.lock` and that rollback
+is inactive before using the Rust commands below.
 
 The installed Rust launcher checks for a release when you run `pulp upgrade`.
 For a chosen release, use `pulp upgrade --install --to X.Y.Z`. The Rust

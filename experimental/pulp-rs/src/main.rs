@@ -292,7 +292,7 @@ struct UpgradeArgs {
     /// Emit JSON output where applicable.
     #[arg(long)]
     json: bool,
-    /// Verify the release, reserve the resolved installation, then replace the CLI tools. Run one updater at a time.
+    /// Verify the release and reserve the installation with .pulp-upgrade.lock before replacing the CLI tools. Run one updater at a time.
     #[arg(long)]
     install: bool,
     /// Override the installed-version probe.

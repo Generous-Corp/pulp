@@ -826,10 +826,10 @@ commands:
     args:
       - name: --install
         kind: flag
-        description: Verify incoming tools, reserve the resolved installation, then replace the tools. Run one updater at a time. Omit --to to request the latest release.
+        description: The Rust launcher verifies the tools and reserves the installation before replacing them. Run one updater at a time. A paired native engine refuses with exit 2 and gives repair guidance.
       - name: --check-only
         kind: flag
-        description: Use a fresh cache when available. A stale or missing cache can trigger a network query.
+        description: The Rust launcher can refresh a stale or missing cache. The native engine only reads local data and leaves pending upgrades untouched.
       - name: --notes
         kind: flag
         description: Show the requested hop. Use pulp-cpp upgrade --notes for the embedded migration entries.

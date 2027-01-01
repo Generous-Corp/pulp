@@ -1,8 +1,8 @@
 // cmd_upgrade.cpp — `pulp upgrade` subcommand
 //
-// Owns `--check-only`, which reports the cached latest release without
-// downloading anything, and wires the pre-fetch/cache read so the
-// upgrade path shares state with the on-every-invocation update banner.
+// Checks use the local cache. Only an explicit install by a standalone
+// native pulp may reach the legacy installer. A paired pulp-cpp cannot
+// replace itself with the launcher from the archive.
 //
 // URL/asset-name convention lives in upgrade_url.hpp — DO NOT bake
 // the version into the filename. See .agents/skills/cli-maintenance
@@ -10,6 +10,7 @@
 
 #include "cli_common.hpp"
 #include "cli_sdk.hpp"
+#include "json_writer.hpp"
 #include "migration_index.hpp"
 #include "powershell_download.hpp"
 #include "private_temp_dir.hpp"
@@ -22,14 +23,11 @@
 
 #include <pulp/platform/child_process.hpp>
 
-#include <atomic>
-#include <chrono>
+#include <cstdint>
 #include <cstdlib>
-#include <fstream>
 #include <iostream>
-#include <memory>
-#include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -121,58 +119,260 @@ fs::path update_cache_path() {
     return home / "update-cache.json";
 }
 
+namespace {
+namespace install = pulp::cli::upgrade_install;
+
+bool updates_disabled() {
+    return pulp::runtime::get_env("PULP_UPDATE_CHECK_DISABLED") == "1";
+}
+
+bool regular_tool(const fs::path& tool) {
+    std::error_code ec;
+    if (!fs::is_regular_file(fs::symlink_status(tool, ec)))
+        return false;
+    const auto size = fs::file_size(tool, ec);
+    if (ec || size == 0)
+        return false;
+#ifndef _WIN32
+    constexpr auto executable =
+        fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec;
+    if ((fs::status(tool, ec).permissions() & executable) == fs::perms::none || ec)
+        return false;
+#endif
+    return true;
+}
+
+bool single_tool(const fs::path& self) {
+    // A missing launcher beside pulp-cpp is a broken pair. A broken symlink
+    // still occupies its slot. Fail closed on unreadable directories.
+    if (!self.is_absolute() || self.filename() != install::primary_binary_name())
+        return false;
+    std::error_code ec;
+    if (!regular_tool(self) || fs::hard_link_count(self, ec) != 1 || ec)
+        return false;
+    for (const auto& name : {install::cpp_binary_name(), install::mcp_binary_name()}) {
+        if (fs::symlink_status(self.parent_path() / name, ec).type() != fs::file_type::not_found)
+            return false;
+    }
+    return true;
+}
+
+std::string probe_tool(const fs::path& tool, std::vector<std::string> args,
+                       const fs::path& home = {}) {
+    if (!tool.is_absolute() || !regular_tool(tool))
+        return {};
+    pulp::platform::ProcessOptions options;
+    options.timeout_ms = 30000;
+    options.max_output_bytes = 8192;
+    options.working_directory = home.empty() ? tool.parent_path().string() : home.string();
+#ifdef _WIN32
+    // Refuse an ambiguous identity when a launcher could delegate or override its version.
+    for (const auto* key : {"PULP_USE_CPP", "PULP_RS_CLI_VERSION", "PULP_RS_CPP_BINARY"}) {
+        if (const char* value = std::getenv(key); value && *value)
+            return {};
+    }
+    const auto command = tool.string();
+#else
+    std::vector<std::string> env{"-u",
+                                 "PULP_USE_CPP",
+                                 "-u",
+                                 "PULP_RS_CPP_BINARY",
+                                 "-u",
+                                 "PULP_RS_CLI_VERSION",
+                                 "-u",
+                                 "PULP_UPGRADE_INSTALL_TARBALL_DIR",
+                                 "PULP_NO_UPDATE_CHECK=1",
+                                 "PULP_UPDATE_CHECK_DISABLED=1"};
+    if (!home.empty()) {
+        env.emplace_back("HOME=" + home.string());
+        env.emplace_back("PULP_HOME=" + home.string());
+    }
+    env.push_back(tool.string());
+    env.insert(env.end(), args.begin(), args.end());
+    const std::string command = "/usr/bin/env";
+    args.swap(env);
+#endif
+    pulp::platform::ChildProcess child;
+    if (!child.start_with_standard_input(command, args, std::span<const std::uint8_t>{}, options))
+        return {};
+    auto result = child.wait();
+    if (result.exit_code != 0 || result.timed_out || result.output_limit_exceeded)
+        return {};
+    return trim(result.stdout_output);
+}
+
+// The matching launcher describes its reservation in --install help. The
+// lock name survives wrapping and wording changes. If the launcher predates
+// this contract, direct the user to the installer instead.
+bool supports_release_set(const fs::path& launcher) {
+    const auto help = probe_tool(launcher, {"upgrade", "--help"});
+    return help.find("--install") != std::string::npos &&
+           help.find("--check-only") != std::string::npos &&
+           help.find("--to ") != std::string::npos &&
+           help.find(".pulp-upgrade.lock") != std::string::npos;
+}
+
+int refuse_native_install(const fs::path& self, const std::string& target) {
+    std::cerr << "pulp upgrade: the native engine cannot replace an installed tool set.\n";
+    const auto launcher = self.parent_path() / install::primary_binary_name();
+    std::error_code ec;
+    // An older launcher built with the same version can still lack the
+    // release-set guard. Only ask for its version and read-only help.
+    if (self.filename() == install::cpp_binary_name() &&
+        launcher.string().find_first_of("\r\n") == std::string::npos &&
+        !fs::equivalent(self, launcher, ec) && !ec &&
+        probe_tool(launcher, {"--version"}) == PULP_SDK_VERSION && supports_release_set(launcher)) {
+#ifdef _WIN32
+        auto path = launcher.string();
+        for (size_t i = 0; (i = path.find('\'', i)) != std::string::npos; i += 2)
+            path.insert(i, 1, '\'');
+        std::cerr << "Run in PowerShell: & '" << path << "'";
+#else
+        std::cerr << "Run: /usr/bin/env -u PULP_USE_CPP " << shell_quote(launcher);
+#endif
+        std::cerr << " upgrade --install";
+        if (!target.empty())
+            std::cerr << " --to " << target;
+        std::cerr << "\n";
+        return 2;
+    }
+    std::cerr << "No matching release-set launcher verified beside this tool. "
+                 "Rerun the Pulp installer to restore the complete CLI.\n";
+    return 2;
+}
+
+// A pre-cutover native pulp may upgrade into a multi-tool release. Check
+// that the incoming set can run before the first sibling is replaced.
+bool valid_native_payload(const fs::path& root, const fs::path& home, const std::string& version) {
+    using pulp::cli::release_checksum::version_at_or_above;
+    const auto launcher = root / install::primary_binary_name();
+    if (!regular_tool(launcher))
+        return false;
+    if (version_at_or_above(version, "1.310.0") &&
+        probe_tool(launcher, {"--version"}, home) != version)
+        return false;
+    for (const bool engine : {true, false}) {
+        const auto path = root / (engine ? install::cpp_binary_name() : install::mcp_binary_name());
+        std::error_code ec;
+        if (fs::symlink_status(path, ec).type() == fs::file_type::not_found &&
+            !version_at_or_above(version, engine ? "0.78.0" : "0.102.0"))
+            continue;
+        const auto found = probe_tool(path, {engine ? "version" : "--version"}, home);
+        if (found.substr(0, found.find_first_of("\r\n")) !=
+            (engine ? "Pulp SDK version: " : "pulp-mcp ") + version)
+            return false;
+    }
+    return true;
+}
+
+int report_native_version(bool json, const std::string& from, const std::string& to) {
+    const bool disabled = updates_disabled();
+    const auto path = update_cache_path();
+    const auto cache =
+        disabled || !to.empty() || path.empty() ? std::nullopt : uc::read_cache_file(path);
+    const std::string installed = from.empty() ? PULP_SDK_VERSION : from;
+    const auto latest = disabled ? std::string{} : cache ? cache->latest_version : to;
+    const auto url = cache ? cache->release_notes_url : std::string{};
+    if (json) {
+        using pulp::cli::json_string;
+        const auto source = disabled          ? "disabled"
+                            : !to.empty()     ? "override"
+                            : !latest.empty() ? "cache"
+                                              : "empty";
+        std::cout << "{\"installed\":" << json_string(installed)
+                  << ",\"latest\":" << json_string(latest) << ",\"is_newer\":"
+                  << (!latest.empty() && uc::is_newer(installed, latest) ? "true" : "false")
+                  << ",\"release_notes_url\":" << json_string(url)
+                  << ",\"source\":" << json_string(source) << "}\n";
+    } else {
+        std::cout << "Installed:  v" << installed << "\n";
+        if (latest.empty()) {
+            std::cout << (disabled
+                              ? "Latest:     update check disabled; not queried\n"
+                              : "Latest:     no cached release. Check with the Pulp launcher.\n");
+        } else {
+            std::cout << (to.empty() ? "Cached:     v" : "Target:     v") << latest << "\n";
+            if (!url.empty())
+                std::cout << "Notes:      " << url << "\n";
+        }
+    }
+    return 0;
+}
+
+} // namespace
+
 int cmd_upgrade(const std::vector<std::string>& args) {
     bool check_only = false;
     bool notes_only = false;
     bool notes_json = false;
-    // `pulp upgrade` updates BOTH CLI and SDK by default.
-    // `--cli-only` keeps the legacy CLI-only behavior for the rare case
-    // where a user wants a newer CLI paired with their current SDK
-    // (e.g., they want a CLI bug fix without touching project pins).
+    bool install_requested = false;
     bool cli_only = false;
     std::string from_override;
     std::string to_override;
-    std::string target_version;
     for (size_t i = 0; i < args.size(); ++i) {
         if (args[i] == "--help" || args[i] == "-h") {
-            std::cout << "pulp upgrade — update the Pulp CLI + SDK to the latest version\n\n";
-            std::cout << "Usage: pulp upgrade [--check-only] [--cli-only] [--notes [--json]] [--from X --to Y] [version]\n\n";
-            std::cout << "Options:\n";
-            std::cout << "  --check-only   Report the latest available version and exit.\n";
-            std::cout << "                 Reads the update cache; does not download.\n";
-            std::cout << "  --cli-only     Update CLI only; skip SDK install. Pre-#2087 behavior.\n";
-            std::cout << "                 Default since #2087: also fetch the matching SDK.\n";
-            std::cout << "  --notes        Print migration notes for the upgrade hop and exit.\n";
-            std::cout << "                 No binary swap. Reads the embedded migration index.\n";
-            std::cout << "  --notes --json Same, but emit a stable-shape JSON document instead\n";
-            std::cout << "                 of human-readable text. Agent-consumable.\n";
-            std::cout << "  --from X       Override the `from` version (default: installed CLI).\n";
-            std::cout << "  --to   Y       Override the `to`   version (default: cached latest).\n";
-            std::cout << "\n";
-            std::cout << "If no version is specified, upgrades to the latest release.\n";
-            std::cout << "Requires curl (macOS/Linux) or Invoke-WebRequest (Windows).\n";
-            std::cout << "\n";
-            std::cout << "Project pinning (#2087): if pulp upgrade is run from inside a project\n";
-            std::cout << "whose pulp.toml pins an explicit SDK version, the SDK swap leaves that\n";
-            std::cout << "pin alone — pinning is sacred. Run `pulp project unpin` first to track\n";
-            std::cout << "latest, or `pulp project pin <new>` to migrate the pin.\n";
+            std::cout
+                << "pulp upgrade — inspect cached release information and migration notes\n\n"
+                << "Usage: pulp upgrade [--check-only | --notes] [--json] [--from X] [--to Y]\n"
+                << "       pulp upgrade --install [--to X.Y.Z] [--cli-only]\n\n"
+                << "  --check-only  Read only the local cache (default, including --json).\n"
+                << "                No release lookup or pending upgrade cleanup.\n"
+                << "  --no-color    Accepted before or after upgrade.\n"
+                << "  --notes       Read the embedded migration index.\n"
+                << "  --json        Print checks or notes as JSON.\n"
+                << "  --from X      Override the installed version for a comparison.\n"
+                << "  --to Y        Select a target version.\n"
+                << "  --install     In a paired install, print a repair command or installer "
+                   "guidance.\n"
+                << "                Only a standalone native pulp can replace itself and fetch the "
+                   "SDK.\n"
+                << "  --cli-only    Skip that SDK fetch. Project pins always stay unchanged.\n";
+
             return 0;
         }
-        if (args[i] == "--check-only") { check_only = true; continue; }
-        if (args[i] == "--cli-only")   { cli_only = true; continue; }
-        if (args[i] == "--notes")      { notes_only = true; continue; }
-        if (args[i] == "--json")       { notes_json = true; continue; }
+        if (args[i] == "--install") {
+            if (install_requested) {
+                std::cerr << "pulp upgrade: specify --install once\n";
+                return 2;
+            }
+            install_requested = true;
+            continue;
+        }
+        if (args[i] == "--check-only") {
+            check_only = true;
+            continue;
+        }
+        if (args[i] == "--cli-only") {
+            cli_only = true;
+            continue;
+        }
+        if (args[i] == "--notes") {
+            notes_only = true;
+            continue;
+        }
+        if (args[i] == "--json") {
+            notes_json = true;
+            continue;
+        }
         if (args[i] == "--from") {
-            if (i + 1 >= args.size() || (!args[i + 1].empty() && args[i + 1][0] == '-')) {
+            if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1][0] == '-') {
                 std::cerr << "pulp upgrade: --from requires a value\n";
+                return 2;
+            }
+            if (!from_override.empty()) {
+                std::cerr << "pulp upgrade: --from must be specified only once\n";
                 return 2;
             }
             from_override = args[++i];
             continue;
         }
         if (args[i] == "--to") {
-            if (i + 1 >= args.size() || (!args[i + 1].empty() && args[i + 1][0] == '-')) {
+            if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1][0] == '-') {
                 std::cerr << "pulp upgrade: --to requires a value\n";
+                return 2;
+            }
+            if (!to_override.empty()) {
+                std::cerr << "pulp upgrade: --to must be specified only once\n";
                 return 2;
             }
             to_override = args[++i];
@@ -182,7 +382,20 @@ int cmd_upgrade(const std::vector<std::string>& args) {
             std::cerr << "pulp upgrade: unknown flag: " << args[i] << "\n";
             return 2;
         }
-        if (args[i][0] != '-') target_version = args[i];
+        std::cerr << "pulp upgrade: use --install --to X.Y.Z instead of a positional version\n";
+        return 2;
+    }
+
+    if ((cli_only && !install_requested) || (check_only && notes_only) ||
+        (install_requested && (check_only || notes_only || !from_override.empty()))) {
+        std::cerr << "pulp upgrade: use a separate --install command with one --to X.Y.Z target\n";
+        return 2;
+    }
+    if ((!to_override.empty() && !pulp::cli::pulp_release_version_is_well_formed(to_override)) ||
+        (!from_override.empty() &&
+         !pulp::cli::pulp_release_version_is_well_formed(from_override))) {
+        std::cerr << "pulp upgrade: expected a release version (X.Y.Z)\n";
+        return 2;
     }
 
     // ── --notes path ────────────────────────────────────────────────────────
@@ -206,7 +419,8 @@ int cmd_upgrade(const std::vector<std::string>& args) {
                     to = cache->latest_version;
                 }
             }
-            if (to.empty()) to = from;  // no cache; degenerate hop = no notes
+            if (to.empty())
+                to = from; // no cache; degenerate hop = no notes
         }
 
         auto entries = mig::applicable_entries(from, to);
@@ -218,62 +432,36 @@ int cmd_upgrade(const std::vector<std::string>& args) {
         return 0;
     }
 
-    // ── --check-only path ───────────────────────────────────────────────────
-    //
-    // Reports what the banner would say. Uses uc::resolve_latest_with_persist
-    // so a stale or empty cache triggers a synchronous refresh. The
-    // on-every-invocation detached refresh in pulp_cli.cpp gets killed when
-    // short-lived commands exit before curl completes, so we
-    // cannot rely on it. The user is explicitly asking about updates here,
-    // so a 1–2s blocking GitHub call is the right tradeoff.
-    if (check_only) {
-        auto cache_path = update_cache_path();
-        std::string installed = PULP_SDK_VERSION;
-        const bool disabled =
-            pulp::runtime::get_env("PULP_UPDATE_CHECK_DISABLED").has_value();
-
-        std::string latest;
-        std::string url;
-        if (disabled) {
-            // Honor the off-switch even when there's no cache yet — the
-            // contract is "zero network calls".
-            auto cache = !cache_path.empty() ? uc::read_cache_file(cache_path)
-                                             : std::nullopt;
-            if (cache && !cache->latest_version.empty()) {
-                latest = cache->latest_version;
-                url = cache->release_notes_url;
-            } else {
-                std::cout << "Installed:  v" << installed << "\n";
-                std::cout << "Latest:     update check disabled; not queried\n";
-                return 0;
-            }
-        } else {
-            uc::GitHubReleasesFetcher fetcher;
-            auto resolved = uc::resolve_latest_with_persist(
-                fetcher, cache_path, PULP_GITHUB_REPO, uc::now_epoch_sec(), 24);
-            if (resolved.refreshed) {
-                std::cout << "Refreshing from GitHub Releases...\n";
-            }
-            if (!resolved.ok) {
-                std::cerr << "Error: could not fetch latest version: "
-                          << resolved.error << "\n";
-                return 1;
-            }
-            latest = resolved.latest_version;
-            url = resolved.release_notes_url;
-        }
-
-        std::cout << "Installed:  v" << installed << "\n";
-        std::cout << "Latest:     v" << latest << "\n";
-        if (!url.empty()) std::cout << "Notes:      " << url << "\n";
-        if (uc::is_newer(installed, latest)) {
-            std::cout << "\nA newer release is available. Run `pulp upgrade` to install it.\n";
-            std::cout << "Slice 5 (#499) will add auto/prompt/manual/off enforcement.\n";
-        } else {
-            std::cout << "\nYou're on the latest release.\n";
-        }
-        return 0;
+    if (!install_requested)
+        return report_native_version(notes_json, from_override, to_override);
+    if (updates_disabled()) {
+        std::cerr << "pulp upgrade: installation disabled by PULP_UPDATE_CHECK_DISABLED=1\n";
+        return 2;
     }
+    const auto& target_version = to_override;
+    const auto executable = current_executable_path();
+    if (!single_tool(executable))
+        return refuse_native_install(executable, target_version);
+    if (notes_json) {
+        std::cerr << "pulp upgrade: --json is for checks or notes on this native CLI\n";
+        return 2;
+    }
+    const std::string self_path = executable.string();
+    const auto install_dir = executable.parent_path();
+    const auto lock = install_dir / ".pulp-upgrade.lock";
+    std::error_code ec;
+    if (!fs::create_directory(lock, ec)) {
+        std::cerr << "pulp upgrade: cannot reserve " << lock
+                  << ". Check for another upgrade before retrying.\n";
+        return 2;
+    }
+    struct ReleaseReservation {
+        const fs::path& path;
+        ~ReleaseReservation() {
+            std::error_code ignored;
+            fs::remove(path, ignored);
+        }
+    } reservation{lock};
 
     std::cout << "Checking for updates...\n";
 
@@ -293,7 +481,7 @@ int cmd_upgrade(const std::vector<std::string>& args) {
     if (latest.empty() && target_version.empty()) {
         std::cerr << "Error: could not fetch latest version from GitHub.\n";
         std::cerr << "  Check your internet connection, or specify a version:\n";
-        std::cerr << "    pulp upgrade 0.2.0\n";
+        std::cerr << "    pulp upgrade --install --to 0.2.0\n";
         return 1;
     }
 
@@ -327,20 +515,18 @@ int cmd_upgrade(const std::vector<std::string>& args) {
     arch = "unknown";
 #endif
 
-    std::string self_path = current_executable_path().string();
-    if (self_path.empty()) {
-        std::cerr << "Error: could not determine current binary path.\n";
-        std::cerr << "  Download manually from: https://github.com/Generous-Corp/pulp/releases\n";
-        return 1;
-    }
-
     auto [tarball, url] = pulp::cli::pulp_upgrade_url_for(version, platform, arch);
     std::cout << "  Downloading " << tarball << "...\n";
 
     // Verify-then-extract runs in a directory this process created exclusively
     // under the user's own Pulp home, never a predictable name in the shared
     // system temp dir.
-    const fs::path tmp_root = pulp_home() / "tmp";
+    const auto home = pulp_home();
+    const auto tmp_root = home.empty() ? fs::path{} : fs::absolute(home / "tmp", ec);
+    if (ec || tmp_root.empty()) {
+        std::cerr << "pulp upgrade: cannot resolve Pulp home\n";
+        return 1;
+    }
     const auto private_dir = pulp::cli::make_private_temp_dir(tmp_root, "pulp-upgrade-" + version);
     if (!private_dir) {
         std::cerr << "Error: could not create a private download directory under " << tmp_root
@@ -349,8 +535,8 @@ int cmd_upgrade(const std::vector<std::string>& args) {
     }
     const auto& tmp_dir = *private_dir;
     const auto discard_tmp = [&] {
-        std::error_code ec;
-        fs::remove_all(*private_dir, ec);
+        std::error_code ignored;
+        fs::remove_all(*private_dir, ignored);
     };
     // `curl_flags` applies where curl runs. On Windows the shell takes ANSI
     // text, which cannot hold every path.
@@ -396,9 +582,17 @@ int cmd_upgrade(const std::vector<std::string>& args) {
             std::cout << "  " << verdict.message << "\n";
     }
 
-    const auto extract_result = pulp::platform::exec(
-        pulp::cli::tar_executable(),
-        pulp::cli::tar_extract_arguments(fs::path(tmp_dir) / tarball, fs::path(tmp_dir)), 120000);
+    // Keep the checksum manifest, archive and probe home out of the payload.
+    const auto payload = tmp_dir / "payload";
+    const auto probe_home = tmp_dir / "verify";
+    if (!fs::create_directory(payload, ec) || !fs::create_directory(probe_home, ec)) {
+        std::cerr << "pulp upgrade: cannot prepare a private release directory\n";
+        discard_tmp();
+        return 1;
+    }
+    const auto extract_result =
+        pulp::platform::exec(pulp::cli::tar_executable(),
+                             pulp::cli::tar_extract_arguments(tmp_dir / tarball, payload), 120000);
     rc = extract_result.exit_code;
     if (rc != 0 && !extract_result.stderr_output.empty())
         std::cerr << extract_result.stderr_output;
@@ -408,41 +602,19 @@ int cmd_upgrade(const std::vector<std::string>& args) {
         return 1;
     }
 
-    fs::path tmp_path = tmp_dir;
-    fs::path archive_path = tmp_path / tarball;
-    fs::path new_binary = tmp_path / pulp::cli::upgrade_install::primary_binary_name();
-    if (!fs::exists(new_binary)) {
-        std::cerr << "Error: extracted archive does not contain '"
-                  << pulp::cli::upgrade_install::primary_binary_name()
-                  << "' binary.\n";
+    if (!valid_native_payload(payload, probe_home, version) || !single_tool(executable)) {
+        std::cerr << "pulp upgrade: incomplete or mismatched release, or installation changed. "
+                     "Rerun the Pulp installer.\n";
         discard_tmp();
         return 1;
     }
-
-    fs::path self = self_path;
-    fs::path install_dir = self.parent_path();
-    if (install_dir.empty()) install_dir = fs::current_path();
-    std::string backup = self_path + ".bak";
     std::vector<fs::path> installed_payloads;
     try {
-        // Copy sibling payloads first. If this fails, leave the current
-        // `pulp` binary untouched; after self-replace, Rust needs the
-        // sibling `pulp-cpp` delegate to service unported commands.
-        installed_payloads = pulp::cli::upgrade_install::install_sibling_payloads(
-            tmp_path, install_dir, new_binary, archive_path);
-
-        if (fs::exists(backup)) fs::remove(backup);
-        fs::rename(self, backup);
-        fs::copy_file(new_binary, self);
-        fs::permissions(self, fs::perms::owner_exec | fs::perms::owner_read | fs::perms::owner_write
-                                 | fs::perms::group_exec | fs::perms::group_read
-                                 | fs::perms::others_exec | fs::perms::others_read);
-        fs::remove(backup);
+        installed_payloads = install::install_sibling_payloads_impl(
+            payload, install_dir, payload / install::primary_binary_name(), tmp_dir / tarball,
+            [](install::SiblingInstallPhase) {}, install::PrimaryInstall::replace_last);
     } catch (const std::exception& e) {
         std::cerr << "Error installing upgrade payload: " << e.what() << "\n";
-        if (fs::exists(backup) && !fs::exists(self)) {
-            fs::rename(backup, self);
-        }
         discard_tmp();
         return 1;
     }
@@ -532,15 +704,13 @@ int cmd_upgrade(const std::vector<std::string>& args) {
                           << mcp_binary.string()
                           << " before starting Claude Code.\n";
             } else if (mcp_outcome.status == S::malformed_profile) {
-                std::cout
-                    << "    (note) preserved malformed Pulp MCP markers in "
-                    << mcp_outcome.profile.string() << ".\n"
-                    << "    Repair the block so it has exactly one managed "
-                       "start marker followed by one end marker,\n"
-                    << "    then rerun `pulp upgrade`; or set "
-                       "PULP_MCP_BINARY="
-                    << mcp_binary.string()
-                    << " before starting Claude Code.\n";
+                std::cout << "    (note) preserved malformed Pulp MCP markers in "
+                          << mcp_outcome.profile.string() << ".\n"
+                          << "    Repair the block so it has exactly one managed "
+                             "start marker followed by one end marker,\n"
+                          << "    then rerun the installer or set "
+                             "PULP_MCP_BINARY="
+                          << mcp_binary.string() << " before starting Claude Code.\n";
             }
 #endif
         }
@@ -568,6 +738,7 @@ int cmd_upgrade(const std::vector<std::string>& args) {
     // we install the latest SDK side-by-side but leave the project's
     // pin alone — pinning is sacred. The user is told how to opt out
     // of pinning if they want to track latest.
+    bool sdk_failed = false;
     if (!cli_only) {
         std::cout << "\n  Installing matching SDK v" << version << "...\n";
         // Use shell quoting because self_path might contain spaces.
@@ -575,12 +746,12 @@ int cmd_upgrade(const std::vector<std::string>& args) {
         if (sdk_rc == 0) {
             std::cout << "    \xe2\x9c\x93 SDK v" << version << " installed.\n";
             if (installed != version) {
-                std::cout << "    Versions: CLI " << installed << " -> "
-                          << version << "; SDK " << installed << " -> "
+                std::cout << "    Versions: CLI " << installed << " -> " << version << ", SDK "
                           << version << "\n";
             }
         } else {
-            std::cout << "    (warning) SDK install failed; CLI was updated.\n";
+            sdk_failed = true;
+            std::cerr << "    SDK install failed. The CLI was updated.\n";
             std::cout << "    Retry with: pulp sdk install --version "
                       << version << "\n";
         }
@@ -635,5 +806,5 @@ int cmd_upgrade(const std::vector<std::string>& args) {
         cache.last_check_epoch_sec = uc::now_epoch_sec();
         uc::write_cache_file(cache_path, cache);
     }
-    return 0;
+    return sdk_failed ? 1 : 0;
 }

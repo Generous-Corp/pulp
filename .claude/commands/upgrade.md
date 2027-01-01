@@ -28,10 +28,11 @@ start, rerun the installer before continuing.
 
 Check for a nonempty `PULP_USE_CPP`, which can send even an absolute path
 to C++. Confirm that the intended Rust launcher's `upgrade --help` shows
-the explicit install flag. If rollback is active or the launcher is
+the `--install` flag and `.pulp-upgrade.lock`. If rollback is active or the launcher is
 uncertain, use only `"$BIN/pulp" upgrade --check-only`, then stop. It can
 return cached text. Preserve the override. An older native command can
-install with `--json` alone.
+install with `--json` alone. On current `pulp-cpp`, checks are cache-only
+and a paired engine refuses `--install` with exit 2.
 
 With the Rust launcher, use `--install --to X.Y.Z` to select a version.
 A positional version or empty `--to` exits 2. You can add `--no-color`

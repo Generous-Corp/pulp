@@ -1,9 +1,8 @@
 // upgrade_install.hpp -- helpers for installing release-archive payloads.
 //
-// The pre-Phase-8 C++ CLI can upgrade directly into a post-cutover
-// Rust release archive. In that archive `pulp` is the Rust binary and
-// `pulp-cpp` is the C++ delegate required by fallthrough commands, so
-// the old one-file self-replace path must also copy sibling artifacts.
+// A standalone native pulp can install a release containing a Rust launcher,
+// its native engine and MCP server. Keep the previous files until the full
+// set, including the new launcher, has been published.
 
 #pragma once
 
@@ -697,7 +696,10 @@ inline void install_import_design_protocol_runtime(
 // the complete sibling set is rolled back together.
 enum class SiblingInstallPhase {
     payload_published,
+    primary_published,
 };
+
+enum class PrimaryInstall { skip, replace_last };
 
 inline bool is_import_design_managed_payload(const fs::path& filename) {
     return filename == import_design_binary_name() ||
@@ -709,7 +711,8 @@ template <typename PhaseObserver>
 inline std::vector<fs::path>
 install_sibling_payloads_impl(const fs::path& extracted_root, const fs::path& install_dir,
                               const fs::path& primary_binary, const fs::path& downloaded_archive,
-                              PhaseObserver&& observe_phase) {
+                              PhaseObserver&& observe_phase,
+                              PrimaryInstall primary = PrimaryInstall::skip) {
     // Stage every sibling below one transaction root.  The old implementation
     // published the import helper/runtime first and copied generic siblings
     // afterwards, so a later copy failure left a mixed release in place.
@@ -785,11 +788,26 @@ install_sibling_payloads_impl(const fs::path& extracted_root, const fs::path& in
             }
         }
 
+        // An explicit legacy upgrade stages the primary on the destination
+        // volume too. Only publish it after all siblings and keep its previous
+        // copy in the same private transaction until the entire set commits.
+        const auto staged_primary = transaction / primary_binary_name();
+        if (primary == PrimaryInstall::replace_last) {
+            fs::copy_file(primary_binary, staged_primary);
+            add_exec_permissions(staged_primary);
+            for (const auto& entry : fs::directory_iterator(staged_root)) {
+                const auto path = install_dir / entry.path().filename();
+                const auto status = fs::symlink_status(path);
+                if (path.filename() == ".pulp-upgrade.lock" ||
+                    path.filename() == primary_binary_name() ||
+                    (fs::exists(status) && status.type() != entry.symlink_status().type()))
+                    throw std::runtime_error("conflicting upgrade destination: " + path.string());
+            }
+        }
         const auto backup_root = transaction / "backups";
         fs::create_directory(backup_root);
         std::size_t backup_index = 0;
-        for (const auto& entry : fs::directory_iterator(staged_root)) {
-            const auto staged = entry.path();
+        const auto publish = [&](const fs::path& staged, SiblingInstallPhase phase) {
             const auto destination = install_dir / staged.filename();
             const auto backup =
                 backup_root / (std::to_string(backup_index++) + "-" + staged.filename().string());
@@ -807,8 +825,12 @@ install_sibling_payloads_impl(const fs::path& extracted_root, const fs::path& in
                 throw;
             }
             published.push_back({destination, backup, had_backup});
-            observe_phase(SiblingInstallPhase::payload_published);
-        }
+            observe_phase(phase);
+        };
+        for (const auto& entry : fs::directory_iterator(staged_root))
+            publish(entry.path(), SiblingInstallPhase::payload_published);
+        if (primary == PrimaryInstall::replace_last)
+            publish(staged_primary, SiblingInstallPhase::primary_published);
 
         for (const auto& payload : published) {
             installed.push_back(payload.destination);

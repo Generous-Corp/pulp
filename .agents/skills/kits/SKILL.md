@@ -97,6 +97,8 @@ Developer notes:
   retry the installation with the complete release for this platform.
   With the installed Rust launcher and no rollback override, use
   `pulp upgrade --install --to X.Y.Z` for the intended CLI release.
+  A current `pulp-cpp upgrade --check-only --json` reads local data only.
+  If the engine refuses an install, verify the adjacent launcher first.
 - Signed `node-pack` kits must not claim iOS/AUv3 support.
 
 ## Agent Workflow

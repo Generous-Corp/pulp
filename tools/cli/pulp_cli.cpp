@@ -582,6 +582,11 @@ int main(int argc, char* argv[]) {
     // Leave pending upgrades and their cleanup to a user command.
     if (command == "version" && args.empty())
         return cmd_version(args);
+    // A cache query must not acknowledge a pending upgrade or start a refresh.
+    // The explicit install path owns its own version lookup.
+    if (command == "upgrade")
+        return cmd_upgrade(args);
+
     // Bench and authority queries must also avoid update hooks.
     if (command == "bench")
         return cmd_bench(args);
