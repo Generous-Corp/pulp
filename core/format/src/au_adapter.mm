@@ -2592,14 +2592,21 @@ struct PulpWeakUnit {
 }
 
 - (void)setFullState:(NSDictionary<NSString *, id> *)fullState {
+    // A host can pass any object here, and any value under our key.
+    if (fullState != nil && ![fullState isKindOfClass:[NSDictionary class]]) {
+        pulp::runtime::log_warn("AU: full state is not a dictionary");
+        return;
+    }
     // Asked first: the base class may already write parameters.
     std::optional<pulp::format::plugin_state_io::StateKeeper::Loading> loading;
     if (_bridge.processor)
         loading.emplace(_bridge.state_keeper, _bridge.store, *_bridge.processor);
     const auto before = _bridge.store.serialize();
     [super setFullState:fullState];
-    NSData *nsData = fullState[@"pulpState"];
-    if (nsData && _bridge.processor) {
+    id saved = fullState[@"pulpState"];
+    if (saved && _bridge.processor) {
+        // Anything but data is a state we cannot read, and refused as one.
+        NSData* nsData = [saved isKindOfClass:[NSData class]] ? saved : nil;
         auto* bytes = static_cast<const uint8_t*>(nsData.bytes);
         // Hosts set full state on the main thread while the unit is rendering,
         // and Processor::deserialize_plugin_state() is documented as running

@@ -128,6 +128,7 @@ add_executable(pulp-cli
     cmd_bench_hash.cpp
     cmd_bench_parse.cpp
     audio_png_encoder.cpp
+    audio/audio_command_table.cpp
     cmd_audio_plugin_common.cpp
     cmd_audio_render.cpp
     cmd_audio_render_parse.cpp
@@ -357,6 +358,7 @@ foreach(_cli_shellout_suite IN ITEMS
         pulp-test-cli-configure-defaults
         pulp-test-cli-designmd-subcommands
         pulp-test-cli-shellout
+        pulp-test-audio-command-table
         pulp-test-cli-overflow-shellout
         pulp-test-cli-graph-code-parity
         pulp-test-cli-create-shellout

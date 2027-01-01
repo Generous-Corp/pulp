@@ -102,6 +102,9 @@ Developer notes:
   retry the installation with the complete release for this platform.
   With the installed Rust launcher and no rollback override, use
   `pulp upgrade --install --to X.Y.Z` for the intended CLI release.
+- If another upgrade holds `.pulp-upgrade.lock`, wait for it to finish.
+  If it stopped, keep the backups and inspect the installation before
+  removing only an empty lock directory. Leave the kit and its SDK pin intact.
 - On Windows, close Pulp tools before reinstalling. Preserve `.pulp-install`
   if recovery stops. Start MCP again after the repair and compare the same
   kit fixtures before changing project settings.

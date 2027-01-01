@@ -3,6 +3,7 @@
 // Parameters are registered with the VST3 parameter system and synced
 // with the Pulp StateStore during processing
 
+#include "normalized_midi7.hpp"
 #include <pulp/format/vst3_contract_view.hpp>
 #include <pulp/runtime/trace.hpp>
 #include <pulp/format/vst3_adapter.hpp>
@@ -2628,8 +2629,7 @@ void PulpVst3Processor::process_decode_input_events(ProcessData& data) {
                     const auto note =
                         static_cast<uint8_t>(evt.noteOn.pitch);
                     auto me = midi::MidiEvent::note_on(
-                        channel, note,
-                        static_cast<uint8_t>(evt.noteOn.velocity * 127.0f));
+                        channel, note, format::detail::normalized_to_midi7(evt.noteOn.velocity, 1));
                     me.sample_offset = evt.sampleOffset;
                     midi_in_.add(me);
                     // Remember this note's (channel, note) under its noteId so a
@@ -2648,9 +2648,8 @@ void PulpVst3Processor::process_decode_input_events(ProcessData& data) {
                     const auto channel =
                         static_cast<uint8_t>(evt.noteOff.channel);
                     auto me = midi::MidiEvent::note_off(
-                        channel,
-                        static_cast<uint8_t>(evt.noteOff.pitch),
-                        static_cast<uint8_t>(evt.noteOff.velocity * 127.0f));
+                        channel, static_cast<uint8_t>(evt.noteOff.pitch),
+                        format::detail::normalized_to_midi7(evt.noteOff.velocity));
                     me.sample_offset = evt.sampleOffset;
                     midi_in_.add(me);
                     if (mpe_.enabled) {
