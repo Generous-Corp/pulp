@@ -38,6 +38,11 @@ class Relevance(unittest.TestCase):
     def test_mcp_and_cmake_inputs_are_relevant(self) -> None:
         for path in (
             "tools/mcp/pulp_mcp_main.cpp",
+            "tools/lv2-ttlgen/main.cpp",
+            "tools/lv2-ttlgen/CMakeLists.txt",
+            "core/host/include/pulp/host/dl_shim.hpp",
+            "core/runtime/include/pulp/runtime/log.hpp",
+            "core/platform/include/pulp/platform/detect.hpp",
             "tools/cli/CMakeLists.txt",
             "tools/cmake/PulpDependencies.cmake",
         ):

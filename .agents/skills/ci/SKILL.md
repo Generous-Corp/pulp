@@ -54,7 +54,8 @@ on a real PR. Do them in order.
    The build-free Python lanes (source-only selftests, workflow-lint, pr-fast,
    ctest-registered Python, and the sync job's fixture tests) still run there, at
    `nice -n 19` (no `taskpolicy` clamp: that throttles disk reads too), at most two suites at a time
-   (one when `PULP_BUILD_JOBS=1`), each lane under a wall-time cap
+   (one when `PULP_BUILD_JOBS=1`), each suite with three times its registered time
+   limit (`--time-limit-scale 3`; CI keeps the registered one), each lane under a wall-time cap
    (`PULP_GATES_GATE_HOST_CAP_S`, default 600 s, via `run_capped.py`; the cap holds
    if the wrapper is killed, and a descendant that ignores TERM is SIGKILLed).
    Suites that configure or compile something (`--no-compile`: `test_object_deps`,
@@ -2108,8 +2109,8 @@ What it does **not** cover is GCC *behavior* — nothing is executed, so a
 construct both compilers accept but implement differently is still only caught
 by the Clang test lanes.
 
-MSVC sees PR code in one place: `windows-cli-compile.yml`, scoped to the CLI and
-MCP targets (see "Windows is nightly-only" below). Everything else Windows-only is
+On pull requests, `windows-cli-compile.yml` runs MSVC for the CLI, MCP server
+and LV2 manifest generator (see "Windows is nightly-only" below). Other Windows code is
 compiled by the nightly `cross-platform-check.yml` and by the release legs.
 
 Release-path configurations use `PULP_ENABLE_INSPECTOR=ON` starting at the
@@ -6219,11 +6220,12 @@ tag: an MSVC-only error under `#ifdef _WIN32` (a helper defined twice in
 `tools/cli/kit_profile_verification.cpp`, C2668) failed the Windows legs of
 v0.897.3, v0.898.0 and v0.899.0 on 2026-10-03, and the nightly that should have
 caught it had been cancelled on both preceding nights.
-`windows-cli-compile.yml` compiles only `pulp-cli` and `pulp-mcp`, and only when
+
+`windows-cli-compile.yml` compiles `pulp-cli`, `pulp-mcp` and `pulp-lv2-ttlgen` when
 `tools/scripts/windows_cli_compile_scope.py` says the change can reach them
-(`tools/cli/`, `tools/mcp/`, `tools/cmake/`, or C/C++ carrying a Windows/MSVC
-marker) — ~3 merges a day, one hosted Windows job each, against the four jobs per
-PR this section removed. It is advisory. Its main-push runs post a
+(`tools/cli/`, `tools/mcp/`, `tools/lv2-ttlgen/`, its loader headers,
+`tools/cmake/`, or C/C++ carrying a Windows/MSVC marker). Each relevant change
+uses one hosted Windows job. It is advisory. Its main-push runs post a
 `Windows CLI compile verdict` check, which feeds a **blocking** pre-tag check in
 `auto-release.yml` (`windows_cli_release_precheck.py`): while the newest verdict
 for an ancestor of the tagged commit is a failure, the SDK tag is withheld and the
@@ -15092,7 +15094,23 @@ The workflows that check a merge, base, head or review-verdict commit (`build.ym
 ### Manual diagnosis jobs in `cross-platform-check.yml`
 
 The `x11-diagnosis` job runs only on a `workflow_dispatch` that names a ref, on hosted
-`ubuntu-24.04`. A job in a scheduled workflow still needs the schedule fork guard even
+`ubuntu-24.04`. Dispatch it from a throwaway branch at `main`, never from `main`:
+
+```bash
+git push origin origin/main:refs/heads/throwaway/x11-diagnosis
+ghapp workflow run cross-platform-check.yml --ref throwaway/x11-diagnosis \
+  -f x11_ref_a=<before> -f x11_ref_b=<after>
+```
+
+It builds and runs whatever code the refs name, and that code can write the Actions
+cache of the branch the run was started on even with no cache step in the job. Its
+first step therefore refuses the default branch, `release/*`, tags and any protected
+branch. CodeQL's `actions/cache-poisoning/poisonable-step` recognises no guard on a
+`workflow_dispatch`, so it can keep reporting this job, and `build.yml`'s `pr_number`
+path, while the guard holds. Do not rename the ref field to quiet it: that changes
+what the query matches, not what the job can write.
+
+A job in a scheduled workflow still needs the schedule fork guard even
 when its own condition cannot match a schedule, because the guard check reads the job
 entry, not its logic. Its governed build line is counted by
 `tools/ci/test_build_governance_paths.py`, so adding another `governed-build.sh cmake

@@ -15,7 +15,7 @@ import macos_pr_lane as lane  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import classify_changes  # noqa: E402
 
-APP = lane.TRUSTED_ACTOR
+APP = lane.APPROVER_LOGIN
 
 
 def decide(*, gating="true", event_name="pull_request", action="opened",

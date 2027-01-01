@@ -4463,6 +4463,8 @@ TEST_CASE("MCP audio handlers use the matched installed sibling outside a source
         std::ofstream script(sibling);
         script
             << "#!/bin/sh\n"
+            << "if [ \"$1\" = version ]; then echo 'Pulp SDK version: " << PULP_MCP_SERVER_VERSION
+            << "'; exit 0; fi\n"
             << "manifest=''\n"
             << "out=''\n"
             << "prev=''\n"

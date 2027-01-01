@@ -415,7 +415,9 @@ if [ "${early_compile_policy:-unchecked}" = reserved ] ||
         gate_host_jobs=2
         case "${PULP_BUILD_JOBS:-}" in 1) gate_host_jobs=1 ;; esac
         gate_python_runner=("$PYTHON" "$ROOT/tools/scripts/run_capped.py" --seconds "$gate_host_cap_s" --nice 19 --)
-        gate_python_jobs=(--jobs "$gate_host_jobs" --no-compile --shared-host-labels)
+        # A suite's time limit is sized for a CI runner. At nice 19 on a loaded host a passing
+        # suite can need three times as long; the cap on the whole lane stays.
+        gate_python_jobs=(--jobs "$gate_host_jobs" --no-compile --shared-host-labels --time-limit-scale 3)
     fi
     pulp_gate_host_skip_line "$gate_host_skipped_what" "tools/scripts/gates.sh $BASE"
 fi

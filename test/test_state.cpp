@@ -8,10 +8,12 @@
 #include <string>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <pulp/dataplane/host_param_surface.hpp>
 #include <pulp/dataplane/host_surfaces.hpp>
 #include <pulp/events/event_loop.hpp>
+#include <pulp/events/main_thread_dispatcher.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
 #include <pulp/state/binding.hpp>
 #include <pulp/state/state.hpp>
@@ -24,6 +26,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -3984,3 +3987,313 @@ TEST_CASE("dataplane: StateStoreHostParamSurface honors a custom key resolver",
 }
 
 } // namespace pulp::dataplane_host_param_test
+
+// ─── Main listeners and changes made on other threads ───────────────────────
+
+namespace {
+
+// The thread that builds this is the main thread. Posted work waits until the
+// test runs it, as it does for a host that is busy.
+class FakeMainThread {
+  public:
+    FakeMainThread() {
+        token_ = pulp::events::MainThreadDispatcher::register_backend({
+            .post =
+                [this](pulp::events::Task task) {
+                    std::lock_guard lock(mutex_);
+                    tasks_.push_back(std::move(task));
+                    ++posted_;
+                    return true;
+                },
+            .is_main_thread =
+                [id = std::this_thread::get_id()] { return std::this_thread::get_id() == id; },
+            .post_after = {},
+        });
+    }
+    ~FakeMainThread() {
+        pulp::events::MainThreadDispatcher::unregister_backend(token_);
+    }
+    FakeMainThread(const FakeMainThread&) = delete;
+    FakeMainThread& operator=(const FakeMainThread&) = delete;
+
+    void run_posted() {
+        for (int round = 0; round < 100; ++round) {
+            std::vector<pulp::events::Task> now;
+            {
+                std::lock_guard lock(mutex_);
+                now.swap(tasks_);
+            }
+            if (now.empty())
+                return;
+            for (auto& task : now)
+                task();
+        }
+        FAIL("the main thread never came to rest");
+    }
+    int posted() const {
+        std::lock_guard lock(mutex_);
+        return posted_;
+    }
+
+  private:
+    mutable std::mutex mutex_;
+    std::vector<pulp::events::Task> tasks_;
+    int posted_ = 0;
+    pulp::events::MainThreadDispatcher::Token token_ = 0;
+};
+
+using Heard = std::vector<std::pair<ParamID, float>>;
+
+void add_unit_params(StateStore& store, int count) {
+    for (int id = 1; id <= count; ++id)
+        store.add_parameter(make_param_info(
+            static_cast<ParamID>(id), ("P" + std::to_string(id)).c_str(), "", {0.0f, 1.0f, 0.0f}));
+}
+
+template <typename Fn> void on_another_thread(Fn&& fn) {
+    std::thread(std::forward<Fn>(fn)).join();
+}
+
+} // namespace
+
+TEST_CASE("A Main listener hears another thread's change on the main thread",
+          "[state][listener][thread][off-main]") {
+    FakeMainThread main_thread;
+    StateStore store;
+    add_unit_params(store, 1);
+    std::vector<std::thread::id> threads;
+    Heard heard;
+    const auto token = store.add_listener(
+        [&](ParamID id, float value) {
+            threads.push_back(std::this_thread::get_id());
+            heard.emplace_back(id, value);
+        },
+        ListenerThread::Main);
+
+    on_another_thread([&] { store.set_value(1, 0.25f); });
+    CHECK(heard.empty());
+    CHECK(store.get_value(1) == 0.25f);
+    main_thread.run_posted();
+    CHECK(heard == Heard{{1, 0.25f}});
+    CHECK(threads == std::vector{std::this_thread::get_id()});
+}
+
+TEST_CASE("A window closed while another thread sets a value is not called again",
+          "[state][listener][thread][off-main]") {
+    // Fails without ASan too: the call must not begin on the other thread.
+    struct Window {
+        std::atomic<bool>& inside;
+        std::atomic<bool>& closed;
+        volatile int delivering = 0;
+        ListenerToken token;
+        Window(StateStore& store, std::atomic<bool>& in, std::atomic<bool>& out)
+            : inside(in), closed(out) {
+            token = store.add_listener([this](ParamID, float) { changed(); }, ListenerThread::Main);
+        }
+        void changed() {
+            auto& wait_for = closed;
+            delivering = 1;
+            inside = true;
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!wait_for && std::chrono::steady_clock::now() < end)
+                std::this_thread::yield();
+            delivering = 0; // the window is gone by now
+        }
+    };
+
+    FakeMainThread main_thread;
+    StateStore store;
+    add_unit_params(store, 1);
+    std::atomic<bool> inside{false}, closed{false}, returned{false};
+    auto window = std::make_unique<Window>(store, inside, closed);
+    std::thread worker([&] {
+        store.set_value(1, 0.5f);
+        returned = true;
+    });
+    while (!inside && !returned)
+        std::this_thread::yield();
+    window.reset();
+    closed = true;
+    worker.join();
+    main_thread.run_posted();
+    CHECK_FALSE(inside);
+}
+
+TEST_CASE("Changes from another thread keep their order and end on the last value",
+          "[state][listener][thread][off-main]") {
+    FakeMainThread main_thread;
+    StateStore store;
+    add_unit_params(store, 3);
+    Heard heard;
+    const auto token = store.add_listener([&](ParamID id, float v) { heard.emplace_back(id, v); },
+                                          ListenerThread::Main);
+
+    SECTION("one call per parameter, first changed first") {
+        on_another_thread([&] {
+            store.set_value(3, 0.1f);
+            store.set_value(1, 0.2f);
+            store.set_value(3, 0.3f);
+            store.set_value(2, 0.4f);
+            store.set_value(1, 0.5f);
+        });
+        main_thread.run_posted();
+        CHECK(heard == Heard{{3, 0.3f}, {1, 0.5f}, {2, 0.4f}});
+    }
+    SECTION("a change on the main thread comes after the ones waiting") {
+        on_another_thread([&] { store.set_value(2, 0.4f); });
+        store.set_value(1, 0.5f);
+        CHECK(heard == Heard{{2, 0.4f}, {1, 0.5f}});
+        main_thread.run_posted();
+        CHECK(heard.size() == 2);
+    }
+    SECTION("a pump delivers them without the main loop") {
+        on_another_thread([&] { store.set_value(2, 0.4f); });
+        CHECK(store.pump_listeners() == 1);
+        CHECK(heard == Heard{{2, 0.4f}});
+        main_thread.run_posted();
+        CHECK(heard.size() == 1);
+    }
+}
+
+TEST_CASE("Unheard changes from another thread do not pile up",
+          "[state][listener][thread][off-main]") {
+    FakeMainThread main_thread;
+    StateStore store;
+    add_unit_params(store, 2);
+    Heard heard;
+    const auto token = store.add_listener([&](ParamID id, float v) { heard.emplace_back(id, v); },
+                                          ListenerThread::Main);
+    on_another_thread([&] {
+        for (int i = 0; i < 20000; ++i)
+            store.set_value(static_cast<ParamID>(1 + i % 2), static_cast<float>(i % 100) / 100.0f);
+        store.set_value(1, 0.75f);
+        store.set_value(2, 1.0f);
+    });
+    CHECK(main_thread.posted() == 1);
+    main_thread.run_posted();
+    CHECK(heard == Heard{{1, 0.75f}, {2, 1.0f}});
+}
+
+TEST_CASE("A change made while another is delivered is delivered too",
+          "[state][listener][thread][off-main]") {
+    FakeMainThread main_thread;
+    StateStore store;
+    add_unit_params(store, 1);
+    const bool from_listener = GENERATE(true, false);
+    CAPTURE(from_listener);
+    Heard heard;
+    const auto token = store.add_listener(
+        [&](ParamID id, float v) {
+            heard.emplace_back(id, v);
+            if (heard.size() != 1)
+                return;
+            if (from_listener)
+                store.set_value(1, 0.75f);
+            else
+                on_another_thread([&] { store.set_value(1, 0.75f); });
+        },
+        ListenerThread::Main);
+    on_another_thread([&] { store.set_value(1, 0.25f); });
+    main_thread.run_posted();
+    CHECK(heard == Heard{{1, 0.25f}, {1, 0.75f}});
+}
+
+TEST_CASE("Who hears a waiting change is decided when it is delivered",
+          "[state][listener][thread][off-main]") {
+    FakeMainThread main_thread;
+    auto store = std::make_unique<StateStore>();
+    add_unit_params(*store, 1);
+    int calls = 0;
+    auto token = store->add_listener([&](ParamID, float) { ++calls; }, ListenerThread::Main);
+    on_another_thread([&] { store->set_value(1, 0.5f); });
+
+    SECTION("not a listener that has gone") {
+        token.reset();
+        main_thread.run_posted();
+        CHECK(calls == 0);
+    }
+    SECTION("nobody once the store has gone") {
+        store.reset();
+        main_thread.run_posted();
+        CHECK(calls == 0);
+    }
+    SECTION("a window opened meanwhile, which already shows the value") {
+        CHECK(store->get_value(1) == 0.5f);
+        Heard late;
+        const auto window = store->add_listener(
+            [&](ParamID id, float v) { late.emplace_back(id, v); }, ListenerThread::Main);
+        main_thread.run_posted();
+        CHECK(calls == 1);
+        CHECK(late == Heard{{1, 0.5f}});
+    }
+}
+
+TEST_CASE("A listener that throws costs the other waiting changes nothing",
+          "[state][listener][thread][off-main]") {
+    FakeMainThread main_thread;
+    StateStore store;
+    add_unit_params(store, 2);
+    Heard heard;
+    const auto token = store.add_listener(
+        [&](ParamID id, float v) {
+            if (id == 1)
+                throw std::runtime_error("listener");
+            heard.emplace_back(id, v);
+        },
+        ListenerThread::Main);
+    on_another_thread([&] {
+        store.set_value(1, 0.5f);
+        store.set_value(2, 0.5f);
+    });
+    main_thread.run_posted();
+    CHECK(heard == Heard{{2, 0.5f}});
+}
+
+TEST_CASE("A store may be destroyed off the main thread while it delivers",
+          "[state][listener][thread][off-main]") {
+    FakeMainThread main_thread;
+    for (int round = 0; round < 200; ++round) {
+        auto store = std::make_unique<StateStore>();
+        add_unit_params(*store, 64);
+        auto calls = std::make_shared<std::atomic<int>>(0);
+        const auto token =
+            store->add_listener([calls](ParamID, float) { ++*calls; }, ListenerThread::Main);
+        on_another_thread([&] {
+            for (ParamID id = 1; id <= 64; ++id)
+                store->set_value(id, 0.5f);
+        });
+        std::thread host([&] { store.reset(); });
+        main_thread.run_posted();
+        host.join();
+        CHECK(*calls <= 64);
+    }
+}
+
+TEST_CASE("Audio listeners still run at once on the thread that wrote",
+          "[state][listener][thread][off-main]") {
+    FakeMainThread main_thread;
+    StateStore store;
+    add_unit_params(store, 1);
+    std::vector<std::thread::id> threads;
+    const auto token = store.add_audio_listener(
+        [&](ParamID, float) { threads.push_back(std::this_thread::get_id()); });
+    std::thread::id writer;
+    on_another_thread([&] {
+        writer = std::this_thread::get_id();
+        store.set_value(1, 0.1f);
+        store.set_value(1, 0.2f);
+    });
+    CHECK(threads == std::vector{writer, writer});
+    CHECK(main_thread.posted() == 0);
+}
+
+TEST_CASE("Main listeners run inline where nothing identifies the main thread",
+          "[state][listener][thread][off-main]") {
+    REQUIRE_FALSE(pulp::events::MainThreadDispatcher::has_backend());
+    StateStore store;
+    add_unit_params(store, 1);
+    int calls = 0;
+    const auto token = store.add_listener([&](ParamID, float) { ++calls; }, ListenerThread::Main);
+    on_another_thread([&] { store.set_value(1, 0.5f); });
+    CHECK(calls == 1);
+}
