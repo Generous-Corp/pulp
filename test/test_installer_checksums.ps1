@@ -221,7 +221,7 @@ class Fixture {
             throw "Unsafe retry with $owner. $retry"
         }
     }
-    foreach ($case in 'foreign', 'swapping', 'committed') {
+    foreach ($case in 'foreign', 'race', 'swapping', 'committed', 'nostate', 'orphan') {
         $dir = "$work\$case"
         $stage = "$dir\.pulp-install"
         New-Item -ItemType Directory -Path $dir | Out-Null
@@ -229,13 +229,19 @@ class Fixture {
         $env:PULP_INSTALL_DIR = $dir
         $point = '[IO.File]::Replace($Step.Staged, $Step.Path, $Step.Backup)'
         $fault = '[Diagnostics.Process]::GetCurrentProcess().Kill()'
-        if ($case -eq 'committed') { $point = '[IO.File]::Replace("$Stage\done", "$Stage\state", "$Stage\prior-state")' }
+        if ($case -in 'committed', 'orphan') { $point = '[IO.File]::Replace("$Stage\done", "$Stage\state", "$Stage\prior-state")' }
         if ($case -eq 'foreign') {
             $fault = '[IO.File]::WriteAllText("$Destination\pulp.exe","other"); [IO.File]::WriteAllText($Step.Path,"other"); throw "stop"'
         }
+        $variant = $body
+        if ($case -eq 'race') {
+            $fault = 'throw "stop"'
+            $undo = '[IO.File]::Move($Step.Path, $Step.Undo)'
+            $variant = $body.Replace($undo, $undo + '; [IO.File]::WriteAllText($Step.Path,"other")')
+        }
         if (!$body.Contains($point)) { throw "Missing fault site for $case" }
         $env:TEST_INSTALLER = "$dir\fault.ps1"
-        Set-Content -LiteralPath $env:TEST_INSTALLER -Value ($body.Replace($point, "$point; $fault")) -Encoding UTF8
+        Set-Content -LiteralPath $env:TEST_INSTALLER -Value ($variant.Replace($point, "$point; $fault")) -Encoding UTF8
         $ErrorActionPreference = 'Continue'
         $output = & $shell -NoProfile -ExecutionPolicy Bypass -File "$work\run.ps1" 2>&1 | Out-String
         $code = $LASTEXITCODE
@@ -244,7 +250,9 @@ class Fixture {
         $plan = Get-Content -Raw -LiteralPath "$stage\plan.json" | ConvertFrom-Json
         if (!$code -or $plan.Count -ne 3 -or $plan[0].Exists -or !$plan[1].Exists -or
             [IO.File]::ReadAllText("$stage\old\pulp-cpp.exe") -ne 'old') { throw "Lost $case plan. $output" }
-        if ($case -eq 'foreign') {
+        if ($case -eq 'nostate') { [IO.File]::Delete("$stage\state") }
+        if ($case -eq 'orphan') { [void][IO.Directory]::CreateDirectory("$stage\retiring") }
+        if ($case -in 'foreign', 'race') {
             foreach ($tool in 'pulp.exe', 'pulp-cpp.exe') {
                 if ([IO.File]::ReadAllText("$dir\$tool") -ne 'other') { throw "Changed foreign $tool" }
             }
@@ -255,6 +263,9 @@ class Fixture {
         $ErrorActionPreference = 'Stop'
         if ($case -eq 'committed') {
             if ($code -or (Test-Path -LiteralPath $stage)) { throw "Retry failed. $retry" }
+        } elseif ($case -in 'nostate', 'orphan') {
+            $hint = if ($case -eq 'orphan') { 'retiring' } else { 'plan.json' }
+            if (!$code -or $retry -notmatch $hint -or [IO.File]::ReadAllText("$stage\old\pulp-cpp.exe") -ne 'old') { throw "Unsafe $case. $retry" }
         } elseif (!$code -or $retry -notmatch 'plan.json' -or [IO.File]::ReadAllText("$stage\state") -ne 'swapping') {
             throw "Unsafe $case retry. $retry"
         }

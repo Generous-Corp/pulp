@@ -354,23 +354,31 @@ finish_install() {
             member=${record#* }
             [ ! -e "$stage/new/$member" ] || continue
             live="$INSTALL_DIR/$member"
+            held="$stage/undo/$member"
+            # Claim the entry first. Another writer may have changed it
+            # or may publish again before we can restore the original.
+            if ! mv "$live" "$held"; then restore_failed=1; continue; fi
             expected=${record#?}
-            if [ -L "$live" ] || [ "${expected%% *}" != "$(member_id "$live")" ]; then
-                echo "Leaving changed file $live in place." >&2
+            if [ -L "$held" ] || [ "${expected%% *}" != "$(member_id "$held")" ]; then
+                echo "Leaving changed file $live with its owner." >&2
                 restore_failed=1
+                saved=$held
+            elif [ "${record#A}" != "$record" ]; then
                 continue
+            else
+                saved="$stage/old/$member"
             fi
-            case "$record" in
-                R*) mv -f "$stage/old/$member" "$INSTALL_DIR/$member" || restore_failed=1 ;;
-                A*) rm -f "$INSTALL_DIR/$member" || restore_failed=1 ;;
-            esac
+            { [ ! -d "$live" ] && ln "$saved" "$live"; } || restore_failed=1
         done < "$stage/files"
         while IFS= read -r member; do
             [ ! -d "$INSTALL_DIR/$member" ] || rmdir "$INSTALL_DIR/$member" || restore_failed=1
         done < "$stage/undo-dirs"
+        sync || restore_failed=1
+    elif [ "$swapping" = 1 ]; then
+        restore_failed=1
     fi
     if [ "$restore_failed" = 1 ]; then
-        echo "Error: restore incomplete. Recover the remaining originals from $stage/old." >&2
+        echo "Error: restore incomplete. Preserve current files and both $stage/old and $stage/undo." >&2
     else
         retire_stage
     fi
@@ -392,14 +400,21 @@ if [ -e "$stage" ] || [ -L "$stage" ]; then
         echo "Pulp installer $owner is running. Wait before retrying." >&2
         exit 1
     fi
-    if [ -e "$stage/state" ] && [ "$(cat "$stage/state")" != committed ]; then
+    if { [ -e "$stage/state" ] || [ -L "$stage/state" ] || [ -e "$stage/old" ]; } &&
+       ! { [ -f "$stage/state" ] && [ ! -L "$stage/state" ] && [ "$(cat "$stage/state")" = committed ] &&
+           [ -f "$stage/files" ] && [ ! -L "$stage/files" ] &&
+           awk '!/^[RA][0-9]+:[0-9]+:[0-9]+ .+/ {exit 1} END {if (!NR) exit 1}' "$stage/files"; }; then
         echo "Interrupted installation. Stop all Pulp updates. Read $stage/files." >&2
         echo "For moved entries (absent from new/) still matching the recorded device:inode:size, restore R files from $stage/old and delete A files from $INSTALL_DIR." >&2
-        echo "Preserve changed files. Remove only empty new directories listed in undo-dirs, then remove $stage and retry." >&2
+        echo "Keep $stage if the plan or state is unclear. Preserve changed files and undo/. Remove only empty new directories listed in undo-dirs." >&2
         exit 1
     fi
     # One cleaner wins. Recheck ownership in case another retry got here first.
-    mkdir "$stage/retiring"
+    if ! mkdir "$stage/retiring" 2>/dev/null; then
+        echo "Stale cleanup marker. Saved files remain in $stage. Stop all installers. Before retrying run" >&2
+        printf "rmdir '%s'\n" "$(printf '%s' "$stage/retiring" | sed "s/'/'\\\\''/g")" >&2
+        exit 1
+    fi
     [ "$(cat "$stage/pid")" = "pulp-v1 $owner" ] || exit 1
     retire_stage
 fi
@@ -411,7 +426,7 @@ trap 'finish_install $?' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-mkdir "$stage/old" "$stage/new"
+mkdir "$stage/old" "$stage/new" "$stage/undo"
 # Reject links, special files and ambiguous line-delimited paths before
 # following any member into a live directory.
 invalid=$(cd "$TMP_DIR/verify" && find . \( -name '*
@@ -434,7 +449,7 @@ while IFS= read -r entry; do
             [ ! -e "$live" ] || refuse_release "Expected a directory at $live"
             printf '%s\n' "$member" >> "$stage/dirs"
         fi
-        mkdir "$stage/old/$member"
+        mkdir "$stage/old/$member" "$stage/undo/$member"
     else
         # Record replacements separately from additions. An inaccessible
         # backup must never be mistaken for a previously absent tool.
@@ -451,6 +466,7 @@ done < "$stage/ordered"
 
 LC_ALL=C sort -r "$stage/dirs" > "$stage/undo-dirs"
 echo swapping > "$stage/state"
+sync
 swapping=1
 while IFS= read -r member; do
     mkdir "$INSTALL_DIR/$member"
@@ -461,6 +477,7 @@ while IFS= read -r record; do
 done < "$stage/files"
 echo committed > "$stage/done"
 mv -f "$stage/done" "$stage/state"
+sync
 swapping=0
 
 # The broker is deliberately health-only here. The hidden Rust reconciler

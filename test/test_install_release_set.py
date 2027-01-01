@@ -48,6 +48,8 @@ class ReleaseInstall(unittest.TestCase):
         (self.home / ".zshrc").write_text("# untouched\n", encoding="utf-8")
         self.traps = self.home / "stubs"
         self.traps.mkdir()
+        self.stage = self.dest / ".pulp-install"
+        self.executable(self.traps / "sync", "#!/bin/sh\nexit 0\n")
         for cmd in ("curl", "launchctl", "security", "sudo", "open"):
             self.executable(self.traps / cmd, '#!/bin/sh\necho "$0" >> "$HOME/unexpected"\nexit 88\n')
 
@@ -180,7 +182,7 @@ case "$1" in
             fi
             exit 73
         fi ;;
-    */old/pulp) [ "$FAULT" != recovery ] || exit 74 ;;
+    "$PULP_INSTALL_DIR/pulp") [ "$FAULT" != recovery ] || exit 74 ;;
 esac
 exec /bin/mv "$@"
 """)
@@ -195,21 +197,47 @@ exec /bin/mv "$@"
         self.assertEqual(attempts[-1], str(self.dest / tool))
         return p
 
+    def test_racing_restore_preserves_both_versions(self):
+        self.executable(self.traps / "stat", r"""#!/bin/sh
+/usr/bin/stat "$@" || exit 1
+case "$3" in
+    "$PULP_INSTALL_DIR/pulp"|*/undo/pulp)
+        echo newer > "$HOME/other"
+        /bin/mv -f "$HOME/other" "$PULP_INSTALL_DIR/pulp" ;;
+esac
+""")
+        p = self.fault_at_move("pulp-mcp")
+        self.assertEqual((self.dest / "pulp").read_bytes(), b"newer\n")
+        self.assertIn(str(self.stage / "undo"), p.stderr)
+        self.assertEqual((self.stage / "undo/pulp").read_bytes(), (self.payload / "pulp").read_bytes())
+        self.assertEqual((self.stage / "old/pulp").read_bytes(), self.before[0][2])
+
+    def test_flushes_before_swap_and_before_cleanup(self):
+        self.executable(self.traps / "sync", r"""#!/bin/sh
+cd "$PULP_INSTALL_DIR/.pulp-install" || exit 3
+test -s files && test -f old/pulp || exit 4
+if test -f new/pulp; then test old/pulp -ef ../pulp || exit 5; echo before >> "$HOME/order"; fi
+cat state >> "$HOME/order"
+""")
+        p = self.install()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue((self.home / "order").is_file(), "no sync before releasing the backups")
+        self.assertEqual((self.home / "order").read_bytes(), b"before\nswapping\ncommitted\n")
+
     def test_rollback_leaves_a_concurrent_writers_files(self):
         (self.dest / "pulp-cpp").unlink()
         p = self.fault_at_move("pulp-mcp", "foreign")
         self.assertIn("Leaving changed file", p.stderr)
         for tool in TOOLS[:2]:
             self.assertEqual((self.dest / tool).read_bytes(), b"other\n")
-        self.assertEqual((self.dest / ".pulp-install/old/pulp").read_bytes(), self.before[0][2])
+        self.assertEqual((self.stage / "old/pulp").read_bytes(), self.before[0][2])
 
     def test_killed_mid_swap_requires_manual_recovery(self):
         (self.dest / "pulp-cpp").unlink()
         self.assertEqual(self.fault_at_move("pulp-cpp", "crash").returncode, -9)
-        stage = self.dest / ".pulp-install"
-        self.assertTrue((stage / "state").is_file())
-        self.assertEqual((stage / "state").read_text(encoding="utf-8").strip(), "swapping")
-        entries = (stage / "files").read_text(encoding="utf-8").splitlines()
+        self.assertTrue((self.stage / "state").is_file())
+        self.assertEqual((self.stage / "state").read_text(encoding="utf-8").strip(), "swapping")
+        entries = (self.stage / "files").read_text(encoding="utf-8").splitlines()
         self.assertEqual([(e[0], e.split(" ", 1)[1]) for e in entries], list(zip("RAR", TOOLS)))
         before = self.identities()
         retry = self.install()
@@ -217,29 +245,55 @@ exec /bin/mv "$@"
         self.assertIn("restore R", retry.stderr)
         self.assertIn("delete A", retry.stderr)
         self.assertEqual(self.identities(), before)
-        self.assertEqual((stage / "old/pulp").read_bytes(), self.before[0][2])
+        self.assertEqual((self.stage / "old/pulp").read_bytes(), self.before[0][2])
+
+    def test_originals_survive_incomplete_recovery_records(self):
+        self.fault_at_move("pulp-cpp", "crash")
+        state = self.stage / "state"
+        before = self.identities()
+        state.unlink()
+        for content in (None, b"", b"unknown", b"committed"):
+            if content is not None:
+                state.write_bytes(content)
+            if content == b"committed":
+                (self.stage / "files").unlink()
+            p = self.install()
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(str(self.stage), p.stderr)
+            self.assertEqual(self.identities(), before)
+            self.assertEqual((self.stage / "old/pulp").read_bytes(), self.before[0][2])
+
+    def test_orphaned_cleanup_gives_a_safe_retry(self):
+        self.fault_at_move("pulp-mcp", "committed")
+        marker = self.stage / "retiring"
+        marker.mkdir()
+        p = self.install()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("Saved files remain", p.stderr)
+        self.assertEqual(shlex.split(p.stderr.splitlines()[-1]), ["rmdir", str(marker)])
+        self.assertEqual((self.stage / "old/pulp").read_bytes(), self.before[0][2])
+        marker.rmdir()
+        self.assertEqual(self.install().returncode, 0)
 
     def test_killed_after_commit_allows_retry(self):
         self.assertEqual(self.fault_at_move("pulp-mcp", "committed").returncode, -9)
-        stage = self.dest / ".pulp-install"
-        self.assertEqual((stage / "state").read_text(encoding="utf-8").strip(), "committed")
+        self.assertEqual((self.stage / "state").read_text(encoding="utf-8").strip(), "committed")
         self.assertEqual(self.install().returncode, 0)
         self.assertEqual(sorted(f.name for f in self.dest.iterdir()), list(TOOLS))
 
     def test_retry_requires_verified_inactive_writer(self):
-        stage = self.dest / ".pulp-install"
-        stage.mkdir()
+        self.stage.mkdir()
         for owner in (None, f"pulp-v1 {os.getpid()}"):
             if owner:
-                (stage / "pid").write_text(owner, encoding="utf-8")
+                (self.stage / "pid").write_text(owner, encoding="utf-8")
             p = self.install()
             self.assertNotEqual(p.returncode, 0)
             self.assertIn("is running" if owner else "Cannot verify ownership", p.stderr)
-            self.assertTrue(stage.is_dir())
+            self.assertTrue(self.stage.is_dir())
             self.assertEqual(self.identities(), self.before)
-        (stage / "pid").write_text("pulp-v1 99999999", encoding="utf-8")
+        (self.stage / "pid").write_text("pulp-v1 99999999", encoding="utf-8")
         self.assertEqual(self.install().returncode, 0)
-        self.assertFalse(stage.exists())
+        self.assertFalse(self.stage.exists())
 
     def test_restore_after_a_late_failure_or_interrupt(self):
         (self.dest / "pulp").chmod(0o751)
@@ -286,7 +340,7 @@ exec /bin/mv "$@"
 
     def test_report_preserved_copy_if_restoring_fails(self):
         p = self.fault_at_move("pulp-mcp", "recovery")
-        backup = self.dest / ".pulp-install" / "old"
+        backup = self.stage / "old"
         self.assertIn(str(backup), p.stderr)
         self.assertEqual(self.identities()[1:], self.before[1:])
         self.assertEqual((backup / "pulp").read_bytes(), self.before[0][2])
@@ -362,20 +416,14 @@ exit 127
                 targets.write_text("add_library(Pulp::platform STATIC IMPORTED)\n", encoding="utf-8")
                 number = "1.309.0" if state == "package-version" else VERSION
                 package.write_text(f'set(PACKAGE_VERSION "{number}")\n', encoding="utf-8")
-                if state == "empty-config":
-                    config.write_bytes(b"")
-                if state == "only-comment":
-                    config.write_text("# PulpTargets.cmake\n", encoding="utf-8")
+                for path in {"incomplete": (targets, package), "no-targets": (targets,),
+                             "no-version-file": (package,), "marker-only": (config,),
+                             "no-marker": (marker,)}.get(state, ()):
+                    path.unlink()
+                if state in ("empty-config", "only-comment"):
+                    config.write_bytes(b"" if state == "empty-config" else b"# PulpTargets.cmake\n")
                 if state == "empty-targets":
                     targets.write_bytes(b"")
-                if state in ("incomplete", "no-targets"):
-                    targets.unlink()
-                if state in ("incomplete", "no-version-file"):
-                    package.unlink()
-                if state == "marker-only":
-                    config.unlink()
-                if state == "no-marker":
-                    marker.unlink()
                 pin = self.home / "pulp.toml"
                 pin.write_text('sdk_version = "1.309.0"\n', encoding="utf-8")
                 prior = {f: f.read_bytes() for f in (config, marker, targets, package) if f.exists()}

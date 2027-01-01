@@ -3101,13 +3101,12 @@ the error, then retry with the complete archive for your platform.
 Close running Pulp tools before replacing them. The public installers
 stage files on the destination volume and check the paths first. If a
 replacement fails or you interrupt the installer, it tries to restore
-the previous files. Leave another active installer alone. If interrupted
-mid-swap, stop other updates and follow the recovery message. Keep
-`.pulp-install/old` and the plan (`files` and `undo-dirs` on Unix,
-`plan.json` on Windows). Only undo entries that were moved and still match
-the recorded identity. Restore replacements from `old`, remove additions
-and remove empty new directories last. Preserve anything another process
-changed. Remove the staging directory only after recovery, then retry.
+the previous files. Stop all installers before manual recovery. Keep
+`.pulp-install`, including `old`, `undo` and the plan (`files` and `undo-dirs`
+on Unix, `plan.json` on Windows). Preserve other writers’ files. If the state
+or plan is unclear, keep the saved copies and install in a new directory.
+For a stale cleanup marker, use the printed command to remove only the
+empty marker after confirming no updater is running. Then retry.
 A later SDK or optional broker failure leaves the CLI installed.
 
 For older pins, the installer requires the engine from 0.78.0 and the server
