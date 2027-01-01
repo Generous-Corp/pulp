@@ -110,7 +110,19 @@ if ($env:TEST_PULP_KIND -eq 'Application') {
         [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($Name)
     }
 
+    # The same real file under another spelling matches. Through a junction it does not.
+    $Real = "$env:TEST_PULP_ROOT\Other tools\pulp.exe"
+    $Link = "$env:TEST_PULP_ROOT\junction"
+    New-Item -ItemType Junction -Path $Link -Value "$env:TEST_PULP_ROOT\Other tools" | Out-Null
+    try {
+        if (!(Test-PulpPlainPath $Real) -or !(Test-PulpSameFile $Real $Real.ToUpperInvariant())) { throw 'Missed the same file' }
+        if ((Test-PulpPlainPath "$Link\pulp.exe") -or (Test-PulpSameFile $Real "$Link\pulp.exe")) { throw 'Compared file IDs through a junction' }
+    } finally {
+        [IO.Directory]::Delete($Link)
+    }
+
     # Model both NTFS case policies without requiring an elevated shell.
+    function Test-PulpPlainPath($Path) { return $true }
     $Upper = 'C:\Bin\pulp-mcp.exe'
     $Lower = 'C:\bin\pulp-mcp.exe'
     $env:PULP_MCP_BINARY = $Upper
@@ -125,6 +137,11 @@ if ($env:TEST_PULP_KIND -eq 'Application') {
     function Get-PulpFileId($Path) { return '0x01' }
     Set-PulpProcessMcp 'new' $Lower
     if ($env:PULP_MCP_BINARY -cne 'new' -or !(Test-PulpSameFile $Upper $Lower)) { throw 'Ignored matching file IDs' }
+    # Equal IDs on a volume mounted below the same drive letter.
+    function Test-PulpPlainPath($Path) { return ($Path -cne $Lower) }
+    $env:PULP_MCP_BINARY = $Upper
+    Set-PulpProcessMcp 'new' $Lower
+    if ($env:PULP_MCP_BINARY -cne $Upper -or (Test-PulpSameFile $Upper $Lower)) { throw 'Ignored a mounted volume' }
     $env:PULP_MCP_BINARY = $OriginalServer
     $Curly = "C:\Agent$([char]0x2019)s tools\pulp.exe"
     $Literal = ConvertTo-PulpLiteral $Curly

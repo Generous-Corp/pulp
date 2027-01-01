@@ -444,14 +444,24 @@ function Add-PulpUserPath($Key, [string]$Directory) {
     return $true
 }
 
-# NTFS may distinguish Bin from bin. Treat an unavailable ID or a different
-# drive as a different selection. Never run the program to compare it.
+# A mount point, junction or link can lead to another volume, where file IDs
+# start over. An unreadable component throws.
+function Test-PulpPlainPath([string]$Path) {
+    for ($Part = $Path; $Part; $Part = [System.IO.Path]::GetDirectoryName($Part)) {
+        if ([System.IO.File]::GetAttributes($Part) -band [System.IO.FileAttributes]::ReparsePoint) { return $false }
+    }
+    return $true
+}
+
+# NTFS may distinguish Bin from bin. Treat an unavailable ID, a link or a
+# different drive as a different selection. Never run the program to compare it.
 function Test-PulpSameFile([string]$Left, [string]$Right) {
     if ([StringComparer]::Ordinal.Equals($Left, $Right)) { return $true }
     if ($Left -notmatch '^[a-z]:[\\/]' -or $Right -notmatch '^[a-z]:[\\/]' -or
         $Left.Substring(0, 2) -ne $Right.Substring(0, 2)) { return $false }
     try {
-        return (Get-PulpFileId $Left) -eq (Get-PulpFileId $Right)
+        return (Test-PulpPlainPath $Left) -and (Test-PulpPlainPath $Right) -and
+            (Get-PulpFileId $Left) -eq (Get-PulpFileId $Right)
     } catch {
         return $false
     }
