@@ -479,6 +479,53 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-check_problem_codes"
+paths = ["tools/scripts/check_problem_codes.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "problem-code-registry-check",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-check_visual_python_deps"
 paths = ["tools/scripts/check_visual_python_deps.py"]
 tests = [
@@ -3369,6 +3416,53 @@ tests = [
   "prepush-refresh-push",
   "probe-guard-lint",
   "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
+name = "script-readers-test_check_problem_codes"
+paths = ["tools/scripts/test_check_problem_codes.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "problem-code-registry-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -7126,6 +7220,100 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "integrations-boundary-check-negative-contract",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
+name = "script-readers-test_ios_auv3_vellum_judge"
+paths = ["tools/scripts/test_ios_auv3_vellum_judge.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "ios-auv3-vellum-proof-judge",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
+name = "script-readers-test_ios_auv3_vellum_lifecycle"
+paths = ["tools/scripts/test_ios_auv3_vellum_lifecycle.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "ios-auv3-host-template-typecheck",
   "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -12829,6 +13017,7 @@ tests = [
   "inspector-protocol-registry-complete",
   "inspector-truth-check-selftest",
   "install-shipyard-queue-repair",
+  "ios-auv3-host-template-typecheck",
   "ios-gate-digest-selftest",
   "legacy-platform-hosts-guard",
   "local-diff-cover-selftest",
@@ -12910,6 +13099,7 @@ paths = [
   "tools/scripts/check_host_adapter_tracing_contract.py",
   "tools/scripts/check_host_matrix_evidence.py",
   "tools/scripts/check_inspector_protocol_registry.py",
+  "tools/scripts/check_problem_codes.py",
   "tools/scripts/check_sdk_complete.py",
   "tools/scripts/check_visual_python_deps.py",
   "tools/scripts/ci_routing_digest.py",
@@ -13054,6 +13244,7 @@ paths = [
   "tools/scripts/test_check_installed_rpaths.py",
   "tools/scripts/test_check_manifest_mirrors.py",
   "tools/scripts/test_check_perfetto_consumer.py",
+  "tools/scripts/test_check_problem_codes.py",
   "tools/scripts/test_check_sdk_complete.py",
   "tools/scripts/test_check_skip_not_pass.py",
   "tools/scripts/test_check_test_file_paths.py",
@@ -13205,6 +13396,8 @@ paths = [
   "tools/scripts/test_install_shipyard_queue_repair.py",
   "tools/scripts/test_install_shipyard_token_check.py",
   "tools/scripts/test_integrations_boundary_check.py",
+  "tools/scripts/test_ios_auv3_vellum_judge.py",
+  "tools/scripts/test_ios_auv3_vellum_lifecycle.py",
   "tools/scripts/test_ios_gate_skip_contract.py",
   "tools/scripts/test_iwyu_annotate_extra.py",
   "tools/scripts/test_jsfx_subset.py",
@@ -13484,6 +13677,7 @@ tests = [
   "dead-test-guard",
   "dead-test-guard-selftest",
   "deps-audit-vellum-drift-selftest",
+  "deps-drift-report-selftest",
   "drift-fast-selftest",
   "dsp-capability-registry-selftest",
   "editor-ab-probe-fixture",
@@ -13529,6 +13723,8 @@ tests = [
   "planning-gitlink-guard-selftest",
   "probe-guard-lint",
   "probe-guard-lint-selftest",
+  "problem-code-registry-check",
+  "problem-code-registry-selftest",
   "pulp-ui-clean-output-lint",
   "pulp-ui-clean-output-lint-negative-contract",
   "pulp-ui-deletion-inventory-selftest",
@@ -13604,6 +13800,7 @@ paths = [
   "tools/scripts/check_host_adapter_tracing_contract.py",
   "tools/scripts/check_host_matrix_evidence.py",
   "tools/scripts/check_inspector_protocol_registry.py",
+  "tools/scripts/check_problem_codes.py",
   "tools/scripts/check_sdk_complete.py",
   "tools/scripts/check_visual_python_deps.py",
   "tools/scripts/ci_routing_digest.py",
@@ -13748,6 +13945,7 @@ paths = [
   "tools/scripts/test_check_installed_rpaths.py",
   "tools/scripts/test_check_manifest_mirrors.py",
   "tools/scripts/test_check_perfetto_consumer.py",
+  "tools/scripts/test_check_problem_codes.py",
   "tools/scripts/test_check_sdk_complete.py",
   "tools/scripts/test_check_skip_not_pass.py",
   "tools/scripts/test_check_test_file_paths.py",
@@ -13899,6 +14097,8 @@ paths = [
   "tools/scripts/test_install_shipyard_queue_repair.py",
   "tools/scripts/test_install_shipyard_token_check.py",
   "tools/scripts/test_integrations_boundary_check.py",
+  "tools/scripts/test_ios_auv3_vellum_judge.py",
+  "tools/scripts/test_ios_auv3_vellum_lifecycle.py",
   "tools/scripts/test_ios_gate_skip_contract.py",
   "tools/scripts/test_iwyu_annotate_extra.py",
   "tools/scripts/test_jsfx_subset.py",

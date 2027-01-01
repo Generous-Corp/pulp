@@ -247,6 +247,35 @@ choc::value::Value loudness_json(const ProcessResult& result) {
 
 } // namespace
 
+TEST_CASE("audio validate list agrees across formats and rejects unknown flags",
+          "[cli][shellout][audio-validate][discovery]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+
+    auto plain = run_pulp({"audio", "validate", "list"});
+    REQUIRE(plain.exit_code == 0);
+    auto result = run_pulp({"audio", "validate", "list", "--json"});
+    REQUIRE_FALSE(result.timed_out);
+    REQUIRE(result.exit_code == 0);
+    REQUIRE(result.stderr_output.empty());
+    const auto json = choc::json::parse(result.stdout_output);
+    REQUIRE(json["schema"].getString() == "pulp.audio.validate-discovery.v1");
+    REQUIRE(json["available"].getBool());
+    REQUIRE(json["operations"].size() == 10);
+    for (const auto row : json["operations"]) {
+        const auto label =
+            std::string(row["id"].getString()) +
+            (row["mcp"].getBool() ? " (MCP " + std::string(row["mcp_operation"].getString()) + ")"
+                                  : " (CLI only)");
+        CHECK(plain.stdout_output.find(label) != std::string::npos);
+        CHECK(plain.stdout_output.find(row["next_step"].getString()) != std::string::npos);
+    }
+    const auto bad = run_pulp({"audio", "validate", "list", "--bogus"});
+    CHECK(bad.exit_code == 1);
+    CHECK(bad.stderr_output.find("--bogus") != std::string::npos);
+    CHECK(bad.stderr_output.find("--json") != std::string::npos);
+}
+
 TEST_CASE("audio validate summarize reports pitch and level on a sine",
           "[cli][shellout][audio-validate]") {
     if (!binary_exists()) {

@@ -349,6 +349,29 @@ class RunTests(unittest.TestCase):
             )
             self.assertEqual(lane.main(["run", "--manifest", str(path), "--min-count", "2"]), 1)
 
+    def test_a_gate_host_multiplies_every_time_limit_and_ci_keeps_it(self) -> None:
+        tests = [entry("a", ["{repo}/a.py"]), {**entry("b", ["{repo}/b.py"]), "timeout": 300.0}]
+        seen: list[dict] = []
+
+        def fake_run(entries, **_kwargs):
+            seen.append({e["name"]: e.get("timeout") for e in entries})
+            return [{"name": e["name"], "returncode": 0} for e in entries]
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(lane, "run", fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            path = pathlib.Path(tmp) / "m.json"
+            path.write_text(json.dumps({"schema_version": 1, "tests": tests}), encoding="utf-8")
+            self.assertEqual(lane.main(["run", "--manifest", str(path)]), 0)
+            self.assertEqual(lane.main(["run", "--manifest", str(path), "--time-limit-scale", "3"]), 0)
+        self.assertEqual(seen[0]["b"], 300.0)
+        self.assertEqual(seen[1], {"a": 3 * lane.DEFAULT_TIMEOUT, "b": 900.0})
+
+    def test_a_time_limit_scale_below_one_is_refused(self) -> None:
+        for bad in ("0", "0.5", "nan", "11"):
+            with self.subTest(bad=bad), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                lane.main(["run", "--time-limit-scale", bad])
+
 
 class SkipAccountingTests(unittest.TestCase):
     """A skip is reported as a skip: never counted as passed, never a green
@@ -1004,14 +1027,16 @@ class BaseFailureTests(unittest.TestCase):
         self.assertFalse(on_base)
         self.assertIn("load timeout", why)
 
-    def test_timeout_with_a_quick_base_keeps_branch_attribution(self) -> None:
+    def test_timeout_with_a_quick_base_fails_without_blaming_the_branch(self) -> None:
         branch = self._r(None, "\nTIMEOUT after 120s\n")
         branch.update(timeout=120, seconds=120.0)
         base = self._r(0, "")
         base["seconds"] = 20.0
         on_base, why = lane.base_verdict(branch, base)
         self.assertFalse(on_base)
-        self.assertEqual(why, "passes on the base")
+        self.assertTrue(why.startswith("unexplained timeout: over its 120s cap here, 20.00s on the base"), why)
+        # Control: a failure that is not a timeout keeps the plain attribution.
+        self.assertEqual(lane.base_verdict(self._r(1, self.UNITTEST_A), base), (False, "passes on the base"))
 
     def test_an_unnamed_failure_identical_on_base_is_pre_existing(self) -> None:
         branch = self._r(1, "[Errno 2] No such file: /work/branch/planning/plan.md (0.08s)")

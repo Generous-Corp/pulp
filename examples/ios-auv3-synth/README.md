@@ -15,18 +15,21 @@ cmake -S . -B build-ios-sim -G Xcode \
   -DCMAKE_SYSTEM_NAME=iOS \
   -DCMAKE_OSX_SYSROOT=iphonesimulator \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET=16.4
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=16.4 \
+  -DPULP_ENABLE_PULP_VELLUM=ON \
+  -DPULP_VELLUM=pinned
 
 xcodebuild -project build-ios-sim/Pulp.xcodeproj \
-  -target PulpSineSynth -configuration Debug \
+  -target PulpSineSynth_HostApp_Embed -configuration Debug \
   -sdk iphonesimulator -arch arm64 \
   IPHONEOS_DEPLOYMENT_TARGET=16.4 build
 ```
 
 ## Validate
 
-Run in AUM, GarageBand, or Cubasis on an iPad. For the simulator, launch
-the host app and confirm it loads its own extension.
+`python3 tools/scripts/test_ios_auv3_vellum_simulator.py` installs the app in a
+new simulator, drags a control in the editor and reads the parameter back. See
+[the iOS product guide](../../docs/guides/ios-vellum-product.md).
 
 ## Structure
 
@@ -65,13 +68,8 @@ On iOS the backend maps onto `AVAudioSession.requestRecordPermission`,
 and `UNUserNotificationCenter.requestAuthorizationWithOptions:`. Tests can
 redirect the whole surface with `PermissionsOverride` — no real prompt.
 
-## Known follow-ups
+## Notes
 
-- `pulp_add_ios_auv3()` builds the `.appex` today; host-app target
-  generation is follow-on. For now, copy `templates/ios-auv3/HostApp/`
-  (SwiftUI `ContentView.swift` + `PulpHostApp.swift`) into your Xcode
-  project as the App Store container.
-- No presets yet — the `state::PresetManager` hook is wired but the
-  example doesn't ship presets.
-- Metal GPU path is still gated by slice 5.4 (`PULP_HAS_SKIA` on iOS);
-  see #330 and #249 for the render-loop and on-device validation work.
+- With `-DPULP_ENABLE_PULP_VELLUM=ON` the editor is Vellum's, which needs a Vellum
+  SDK with the iOS device or simulator slice. Without it the editor is Pulp's own.
+- No presets ship with this minimal example.

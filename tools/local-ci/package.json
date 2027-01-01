@@ -9,11 +9,14 @@
     "smoke-video-proof": "node scripts/smoke-video-proof.mjs"
   },
   "devDependencies": {
-    "@remotion/bundler": "4.0.513",
-    "@remotion/renderer": "4.0.513",
+    "@remotion/bundler": "4.0.551",
+    "@remotion/renderer": "4.0.551",
     "ffmpeg-static": "5.2.0",
     "react": "19.2.3",
     "react-dom": "19.2.3",
-    "remotion": "4.0.513"
+    "remotion": "4.0.551"
+  },
+  "overrides": {
+    "ws": "8.23.4"
   }
 }

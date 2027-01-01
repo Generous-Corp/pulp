@@ -38,8 +38,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <random>
+#include <span>
 #include <string>
 #include "../examples/pulp-gain/pulp_gain.hpp"
 #include "support/step_gain_fixture.hpp"
@@ -2624,6 +2626,19 @@ class CountingTriggerEffect : public pulp::format::Processor {
     static inline std::size_t midi_seen = 0;
     static inline std::array<std::uint8_t, 32 * 1024> sysex_seen{};
     static inline std::size_t sysex_seen_bytes = 0;
+    static inline std::array<std::array<std::uint8_t, 3>, 16> events_seen{};
+
+    // A restore that meets a render, the way a host makes one: the hook renders
+    // from inside deserialize_plugin_state(), so that block must be skipped.
+    static inline std::function<void()> while_restoring;
+    std::vector<uint8_t> serialize_plugin_state() const override {
+        return while_restoring ? std::vector<uint8_t>{1} : std::vector<uint8_t>{};
+    }
+    bool deserialize_plugin_state(std::span<const uint8_t>) override {
+        if (while_restoring)
+            while_restoring();
+        return true;
+    }
 
     pulp::format::PluginDescriptor descriptor() const override {
         return {
@@ -2649,7 +2664,11 @@ class CountingTriggerEffect : public pulp::format::Processor {
                  pulp::midi::MidiBuffer& midi_in_events, pulp::midi::MidiBuffer&,
                  const pulp::format::ProcessContext&) override {
         ++process_calls;
-        midi_seen += midi_in_events.size();
+        for (const auto& event : midi_in_events) {
+            if (midi_seen < events_seen.size())
+                events_seen[midi_seen] = {event.data()[0], event.data()[1], event.data()[2]};
+            ++midi_seen;
+        }
         for (const auto& sysex : midi_in_events.sysex()) {
             const auto n = std::min(sysex.data.size(), sysex_seen.size() - sysex_seen_bytes);
             std::copy_n(sysex.data.begin(), n, sysex_seen.begin() + sysex_seen_bytes);
@@ -2690,10 +2709,9 @@ TEST_CASE("AU v2 effect: Initialize warm-up never runs the Processor or settles 
     // the first real render.
     REQUIRE(effect.SetParameter(CountingTriggerEffect::kTriggerId, kAudioUnitScope_Global, 0, 1.0f,
                                 0) == noErr);
-    // Likewise a note the host queued before initialization: the warm-up
-    // resets the MIDI buffers but must not drain the inbound queue.
+    // A note before initialization is refused, so none can sound later.
     CountingTriggerEffect::midi_seen = 0;
-    REQUIRE(effect.MIDIEvent(0x90, 60, 100, 0) == noErr);
+    REQUIRE(effect.MIDIEvent(0x90, 60, 100, 0) == kAudioUnitErr_Uninitialized);
     REQUIRE(effect.DoInitialize() == noErr);
     REQUIRE(CountingTriggerEffect::process_calls == 0);
     Float32 trigger = 0.0f;
@@ -2715,7 +2733,7 @@ TEST_CASE("AU v2 effect: Initialize warm-up never runs the Processor or settles 
     AudioUnitRenderActionFlags flags = 0;
     REQUIRE(effect.ProcessBufferLists(flags, input.bl, output.bl, kFrames) == noErr);
     REQUIRE(CountingTriggerEffect::process_calls == 1);
-    REQUIRE(CountingTriggerEffect::midi_seen == 1);
+    REQUIRE(CountingTriggerEffect::midi_seen == 0);
     REQUIRE(effect.GetParameter(CountingTriggerEffect::kTriggerId, kAudioUnitScope_Global, 0,
                                 trigger) == noErr);
     REQUIRE(trigger == 0.0f);
@@ -2791,6 +2809,155 @@ TEST_CASE("AU v2 effect: a host SysEx arrives whole or is refused and counted",
     REQUIRE(effect.refused_sysex_count() == 2);
     REQUIRE(received() == all);
 
+    effect.DoCleanup();
+}
+
+namespace {
+// What a host sends in a block that is skipped, and what must survive it.
+template <class Unit> void send_skipped_events(Unit& unit) {
+    REQUIRE(unit.MIDIEvent(0x80, 60, 0, 5) == noErr);
+    REQUIRE(unit.MIDIEvent(0x91, 62, 0, 6) == noErr); // a note-off by velocity 0
+    REQUIRE(unit.MIDIEvent(0xB0, 64, 0, 7) == noErr);
+    REQUIRE(unit.MIDIEvent(0x90, 70, 100, 8) == noErr); // these two are dropped
+    REQUIRE(unit.MIDIEvent(0xB0, 1, 99, 9) == noErr);
+    REQUIRE(unit.MIDIEvent(0xB2, 123, 0, 10) == noErr);
+    REQUIRE(unit.MIDIEvent(0xB2, 120, 0, 11) == noErr);
+}
+// Notes and SysEx sent while the unit is not initialized are refused.
+template <class Unit> void require_midi_refused(Unit& unit) {
+    const std::array<UInt8, 6> sysex{0xF0, 0x7D, 0x01, 0x02, 0x03, 0xF7};
+    REQUIRE(unit.MIDIEvent(0x90, 60, 100, 0) == kAudioUnitErr_Uninitialized);
+    REQUIRE(unit.MIDIEvent(0x80, 60, 0, 0) == kAudioUnitErr_Uninitialized);
+    REQUIRE(unit.MIDIEvent(0xB0, 1, 99, 0) == kAudioUnitErr_Uninitialized);
+    REQUIRE(unit.SysEx(sysex.data(), static_cast<UInt32>(sysex.size())) ==
+            kAudioUnitErr_Uninitialized);
+}
+
+// Queued and never rendered: the next Initialize must drop them.
+template <class Unit> void send_unrendered_midi(Unit& unit) {
+    const std::array<UInt8, 6> sysex{0xF0, 0x7D, 0x01, 0x02, 0x03, 0xF7};
+    REQUIRE(unit.MIDIEvent(0x90, 72, 100, 0) == noErr);
+    REQUIRE(unit.SysEx(sysex.data(), static_cast<UInt32>(sysex.size())) == noErr);
+}
+} // namespace
+
+TEST_CASE("AU v2 effect: the note-offs of a block skipped by a restore still arrive",
+          "[au][au-v2][effect][state][skipped]") {
+    struct Factory {
+        Factory() : previous(pulp::format::registered_factory()) {
+            pulp::format::register_plugin(create_counting_trigger_effect);
+        }
+        ~Factory() {
+            pulp::format::register_plugin(previous);
+            CountingTriggerEffect::while_restoring = nullptr;
+        }
+        pulp::format::ProcessorFactory previous;
+    } factory;
+
+    constexpr UInt32 kFrames = 32;
+    pulp::format::au::PulpAUEffect effect(nullptr);
+    effect.CreateElements();
+    REQUIRE(effect.GetInput(0)->SetStreamFormat(silence_test_format(48000.0, 2)) == noErr);
+    REQUIRE(effect.GetOutput(0)->SetStreamFormat(silence_test_format(48000.0, 2)) == noErr);
+    UInt32 max_frames = kFrames;
+    REQUIRE(effect.DispatchSetProperty(kAudioUnitProperty_MaximumFramesPerSlice,
+                                       kAudioUnitScope_Global, 0, &max_frames,
+                                       sizeof(max_frames)) == noErr);
+    REQUIRE(effect.DoInitialize() == noErr);
+
+    std::array<float, kFrames> in_l{}, in_r{}, out_l{}, out_r{};
+    struct TwoBufferList {
+        AudioBufferList bl;
+        AudioBuffer second;
+    } input{}, output{};
+    input.bl.mNumberBuffers = 2;
+    input.bl.mBuffers[0] = {1, kFrames * sizeof(float), in_l.data()};
+    input.bl.mBuffers[1] = {1, kFrames * sizeof(float), in_r.data()};
+    output.bl.mNumberBuffers = 2;
+    output.bl.mBuffers[0] = {1, kFrames * sizeof(float), out_l.data()};
+    output.bl.mBuffers[1] = {1, kFrames * sizeof(float), out_r.data()};
+    AudioUnitRenderActionFlags flags = 0;
+
+    const auto render = [&] {
+        CountingTriggerEffect::midi_seen = 0;
+        REQUIRE(effect.ProcessBufferLists(flags, input.bl, output.bl, kFrames) == noErr);
+        return CountingTriggerEffect::midi_seen;
+    };
+    CountingTriggerEffect::while_restoring = [&] {
+        const int calls = CountingTriggerEffect::process_calls;
+        for (int block = 0; block < 2; ++block) {
+            send_skipped_events(effect);
+            REQUIRE(render() == 0);
+        }
+        REQUIRE(CountingTriggerEffect::process_calls == calls);
+    };
+    CFPropertyListRef saved = nullptr;
+    REQUIRE(effect.SaveState(&saved) == noErr);
+    REQUIRE(effect.RestoreState(saved) == noErr);
+    CFRelease(saved);
+
+    // Ahead of the next block's own events, even one for the same key.
+    REQUIRE(effect.MIDIEvent(0x90, 60, 100, 0) == noErr);
+    const std::vector<std::array<std::uint8_t, 3>> expected{{{0x80, 60, 0}},  {{0xB0, 64, 0}},
+                                                            {{0x81, 62, 0}},  {{0xB2, 123, 0}},
+                                                            {{0xB2, 120, 0}}, {{0x90, 60, 100}}};
+    REQUIRE(render() == expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        CAPTURE(i);
+        REQUIRE(CountingTriggerEffect::events_seen[i] == expected[i]);
+    }
+    REQUIRE(render() == 0); // once only
+
+    effect.DoCleanup();
+}
+
+TEST_CASE("AU v2 effect: MIDI from outside a render session never sounds later",
+          "[au][au-v2][effect][midi][uninitialized]") {
+    struct Factory {
+        Factory() : previous(pulp::format::registered_factory()) {
+            pulp::format::register_plugin(create_counting_trigger_effect);
+        }
+        ~Factory() {
+            pulp::format::register_plugin(previous);
+        }
+        pulp::format::ProcessorFactory previous;
+    } factory;
+
+    constexpr UInt32 kFrames = 32;
+    pulp::format::au::PulpAUEffect effect(nullptr);
+    effect.CreateElements();
+    REQUIRE(effect.GetInput(0)->SetStreamFormat(silence_test_format(48000.0, 2)) == noErr);
+    REQUIRE(effect.GetOutput(0)->SetStreamFormat(silence_test_format(48000.0, 2)) == noErr);
+    UInt32 max_frames = kFrames;
+    REQUIRE(effect.DispatchSetProperty(kAudioUnitProperty_MaximumFramesPerSlice,
+                                       kAudioUnitScope_Global, 0, &max_frames,
+                                       sizeof(max_frames)) == noErr);
+    require_midi_refused(effect);
+    REQUIRE(effect.DoInitialize() == noErr);
+    send_unrendered_midi(effect);
+    effect.DoCleanup();
+    require_midi_refused(effect);
+    REQUIRE(effect.DoInitialize() == noErr);
+    REQUIRE(effect.MIDIEvent(0x90, 64, 100, 0) == noErr);
+
+    std::array<float, kFrames> in_l{}, in_r{}, out_l{}, out_r{};
+    struct TwoBufferList {
+        AudioBufferList bl;
+        AudioBuffer second;
+    } input{}, output{};
+    input.bl.mNumberBuffers = 2;
+    input.bl.mBuffers[0] = {1, kFrames * sizeof(float), in_l.data()};
+    input.bl.mBuffers[1] = {1, kFrames * sizeof(float), in_r.data()};
+    output.bl.mNumberBuffers = 2;
+    output.bl.mBuffers[0] = {1, kFrames * sizeof(float), out_l.data()};
+    output.bl.mBuffers[1] = {1, kFrames * sizeof(float), out_r.data()};
+    AudioUnitRenderActionFlags flags = 0;
+    CountingTriggerEffect::midi_seen = 0;
+    CountingTriggerEffect::sysex_seen_bytes = 0;
+    REQUIRE(effect.ProcessBufferLists(flags, input.bl, output.bl, kFrames) == noErr);
+    REQUIRE(CountingTriggerEffect::midi_seen == 1);
+    REQUIRE(CountingTriggerEffect::events_seen[0] == std::array<std::uint8_t, 3>{0x90, 64, 100});
+    REQUIRE(CountingTriggerEffect::sysex_seen_bytes == 0);
     effect.DoCleanup();
 }
 

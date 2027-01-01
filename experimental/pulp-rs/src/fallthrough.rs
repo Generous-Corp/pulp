@@ -142,6 +142,11 @@ pub trait BinaryResolver {
     fn resolve(&self, name: &str) -> Option<PathBuf>;
 }
 
+pub(crate) fn launcher_path() -> std::io::Result<PathBuf> {
+    let path = std::env::current_exe()?;
+    Ok(path.canonicalize().unwrap_or(path))
+}
+
 /// Production resolver — walks `PATH` env using the same logic
 /// `execvp` would.
 #[derive(Debug, Default, Clone, Copy)]
@@ -149,7 +154,7 @@ pub struct SystemResolver;
 
 impl BinaryResolver for SystemResolver {
     fn resolve(&self, name: &str) -> Option<PathBuf> {
-        if let Ok(self_exe) = std::env::current_exe() {
+        if let Ok(self_exe) = launcher_path() {
             if let Some(dir) = self_exe.parent() {
                 for sibling in executable_candidates(dir, name, cfg!(windows)) {
                     if is_file_executable(&sibling) {
@@ -186,7 +191,7 @@ fn executable_candidates(dir: &Path, name: &str, windows: bool) -> Vec<PathBuf> 
     candidates
 }
 
-fn is_file_executable(path: &Path) -> bool {
+pub(crate) fn is_file_executable(path: &Path) -> bool {
     let Ok(md) = std::fs::metadata(path) else {
         return false;
     };
@@ -195,8 +200,11 @@ fn is_file_executable(path: &Path) -> bool {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        md.permissions().mode() & 0o111 != 0
+        // An execute bit for somebody else does not help this user.
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::CString::new(path.as_os_str().as_bytes())
+            // SAFETY: the pointer is a valid C string for the whole call.
+            .is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::X_OK) } == 0)
     }
     #[cfg(not(unix))]
     {
@@ -211,6 +219,14 @@ fn is_file_executable(path: &Path) -> bool {
 pub fn is_fallthrough_disabled() -> bool {
     std::env::var_os(DISABLE_ENV).is_some_and(|v| !v.is_empty())
         || std::env::var_os(RECURSION_GUARD_ENV).is_some_and(|v| !v.is_empty())
+}
+
+/// Keep version output machine-readable even when the installed audio
+/// engine needs repair.
+pub fn warn_if_mixed() {
+    if let Some(reason) = crate::audio_pair::warning() {
+        eprintln!("{reason}");
+    }
 }
 
 /// Outcome of a fallthrough attempt.
@@ -274,7 +290,11 @@ fn delegate_with_debug<R: BinaryResolver, S: Spawner>(
         return Ok(Outcome::Disabled);
     }
     let program_name = configured_cpp_binary();
-    let Some(cpp_path) = resolver.resolve(&program_name) else {
+    let delegate = resolver.resolve(&program_name);
+    if let Some(rc) = crate::audio_pair::check(argv, delegate.as_deref()) {
+        return Ok(Outcome::Delegated(rc));
+    }
+    let Some(cpp_path) = delegate else {
         return Ok(Outcome::NotFound);
     };
     if emit_debug_trace && std::env::var_os(DEBUG_ENV).is_some_and(|v| !v.is_empty()) {

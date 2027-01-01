@@ -1,0 +1,16 @@
+{
+ "name": "ios-auv3-vellum-proof-judge",
+ "record": {
+  "entry": "tools/scripts/test_ios_auv3_vellum_judge.py",
+  "inputs": [
+   "core/format/src/au_v3_contract_view.mm",
+   "integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm",
+   "test/ios/auv3_vellum_ui/EditorProof.swift",
+   "test/ios/auv3_vellum_ui/EditorProof.xcodeproj",
+   "test/ios/auv3_vellum_ui/controller_order.mm",
+   "tools/scripts/test_ios_auv3_vellum_judge.py",
+   "tools/scripts/test_ios_auv3_vellum_simulator.py"
+  ],
+  "kind": "python"
+ }
+}

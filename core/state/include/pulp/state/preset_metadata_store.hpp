@@ -47,8 +47,15 @@ class PresetMetadataStore {
     explicit PresetMetadataStore(std::filesystem::path file = {});
 
     /// Read the file. A missing file is an empty store and succeeds; an
-    /// unreadable or corrupt one fails and leaves the store empty.
+    /// unreadable or corrupt one fails and leaves the store empty. When memory
+    /// runs out it fails and changes nothing (see unread()).
     bool load();
+
+    /// True when the file was last left unread for want of memory. It may hold
+    /// more than is here; the next reload_if_changed() or edit reads it again.
+    bool unread() const {
+        return unread_;
+    }
 
     /// Re-read the file if it changed on disk since the last load or commit.
     /// Returns true when the in-memory records changed.
@@ -78,8 +85,10 @@ class PresetMetadataStore {
     std::vector<PresetRecord> records() const;
 
     /// Create or update the record for `key`, stamp it, and write the file.
-    /// `digest` is stored when non-empty. Returns false if the write failed
-    /// (the in-memory change is kept).
+    /// Store a non-empty digest. All edits below can throw std::bad_alloc
+    /// while copying arguments before commit. Allocation failure during commit
+    /// returns false. Both leave memory and disk unchanged. A disk write error
+    /// returns false but keeps the edit in memory.
     bool set_favourite(const std::string& key, bool favourite, const std::string& digest);
     bool set_display_name(const std::string& key, const std::string& name,
                           const std::string& digest);
@@ -105,12 +114,14 @@ class PresetMetadataStore {
     template <typename Edit>
     bool edit(const std::string& key, const std::string& digest, Edit&& apply);
     template <typename Apply> bool commit(Apply&& apply);
+    template <typename Apply> bool merge_apply_write(Apply&& apply);
     std::int64_t clock_now() const;
     std::int64_t next_stamp(std::int64_t after) const;
     struct Disk {
         std::map<std::string, PresetRecord> records;
         std::string program_map_json;
         std::int64_t program_map_updated_ms = 0;
+        bool out_of_memory = false; ///< nothing was read, and the file may be good
     };
     bool read_file(Disk& out) const;
     bool write_file();
@@ -125,6 +136,7 @@ class PresetMetadataStore {
     std::filesystem::file_time_type seen_mtime_{};
     std::uintmax_t seen_size_ = 0;
     bool seen_file_ = false;
+    bool unread_ = false;
 };
 
 } // namespace pulp::state

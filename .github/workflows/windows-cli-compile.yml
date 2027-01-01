@@ -15,9 +15,8 @@ name: Windows CLI compile
 # This lane does not reintroduce that: the `scope` job (ubuntu, seconds) runs the
 # classifier in tools/scripts/windows_cli_compile_scope.py and the Windows job
 # runs only when a change can reach the MSVC CLI compile -- tools/cli/,
-# tools/mcp/, tools/cmake/, or C/C++ carrying a Windows/MSVC marker. Over the
-# two weeks before this lane landed that was 39 of 556 merges (about 3 a day),
-# one Windows job each.
+# tools/mcp/, tools/lv2-ttlgen/, the loader headers, tools/cmake/, or C/C++
+# carrying a Windows/MSVC marker. Each relevant change uses one Windows job.
 #
 # Advisory, but shaped to be promotable. It is not in branch protection's
 # required contexts. The `scope` job always reports and the compile job is
@@ -37,12 +36,13 @@ on:
   pull_request:
   push:
     branches: [main]
-    # The trees the CLI and MCP server are built from; the scope job narrows
+    # The trees used by the release executables. The scope job narrows
     # them further. Version-bump commits touch only the root CMakeLists.txt and
     # plugin manifests, so they never start a run here.
     paths:
       - 'tools/cli/**'
       - 'tools/mcp/**'
+      - 'tools/lv2-ttlgen/**'
       - 'tools/cmake/**'
       - 'core/**'
       - 'inspect/**'
@@ -227,9 +227,9 @@ jobs:
             @launcher
           if ($LASTEXITCODE -ne 0) { throw "configure failed ($LASTEXITCODE)" }
 
-      # The C++ CLI (`pulp-cli`, shipped as pulp-cpp.exe) and the MCP server are
-      # the release's MSVC-compiled binaries; building them builds every library
-      # they link. `-k 0` reports every failing translation unit, not the first.
+      # The full release also builds the LV2 manifest generator. Neither
+      # the CLI nor the MCP server depends on it, so name it explicitly.
+      # `-k 0` reports every failing translation unit.
       # The governed wrapper selects the fair-share job grant and preserves the
       # build-directory lock across the Windows lane.
       - name: Build CLI targets (MSVC)
@@ -237,7 +237,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          bash tools/ci/governed-build.sh cmake --build build-win-cli --target pulp-cli pulp-mcp -- -k 0
+          bash tools/ci/governed-build.sh cmake --build build-win-cli --target pulp-cli pulp-mcp pulp-lv2-ttlgen -- -k 0
           if ($LASTEXITCODE -ne 0) { throw "MSVC build of the CLI targets failed ($LASTEXITCODE)" }
 
       # This job builds too little to install an SDK, so the test uses the newest
@@ -281,7 +281,7 @@ jobs:
         shell: bash
         run: |
           {
-            echo "MSVC compiled the release CLI targets (pulp-cli, pulp-mcp) with the"
+            echo "MSVC compiled the release CLI targets (pulp-cli, pulp-mcp, pulp-lv2-ttlgen) with the"
             echo "release-cli.yml Windows configure. A failure here is the error the"
             echo "Windows release legs would hit after the next tag."
           } >> "$GITHUB_STEP_SUMMARY"

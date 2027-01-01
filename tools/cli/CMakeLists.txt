@@ -115,6 +115,7 @@ add_executable(pulp-cli
     inspector_shipping_report.cpp
     cmd_bake.cpp
     cmd_graph.cpp
+    cmd_music.cpp
     cmd_graph_diff.cpp
     cmd_graph_probe.cpp
     cmd_graph_render.cpp
@@ -799,6 +800,12 @@ if(PULP_BUILD_TESTS)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     set_tests_properties(cli-audio-help PROPERTIES
         PASS_REGULAR_EXPRESSION "pulp audio")
+
+    add_test(NAME cli-music-rules-check COMMAND "${CMAKE_COMMAND}"
+        "-DCLI=$<TARGET_FILE:pulp-cli>" "-DFIXTURE_DIR=${CMAKE_SOURCE_DIR}/test/fixtures/music"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_music_rules.cmake")
+    set_tests_properties(cli-music-rules-check PROPERTIES LABELS "cli;music"
+        PULP_SELECT_WITH_TARGETS "pulp-cli" REQUIRED_FILES "$<TARGET_FILE:pulp-cli>")
 
     add_test(NAME cli-audio-formats-json
         COMMAND pulp-cli audio formats --json)

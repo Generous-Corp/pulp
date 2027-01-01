@@ -10,7 +10,12 @@ if(TARGET Pulp::vellum AND NOT TARGET pulp::vellum)
 endif()
 
 # Stage the Skia Dawn dylib only in binaries that load it.
-if(APPLE AND TARGET Vellum::SkiaDawnProvider)
+set(_pulp_vellum_provider_type "")
+if(TARGET Vellum::SkiaDawnProvider)
+    get_target_property(_pulp_vellum_provider_type Vellum::SkiaDawnProvider TYPE)
+endif()
+# The iOS SDKs link the provider statically: nothing to put beside the binary.
+if(APPLE AND _pulp_vellum_provider_type AND NOT _pulp_vellum_provider_type STREQUAL "STATIC_LIBRARY")
     pulp_register_macho_linked_runtime_dependency_target(Vellum::SkiaDawnProvider)
 endif()
 
@@ -175,6 +180,7 @@ function(pulp_add_vellum_editor_package package)
     set_target_properties("${_package_target}" PROPERTIES
         PULP_EDITOR_FACTORY_FUNCTION "pulp::vellum::generated::${_package_id}"
         PULP_EDITOR_FACTORY_HEADER "pulp-vellum/editor-packages/${_package_id}.hpp"
+        PULP_EDITOR_USES_VELLUM TRUE
         PULP_EDITOR_RUNTIME_LIBRARIES "${_runtime_libraries}"
         PULP_EDITOR_RUNTIME_DATA "${_runtime_data}")
     unset(_pulp_vellum_target)
@@ -222,6 +228,7 @@ function(_pulp_vellum_scripted_package context out_var)
         set_target_properties(pulp-vellum-scripted-package PROPERTIES
             PULP_EDITOR_FACTORY_FUNCTION "pulp::vellum::scripted_editor_factory"
             PULP_EDITOR_FACTORY_HEADER "pulp/vellum/scripted_editor.hpp"
+            PULP_EDITOR_USES_VELLUM TRUE
             PULP_EDITOR_RUNTIME_LIBRARIES "${_runtime_libraries}"
             PULP_EDITOR_RUNTIME_DATA "${_runtime_data}"
             PULP_VELLUM_SCRIPTED_EDITOR TRUE)
@@ -323,6 +330,7 @@ function(_pulp_vellum_auto_ui_package context out_var)
         set_target_properties(pulp-vellum-auto-ui-package PROPERTIES
             PULP_EDITOR_FACTORY_FUNCTION "pulp::vellum::auto_ui_editor_factory"
             PULP_EDITOR_FACTORY_HEADER "pulp/vellum/auto_ui.hpp"
+            PULP_EDITOR_USES_VELLUM TRUE
             PULP_EDITOR_RUNTIME_LIBRARIES "${_runtime_libraries}"
             PULP_EDITOR_RUNTIME_DATA "${_runtime_data}")
     endif()

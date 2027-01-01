@@ -11,10 +11,11 @@ struct ListenerRegistry; // defined in src/store.cpp
 
 /// Where a parameter-change listener runs.
 ///
-/// @c Main is the safe default: callbacks are marshalled through the
-/// @c EventLoop installed via @c StateStore::set_main_loop. If no loop is
-/// installed (or the firing thread already is the main loop), callbacks
-/// run inline.
+/// @c Main is the safe default: callbacks run on the main thread, or through the
+/// @c EventLoop installed via @c StateStore::set_main_loop. Without a loop, a
+/// change made on the main thread calls them inline and one made elsewhere posts
+/// them there. Only where nothing identifies the main thread (no
+/// @c events::MainThreadDispatcher backend) do they run inline on any thread.
 ///
 /// @c Audio is an explicit opt-in for advanced callers who can guarantee
 /// their callback is real-time safe (no allocation, no locking, bounded

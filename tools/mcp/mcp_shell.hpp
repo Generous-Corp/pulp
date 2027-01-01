@@ -18,6 +18,7 @@
 
 #if !defined(_WIN32)
 #include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace pulp_mcp {
@@ -187,14 +188,11 @@ inline std::filesystem::path resolve_cli_binary(const std::filesystem::path& roo
 #endif
 }
 
-/// Resolve the source-built C++ CLI that owns the native `inspect` command.
+/// Resolve the native C++ CLI inside one build directory.
 ///
-/// The top-level `build/pulp` is the Rust CLI and may delegate unknown verbs
-/// through PATH. MCP already knows the source root, so use the native binary
-/// directly and support both single-config and multi-config generators.
-inline std::filesystem::path resolve_inspect_cli_binary(
-    const std::filesystem::path& root) {
-    const auto cli_dir = resolve_build_dir(root) / "tools" / "cli";
+/// Supports both single-config and multi-config generators.
+inline std::filesystem::path resolve_native_cli_binary(const std::filesystem::path& build_dir) {
+    const auto cli_dir = build_dir / "tools" / "cli";
     std::vector<std::filesystem::path> candidates;
     auto add_candidates = [&](const std::filesystem::path& dir) {
         candidates.push_back(dir / "pulp-cpp");
@@ -205,6 +203,17 @@ inline std::filesystem::path resolve_inspect_cli_binary(
     for (const char* config : {"Release", "RelWithDebInfo", "Debug", "MinSizeRel"})
         add_candidates(cli_dir / config);
 
+    // A file that this user cannot run must not hide a usable one in the same build.
+    for (const auto& candidate : candidates) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(candidate, ec))
+            continue;
+#if !defined(_WIN32)
+        if (::access(candidate.c_str(), X_OK) != 0)
+            continue;
+#endif
+        return candidate;
+    }
     for (const auto& candidate : candidates) {
         if (std::filesystem::exists(candidate)) return candidate;
     }
@@ -213,6 +222,15 @@ inline std::filesystem::path resolve_inspect_cli_binary(
 #else
     return cli_dir / "pulp-cpp";
 #endif
+}
+
+/// Resolve the source-built C++ CLI that owns the native `inspect` command.
+///
+/// The top-level `build/pulp` is the Rust CLI and may delegate unknown verbs
+/// through PATH. MCP already knows the source root, so use the native binary
+/// directly.
+inline std::filesystem::path resolve_inspect_cli_binary(const std::filesystem::path& root) {
+    return resolve_native_cli_binary(resolve_build_dir(root));
 }
 
 }  // namespace pulp_mcp

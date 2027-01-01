@@ -14,6 +14,8 @@ description: Build, edit, validate, explain, render, import, or integrate Pulp t
   `pulp_timeline_diff`, `pulp_timeline_undo`, `pulp_timeline_redo`,
   `pulp_timeline_validate`, `pulp_timeline_explain`,
   `pulp_timeline_render`, `pulp_timeline_export`, and `pulp_timeline_import`.
+  For command application, pass exactly one of `project` or `session_id`.
+  Retry and expected-revision controls require `session_id`.
   Seven operations retain stateless `pulp::tool-timeline` entry points; diff,
   undo, and redo are MCP-local operations backed by a live `DocumentSession`.
   Three further read-projection tools —
@@ -2554,8 +2556,9 @@ every planned lossy concept so a newly introduced loss stops an unattended
 pipeline. Run `--plan` first: it returns the canonical manifest and
 `required_consent` without writing anything, even when the project is lossless.
 Planning rejects `--out` and `--accept-loss`; it does not invent a destination.
-Publishing requires `--out`. MCP uses the equivalent outputless
-`plan_only: true` input and rejects `output` or `accept_losses` in that mode.
+Publishing requires `--out`. For MCP planning, set `plan_only: true` and omit
+`output` and `accept_losses`. To publish, provide `output` and omit `plan_only`
+or set it to false. List each accepted loss once.
 Refusal and successful export
 results carry the same manifest object. SMF exports contain `project.mid`;
 DAWproject export publishes one standard `.dawproject` ZIP containing a root

@@ -116,6 +116,7 @@ target_sources(pulp-runtime PRIVATE
     src/log_sink.cpp
     src/async_stream.cpp
     src/background_job.cpp
+    src/problem.cpp
     src/search_index.cpp
     src/network_stream.cpp
     src/memory_message_channel.cpp
@@ -331,6 +332,7 @@ set(PULP_RUNTIME_UNIT_HEADERS
     include/pulp/runtime/interaction_router.hpp
     include/pulp/runtime/ip_address.hpp
     include/pulp/runtime/json_rpc.hpp
+    include/pulp/runtime/json_text.hpp
     include/pulp/runtime/license.hpp
     include/pulp/runtime/log.hpp
     include/pulp/runtime/log_sink.hpp
@@ -346,6 +348,7 @@ set(PULP_RUNTIME_UNIT_HEADERS
     include/pulp/runtime/node_abi.hpp
     include/pulp/runtime/plugin_instance_hooks.hpp
     include/pulp/runtime/primes.hpp
+    include/pulp/runtime/problem.hpp
     include/pulp/runtime/range.hpp
     include/pulp/runtime/reload_autocaps.hpp
     include/pulp/runtime/reload_capabilities.hpp

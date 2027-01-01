@@ -446,3 +446,95 @@ TEST_CASE("HTTPS request to an IP-literal host with a self-signed IP-SAN certifi
     REQUIRE(loopback.server().is_valid());
     require_self_signed_refused(loopback, certificate);
 }
+
+TEST_CASE(
+    "HTTPS client trusting an IP-literal host's certificate still connects without a verifier",
+    "[runtime][http][tls]") {
+    // Mbed TLS refuses a verified client handshake when no host name was set,
+    // and an IP-literal host has none to set. The certificate must be checked
+    // after the handshake instead: trusted passes, untrusted does not.
+    const auto certificate = make_self_signed_certificate("127.0.0.1", true);
+    const auto other = make_self_signed_certificate("127.0.0.1", true);
+    TlsLoopbackServer loopback(certificate, "127.0.0.1");
+    REQUIRE(loopback.server().is_valid());
+    loopback.server().Get("/tls", [](const httplib::Request&, httplib::Response& response) {
+        response.set_content("secret", "text/plain");
+    });
+    loopback.start();
+
+    const auto get = [&](const SelfSignedCertificate& trusted, bool verify) {
+        httplib::SSLClient client(loopback.host(), loopback.port());
+        client.load_ca_cert_store(trusted.cert_pem.c_str(), trusted.cert_pem.size());
+        client.enable_server_certificate_verification(verify);
+        client.set_connection_timeout(2);
+        client.set_read_timeout(2);
+        return client.Get("/tls");
+    };
+
+    const auto trusted = get(certificate, true);
+    INFO("trusted: " << httplib::to_string(trusted.error()));
+    REQUIRE(trusted);
+    REQUIRE(trusted->body == "secret");
+    REQUIRE_FALSE(get(other, true));
+    REQUIRE(get(other, false));
+}
+
+// ── Security fixes carried by the vendored httplib.h ─────────────────────────
+//
+// external/cpp-httplib/httplib.h carries local changes, so replacing it with an
+// upstream release is a merge. These keep the fixes from being lost in one.
+
+TEST_CASE("a chunk size that is not plain hex digits is refused", "[runtime][http][security]") {
+    const auto read = [](const std::string& wire) {
+        httplib::detail::BufferStream stream;
+        REQUIRE(stream.write(wire.data(), wire.size()) == static_cast<ssize_t>(wire.size()));
+        httplib::detail::ChunkedDecoder decoder(stream);
+        char buffer[16];
+        std::size_t offset = 0;
+        std::size_t total = 0;
+        return decoder.read_payload(buffer, sizeof buffer, offset, total);
+    };
+    CHECK(read("5\r\nhello\r\n0\r\n\r\n") == 5);
+    CHECK(read("5;name=value\r\nhello\r\n0\r\n\r\n") == 5);
+    // strtoul wraps a negative size to a huge one.
+    CHECK(read("-2\r\nhello\r\n0\r\n\r\n") == -1);
+    CHECK(read("+5\r\nhello\r\n0\r\n\r\n") == -1);
+    CHECK(read("0x5\r\nhello\r\n0\r\n\r\n") == -1);
+    CHECK(read("fffffffffffffffff\r\nhello\r\n0\r\n\r\n") == -1);
+}
+
+TEST_CASE("a redirect to another origin does not carry cookies", "[runtime][http][security]") {
+    LoopbackServer target;
+    std::mutex seen_mutex;
+    httplib::Headers seen;
+    target.server.Get("/landing",
+                      [&](const httplib::Request& request, httplib::Response& response) {
+                          std::lock_guard lock(seen_mutex);
+                          seen = request.headers;
+                          response.set_content("ok", "text/plain");
+                      });
+    target.start();
+    LoopbackServer origin;
+    origin.server.Get("/start", [&](const httplib::Request&, httplib::Response& response) {
+        response.set_redirect(target.url("/landing"), 302);
+    });
+    origin.start();
+
+    httplib::Client client(origin.url(""));
+    client.set_follow_location(true);
+    const auto result = client.Get(
+        "/start", httplib::Headers{{"Cookie", "session=private"}, {"X-Control", "kept"}});
+    REQUIRE(result);
+    REQUIRE(result->body == "ok");
+    std::lock_guard lock(seen_mutex);
+    REQUIRE(seen.count("X-Control") == 1);
+    REQUIRE(seen.count("Cookie") == 0);
+}
+
+TEST_CASE("a request target with a line break is refused", "[runtime][http][security]") {
+    httplib::detail::BufferStream stream;
+    REQUIRE(httplib::detail::write_request_line(stream, "GET", "/a b\r\nX-Injected: 1") < 0);
+    REQUIRE(stream.get_buffer().empty());
+    REQUIRE(httplib::detail::write_request_line(stream, "GET", "/plain?q=1") > 0);
+    REQUIRE(stream.get_buffer() == "GET /plain?q=1 HTTP/1.1\r\n");
+}
