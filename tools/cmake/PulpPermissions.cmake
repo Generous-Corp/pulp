@@ -94,6 +94,14 @@ endfunction()
 #                             <AU sandbox declaration>)
 function(_pulp_permissions_declare target context formats permissions
          microphone_usage local_network_usage au_declaration)
+    # PARSE_ARGV preserves quoted sentences, including any semicolons. Reject
+    # them before recording a declaration or forwarding values to list APIs.
+    foreach(_usage IN ITEMS microphone_usage local_network_usage)
+        if("${${_usage}}" MATCHES ";")
+            string(TOUPPER "${_usage}" _argument)
+            message(FATAL_ERROR "${context}: ${_argument} cannot contain ';'")
+        endif()
+    endforeach()
     set(PULP_${target}_PERMISSIONS "" CACHE INTERNAL "")
     set(PULP_${target}_MICROPHONE_USAGE "${microphone_usage}" CACHE INTERNAL "")
     set(PULP_${target}_LOCAL_NETWORK_USAGE "${local_network_usage}" CACHE INTERNAL "")
@@ -231,6 +239,8 @@ function(_pulp_permissions_template target kind template out)
         return()
     endif()
 
+    # configure_file will see our generated copy, so track its source here.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${template}")
     file(READ "${template}" _text)
     set(_original "${_text}")
     if(kind STREQUAL "au")

@@ -71,14 +71,18 @@ macro(_expect_manifest label path value)
     endif()
 endmacro()
 
-macro(_refused name args regex)
-    _perm_configure("${name}" macos "${args}" _run)
+macro(_refused_on name platform args regex)
+    _perm_configure("${name}" "${platform}" "${args}" _run)
     string(REGEX REPLACE "[ \n]+" " " _flat_log "${_run_LOG}")
     if(_run_RESULT EQUAL 0)
         _fail("${name}: expected a refusal")
     elseif(NOT _flat_log MATCHES "${regex}")
         _fail("${name}: refusal does not match '${regex}': ${_flat_log}")
     endif()
+endmacro()
+
+macro(_refused name args regex)
+    _refused_on("${name}" macos "${args}" "${regex}")
 endmacro()
 
 set(_au FixtureFx_Info.plist.au)
@@ -191,7 +195,17 @@ _refused(bad-mode "AU_SANDBOX_DECLARATION yes" "must be auto, safe")
 _refused(false-mode "AU_SANDBOX_DECLARATION NO" "must be auto, safe")
 _refused(off-mode "AU_SANDBOX_DECLARATION OFF" "must be auto, safe")
 # A semicolon would cut the sentence short; it is refused instead.
-_refused(semicolon "PERMISSIONS microphone MICROPHONE_USAGE \"one;two\"" "unknown argument.*two")
+_refused(semicolon "PERMISSIONS microphone MICROPHONE_USAGE \"one;two\"" "MICROPHONE_USAGE cannot contain")
+
+# The suffix is a recognized keyword and repeats an already declared permission.
+# It must stay part of the rejected sentence, never become more parser input.
+foreach(_platform macos ios)
+    foreach(_usage MICROPHONE_USAGE LOCAL_NETWORK_USAGE)
+        _refused_on("${_platform}-${_usage}-semicolon" "${_platform}"
+            "PERMISSIONS microphone local-network MICROPHONE_USAGE Record LOCAL_NETWORK_USAGE Discover ${_usage} \"one;PERMISSIONS;microphone\""
+            "${_usage} cannot contain")
+    endforeach()
+endforeach()
 
 set(_PERM_AU_PLIST "<plist version=\"1.0\"><dict/></plist>\n")
 _refused(own-au-plist "PERMISSIONS network-client" "own Info.plist.au")
@@ -199,6 +213,7 @@ unset(_PERM_AU_PLIST)
 endif()
 
 if(PART STREQUAL "cleanup")
+include("${CMAKE_CURRENT_LIST_DIR}/plugin_permissions_incremental.cmake")
 # Dropping PERMISSIONS must not leave the earlier declaration on disk: ship and
 # validate trust these files.
 set(_stale_files pulp-permissions/FixtureFx.json Standalone/FixtureFx.entitlements)

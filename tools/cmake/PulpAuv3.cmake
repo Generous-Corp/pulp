@@ -685,11 +685,10 @@ endfunction()
 # Public helper for iOS AUv3 app-extension targets. See top-of-file
 # header comment for the iOS vs macOS packaging split.
 function(pulp_add_ios_auv3)
-    cmake_parse_arguments(AUV3
+    cmake_parse_arguments(PARSE_ARGV 0 AUV3
         "ACCEPTS_MIDI"
         "NAME;BUNDLE_ID;MANUFACTURER;MANUFACTURER_CODE;SUBTYPE_CODE;AU_TYPE;VERSION;UI;UI_ENGINE;MICROPHONE_USAGE;LOCAL_NETWORK_USAGE"
         "SOURCES;PERMISSIONS"
-        ${ARGN}
     )
 
     if(NOT PULP_IOS)
@@ -751,11 +750,11 @@ function(pulp_add_ios_auv3)
 
     set(target "${AUV3_NAME}")
 
-    # A semicolon splits a usage sentence, and the rest would be lost.
+    # Refuse unused arguments alongside a permission declaration.
     if(AUV3_PERMISSIONS AND AUV3_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR
             "pulp_add_ios_auv3(${AUV3_NAME}): unknown arguments "
-            "'${AUV3_UNPARSED_ARGUMENTS}' (a usage sentence cannot contain ';')")
+            "'${AUV3_UNPARSED_ARGUMENTS}'")
     endif()
     _pulp_permissions_declare(${target} "pulp_add_ios_auv3(${AUV3_NAME})" AUv3
         "${AUV3_PERMISSIONS}" "${AUV3_MICROPHONE_USAGE}"

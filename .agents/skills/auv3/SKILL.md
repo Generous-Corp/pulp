@@ -801,6 +801,12 @@ The full recipe is in `tools/scripts/sign-notarize-auv3-mac.sh`.
 plug-in. See [Permissions](../../../docs/reference/cmake.md#permissions). A
 written entitlements file does nothing until the bundle is signed with it.
 
+Keep usage sentences as single arguments with `cmake_parse_arguments(PARSE_ARGV ...)`
+and reject semicolons before processing permissions: expanding `${ARGN}` first
+can turn sentence text into recognized keywords. When patching a template before
+`configure_file`, register the original in `CMAKE_CONFIGURE_DEPENDS`; tracking
+only the generated copy can leave a revoked entitlement in incremental output.
+
 For a local macOS discovery check, use an ad-hoc signature and the generated
 entitlements. This does not use a real signing identity or produce a release
 artifact. After building the generated `${target}_AUv3Host` target, set
