@@ -231,6 +231,9 @@ fn discover<F: Fetcher>(
     install_version: Option<&str>,
 ) -> Result<String> {
     let identity = installed_identity(args);
+    if args.from_override.as_ref() == Some(&identity) {
+        update::release_version(&identity)?;
+    }
     let current = update::release_version(&identity).ok();
     let installed = current.as_ref().map_or(identity, ToString::to_string);
     let owner_repo =
@@ -921,17 +924,14 @@ mod tests {
     #[test]
     fn prefixed_from_and_to_show_one_prefix() {
         let (_home, _g) = isolated_env();
-        for (notes, expected) in [
-            (true, "Migration notes for v1.2.3 -> v1.2.4"),
-            (false, "Installed: v1.2.3"),
+        let bad = parse_args(&["--from".into(), "vv1.2.3".into(), "--to".into(), "1.2.4".into()]);
+        assert!(run_with(&bad, &OkFetcher::new("1.2.4", ""), &mut Vec::new()).is_err());
+        for (flag, expected) in [
+            ("--notes", "Migration notes for v1.2.3 -> v1.2.4"),
+            ("--check-only", "Installed: v1.2.3"),
         ] {
-            let args = UpgradeArgs {
-                notes,
-                check_only: !notes,
-                from_override: Some("V1.2.3".to_owned()),
-                to_override: Some("v1.2.4".to_owned()),
-                ..Default::default()
-            };
+            let args = ["--from", "V1.2.3", "--to", "v1.2.4", flag].map(String::from);
+            let args = parse_args(&args);
             let mut out = Vec::new();
             run_with(&args, &OkFetcher::new("1.2.4", ""), &mut out).unwrap();
             let text = String::from_utf8(out).unwrap();
@@ -1025,7 +1025,8 @@ mod tests {
             ("1.313.0", "You're ahead of the latest release."),
             ("unknown", "Cannot compare release versions."),
         ] {
-            let args = parse_args(&["--from".into(), from.into(), "--to".into(), "V1.312.0".into()]);
+            std::env::set_var("PULP_RS_CLI_VERSION", from);
+            let args = parse_args(&["--to".into(), "V1.312.0".into()]);
             let mut out = Vec::new();
             do_check_only(&args, &OkFetcher::new("", ""), &mut out).unwrap();
             assert!(String::from_utf8(out).unwrap().contains(expected));

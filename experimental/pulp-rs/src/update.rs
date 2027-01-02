@@ -99,9 +99,8 @@ pub fn read_cache(path: &Path) -> Result<Option<CacheEntry>> {
         Err(e) => return Err(CliError::io(path.to_path_buf(), e)),
     };
     let mut entry: CacheEntry = serde_json::from_str(&body).unwrap_or_default();
-    let tag = entry.release_notes_url.rsplit_once("/releases/tag/");
-    let valid_url = tag.map_or(true, |(_, tag)| release_version(tag).is_ok());
-    match release_version(&entry.latest_version).ok().filter(|_| valid_url) {
+    let version = release_version(&entry.latest_version).ok();
+    match version.filter(|v| links_to(&entry.release_notes_url, v)) {
         Some(version) => entry.latest_version = version.to_string(),
         None => {
             entry.latest_version.clear();
@@ -271,15 +270,21 @@ pub fn parse_release_response(body: &str) -> Result<FetchResult> {
         .get("tag_name")
         .and_then(Value::as_str)
         .ok_or_else(|| CliError::Other("response missing tag_name field".to_owned()))?;
-    let html_url = v
-        .get("html_url")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let version = release_version(tag)?;
+    let html_url = v.get("html_url").and_then(Value::as_str);
     Ok(FetchResult {
-        latest_version: release_version(tag)?.to_string(),
-        release_notes_url: html_url,
+        latest_version: version.to_string(),
+        release_notes_url: html_url
+            .filter(|url| links_to(url, &version))
+            .unwrap_or_default()
+            .to_owned(),
     })
+}
+
+/// Whether a release page address, if it names a tag, names this version.
+fn links_to(url: &str, version: &semver::Version) -> bool {
+    url.rsplit_once("/releases/tag/")
+        .map_or(true, |(_, tag)| release_version(tag).is_ok_and(|t| t == *version))
 }
 
 /// Parse one optional tag prefix and reject invalid release identities.
@@ -405,6 +410,21 @@ mod tests {
             r.release_notes_url,
             "https://github.com/x/y/releases/tag/v0.42.0"
         );
+    }
+
+    #[test]
+    fn release_links_must_name_the_selected_version() {
+        for (tag, keep) in [("V1.2.3", true), ("vv1.2.3", false), ("v1.2.2", false)] {
+            let url = format!("https://x/releases/tag/{tag}");
+            let body = serde_json::json!({"tag_name": "v1.2.3", "html_url": url}).to_string();
+            let parsed = parse_release_response(&body).unwrap();
+            assert_eq!(parsed.release_notes_url.is_empty(), !keep);
+            let entry = CacheEntry { latest_version: "1.2.3".into(), release_notes_url: url,
+                ..Default::default() };
+            let path = tempfile::NamedTempFile::new().unwrap().into_temp_path();
+            write_cache(&path, &entry).unwrap();
+            assert_eq!(read_cache(&path).unwrap().unwrap().latest_version.is_empty(), !keep);
+        }
     }
 
     #[test]

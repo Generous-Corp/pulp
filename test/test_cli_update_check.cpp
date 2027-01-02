@@ -681,4 +681,10 @@ TEST_CASE("banner_shown_for_version gates banner reprint",
 TEST_CASE("release feed validates the entire tag before caching", "[cli][update-check]") {
     CHECK(uc::parse_release_response(R"({"tag_name":"V1.312.0"})").latest_version == "1.312.0");
     CHECK_FALSE(uc::parse_release_response(R"({"tag_name":"vv1.312.0"})").ok);
+    for (std::string tag : {"V1.312.0", "vv1.312.0", "v1.310.0"}) {
+        const auto url = "https://x/releases/tag/" + tag;
+        const auto body = R"({"tag_name":"v1.312.0","html_url":")" + url + "\"}";
+        const auto link = uc::parse_release_response(body).release_notes_url;
+        CHECK(link == (tag == "V1.312.0" ? url : ""));
+    }
 }

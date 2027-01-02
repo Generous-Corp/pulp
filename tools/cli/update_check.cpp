@@ -154,6 +154,14 @@ std::string serialize_cache_json(const CacheEntry& entry) {
     return os.str();
 }
 
+// Whether a release page address, if it names a tag, names this version.
+static bool links_to(const std::string& url, const std::string& version) {
+    constexpr std::string_view tag_path = "/releases/tag/";
+    const auto pos = url.rfind(tag_path);
+    auto tag = pos == std::string::npos ? version : url.substr(pos + tag_path.size());
+    return tag == version || (release_parts(tag) && tag == version);
+}
+
 std::optional<CacheEntry> read_cache_file(const fs::path& cache_path) {
     std::error_code ec;
     if (!fs::exists(cache_path, ec)) return std::nullopt;
@@ -164,12 +172,8 @@ std::optional<CacheEntry> read_cache_file(const fs::path& cache_path) {
     auto entry = parse_cache_json(buf.str());
     if (!entry.latest_version.empty() && !release_parts(entry.latest_version))
         return std::nullopt;
-    constexpr std::string_view tag_path = "/releases/tag/";
-    if (auto pos = entry.release_notes_url.rfind(tag_path); pos != std::string::npos) {
-        auto tag = entry.release_notes_url.substr(pos + tag_path.size());
-        if (!release_parts(tag))
-            return std::nullopt;
-    }
+    if (!links_to(entry.release_notes_url, entry.latest_version))
+        return std::nullopt;
     return entry;
 }
 
@@ -467,6 +471,8 @@ FetchResult parse_release_response(const std::string& body) {
     r.ok = true;
     r.latest_version = std::move(tag);
     r.release_notes_url = extract_json_string(body, "html_url");
+    if (!links_to(r.release_notes_url, r.latest_version))
+        r.release_notes_url.clear();
     return r;
 }
 
