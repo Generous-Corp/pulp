@@ -72,6 +72,23 @@ class BundleVellumSdkTests(unittest.TestCase):
                                archive=self.archive, archive_dir=None, integrations=self.integration)
         self.assertEqual(bundle.file_sha256(staged / bundle.MANIFEST_NAME), self.manifest_digest)
 
+    @unittest.skipUnless(os.name == "posix", "Unix file modes")
+    def test_a_staging_passes_its_own_check_whatever_the_umask(self):
+        # Ubuntu gives a normal user umask 002, which makes new files writable by their group.
+        digest = json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk"]["darwin-arm64"]["digest"]
+        for mask in (0o002, 0o000, 0o077):
+            with self.subTest(umask=f"{mask:03o}"):
+                original = os.umask(mask)
+                try:
+                    staged = bundle.bundle(lock_path=self.lock, prefix=self.root / f"prefix-{mask:03o}",
+                                           platform="darwin-arm64", archive=self.archive, archive_dir=None,
+                                           integrations=self.integration)
+                finally:
+                    os.umask(original)
+                self.assertIsNone(bundle.staged_tree_error(staged, digest, self.manifest_digest))
+                for name in bundle.STAGING_FILES:
+                    self.assertEqual((staged / name).stat().st_mode & 0o7777, 0o644, name)
+
     def test_a_pinned_archive_whose_manifest_the_lock_does_not_anchor_is_not_staged(self):
         data = json.loads(self.lock.read_text(encoding="utf-8"))
         data["vellum"]["sdk"]["darwin-arm64"]["manifest_digest"] = "0" * 64
