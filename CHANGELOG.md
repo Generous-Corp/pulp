@@ -9,6 +9,48 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13390"></a>
+## [1.339.0] - 2027-01-02
+
+- release/version bump ([#14741](https://github.com/Generous-Corp/pulp/pull/14741))
+- lane/pulp install path guidance ([#14736](https://github.com/Generous-Corp/pulp/pull/14736))
+- lane/pulp a2 gpu consent ([#14734](https://github.com/Generous-Corp/pulp/pull/14734))
+- fix/local sdk keep vellum web 20270101 ([#14732](https://github.com/Generous-Corp/pulp/pull/14732))
+- lane/waveform editor controls ([#14725](https://github.com/Generous-Corp/pulp/pull/14725))
+- lane/pulp audio a2 file gate ([#14730](https://github.com/Generous-Corp/pulp/pull/14730))
+- lane/music mu7 stems 35ce ([#14729](https://github.com/Generous-Corp/pulp/pull/14729))
+- lane/pulp audio native upgrade ([#14726](https://github.com/Generous-Corp/pulp/pull/14726))
+- lane/music mu4 drum hit 0f15 ([#14719](https://github.com/Generous-Corp/pulp/pull/14719))
+- land/win vswhere quotes ([#14711](https://github.com/Generous-Corp/pulp/pull/14711))
+- lane/dsp audit heritage 3 ([#14720](https://github.com/Generous-Corp/pulp/pull/14720))
+- fix/au state validation ([#14718](https://github.com/Generous-Corp/pulp/pull/14718))
+- lane/pulp audio command table ([#14716](https://github.com/Generous-Corp/pulp/pull/14716))
+- chore/dependency followups ([#14715](https://github.com/Generous-Corp/pulp/pull/14715))
+- fix/au full state types ([#14712](https://github.com/Generous-Corp/pulp/pull/14712))
+- lane/dsp audit sampler 8 ([#14713](https://github.com/Generous-Corp/pulp/pull/14713))
+- lane/pulp note velocity ([#14710](https://github.com/Generous-Corp/pulp/pull/14710))
+- lane/audio upgrade release set ([#14702](https://github.com/Generous-Corp/pulp/pull/14702))
+- release/version bump ([#14705](https://github.com/Generous-Corp/pulp/pull/14705))
+- lane/dsp audit stretch 5 ([#14708](https://github.com/Generous-Corp/pulp/pull/14708))
+- land/win probe software adapter ([#14699](https://github.com/Generous-Corp/pulp/pull/14699))
+- lane/audio installer windows ([#14698](https://github.com/Generous-Corp/pulp/pull/14698))
+- chore/small dependency updates ([#14700](https://github.com/Generous-Corp/pulp/pull/14700))
+- feature/host track info core 20261231 ([#14632](https://github.com/Generous-Corp/pulp/pull/14632))
+- lane/pulp installer notes ([#14697](https://github.com/Generous-Corp/pulp/pull/14697))
+- lane/audio upgrade arguments ([#14695](https://github.com/Generous-Corp/pulp/pull/14695))
+- lane/pulp mcp flat schemas ([#14694](https://github.com/Generous-Corp/pulp/pull/14694))
+- lane/json graph writers ([#14693](https://github.com/Generous-Corp/pulp/pull/14693))
+- lane/pulp a2 real clock ([#14691](https://github.com/Generous-Corp/pulp/pull/14691))
+- lane/audio installer set ([#14692](https://github.com/Generous-Corp/pulp/pull/14692))
+- lane/dsp audit host 6 ([#14685](https://github.com/Generous-Corp/pulp/pull/14685))
+- feature/dependency drift report ([#14687](https://github.com/Generous-Corp/pulp/pull/14687))
+- fix/json text out of memory 20261231 ([#14669](https://github.com/Generous-Corp/pulp/pull/14669))
+- chore/mbedtls 3.6.8 ([#14684](https://github.com/Generous-Corp/pulp/pull/14684))
+- lane/pulp audiolab 1c main ([#14680](https://github.com/Generous-Corp/pulp/pull/14680))
+- lane/selftest time limit ([#14682](https://github.com/Generous-Corp/pulp/pull/14682))
+- fix/security npm remotion ([#14681](https://github.com/Generous-Corp/pulp/pull/14681))
+- lane/pulp x11 editor gate pin ([#14670](https://github.com/Generous-Corp/pulp/pull/14670))
+
 <a id="v13370"></a>
 ## [1.337.0] - 2027-01-01
 
@@ -15593,6 +15635,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.339.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.339.0
 [1.337.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.337.0
 [1.336.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.336.0
 [1.335.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.335.0
