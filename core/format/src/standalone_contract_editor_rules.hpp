@@ -18,6 +18,20 @@
 
 namespace pulp::format::detail {
 
+// The SDL host builds its own opener for an installed form. Giving it an
+// opener that cannot show a window would advertise a dead menu item.
+inline void configure_standalone_settings(StandaloneContractEditorOptions& options,
+                                          bool has_app_opener, bool native_window_supported,
+                                          EditorFactory* form, AudioMidiSettings& host,
+                                          std::function<bool()> open_window) {
+    if (has_app_opener || native_window_supported) {
+        options.on_open_settings = std::move(open_window);
+    } else if (form) {
+        options.settings_form = form;
+        options.settings_form_host = &host;
+    }
+}
+
 /// The menu actions only the native window can carry out. The menu is built
 /// before the window exists, so each one looks its window up when it is called.
 struct StandaloneWindowActions {

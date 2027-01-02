@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "standalone_contract_editor_rules.hpp"
 #include "standalone_contract_editor_sdl_events.hpp"
 #include "standalone_contract_editor_sdl_window.hpp"
 #include "support/plain_contract_processor.hpp"
@@ -726,14 +727,62 @@ TEST_CASE("the SDL standalone opens the plug-in's settings in a window of their 
                                            "Plain Settings\xE2\x80\xA6", "Quit Plain"});
 }
 
+TEST_CASE("the standalone offers only a working Audio/MIDI settings route",
+          "[standalone][standalone-sdl-events][settings-route]") {
+    FakeAudioMidiSettings settings;
+    SettingsForm form;
+    StandaloneContractEditorOptions options;
+    int calls = 0;
+    auto open = [&] {
+        ++calls;
+        return true;
+    };
+    auto check_window = [&](bool app, bool native) {
+        format::detail::configure_standalone_settings(options, app, native, &form, settings, open);
+        REQUIRE(options.on_open_settings);
+        CHECK(options.settings_form == nullptr);
+        CHECK(options.settings_form_host == nullptr);
+        CHECK(calls == 0);
+        CHECK(options.on_open_settings());
+        CHECK(calls == 1);
+    };
+    SECTION("the app opener takes precedence over the form") {
+        check_window(true, false);
+    }
+    SECTION("the native window takes precedence over the form") {
+        check_window(false, true);
+    }
+    SECTION("both openers still produce one action") {
+        check_window(true, true);
+    }
+    SECTION("without a window the installed form gets the app settings") {
+        format::detail::configure_standalone_settings(options, false, false, &form, settings, open);
+        CHECK_FALSE(options.on_open_settings);
+        CHECK(options.settings_form == &form);
+        CHECK(options.settings_form_host == &settings);
+        CHECK(calls == 0);
+    }
+    SECTION("without a window or form the menu offers no settings") {
+        format::detail::configure_standalone_settings(options, false, false, nullptr, settings,
+                                                      open);
+        CHECK_FALSE(options.on_open_settings);
+        CHECK(options.settings_form == nullptr);
+        CHECK(options.settings_form_host == nullptr);
+        const auto menu = format::detail::build_standalone_menu(options, false, "Synth", {});
+        REQUIRE(menu.size() == 1);
+        CHECK(menu.front().role == format::detail::StandaloneContractMenuItem::Role::quit);
+        CHECK(calls == 0);
+    }
+}
+
 TEST_CASE("the SDL standalone opens an installed Audio/MIDI settings form",
           "[standalone][standalone-sdl-window][settings-form]") {
     Run run;
     contract_config().factory_supports_settings = true;
     FakeAudioMidiSettings settings;
     SettingsForm form;
-    run.options.settings_form = &form;
-    run.options.settings_form_host = &settings;
+    format::detail::configure_standalone_settings(run.options, false, false, &form, settings,
+                                                  [] { return false; });
     int plays = 0;
     run.options.on_transport_key = [&] { ++plays; };
     std::vector<std::string> menu;
