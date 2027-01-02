@@ -417,7 +417,17 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     `PULP_BUMP_COALESCE_MINUTES` old (default 120; `0` disables), measured from
     the bump commit's time. A surface that now needs a higher version than the
     head carries (a new surface, or patch to minor) updates at once, as does a
-    `release_now: true` dispatch. The `*/15` scheduled drain acts on the window
+    `release_now: true` dispatch. If main leaves a capability counter pending,
+    the drain refreshes the open SDK bump immediately if it lacks the
+    assignment the drain just verified. An unrelated build edit still waits.
+    If assignment fails and no other update is due, the drain reports
+    `pending-counters` and keeps the head. A higher version, an explicit
+    release or a scheduled repair can still proceed. The SDK tag guard
+    still requires assigned counters.
+    The drain checks the queue again before pushing
+    and leaves a queued PR alone. Admission can still happen between that
+    read and the push because the Git lease checks only the branch tip.
+    The `*/15` scheduled drain acts on the window
     ending. A head that lands before its update is still correct for
     everything up to its cut; the drain after its merge bumps the rest.
   - **Dead-end bump PR.** A standing bump PR that was ejected from the merge
@@ -434,7 +444,10 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     update), which clears the verdict and reruns the checks. Nothing is closed
     or reopened, and the repair obeys the window, so a persistently red head is
     retried once per window. Without the variable a dead standing PR fails the
-    run (`stale-defer`, exit 1). A draft (an explicit release hold) or an
+    run (`stale-defer`, exit 1), except when main has pending capability
+    counters and the rebuilt head carries a new, confirmed assignment. That
+    assignment refresh replaces the dead or red head even without the opt-in.
+    A draft (an explicit release hold) or an
     unreadable state fails the run the same way and is never pushed to.
     The workflow also runs on the bump PR's `dequeued` event and on a non-green
     completion of a workflow reporting its required checks (`workflow_run`,

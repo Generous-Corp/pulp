@@ -900,6 +900,28 @@ CAPABILITY_RECORD_PATHS = (
 CAPABILITY_ASSIGN_TIMEOUT_SECS = 300
 
 
+def _pending_capabilities(repo: Path) -> bool | None:
+    """Read both counters. An incomplete status cannot justify an immediate refresh."""
+    if not (repo / CAPABILITY_SCRIPT).is_file():
+        return None
+    try:
+        result = subprocess.run(
+            [sys.executable, CAPABILITY_SCRIPT, "--status"], cwd=repo,
+            check=True, capture_output=True, timeout=CAPABILITY_ASSIGN_TIMEOUT_SECS)
+        counters = json.loads(result.stdout)
+        if not isinstance(counters, dict) or set(counters) != {
+                "inventory_version", "manifest_revision"}:
+            return None
+        for counter in counters.values():
+            if (not isinstance(counter, dict)
+                    or type(counter.get("value")) is not int or counter["value"] <= 0
+                    or counter.get("state") not in ("assigned", "pending")):
+                return None
+        return any(c["state"] == "pending" for c in counters.values())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
 def _restore_capability_records(repo: Path) -> None:
     """Put every capability record back as HEAD has it, new files included."""
     # One path at a time: a pathspec the tree does not track would make a
@@ -1168,7 +1190,21 @@ def _strictly_increasing(repo: Path, config: Config, plan: list[Assignment],
     return kept
 
 
-def _bump_pr_covers(repo: Path, number: str, head: str) -> bool | None:
+def _bump_pr_oid(repo: Path, number: str) -> str | None:
+    res = _gh(repo, "pr", "view", number, "--json", "headRefOid", check=False)
+    if res.returncode != 0:
+        return None
+    try:
+        data = json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return None
+    tip = data.get("headRefOid") if isinstance(data, dict) else None
+    if not isinstance(tip, str) or not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", tip):
+        return None
+    return tip
+
+
+def _bump_pr_covers(repo: Path, tip: str | None, head: str) -> bool | None:
     """Will the open bump PR carry the intent of the merge at `head`?
 
     `True`  — its branch already contains `head`, so deferring is safe.
@@ -1185,17 +1221,13 @@ def _bump_pr_covers(repo: Path, number: str, head: str) -> bool | None:
     Pulp by exact SHA and validates the SHA resolves to a released tag, such a
     change can never be adopted downstream at all.
     """
-    res = _gh(repo, "pr", "view", number, "--json", "headRefOid", check=False)
-    if res.returncode != 0:
+    if tip is None:
         return None
     try:
-        tip = (json.loads(res.stdout or "{}") or {}).get("headRefOid")
-    except json.JSONDecodeError:
+        probe = _git(repo, "merge-base", "--is-ancestor", head, tip, check=False)
+    except (OSError, subprocess.SubprocessError):
         return None
-    if not tip:
-        return None
-    probe = _git(repo, "merge-base", "--is-ancestor", head, tip, check=False)
-    return probe.returncode == 0
+    return {0: True, 1: False}.get(probe.returncode)
 
 
 # Check-run conclusions and status-context states that mean a required check
@@ -1636,7 +1668,8 @@ def _commit_bump(repo: Path, message: str, now: int) -> str:
 def _update_standing_pr(
     repo: Path, config: Config, *, remote: str, number: str, tip: str,
     plan: list[Assignment], base: str, head: str, state: str | None,
-    window: int, release_now: bool, now: int, report: dict[str, str] | None,
+    pending: bool, stale: bool, needs_assignment: bool, heal_stale: bool, window: int,
+    release_now: bool, now: int, report: dict[str, str] | None,
 ) -> str:
     """Bring the standing bump PR's branch up to the bump built on `head`.
 
@@ -1656,28 +1689,48 @@ def _update_standing_pr(
     if not edited:
         return "noop"
     _validate_writer_paths(config, edited, repo)
+    assignment_failed = pending and _pending_capabilities(repo) is not False
     message = _bump_message(plan, base, head, edited)
     _git(repo, "add", "--", *dict.fromkeys(edited))
     built = _commit_bump(repo, message, now)
+    # Main stays pending until the bump lands. Only a different assignment
+    # can justify restarting review before the window expires.
+    new_assignment = (pending and not assignment_failed
+                      and _git(repo, "diff", "--quiet", tip, built, "--",
+                               *CAPABILITY_RECORD_PATHS, check=False).returncode == 1)
+    if needs_assignment and not new_assignment:
+        return "pending-counters" if assignment_failed else "stale-defer"
     if built == tip:
         # The rebuild is the standing head byte for byte: pushing it would
         # change nothing, so it is not an update.
-        return "stale-wait"
+        return "pending-counters" if assignment_failed else "stale-wait"
 
     current = _standing_bump_is_current(repo, tip, head, edited, message)
     if current and state == "progressing":
-        return "stale-wait"
+        return "pending-counters" if assignment_failed else "stale-wait"
     age = _tip_age_minutes(repo, tip, now)
     rises = (not current) and _plan_rises_above_tip(repo, config, plan, tip)
-    doomed = (not current) and _capability_assignment_is_stale(repo, tip, head)
+    doomed = (not current) and (new_assignment or stale)
     if not (release_now or window <= 0 or rises or doomed or age is None
             or age >= window):
+        if assignment_failed:
+            return "pending-counters"
         if report is not None:
             report.update(coalesce=(
                 f"the standing bump PR was built {age} min ago (window "
                 f"{window} min) and no surface needs a higher version"))
         return "standing-held"
 
+    # Admission can change while the drain regenerates the bump.
+    latest, reason = _bump_pr_liveness(repo, number)
+    if report is not None:
+        report.update(state=latest or "unknown", reason=reason)
+    if latest == "queued":
+        return "stale-wait"
+    if latest not in ("progressing", "dead", "red"):
+        return "stale-defer"
+    if latest in ("dead", "red") and not heal_stale and not (stale or new_assignment):
+        return "pending-counters" if assignment_failed else "stale-defer"
     pushed = _git(repo, "push", "--porcelain",
                   f"--force-with-lease=refs/heads/{BUMP_BRANCH}:{tip}",
                   remote, f"HEAD:refs/heads/{BUMP_BRANCH}", check=False)
@@ -1699,16 +1752,20 @@ def _drive_standing_pr(
 ) -> str:
     """Decide what this drain does to the one standing bump PR; see
     `apply_via_pr` for the statuses."""
-    covers = _bump_pr_covers(repo, number, head)
+    oid = _bump_pr_oid(repo, number)
+    covers = _bump_pr_covers(repo, oid, head)
     if covers is True and not heal_stale:
         return ("pending" if _arm_auto_merge(repo, number, report)
                 else "arm-failed")
     state, reason = _bump_pr_liveness(repo, number)
     if report is not None:
-        report.update(pr=number, reason=reason)
+        report.update(pr=number, reason=reason, state=state or "unknown")
     if covers is True and state != "red":
         return ("pending" if _arm_auto_merge(repo, number, report)
                 else "arm-failed")
+    if (covers is None and state == "progressing" and tip is None and oid
+            and _git(repo, "cat-file", "-e", f"{oid}^{{commit}}", check=False).returncode):
+        return "stale-wait"
     if covers is None or state not in ("progressing", "red", "dead",
                                        "queued"):
         # Unknown coverage or state, or a draft: an explicit hold or a
@@ -1716,19 +1773,24 @@ def _drive_standing_pr(
         return "stale-defer"
     if state == "queued":
         return "stale-wait"
-    if state in ("red", "dead") and not heal_stale and not (
-            tip is not None and _capability_assignment_is_stale(repo, tip, head)):
-        # A head whose capability assignment main has outgrown can never
-        # land, so repairing it needs no opt-in.
-        return "stale-defer"
     if tip is None:
         # The branch could not be read, so there is nothing to compare
         # with or replace; wait rather than guess.
         return ("stale-wait" if state == "progressing"
                 else "stale-defer")
+    # A bump cut with assigned counters carries no counter edits. Merging
+    # it would inherit any pending counter on main.
+    pending = (covers is False
+               and any(a.surface == MIGRATION_NOTES_SURFACE for a in plan)
+               and _pending_capabilities(repo) is True)
+    stale = _capability_assignment_is_stale(repo, tip, head)
+    needs_assignment = state in ("red", "dead") and not heal_stale and not stale
+    if needs_assignment and not pending:
+        return "stale-defer"
     return _update_standing_pr(
         repo, config, remote=remote, number=number, tip=tip, plan=plan,
-        base=base, head=head, state=state, window=window,
+        base=base, head=head, state=state, pending=pending,
+        stale=stale, needs_assignment=needs_assignment, heal_stale=heal_stale, window=window,
         release_now=release_now, now=now, report=report)
 
 
@@ -1776,6 +1838,8 @@ def apply_via_pr(
       "body-reconcile-failed" — the standing PR branch was left in place, but
                      its description could not be read or refreshed; the run
                      fails so the next drain retries the reconciliation.
+      "pending-counters" means the counter assignment failed and no
+                     other reason justified replacing the head.
       "standing-held" — an update is due but `coalesce_window` has not passed
                      since the standing head was built, no surface needs a
                      higher version, and no capability landing has outgrown
@@ -1933,7 +1997,9 @@ def apply_via_pr(
         draft_hold = (status in ("stale-defer", "arm-failed")
                       and status_report.get("reason") == "the bump PR is a draft")
         if (status not in ("pr-updated", "exhausted", "body-reconcile-failed")
-                and tip is not None and not draft_hold):
+                and tip is not None and not draft_hold
+                and (status_report.get("state")
+                     or _bump_pr_liveness(repo, existing)[0]) != "queued"):
             # An update writes its own description, and a lost push means the
             # head is no longer `tip`. Every other outcome keeps the head, so
             # a description an earlier drain failed to refresh is repaired
@@ -2160,7 +2226,15 @@ def main(argv: list[str]) -> int:
         if args.json:
             print(json.dumps({"status": status,
                               "plan": [a.__dict__ for a in plan]}, indent=2))
-        elif status == "noop":
+        if status == "pending-counters":
+            sys.stderr.write(
+                "version-at-land: could not confirm assignment of pending capability counters "
+                "(inventory_version, manifest_revision). The standing head is unchanged.\n")
+            return 1
+        if args.json:
+            _write_assignment_summary(status, plan)
+            return 0
+        if status == "noop":
             print("version-at-land: no version intent in range — nothing to push.")
         elif status == "pending":
             print("version-at-land: a bump PR is already open — deferring to it.")
