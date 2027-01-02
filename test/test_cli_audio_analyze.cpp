@@ -14,7 +14,9 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <string_view>
 #include <system_error>
+#include <vector>
 #if !defined(_WIN32)
 #include <sys/stat.h>
 #endif
@@ -23,6 +25,27 @@ using namespace pulp_test_cli;
 namespace fs = std::filesystem;
 
 namespace {
+
+std::string_view named_row(std::string_view rows, std::string_view indentation,
+                           std::string_view name) {
+    const std::string marker =
+        "\n" + std::string(indentation) + "- name: " + std::string(name) + "\n";
+    const auto start = rows.find(marker);
+    if (start == std::string_view::npos)
+        return {};
+    const auto end =
+        rows.find("\n" + std::string(indentation) + "- name: ", start + marker.size() - 1);
+    return rows.substr(start + 1, end == std::string_view::npos ? end : end - start - 1);
+}
+
+bool audio_inventory_has_bound_summaries(std::string_view yaml) {
+    const auto audio = named_row(yaml, "  ", "audio");
+    const auto analyze = named_row(audio, "      ", "analyze");
+    const auto gate = named_row(audio, "      ", "validate gate");
+    return !audio.empty() &&
+           analyze.find("summary: \"CLI-only key and tempo estimate") != std::string_view::npos &&
+           gate.find("summary: \"CLI-only offline WAV file gate") != std::string_view::npos;
+}
 
 fs::path write_analysis_fixture() {
     auto path = unique_temp_dir("pulp-audio-analyze");
@@ -111,15 +134,59 @@ TEST_CASE("audio inventory names analyze and gate as CLI-only entries",
           "[cli][audio-analyze][inventory]") {
     const auto yaml = read_file(fs::path(PULP_SOURCE_DIR) / "docs/status/cli-commands.yaml");
     REQUIRE_FALSE(yaml.empty());
-    const auto audio_start = yaml.find("  - name: audio\n");
-    REQUIRE(audio_start != std::string::npos);
-    const auto next_command = yaml.find("\n  - name: dev\n", audio_start);
-    REQUIRE(next_command != std::string::npos);
-    const auto audio_rows = yaml.substr(audio_start, next_command - audio_start);
-    CHECK(audio_rows.find("      - name: analyze\n") != std::string::npos);
-    CHECK(audio_rows.find("      - name: validate gate\n") != std::string::npos);
-    CHECK(audio_rows.find("CLI-only key and tempo estimate") != std::string::npos);
-    CHECK(audio_rows.find("CLI-only offline WAV file gate") != std::string::npos);
+    REQUIRE(audio_inventory_has_bound_summaries(yaml));
+    CHECK(named_row("\n  - name: audio\n  - name: sdk\n", "  ", "audio") == "  - name: audio");
+
+    auto moved_to_sdk = yaml;
+    const std::string analyze_summary = "CLI-only key and tempo estimate";
+    const std::string gate_summary = "CLI-only offline WAV file gate";
+    const auto analyze_at = moved_to_sdk.find(analyze_summary);
+    REQUIRE(analyze_at != std::string::npos);
+    const auto analyze_line_at = moved_to_sdk.rfind("        summary:", analyze_at);
+    REQUIRE(analyze_line_at != std::string::npos);
+    const auto analyze_line_end = moved_to_sdk.find('\n', analyze_line_at);
+    REQUIRE(analyze_line_end != std::string::npos);
+    const auto moved_summary =
+        moved_to_sdk.substr(analyze_line_at, analyze_line_end - analyze_line_at);
+    moved_to_sdk.erase(analyze_line_at, analyze_line_end - analyze_line_at + 1);
+    const auto sdk_at = moved_to_sdk.find("\n  - name: sdk\n");
+    REQUIRE(sdk_at != std::string::npos);
+    const auto sdk_summary_at = moved_to_sdk.find("\n    summary:", sdk_at);
+    REQUIRE(sdk_summary_at != std::string::npos);
+    const auto sdk_summary_end = moved_to_sdk.find('\n', sdk_summary_at + 1);
+    REQUIRE(sdk_summary_end != std::string::npos);
+    moved_to_sdk.replace(sdk_summary_at + 1, sdk_summary_end - sdk_summary_at - 1,
+                         "    " + moved_summary.substr(8));
+    CHECK_FALSE(audio_inventory_has_bound_summaries(moved_to_sdk));
+
+    auto swapped = yaml;
+    const auto first = swapped.find(analyze_summary);
+    const auto second = swapped.find(gate_summary);
+    REQUIRE(first != std::string::npos);
+    REQUIRE(second != std::string::npos);
+    swapped.replace(first, analyze_summary.size(), gate_summary);
+    swapped.replace(second, gate_summary.size(), analyze_summary);
+    CHECK_FALSE(audio_inventory_has_bound_summaries(swapped));
+}
+
+TEST_CASE("audio analyze rejects empty operands before opening a WAV",
+          "[cli][shellout][audio-analyze]") {
+    require_migrated_cli();
+    const auto path = write_analysis_fixture();
+    for (const auto& args :
+         {std::vector<std::string>{"audio", "analyze", "", path.string(), "--json"},
+          std::vector<std::string>{"audio", "analyze", path.string(), "", "--json"}}) {
+        const auto run = run_migrated_cli(args);
+        REQUIRE(run.exit_code == 2);
+        const auto report = choc::json::parse(run.stdout_output);
+        CHECK(report["schema"].getString() == "pulp.audio.analysis.v1");
+        CHECK_FALSE(report["available"].getBool());
+        CHECK_FALSE(report["ok"].getBool());
+        CHECK(report["exit_code"].get<int>() == 2);
+        CHECK(report["reason"].getString() == "empty input file argument");
+        CHECK_FALSE(report.hasObjectMember("frames"));
+    }
+    fs::remove(path);
 }
 
 TEST_CASE("audio analyze reports the typed built-in analysis result",

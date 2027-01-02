@@ -88,6 +88,8 @@ int cmd_audio_analyze(const std::vector<std::string>& args) {
         if (arg == "--json") {
             continue;
         }
+        if (arg.empty())
+            return refuse(file, "empty input file argument", json_output);
         if (!arg.empty() && arg.front() == '-')
             return refuse(file, "unknown option: " + arg, json_output);
         if (file.empty()) {
