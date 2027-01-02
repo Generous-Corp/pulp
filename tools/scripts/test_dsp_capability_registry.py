@@ -29,6 +29,12 @@ assert sum(len(c["type_ids"]) for c in projection["catalogs"]) == 115
 # fresh projection) without a hand edit for every new control; the per-node
 # lists below stay literal where a dropped parameter would matter.
 snapshot_counts = json.loads((ROOT / registry.SNAPSHOT).read_text(encoding="utf-8"))["counts"]
+snapshot = json.loads((ROOT / registry.SNAPSHOT).read_text(encoding="utf-8"))
+delay = next(c for c in snapshot["catalogs"] if c["header"].endswith("/forge_character_delay_catalog.hpp"))
+assert len(delay["type_ids"]) == 6
+assert {
+    "id": "kLoopHighCutHz", "min": "200.0f", "max": "20000.0f", "default": "20000.0f"
+} in delay["nodes"][0]["baked_params"], "character delay loop high cut missing from snapshot"
 assert sum(len(n["baked_params"]) for c in projection["catalogs"] for n in c["nodes"]) == snapshot_counts["baked_params"]
 
 sequencing = next(
