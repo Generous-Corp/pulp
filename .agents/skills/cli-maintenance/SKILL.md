@@ -136,6 +136,13 @@ the command's success, invalid input, unavailable engine, unsupported control,
 help, and output-preservation cases in the shell-out test. Keep the existing
 `music rules check` route and reference entry intact.
 
+The six drum shell-out cases run in `pulp-test-cli-music`, which depends on
+the configured `pulp-cli` and uses that binary even when `PULP_CLI_PATH` points
+elsewhere. Require a missing CLI to fail a selected case; do not skip it.
+After moving cases between targets, refresh the configured script-input
+fragments with `script_test_inputs.py --write`, verify Vellum-mode discovery,
+and run the selected cases plus a missing-binary negative.
+
 ## Doctor gating: separate capability-to-BUILD from capability-to-PUBLISH
 
 `DoctorCheck` carries two independent flags, and picking the wrong one has

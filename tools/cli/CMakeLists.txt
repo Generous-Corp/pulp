@@ -359,6 +359,7 @@ foreach(_cli_shellout_suite IN ITEMS
         pulp-test-cli-configure-defaults
         pulp-test-cli-designmd-subcommands
         pulp-test-cli-shellout
+        pulp-test-cli-music
         pulp-test-audio-command-table
         pulp-test-cli-overflow-shellout
         pulp-test-cli-graph-code-parity

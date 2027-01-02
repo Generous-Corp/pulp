@@ -16,7 +16,6 @@
   "sources": [
    "test/test_cli_fmt_shellout.cpp",
    "test/test_cli_licenses.cpp",
-   "test/test_cli_music_drum_hit.cpp",
    "test/test_cli_shellout.cpp"
   ],
   "spawning_sources": [
