@@ -1749,6 +1749,26 @@ class PrepushTriggerTests(unittest.TestCase):
                     self.assertTrue(lane.glob_match(glob, path))
                     self.assertIn(script, self._selected_keys([path]))
 
+    def test_new_forge_catalog_files_select_the_registry_in_both_lanes(self) -> None:
+        # Use names outside the current catalog. Deleting a trigger must
+        # not silently delete the corresponding coverage from this test.
+        key = "tools/scripts/test_dsp_capability_registry.py"
+        # The source lane has no pre-push 'reads' attached to its manifest.
+        source = [e for e in lane.load_manifest() if prepush.source_key(e, self.repo) == key]
+        push = [e for e in self.entries if prepush.source_key(e, self.repo) == key]
+        self.assertTrue(source)
+        self.assertTrue(push)
+        for path, expected in (
+            ("core/host/include/pulp/host/forge_zz_new_catalog.hpp", True),
+            ("core/host/include/pulp/host/detail/forge_zz_new_catalog_descriptor.hpp", True),
+            ("core/host/src/forge_zz_new_catalog.cpp", True),
+            ("core/host/include/pulp/host/forge_zz_unrelated.hpp", False),
+        ):
+            with self.subTest(path=path, lane="source"):
+                self.assertEqual(bool(lane.select_for_changes(source, [path], self.repo)), expected)
+            with self.subTest(path=path, lane="pre-push"):
+                self.assertEqual(bool(prepush.select(push, [path], self.repo, self.workflow)), expected)
+
     def test_a_new_cmake_module_selects_the_surfaces_suite(self) -> None:
         # test_version_bump_surfaces.py runs inside test_gates.py; the aggregate
         # is split so its module, not the two-minute aggregate, is selected.
