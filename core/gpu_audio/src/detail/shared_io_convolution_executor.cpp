@@ -1,5 +1,6 @@
 #include "shared_io_convolution_executor.hpp"
 
+#include "session_arrivals.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -145,8 +146,17 @@ std::size_t SharedIoConvolutionExecutor::collect() noexcept {
             std::move(carry + c_.block, carry + c_.fft_size, carry);
             std::fill(carry + c_.fft_size - c_.block, carry + c_.fft_size, 0.f);
         }
-        const bool missed = watermark_set_.load(std::memory_order_acquire) &&
-                            sequence <= watermark_.load(std::memory_order_acquire);
+        const bool started = watermark_set_.load(std::memory_order_acquire);
+        const auto watermark = started ? watermark_.load(std::memory_order_acquire) : 0;
+        const bool missed = started && sequence <= watermark;
+#if PULP_GPU_AUDIO_SESSIONS
+        if (auto* arrivals = SessionArrivals::active) {
+            if (started)
+                arrivals->count(sequence, watermark + 1);
+            else
+                arrivals->count(sequence + arrivals->lead, arrivals->next_callback.load());
+        }
+#endif
         if (sequence >= valid_from_ && !missed)
             ready_state_[slot].store(sequence, std::memory_order_release);
     }

@@ -22,6 +22,7 @@
 namespace pulp::gpu_audio {
 #if PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS
 void session_write_probe(bool joining);
+void session_lock_probe();
 #endif
 namespace {
 using namespace std::chrono_literals;
@@ -34,12 +35,11 @@ struct File {
         if (fd >= 0)
             close(fd);
     }
-    bool directory(const std::filesystem::path& path) {
-        if (mkdir(path.c_str(), 0700) && errno != EEXIST)
+    bool directory(int parent, const std::filesystem::path& path) {
+        if (mkdirat(parent, path.c_str(), 0700) && errno != EEXIST)
             return false;
-        fd = open(path.c_str(), O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        struct stat s{};
-        return fd >= 0 && !fstat(fd, &s) && s.st_uid == geteuid() && (s.st_mode & 0777) == 0700;
+        fd = openat(parent, path.c_str(), O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        return runtime::FileLogSink::private_descriptor(fd, true);
     }
 };
 
@@ -54,7 +54,11 @@ struct Log {
         std::filesystem::create_directories(base);
         const auto root = base / "PulpGPU";
         File parent, folder;
-        if (!parent.directory(root) || !folder.directory(root / plugin))
+        auto key = plugin;
+        for (auto& c : key)
+            if (c >= 'A' && c <= 'Z')
+                c += 'a' - 'A';
+        if (!parent.directory(AT_FDCWD, root) || !folder.directory(parent.fd, key))
             return false;
 
         // Each slot keeps its lock inode across rotations and process exits.
@@ -70,15 +74,17 @@ struct Log {
             const auto& name = slot.second;
             File candidate{openat(folder.fd, (name + ".lock").c_str(),
                                   O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600)};
-            struct stat s{};
-            if (candidate.fd >= 0 && !fstat(candidate.fd, &s) && S_ISREG(s.st_mode) &&
-                s.st_uid == geteuid() && s.st_nlink == 1 &&
+            if (runtime::FileLogSink::private_descriptor(candidate.fd, false) &&
                 !flock(candidate.fd, LOCK_EX | LOCK_NB)) {
                 std::swap(lock.fd, candidate.fd);
-                output = runtime::FileLogSink::open({.directory = root / plugin,
-                                                     .file_name = name,
-                                                     .max_file_bytes = 256 * 1024,
-                                                     .max_files = 2});
+#if PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS
+                session_lock_probe();
+#endif
+                output =
+                    runtime::FileLogSink::open_private_at(folder.fd, {.directory = root / key,
+                                                                      .file_name = name,
+                                                                      .max_file_bytes = 256 * 1024,
+                                                                      .max_files = 2});
                 return output.has_value();
             }
         }
@@ -254,7 +260,8 @@ struct GpuAudioSession::Writer {
                 const Sample sample{s, transport.capability_report().unavailable_reason,
                                     transport.delivery_snapshot().gpu_blocks,
                                     s.terminal_counts[static_cast<size_t>(
-                                        GpuAudioTerminalDisposition::LateRejected)],
+                                        GpuAudioTerminalDisposition::LateRejected)] +
+                                        transport.session_neural_rejections(),
                                     transport.session_arrivals()};
                 const auto row = history.record(sample, final);
 #if PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS

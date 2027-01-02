@@ -2283,3 +2283,36 @@ TEST_CASE("a WaveNet node delivers the same GPU audio with and without callback 
     CHECK(timed.transport.delivery_snapshot().gpu_blocks == kBlocks - kLead);
     CHECK(plain.transport.delivery_snapshot().gpu_blocks == kBlocks - kLead);
 }
+
+#if PULP_GPU_AUDIO_SESSIONS
+#include "support/unique_temp_dir.hpp"
+#include <pulp/platform/special_dir.hpp>
+#include <fstream>
+
+TEST_CASE("GPU session counts a neural deadline refusal once while playback is paused",
+          "[gpu_session][deadline]") {
+    std::vector<std::uint64_t> seen;
+    Rig rig(kWaveNetGpu);
+    REQUIRE(rig.prepare());
+    auto backend = std::make_unique<DeadlineRecorder>(std::move(rig.model->backend), seen);
+    backend->needs_every_block = true;
+    rig.model->backend = std::move(backend);
+    rig.block(true, GpuAudioCallbackTiming{steady_now_ns(), 1});
+    REQUIRE(rig.node->recovery_reason() == GpuAudioRecoveryReason::ProviderFailure);
+    const std::array<std::uint64_t, 4> expected{1, 0, 0, 0};
+    CHECK(rig.transport.session_arrivals() == expected);
+    const auto root = pulp::test::make_unique_temp_dir("neural-log");
+    platform::set_special_dir_override(platform::SpecialDir::logs, root);
+    GpuAudioSession log;
+    const bool started = log.start(
+        rig.transport, {"example", "1", "CLAP", "Host", "1", 2, GpuAudioProgramKind::Neural, {42}});
+    log.stop();
+    platform::clear_special_dir_overrides();
+    REQUIRE(started);
+    std::ifstream input(root / "PulpGPU" / "example" / "0.jsonl");
+    std::string row;
+    std::getline(input, row);
+    std::filesystem::remove_all(root);
+    CHECK(row.find("\"late_rejected\":1,") != row.npos);
+}
+#endif

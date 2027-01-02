@@ -849,6 +849,7 @@ pulp_add_test_suite(pulp-test-convolver-non-uniform GROUP pulp-test-group-core-s
 # On UNIX the callback probe traps locks as well as allocations.
 pulp_add_test_suite(pulp-test-gpu-audio-transport
     SOURCES test_gpu_audio_transport.cpp
+            $<$<BOOL:${PULP_GPU_AUDIO_SESSIONS}>:${CMAKE_SOURCE_DIR}/core/gpu_audio/src/detail/shared_io_convolution_executor.cpp>
             $<$<BOOL:${PULP_GPU_AUDIO_SESSIONS}>:${CMAKE_SOURCE_DIR}/core/gpu_audio/src/detail/a2_running_facts.cpp>
             $<$<BOOL:${PULP_GPU_AUDIO_SESSIONS}>:${CMAKE_SOURCE_DIR}/core/gpu_audio/src/detail/a2_calibration_record.cpp>
             $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>

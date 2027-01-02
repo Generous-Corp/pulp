@@ -243,6 +243,7 @@ class GpuAudioTransport {
     GpuAudioStatus status_snapshot() const noexcept;
 
 #if PULP_GPU_AUDIO_SESSIONS
+    std::uint64_t session_neural_rejections() const noexcept;
     std::array<std::uint64_t, 4> session_arrivals() const noexcept;
 #endif
 

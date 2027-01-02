@@ -20,6 +20,8 @@ Never supply credentials, personal data or filenames. Only metadata and counters
 No audio, project state or parameters are saved. Nothing is uploaded.
 
 macOS uses `~/Library/Logs/PulpGPU/<plugin>`. Linux uses the platform logs directory.
+Directory names use lowercase ASCII. Records preserve the original spelling.
+The writer skips files with extra permissions or macOS access lists.
 Eight writers per plug-in can each keep two 256 KiB files. Busy slots or storage errors can leave gaps.
 
 Run `pulp gpu sessions` over SSH as the same user. Add `--json` for up to 500 observations, newest first.
@@ -29,4 +31,4 @@ Brief changes and timing peaks can escape sampling. Running engine is an estimat
 
 Compare `lead_blocks` and `lead_samples` across sessions. Zero means no declared lead.
 The four `arrival_*` counts show late results and those with zero, one or at least two whole blocks
-before the due callback. Provider deadline rejections count as late. A callback miss can occur separately.
+before the due callback. Provider and node deadline rejections count as late. Dropped inputs retain their place in time and add no result. A callback miss can occur separately.

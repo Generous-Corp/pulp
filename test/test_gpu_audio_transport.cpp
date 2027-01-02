@@ -3437,11 +3437,17 @@ TEST_CASE(
 #if PULP_GPU_AUDIO_SESSIONS && PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS &&                           \
     (defined(__APPLE__) || defined(__linux__))
 #include "../tools/cli/gpu_sessions.hpp"
+#include "detail/shared_io_convolution_executor.hpp"
+#ifdef __APPLE__
+#include <membership.h>
+#include <sys/acl.h>
+#endif
 #include <pulp/platform/special_dir.hpp>
 #include "support/unique_temp_dir.hpp"
 #include <fstream>
 #include <sys/stat.h>
 #include <spawn.h>
+#include <utility>
 
 namespace {
 namespace fs = std::filesystem;
@@ -3449,7 +3455,7 @@ using pulp::platform::SpecialDir;
 using pulp::test::wait_for_condition;
 struct SessionHome {
     fs::path base = pulp::test::make_unique_temp_dir("gpu-sessions");
-    fs::path folder = base / "PulpGPU" / "Example";
+    fs::path folder = base / "PulpGPU" / "example";
     fs::path live = folder / "0.jsonl";
     SessionHome() {
         pulp::platform::set_special_dir_override(SpecialDir::logs, base);
@@ -3470,9 +3476,18 @@ std::string read_log(const fs::path& path) {
 
 // Sequential consistency orders the writer's entry and the destructor's join.
 std::atomic<int> barrier{0}, writes{0};
+fs::path replace_after_lock;
 } // namespace
 
 namespace pulp::gpu_audio {
+void session_lock_probe() {
+    if (!replace_after_lock.empty()) {
+        const auto folder = std::exchange(replace_after_lock, fs::path{});
+        fs::rename(folder, folder.parent_path() / "moved");
+        fs::create_directory(folder);
+        fs::permissions(folder, fs::perms::owner_all);
+    }
+}
 void session_write_probe(bool joining) {
     if (!joining)
         ++writes;
@@ -3608,6 +3623,7 @@ TEST_CASE("GPU session locks survive rotation and separate processes", "[gpu_ses
     for (int i = 1; i < 8; ++i) {
         const auto path = home.folder / (std::to_string(i) + ".jsonl");
         std::ofstream{path};
+        REQUIRE(chmod(path.c_str(), 0600) == 0);
         fs::last_write_time(path, fs::file_time_type::clock::now() + std::chrono::hours(i));
     }
     REQUIRE(second.start(h.transport, info));
@@ -3648,5 +3664,150 @@ TEST_CASE("GPU session locks survive rotation and separate processes", "[gpu_ses
         }
     }
     CHECK(files == 9);
+}
+
+TEST_CASE("GPU session keeps dropped slots on the callback timeline", "[gpu_session]") {
+    GainNode node(1, 32, 1, MissPolicy::Silence, 2);
+    GpuAudioTransport transport;
+    REQUIRE(transport.prepare(&node, {8}));
+    Block in(1, 32), out(1, 32);
+    auto dst = out.view();
+    for (int i = 0; i < 9; ++i)
+        transport.process(in.cview(), dst, 32);
+    REQUIRE(transport.status_snapshot().input_dropped_frames == 32);
+    transport.pump();
+    transport.process(in.cview(), dst, 32);
+    transport.pump();
+    // Callback 10 skips input 8. Input 9 is due at callback 11.
+    const std::array<std::uint64_t, 4> expected{7, 1, 1, 0};
+    CHECK(transport.session_arrivals() == expected);
+}
+
+TEST_CASE("GPU session observes convolution suppression before callback return", "[gpu_session]") {
+    using Executor = detail::SharedIoConvolutionExecutor;
+    Executor executor;
+    REQUIRE(executor.prepare({3, 1, 2, 4, 3}, 1, 0));
+    detail::SessionArrivals arrivals;
+    arrivals.lead = 2;
+    arrivals.next_callback = 2;
+    executor.advance_callback_watermark(0);
+    const std::array<float, 8> time{};
+    for (int i = 0; i < 2; ++i)
+        REQUIRE(executor.record_terminal(1, i, Executor::Terminal::Success, time));
+    auto* saved = std::exchange(detail::SessionArrivals::active, &arrivals);
+    const auto collected = executor.collect();
+    detail::SessionArrivals::active = saved;
+    REQUIRE(collected == 2);
+    CHECK(executor.take_ready(0).empty());
+    CHECK(arrivals.bins[0].load() == 1);
+    CHECK(arrivals.bins[1].load() == 1);
+}
+
+TEST_CASE("GPU session keeps lock and rotation in the same directory", "[gpu_session]") {
+    SessionHome home;
+    HealthHarness h;
+    GpuAudioSession log;
+    fs::create_directories(home.folder);
+    for (auto dir : {home.folder.parent_path(), home.folder})
+        fs::permissions(dir, fs::perms::owner_all);
+    std::ofstream(home.live) << std::string(256 * 1024, ' ');
+    REQUIRE(chmod(home.live.c_str(), 0600) == 0);
+    for (int i = 1; i < 8; ++i)
+        fs::create_directory(home.folder / (std::to_string(i) + ".jsonl.lock"));
+    replace_after_lock = home.folder;
+    REQUIRE(log.start(h.transport, info));
+    log.stop();
+    const auto moved = home.folder.parent_path() / "moved";
+    REQUIRE(fs::is_empty(home.folder));
+    CHECK(fs::exists(moved / "0.jsonl.lock"));
+    CHECK(fs::file_size(moved / "0.jsonl.1") == 256 * 1024);
+    CHECK(read_log(moved / "0.jsonl").ends_with("}\n"));
+}
+
+TEST_CASE("GPU session refuses readable files even when the writer owns them", "[gpu_session]") {
+    SessionHome home;
+    HealthHarness h;
+    GpuAudioSession log;
+    REQUIRE(log.start(h.transport, info));
+    log.stop();
+    const auto row = read_log(home.live);
+    REQUIRE_FALSE(row.empty());
+    for (int i = 1; i < 8; ++i)
+        fs::create_directory(home.folder / (std::to_string(i) + ".jsonl.lock"));
+    SECTION("group read") {
+        REQUIRE(chmod(home.live.c_str(), 0640) == 0);
+    }
+#ifdef __APPLE__
+    SECTION("extended access with owner-only mode") {
+        auto acl = acl_init(1);
+        acl_entry_t entry{};
+        uuid_t group{};
+        acl_permset_t permissions{};
+        REQUIRE(acl != nullptr);
+        REQUIRE(acl_create_entry(&acl, &entry) == 0);
+        REQUIRE(mbr_gid_to_uuid(getegid(), group) == 0);
+        REQUIRE(acl_set_tag_type(entry, ACL_EXTENDED_ALLOW) == 0);
+        REQUIRE(acl_set_qualifier(entry, group) == 0);
+        REQUIRE(acl_get_permset(entry, &permissions) == 0);
+        REQUIRE(acl_add_perm(permissions, ACL_READ_DATA) == 0);
+        REQUIRE(acl_set_file(home.live.c_str(), ACL_TYPE_EXTENDED, acl) == 0);
+        acl_free(acl);
+        REQUIRE((fs::status(home.live).permissions() & fs::perms::all) ==
+                (fs::perms::owner_read | fs::perms::owner_write));
+    }
+#endif
+    REQUIRE(log.start(h.transport, info));
+    log.stop();
+    CHECK(read_log(home.live) == row);
+}
+
+TEST_CASE("GPU session reader preserves labels that share a directory key", "[gpu_session]") {
+    SessionHome home;
+    HealthHarness h;
+    GpuAudioSession log;
+    auto other = info;
+    other.plugin = "EXAMPLE";
+    for (auto metadata : {info, other}) {
+        REQUIRE(log.start(h.transport, metadata));
+        log.stop();
+    }
+    REQUIRE(read_log(home.folder / "1.jsonl").ends_with("}\n"));
+    std::ostringstream plain, json;
+    REQUIRE(pulp::cli::gpu_sessions({"sessions"}, plain) == 0);
+    const auto text = plain.str();
+    CHECK(std::count(text.begin(), text.end(), '\n') == 2);
+    CHECK(text.find("\"Example\"") != text.npos);
+    CHECK(text.find("\"EXAMPLE\"") != text.npos);
+    REQUIRE(pulp::cli::gpu_sessions({"sessions", "--json"}, json) == 0);
+    CHECK(choc::json::parse(json.str()).size() == 2);
+}
+
+TEST_CASE("GPU session reader skips malformed complete records in both modes", "[gpu_session]") {
+    SessionHome home;
+    HealthHarness h;
+    GpuAudioSession log;
+    auto metadata = info;
+    metadata.plugin = "example";
+    REQUIRE(log.start(h.transport, metadata));
+    log.stop();
+    const auto row = read_log(home.live);
+    REQUIRE(row.ends_with("}\n"));
+    const auto host = row.find("Host");
+    REQUIRE(host != row.npos);
+    {
+        std::ofstream file(home.live, std::ios::app);
+        for (auto bad : {R"(\u0007)", R"(\b)", R"(\f)", R"(\u007f)", R"(\u0000)"})
+            file << std::string(row).replace(host, 4, bad);
+        file << row.substr(0, row.size() - 2) << R"(,"extra":"\u0007"})" << '\n';
+        file << row.substr(0, row.size() - 2) << R"(,"extra":"unknown"})" << '\n';
+        file << std::string(row).replace(row.find("example"), 7, "Another");
+    }
+    std::ostringstream plain, json;
+    REQUIRE(pulp::cli::gpu_sessions({"sessions"}, plain) == 0);
+    const auto text = plain.str();
+    CHECK(std::count(text.begin(), text.end(), '\n') == 1);
+    REQUIRE(pulp::cli::gpu_sessions({"sessions", "--json"}, json) == 0);
+    CHECK(json.str().find("\\a") == std::string::npos);
+    CHECK(choc::json::parse(json.str()).size() == 1);
 }
 #endif
