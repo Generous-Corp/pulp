@@ -52,7 +52,7 @@
     },
     {
       "path": "core/host/src/graph_serializer.cpp",
-      "max_loc": 3094,
+      "max_loc": 3093,
       "note": "GraphSerializer public entry points, document shape and load; persisted sample-region validation, plugin node resolution, the save path and later split concerns belong in focused graph_serializer_*.cpp units"
     },
     {
@@ -67,7 +67,7 @@
     },
     {
       "path": "core/host/src/graph_serializer_save.cpp",
-      "max_loc": 723,
+      "max_loc": 706,
       "note": "Serializer save path: writer selection, plain and saved-identity v7 documents, the legacy v6 test writer and durable .pulpgraph file writes"
     },
     {
@@ -387,7 +387,7 @@
     },
     {
       "path": "tools/cli/cli_common.cpp",
-      "max_loc": 1135,
+      "max_loc": 1090,
       "note": "Shared CLI helpers. Validator execution lives in cli_doctor_helpers.cpp."
     },
     {

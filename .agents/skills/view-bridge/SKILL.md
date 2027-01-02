@@ -262,6 +262,10 @@ separate contract check.
 | Hand the built view to an external container (TabPanel, WindowHost) | Yes — call `ViewBridge::release_view()` |
 | Ship a paint-only overlay | No — the legacy standalone inspector runtime was removed; compose canonical control separately |
 
+For a native sample editor, run `pulp docs open waveform-editor` for the
+loader example, zoom controls and selection callbacks. Pump the loader once
+per UI turn and keep the editor alive until the loader is destroyed.
+
 ### Audio displays are registered by editor creation, not by linking
 
 `Meter`, `WaveformView` and `SpectrumView` live in `pulp::view-audio`; view-core,
@@ -4632,3 +4636,13 @@ through a window, so every VST3 or CLAP path that opens an editor calls
 `window_probing()` first, then `window_opened()` once the editor exists or
 `window_probe_cancel()` when it could not be made: VST3 `createView()` and both
 CLAP `gui_create()` functions. A new path must do the same.
+
+## Host track name and colour
+
+An editor subscribes with `Processor::subscribe_host_track_info()`, which does
+not replay the current value, and then reads `host_track_info()`. Every
+field is optional. Under AU v2 and AAX the callback may arrive off the main
+thread; unsubscribing waits for it, so it must not wait for the UI thread.
+
+`Processor::host_name()` and `subscribe_host_name()` work the same way; the
+name is empty until the host says, and under AU v2 it can arrive late.

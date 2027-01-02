@@ -2,6 +2,8 @@
 
 #include <pulp_tooling/gpu_probe/recipes.hpp>
 
+#include "support/allow_software_gpu_audio.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -171,8 +173,50 @@ TEST_CASE("GpuCompute mutation source drift is unverified rather than a measured
     }
 }
 
+TEST_CASE("GPU STFT reports a forced refusal before classifying the adapter",
+          "[gpu][gpu-probe][gpu-audio][contract]") {
+    using namespace pulp::gpu_audio;
+    for (const auto force : {GpuAudioForce::Unavailable, GpuAudioForce::Software}) {
+        const ScopedGpuAudioForce policy{force};
+        REQUIRE(policy.engaged());
+        const auto run = probe::run_gpu_audio_stft_recipe({false, kEvidenceId});
+        require_valid(run);
+        REQUIRE(run.result.verdict == probe::Verdict::unavailable);
+        REQUIRE(run.result.numeric_sample_count == 0);
+        REQUIRE(run.payloads.empty());
+        REQUIRE(run.result.passes.size() == 4);
+        for (const auto& pass : run.result.passes) {
+            REQUIRE(pass.verdict == probe::Verdict::unavailable);
+            REQUIRE_FALSE(pass.work_completed);
+            REQUIRE(pass.code == (force == GpuAudioForce::Software ? "stft_forced_software"
+                                                                   : "stft_forced_unavailable"));
+        }
+    }
+}
+
+TEST_CASE("GPU STFT reports no measured work on a software adapter",
+          "[gpu][gpu-probe][gpu-audio][contract]") {
+    const auto run = probe::run_gpu_audio_stft_recipe({false, kEvidenceId});
+    require_valid(run);
+    require_work_or_skip(run);
+    if (run.result.adapter.classification != probe::AdapterClass::software) {
+        REQUIRE(run.result.numeric_sample_count == 1024);
+        return;
+    }
+    REQUIRE(run.result.verdict == probe::Verdict::unverified);
+    REQUIRE(run.result.numeric_sample_count == 0);
+    REQUIRE(run.payloads.empty());
+    REQUIRE(run.result.passes.size() == 4);
+    for (const auto& pass : run.result.passes) {
+        REQUIRE(pass.verdict == probe::Verdict::unverified);
+        REQUIRE_FALSE(pass.work_completed);
+        REQUIRE(pass.code == "stft_software_adapter_refused");
+    }
+}
+
 TEST_CASE("Offline GPU STFT agrees with the double-precision CPU oracle",
           "[gpu][gpu-probe][gpu-audio]") {
+    const pulp::test::ScopedSoftwareGpuAudio allow_software;
     const auto run = probe::run_gpu_audio_stft_recipe({false, kEvidenceId});
     require_valid(run);
     require_work_or_skip(run);
@@ -190,6 +234,7 @@ TEST_CASE("Offline GPU STFT agrees with the double-precision CPU oracle",
 
 TEST_CASE("GPU STFT Stockham mutation fails only the CPU oracle",
           "[gpu][gpu-probe][gpu-audio][mutation]") {
+    const pulp::test::ScopedSoftwareGpuAudio allow_software;
     const auto baseline = probe::run_gpu_audio_stft_recipe({false, kEvidenceId});
     require_work_or_skip(baseline);
     require_valid(baseline);

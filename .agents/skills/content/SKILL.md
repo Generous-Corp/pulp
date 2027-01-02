@@ -25,6 +25,11 @@ Content packs are valuable because:
 
 `pulp content ...` is for end-user data installed into a plugin-specific content directory.
 
+`pulp graph render --stems --output MIX.wav` writes local WAV files at the
+selected paths. It does not install a content pack, even when those paths are
+inside a project. Use the content validation and install steps only for an
+actual pack.
+
 Trust rules:
 
 - content commands use no `pulp control` session, so none of the control operations a Vellum UI lacks (`docs/reference/capability-control.md`) affects them;
@@ -126,6 +131,11 @@ the shared contract in
 - [`kits`](../kits/SKILL.md) — reusable Pulp code/UI/templates → a project
 - [`content`](../content/SKILL.md) — data-only packs (presets/samples) → an installed plugin
 - [`installable-tools`](../installable-tools/SKILL.md) — machine-level dev/agent tooling under `~/.pulp/tools/`, plus the shared validate-and-uninstall-from-outside-a-checkout bar
+
+`pulp music drum hit` writes a WAV at its selected `-o` path, which may be inside
+a project. That write does not install a content pack or change project
+configuration. Use the content validation and install steps above when handling
+an actual pack.
 
 ## Archive entry names are screened portably
 

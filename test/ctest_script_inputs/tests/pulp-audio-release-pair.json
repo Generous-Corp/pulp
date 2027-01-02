@@ -6,6 +6,7 @@
    "test/test_audio_release_pair.py",
    "tools/cli",
    "tools/cli/pulp_cli.cpp",
+   "tools/install/install.sh",
    "tools/scripts/process_liveness.py"
   ],
   "kind": "python"

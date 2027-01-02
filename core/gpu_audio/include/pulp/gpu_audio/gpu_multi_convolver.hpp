@@ -83,6 +83,11 @@ public:
     /// silent miss (the declared Silence policy) until the node is prepared
     /// again on a new device.
     bool device_lost() const noexcept;
+    /// Why the last prepare() failed to get a GPU, or None when it got one. This
+    /// node has no CPU fallback, so prepare() then returned false. Host thread.
+    GpuAudioUnavailableReason gpu_unavailable_reason() const noexcept override {
+        return unavailable_reason_;
+    }
     /// The live compute backend ("Metal"/"D3D12"/"Vulkan"), or "" if CPU-only.
     std::string backend() const;
 
@@ -161,6 +166,7 @@ public:
     std::uint64_t block_counter_ = 0;
 
     bool prepared_ = false;
+    GpuAudioUnavailableReason unavailable_reason_ = GpuAudioUnavailableReason::NotPrepared;
 
     // Blocks convolve_stereo() has been asked for since prepare(), and the one
     // at which it first found the device lost (UINT64_MAX until then). Atomic

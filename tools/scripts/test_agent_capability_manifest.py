@@ -15,6 +15,7 @@ from typing import Any
 
 import agent_capability_manifest as manifest
 import agent_capability_history as capability_history
+from agent_capability_registry import REVIEWED_MINIMAL_TARGETS
 import agent_capability_store as capability_store
 import agent_capability_surface as surface
 import agent_capability_transaction as transaction
@@ -2387,11 +2388,25 @@ def exercise_pull_request_merge_parent() -> int:
     return checks
 
 
+def exercise_offline_render_headers() -> int:
+    headers = {
+        row["include"]: row for row in capability_store.load_surface(ROOT)["headers"]
+    }
+    includes = ("pulp/audio/audio_facts.hpp", "pulp/audio/render_gate.hpp")
+    for include in includes:
+        assert include in headers, f"missing public surface entry for {include}"
+        assert headers[include]["disposition"] == "infrastructure", include
+        assert headers[include]["capability_keys"] == [], include
+        assert REVIEWED_MINIMAL_TARGETS[include] == "Pulp::audio", include
+    return len(includes)
+
+
 def main() -> int:
+    checks = exercise_offline_render_headers()
     result = run("--json")
     assert result.returncode == 0, result.stderr
     canonical = json.loads(result.stdout)
-    checks = exercise_manifest_mutations(canonical)
+    checks += exercise_manifest_mutations(canonical)
     checks += exercise_evolution(canonical)
     checks += exercise_surface_mutations()
 

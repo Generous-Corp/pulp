@@ -10,8 +10,8 @@
 #include <pulp/host/plugin_slot_auv3.hpp>
 #endif
 #include <pulp/host/timeline_device_resolver.hpp>
+#include <pulp/runtime/json_text.hpp>
 #include <pulp/runtime/log.hpp>
-#include <choc/text/choc_JSON.h>
 
 #include <mutex>
 
@@ -142,7 +142,7 @@ canonical_plugin_identity(const PluginIdentityEvidence& evidence) {
     if (auto error = validate_plugin_type_identity(evidence.type()))
         return *error;
     // A fixed field order and JSON's reversible quoting preserve the exact ID bytes.
-    const auto quoted = choc::json::toString(choc::value::Value(evidence.type().descriptor_id));
+    const auto quoted = runtime::json_quoted(evidence.type().descriptor_id);
     return CanonicalPluginIdentity{
         "{\"format\":\"clap\",\"native_type\":{\"descriptor_id\":" + quoted + "}}", evidence};
 }
@@ -165,7 +165,7 @@ std::string serialize_plugin_identity_evidence(const PluginIdentityEvidence& evi
                      evidence.artifact().descriptor_version
                          ? choc::value::Value(*evidence.artifact().descriptor_version)
                          : choc::value::Value());
-    return choc::json::toString(object);
+    return runtime::json_text(object);
 }
 
 std::optional<PluginIdentityEvidence> parse_plugin_identity_evidence(std::string_view text) {

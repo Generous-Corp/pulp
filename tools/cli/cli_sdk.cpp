@@ -475,7 +475,6 @@ fs::path ensure_checkout_sdk(const fs::path& repo_root, const std::string& versi
         // keeps Pulp's UI where a source build would default to Vellum's.
         // `pulp sdk install --local --profile forge-dev-vellum` builds the other.
         + " -DPULP_UI_FROM_VELLUM_IN_TREE=OFF";
-    append_windows_visual_studio_generator_args(configure_cmd);
     if (run_with_spinner(configure_cmd, "Configuring local SDK") != 0) {
         return {};
     }

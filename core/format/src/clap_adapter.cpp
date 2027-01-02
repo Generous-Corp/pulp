@@ -1,6 +1,7 @@
 // CLAP Adapter implementation
 // Implements the CLAP C API wrapping a Pulp Processor
 
+#include "normalized_midi7.hpp"
 #include "clap_remote_controls.hpp"
 #include "clap_note_name.hpp"
 
@@ -1006,18 +1007,16 @@ static bool clap_phase_decode_midi_events(PulpClapPlugin* self, const clap_proce
                 sidecar_event_seen = true;
                 const auto ev = load_event<clap_event_note_t>(hdr);
                 auto me = midi::MidiEvent::note_on(
-                    static_cast<uint8_t>(ev.channel),
-                    static_cast<uint8_t>(ev.key),
-                    static_cast<uint8_t>(ev.velocity * 127.0));
+                    static_cast<uint8_t>(ev.channel), static_cast<uint8_t>(ev.key),
+                    format::detail::normalized_to_midi7(ev.velocity, 1));
                 me.sample_offset = event_offset;
                 state_event_dropped |= !midi_in.add(me);
             } else if (hdr->type == CLAP_EVENT_NOTE_OFF) {
                 sidecar_event_seen = true;
                 const auto ev = load_event<clap_event_note_t>(hdr);
                 auto me = midi::MidiEvent::note_off(
-                    static_cast<uint8_t>(ev.channel),
-                    static_cast<uint8_t>(ev.key),
-                    static_cast<uint8_t>(ev.velocity * 127.0));
+                    static_cast<uint8_t>(ev.channel), static_cast<uint8_t>(ev.key),
+                    format::detail::normalized_to_midi7(ev.velocity));
                 me.sample_offset = event_offset;
                 state_event_dropped |= !midi_in.add(me);
             } else if (hdr->type == CLAP_EVENT_NOTE_CHOKE) {

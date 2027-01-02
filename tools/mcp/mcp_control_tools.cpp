@@ -783,7 +783,7 @@ std::string ControlMcpAdapter::call_tool(std::string_view name, std::string_view
     };
     if (operation_deadline && remaining() <= std::chrono::milliseconds::zero())
         return error_payload("timeout", "the control operation timed out");
-    if (!operation && !vendor_call)
+    if (!operation && !vendor_call && name != kGrantTool)
         if (auto unavailable = impl_->ensure_session(remaining()))
             return *unavailable;
 
@@ -819,10 +819,19 @@ std::string ControlMcpAdapter::call_tool(std::string_view name, std::string_view
             const auto instance_id = required_string(*arguments, "instance_id");
             const auto profile = required_string(*arguments, "profile");
             const auto operation_id = required_string(*arguments, "operation_id");
-            if (!instance_id || (profile.has_value() == operation_id.has_value()))
+            const bool has_profile = arguments->hasObjectMember("profile");
+            const bool has_operation = arguments->hasObjectMember("operation_id");
+            if (!instance_id || has_profile == has_operation || (!profile && !operation_id))
                 return error_payload(
                     "invalid-arguments",
                     "instance_id and exactly one of profile or operation_id are required");
+            if (profile && !automatic_grant_profile(*profile))
+                return error_payload("invalid-arguments",
+                                     "profile must be inspect-readonly, observe, or develop");
+            if (arguments->size() != 2)
+                return error_payload("invalid-arguments", "unexpected grant argument");
+            if (auto unavailable = impl_->ensure_session(remaining()))
+                return *unavailable;
             params.addMember("instance_id", choc::value::createString(*instance_id));
             params.addMember(profile ? "profile" : "operation_id",
                              choc::value::createString(profile ? *profile : *operation_id));

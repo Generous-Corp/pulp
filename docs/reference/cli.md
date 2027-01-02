@@ -142,7 +142,7 @@ In a Pulp source checkout `pulp build` is **focused by default**: it builds only
 
 In a source checkout each `pulp build` is also recorded in Shipyard's metrics store (`shipyard metrics watch --project pulp`) as `local-build/focused` or `local-build/all`, with its wall time, granted `-j`, where that grant came from, and the focused target count, through the same `tools/ci/record_build_metric.sh` recorder the governed build wrapper uses. It is silent when `shipyard` is not installed, adds a few tens of milliseconds, never changes the build's exit status, and `PULP_BUILD_METRICS=0` turns it off.
 
-A fresh configure pins the generator and build type: `-G Ninja` when `ninja` is on `PATH` (outside Windows, which keeps Visual Studio), and `-DCMAKE_BUILD_TYPE=Release` unless `PULP_BUILD_TYPE` names another type (`PULP_BUILD_TYPE=Debug pulp build` for a debuggable tree). An existing build dir that is slower than those defaults is migrated: when its cache has a Makefiles generator (and `ninja` is available), an empty or `Debug` build type that `PULP_BUILD_TYPE` did not ask for, or examples ON without `--examples`, `pulp build`, `pulp dev`, and `pulp loop` move `CMakeCache.txt` and `CMakeFiles` into `build/.pulp-pre-migration/`, print one `Reconfiguring … (was: …)` line, and configure fresh. Xcode and Visual Studio build dirs are left alone, and `PULP_KEEP_BUILD_CONFIG=1` keeps any build dir as it is. In the Pulp source checkout a fresh configure also sets `-DPULP_BUILD_EXAMPLES=OFF`, because the example plug-ins and apps are roughly half of an incremental rebuild; pass `--examples` to turn them on. `pulp dev` and `pulp loop` accept the same `--examples` flag for their first configure, and `pulp design` turns examples on because the design tool lives under `examples/`.
+A fresh configure pins the generator and build type: `-G Ninja` when `ninja` is on `PATH` (except on Windows, where CMake chooses the generator), and `-DCMAKE_BUILD_TYPE=Release` unless `PULP_BUILD_TYPE` names another type (`PULP_BUILD_TYPE=Debug pulp build` for a debuggable tree). An existing build dir that is slower than those defaults is migrated: when its cache has a Makefiles generator (and `ninja` is available), an empty or `Debug` build type that `PULP_BUILD_TYPE` did not ask for, or examples ON without `--examples`, `pulp build`, `pulp dev`, and `pulp loop` move `CMakeCache.txt` and `CMakeFiles` into `build/.pulp-pre-migration/`, print one `Reconfiguring … (was: …)` line, and configure fresh. Xcode and Visual Studio build dirs are left alone, and `PULP_KEEP_BUILD_CONFIG=1` keeps any build dir as it is. In the Pulp source checkout a fresh configure also sets `-DPULP_BUILD_EXAMPLES=OFF`, because the example plug-ins and apps are roughly half of an incremental rebuild; pass `--examples` to turn them on. `pulp dev` and `pulp loop` accept the same `--examples` flag for their first configure, and `pulp design` turns examples on because the design tool lives under `examples/`.
 
 **Warm-seeding a new worktree.** A fresh worktree normally pays a full configure plus every compile and link before its first useful build, even when a sibling worktree a few commits away already holds all of that. On macOS/APFS, `pulp build --seed-build` (or `PULP_SEED_BUILD=1`) runs `tools/scripts/seed_build_dir.py` before the first configure: it clones the donor's Ninja build dir in one `clonefile` call (shared blocks, no data copied), rewrites every text file that names the donor's source or build path, re-emits `.ninja_deps` and rehashes `.ninja_log` so unchanged edges stay clean, deletes any binary that embeds the donor path (a `-D` define carrying the source dir, a build-tree rpath), and gives unchanged clean sources the donor's mtimes. The first build then compiles and links only what differs from the donor; the receipt is `build/.pulp-seed-receipt.json` (`dirty_edges` is Ninja's own plan; `cmake_rerun_pending` names any CMake input that differs from the donor, in which case CMake re-runs first and the count is a lower bound). `--seed-build` picks the eligible sibling worktree (Ninja, built, same build type and `--examples` setting, same volume, not mid-build) closest to `HEAD`; `--seed-build=<worktree>` names one. Every unsupported case (another platform, cross-volume, no warm Ninja donor, build type mismatch, build dir already present) falls back to a plain configure and says so. The donor is only read.
 
@@ -178,7 +178,7 @@ For a cold or dependency-pin-stale build of the Pulp source checkout (not a stan
 
 When developing a dependency itself, use CMake's explicit `FETCHCONTENT_SOURCE_DIR_<UPPERCASE_NAME>` override to point that dependency at a writable checkout; an explicit source override takes precedence over the shared-cache default. Skia/Dawn development keeps using its specialized build options and cache selection. The automatic bootstrap optimizes the common pinned-dependency path without turning shared cached sources into the only supported workflow.
 
-On Windows, `pulp build` also selects a Visual Studio generator automatically when no active MSVC shell is detected on `PATH`.
+On Windows, `pulp create` and `pulp build` let CMake choose the generator for a new build directory. You can set `CMAKE_GENERATOR` before configuring to select a specific version of Visual Studio.
 
 ### test
 
@@ -665,6 +665,8 @@ Checks are platform-gated — only relevant checks run on each OS:
 - **macOS**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, AudioUnitSDK, optional AAX SDK/validator, build state
 - **Linux**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, ALSA dev headers, X11 and fontconfig dev headers, build state
 - **Windows**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, optional AAX SDK/validator, build state
+
+On Windows, `pulp doctor` checks for `cl.exe` on `PATH`. If it cannot get a compiler version, it uses `vswhere.exe` to look for Visual Studio or Build Tools with the x64 or ARM64 C++ tools installed. The compiler check fails if neither lookup succeeds.
 
 Mode-specific checks:
 - **SDK mode**: verifies `pulp.toml`, the installed SDK path or cache, optional checkout hints, and build configuration for the external project
@@ -1591,7 +1593,11 @@ render preconditions, and saving: `missing_option`, `invalid_option`,
 `graph_file_limit` (a probe graph file over 1 MiB; a missing or unreadable
 probe file is `FileUnreadable`), `graph_limit`, `unsupported_node`, `unresolved_node`,
 `ambiguous_node`, `prepare_failed`, `render_failed`, `non_finite_output`,
-`output_failed`, `subgraph_records_unsupported`, and `saved`. The probe adds `invalid_edge_kind`, `unknown_node`
+`output_failed`, `invalid_stem_layout`, `output_limit`,
+`subgraph_records_unsupported`, and `saved`. In stem mode,
+`invalid_stem_layout` exits 2 unless exactly one audio output has 4, 6, ... 16
+channels in stereo pairs; `output_limit` exits 2 before rendering when frames
+times raw output channels exceeds 57,600,000 samples. The probe adds `invalid_edge_kind`, `unknown_node`
 (a probe source or destination name that does not exist; distinct from the
 typed `UnknownNode`), `invalid_destination_param`, `event_injection_failed`,
 `non_finite_sample` and `unprepared_latency`. Probe attach refusals use the
@@ -1693,8 +1699,28 @@ at 48 kHz when no input is given. Unknown or repeated options are refused with
 `invalid_option` (exit 2). The JSON result reports `frames`, `sample_rate`,
 `channels` (the input channel count, at least 2), `blocks`, and `peak`, the
 largest absolute output sample over all channels, so a silent render is visible
-without reading the WAV. Unresolved node types, prepare failures and non-finite
-output (`non_finite_output`) return exit 1. The MCP `pulp_graph` tool exposes the read-only `inspect`,
+without reading the WAV. With `--stems`, one audio output boundary must have 4,
+6, ... 16 channels arranged as stereo track pairs, and `--output MIX.wav` is
+required. The command stages one float WAV per pair and their stereo sum, then
+publishes `MIX.stem-1.wav`, `MIX.stem-2.wav`, and `MIX.wav` without replacing
+existing names. This requires a destination filesystem that supports hard
+links; a filesystem that refuses them returns `output_failed` (exit 1). JSON
+success reports mix `channels: 2`, graph `raw_channels`, ordered `stems`, and
+`complete: true`. In stem mode `peak` remains the largest absolute sample of
+any raw graph output channel; `mix_peak` separately measures the summed stereo
+mix, which can be silent when non-silent stems cancel.
+
+A name that already exists before rendering returns `output_exists` (exit 2)
+as a plain error object with `valid: false`, `code` and `message`; no files from
+that invocation are published. A late name collision also returns
+`output_exists` (exit 2). Its text response names
+each path successfully linked before the failure and the failed destination;
+JSON returns `valid: false`, `complete: false`, `published_paths`, and
+`failed_destination`. Another writer may replace a previously linked path, so
+the list records publication attempts, not current ownership. File names alone
+do not prove a complete set; use the exit-0 response. The command does not
+delete final names after a failure. Unresolved node types, prepare failures and
+non-finite output (`non_finite_output`) return exit 1. The MCP `pulp_graph` tool exposes the read-only `inspect`,
 `validate`, `explain`, `diff`, `render`, `probe`, `report` and `catalog` operations, and `fmt` forced to
 `--notation`, so it prints and never writes; file writing stays in the CLI.
 
@@ -2446,6 +2472,7 @@ pulp audio waveform <file> --png <out.png> [--start s --end s --channel n --widt
 pulp audio validate list [--json]
 pulp audio validate doctor capture.wav --loudness --lra-max 15 --json
 pulp audio validate summarize <file.wav> [--json] [--absolute-paths]
+pulp audio validate gate <file.wav> [--json]
 pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
 pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase <hz,...> [--channel <n>] [--group-delay-expect <samples> [--group-delay-tolerance <samples>]] [--json]
 pulp audio validate doctor <file.wav> --aliasing --fundamental <hz> [--harmonics <n>]
@@ -2503,6 +2530,19 @@ the requested threshold, and exit 2 means the input or measurement was
 unavailable. The command registry in
 [`docs/status/cli-commands.yaml`](../status/cli-commands.yaml) carries the
 machine-readable option and MCP mapping.
+
+`audio validate gate` is CLI-only. Its `pulp.audio.render-gate.v1` report
+binds the offline WAV snapshot by SHA-256, not an inspected plug-in run.
+It checks WAV format, audio data and outer chunks, not descriptive metadata
+contents or bytes beyond the declared RIFF end.
+Pass exits 0, measured failure 1, and unavailable input or facts 2; syntax errors exit 1.
+Digital zero has a measured negative-infinity dB reading without a numeric field;
+`facts.availability` explains it. The last 100 ms may be up to 3 dB louder than
+the 100 ms before them; silence padding after a signal counts as no growth.
+`mono_collapse` fails stereo files with identical channels, intended or not.
+Missing or incomplete WAVs keep typed unavailable facts; a digest means all bytes were read.
+The launcher checks the engine version first. An explicit JSON override adds
+`release_pair`; only `doctor` and `compare` get the launcher's extra verdict checks.
 
 **`pulp audio formats --json`** prints one object with a `readers` array and a
 `writers` array, one entry per registered handler in registration order:
@@ -3157,6 +3197,7 @@ the previous files. Stop all installers before manual recovery. Keep
 `.pulp-install`, including `old`, `undo` and the recovery plan in `files`
 and `undo-dirs`. Preserve other writers’ files. If the state
 or plan is unclear, keep the saved copies and install in a new directory.
+After restoring the files, move `.pulp-install` aside before retrying.
 For a stale cleanup marker, use the printed command to remove only the
 empty marker after confirming no updater is running. Then retry.
 A later SDK or optional broker failure leaves the CLI installed.
@@ -3272,6 +3313,16 @@ from the configure. The staged install is rejected unless:
   locked tag and digest, and
 - `check_vellum_sdk_staging.py` finds the bundled Vellum identical, file by
   file, to the lock-verified release archive.
+
+On Apple silicon, every native archive must include an arm64 slice. The
+WebAssembly libraries in the pinned Vellum SDK's `web/view/lib` directory
+remain byte-identical to the release. An archive skips `lipo` only when
+every object has a WebAssembly header. The installer also verifies the
+complete Vellum directory against the pinned archive before publication
+and on every reuse, including when a concurrent install finishes first.
+Keep the verified archive in the cache or point `PULP_VELLUM_SDK_CACHE`
+to the archive directory. If verification fails, the command leaves the
+existing SDK untouched and returns no path.
 
 The other profiles are rejected if they serve UI from Vellum.
 `sdk-provenance.json` records `"profile": "forge-dev-vellum"`,
@@ -4382,6 +4433,36 @@ needed. Field paths longer than 256 bytes are replaced with an omission message.
 pulp music rules check path/to/rules.json
 pulp music rules check path/to/rules.json --json
 ```
+
+Render one synthesized drum hit to a mono 32-bit float WAV:
+
+```text
+pulp music drum hit (--voice <id-or-alias> | --engine <id-or-alias>) [--tone T] [--decay D] [--snap S] [--noise N] [--pitch-drop P] [--velocity V] [--seconds S] [--sample-rate Hz] -o <out.wav> [--json]
+```
+
+```bash
+pulp music drum hit --voice kick --tone 0.4 -o kick.wav
+```
+
+Choose exactly one selector. Both accept an exact engine ID or an alias:
+`kick` = `kick.oscillator`, `tom` = `tom.generic`, `cymbal` = `cymbal.comb`,
+`membrane` = `membrane.modal`, `string` = `string.karplus-strong`, and
+`zap` = `zap.cz`. The output path is required and cannot be empty. The five
+named controls and `--velocity` accept finite values from 0 to 1. An engine
+rejects unsupported controls before writing. See the
+[per-engine control table](percussion-synthesis.md#render-a-named-drum-hit-from-the-cli).
+Use `pulp music drum hit --help` or `pulp music drum hit -h` to print usage.
+The default duration is one second. Set `--seconds` to a value greater than
+0 and at most 30. The default sample rate is 48,000 Hz. Set `--sample-rate`
+to a value from 8,000 to 192,000 Hz.
+The default velocity is 0.85 for `kick.oscillator` and 1 for other engines.
+An explicit `--velocity` always takes precedence.
+
+On success, exit 0 writes the WAV and prints a summary, or a JSON object with
+`engine`, `velocity`, `sample_rate`, `frames`, and `output` when `--json` is set.
+An output write failure returns exit 1. Invalid or duplicate options, a
+missing or empty selector/output, an unknown or unavailable engine, and an
+unsupported control/engine pairing return exit 2 with a diagnostic on stderr.
 
 ## Global Flags
 

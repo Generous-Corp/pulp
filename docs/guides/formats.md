@@ -178,8 +178,9 @@ The adapter handles `CLAP_EVENT_PARAM_MOD` events. At the start of each process 
 
 CLAP note and MIDI events are converted into Pulp's block event surfaces:
 
-- `CLAP_EVENT_NOTE_ON` becomes `MidiEvent::note_on(channel, key, velocity * 127)`
-- `CLAP_EVENT_NOTE_OFF` becomes `MidiEvent::note_off(channel, key, velocity * 127)`
+- `CLAP_EVENT_NOTE_ON` and `CLAP_EVENT_NOTE_OFF` become the matching
+  `MidiEvent` types. Velocity rounds to the nearest MIDI 1.0 value in 1–127
+  for note-on and 0–127 for note-off. Non-finite values map to the range minimum.
 - `CLAP_EVENT_NOTE_CHOKE` becomes a zero-velocity note-off
 - `CLAP_EVENT_MIDI` carries raw MIDI 1.0 channel messages such as CC, pitch
   bend, channel pressure, poly pressure, and program change
@@ -336,7 +337,10 @@ The adapter adds event buses based on `descriptor()`:
 - `accepts_midi = true` adds an event input bus ("MIDI In")
 - `produces_midi = true` adds an event output bus ("MIDI Out")
 
-VST3 note events (`Event::kNoteOnEvent`, `Event::kNoteOffEvent`) are converted to/from `MidiEvent`. Velocity is scaled between float 0-1 (VST3) and integer 0-127 (MIDI). Sample offsets are preserved.
+VST3 note events (`Event::kNoteOnEvent`, `Event::kNoteOffEvent`) convert to and
+from `MidiEvent` with sample offsets preserved. Incoming velocity follows the
+same rounding and clamping rules as [CLAP notes](#midi-routing). Outgoing
+velocity is the MIDI byte divided by 127.
 
 MIDI controllers are host-mediated in VST3. For MIDI-accepting plug-ins, the
 adapter implements `IMidiMapping` so hosts can map CC, pitch bend, and channel

@@ -56,6 +56,9 @@ Keep `audio validate list` ahead of the update hooks. The launcher, `pulp-cpp`
 and `tools/mcp/mcp_audio_tools.cpp` read the rows from
 `tools/audio_validation_catalog.inc`. This listing starts no measurement engine.
 Only the list operation omits `file` in `pulp_audio_validate`.
+`gate` is a CLI-only discovery row. `pulp audio validate gate FILE [--json]`
+checks WAV format, audio data and outer chunks within the declared RIFF end;
+it does not judge descriptive metadata contents or bytes beyond that end.
 
 Keep the installed launcher and MCP version checks ahead of `audio render`
 and `audio validate` execution. Exercise the paired binaries with the
@@ -97,6 +100,22 @@ The coordinator and deterministic replay contract live in
 - Removing or renaming a command
 - Responding to a cli-plugin-sync hook reminder
 - Auditing CLI / plugin / docs consistency
+
+## Music drum hit
+
+`pulp music drum hit` is a nested CLI verb in `tools/cli/cmd_music.cpp`, reached
+through the existing `music` entry in `tools/cli/pulp_cli.cpp`. Keep its exact
+syntax and exit contract in `docs/reference/cli.md#music` and its nested command
+record in `docs/status/cli-commands.yaml` when registration is cleared. The
+selectors `--voice` and `--engine` accept the same engine ID or alias domain;
+exactly one is required. Aliases are `kick`, `tom`, `cymbal`, `membrane`,
+`string`, and `zap`. An engine may be listed but unavailable, and a named
+control may be unsupported by an available engine; both cases must refuse
+before writing the output. Named controls and velocity are finite normalized
+values in `[0,1]`; the duration and sample-rate limits are separate. Cover
+the command's success, invalid input, unavailable engine, unsupported control,
+help, and output-preservation cases in the shell-out test. Keep the existing
+`music rules check` route and reference entry intact.
 
 ## Doctor gating: separate capability-to-BUILD from capability-to-PUBLISH
 
@@ -299,6 +318,13 @@ measured failure, and exit 2 means unavailable or unverified. Reserve exit 1
 for a validated completed measurement: recipe runtime exceptions, invalid
 internal results, and artifact-publication failures are typed `unverified`
 results with exit 2 when `--json` is requested.
+
+For STFT, distinguish software adapter refusal from a forced policy before
+interpreting exit 2. A refused software renderer such as Windows WARP reports
+`stft_software_adapter_refused` and `unverified` on all four stages. Forced
+policy returns `stft_forced_software` or `stft_forced_unavailable` with
+`unavailable` before adapter selection. Check that no stage completed work.
+Neither case measures GPU performance.
 
 The Rust front delegates to its matched `pulp-cpp` sibling. The
 `pulp_gpu_probe` MCP tool must spawn that sibling with an argv API rather than a
@@ -1079,6 +1105,8 @@ Never document a force, wildcard, or accept-all shortcut. `seq` therefore must n
 
 `audio-harness` is a workflow slash command (wraps the audio observability harness `ctest` targets + the `audio-harness` skill) — it is NOT a `pulp` CLI subcommand. Note the distinction from the `pulp audio` CLI: that command owns the model/bundle tooling (model/excerpt-find/read-bundle), the offline `pulp audio validate <verb>` harness CLI (summarize/doctor/compare/assert, `tools/cli/cmd_audio_validate.cpp`, over captured WAVs / `audio-run/` bundles — no live plugin), AND `pulp audio render` (`tools/cli/cmd_audio_render.cpp` driver + `cmd_audio_render_parse.cpp` pure parser + the header-only `cmd_audio_render_step.hpp` block stepper), which DOES load a plugin: it renders an explicit `--plugin <bundle>` offline through `pulp::host::PluginSlot` and emits a WAV + the same metrics manifest the `validate` verbs read. Three `render` gotchas: `--param <id>=<value>` is the **PLAIN** parameter domain (native min..max, NOT normalized `[0,1]` — the `PluginSlot::set_parameter` arg name `normalized_value` is a misnomer; every loader treats it as plain); `--param @frame` is **sample-accurate** — the per-block queue the stepper builds is forwarded straight to `PluginSlot::process` (all four loaders apply `param_events` at the sample offset; LV2 block-rate by its control-port nature) and the driver does NOT also call `set_parameter` (that double-applies); and the stepper is a deliberate callback-driven parallel to `OfflineRenderHost::render` (PluginSlot has no `ProcessContext`, so it can't reuse the core renderer) guarded by a block-partition-invariance test. `pulp audio` intentionally has no slash command of its own; the `/audio-harness` command documents the `validate` and `render` verbs. Keep the live boundary in sync with the `audio-harness` skill: live Audio Inspector use is landed under `/audio-inspect` / `pulp run --audio-inspector`, and live capture-to-WAV is landed in two modes — `pulp run --audio-capture-wav` (earliest-window int16 dump — good for `validate summarize`/`assert`) and `pulp run --audio-capture-rolling` (last-N via `RollingAudioCaptureBuffer` — the steady-state window `doctor`/`compare` want — float by default, or int24 via `--audio-capture-rolling-format int24`). When adding a `run` capture flag, mirror slice A/A2's surfaces: `cmd_run.hpp`/`cmd_run_parse.cpp`/`cmd_run.cpp`, the standalone `detail/standalone_audio_capture_*` writer + `standalone_environment.hpp` env+predicate, `docs/status/cli-commands.yaml` (under `run`), `docs/reference/cli.md#run`, and both the `audio-harness` and this skill. When adding a `validate` or `render` flag, update the matching `cmd_audio_*.cpp`, `docs/status/cli-commands.yaml` (nested under `audio`), `docs/reference/cli.md#audio`, and both skills. WAV writing is `write_wav_file(path, data, WavBitDepth)` — `Int16` (default overload), `Int24`, or `Float32`. `pulp audio render` is also exposed as the `pulp_audio_render` MCP tool (`tools/mcp/mcp_tools.cpp` handler + `pulp_mcp.cpp` tools_list/dispatch + `test/test_mcp_server.cpp` membership/required-arg coverage + the `docs/guides/claude-code-plugin.md` tool table); it takes a single `param`/`midi` token (the hand-rolled MCP JSON has no array extractor), returns the metrics JSON, and defaults `--out` to a temp WAV. When adding a render flag worth exposing, mirror it there too.
 
+The A1 audio dispatch table is a seam only: leave the legacy handlers in place until their named extraction slice. Before declaring a dispatch refactor byte-stable, run every existing public audio verb plus an unknown-command control through both the base and candidate executables and compare raw stdout, raw stderr, and numeric exit code; source-only table string checks do not establish parity.
+
 `pulp ship swap-pack` signs a hot-reload UX bundle (`tools/cli/cmd_ship.cpp`). It is the
 only `ship` subcommand that does NOT require a configured `build/` dir (it signs an
 explicit `--bundle`, gated out of the build-dir check by `sub != "swap-pack"`). It
@@ -1600,6 +1628,9 @@ directory is replaced. The broker is optional, so `install.sh` reports a
 failed activation as a warning and exits 0. Never "fix" a missing runtime
 with a symlink to `~/.pulp/lib`: that directory is an old SDK install prefix holding an unrelated wgpu build,
 and the broker transaction refuses a symlink at the runtime path.
+
+The shell installer runs version probes on the destination volume so a
+non-executable temporary directory can still hold the download.
 
 Test Windows installer recovery with `test/test_installer_checksums.ps1`
 under Windows PowerShell 5.1 and PowerShell 7. Keep the staged file ID and
@@ -2394,7 +2425,9 @@ compiled down to a typed `capability-unavailable` profile issue instead.
 If you must use `std::system` (e.g. you genuinely need shell features) and the
 command begins with a quoted path, wrap the ENTIRE command in one extra pair of
 double quotes (`command = "\"" + command + "\"";`) so `cmd` strips exactly that
-pair and runs the remainder verbatim.
+pair and runs the remainder verbatim. `popen` has the same rule: `exec_output`
+adds the pair itself (`shell_command_line` in `tools/cli/shell_quote.cpp`), so
+pass it the plain command.
 
 **Binary-command delegation must bypass `cmd.exe` on Windows (2026-08-02):**
 `delegate_to_build_binary` forwards user-controlled arguments, including URLs
@@ -4063,11 +4096,16 @@ Gotchas:
   `project(Pulp VERSION ...)` is authoritative (`--version` is refused).
   `--print-path` keeps stdout to the final prefix
   and sends build progress to stderr so command substitution is reliable.
-  The installed prefix is an arm64 contract all the way down: after installation,
-  every static archive is inspected with `lipo`; Pulp-owned universal archives
-  are replaced by their arm64 slice, while the copied, lock-bound
-  `external/skia-build` archives retain their exact bytes. Any archive with no
-  arm64 slice fails the publish. The profile also enables and validates WebView,
+  Inspect every native static archive with `lipo` after installation.
+  Replace Pulp-owned universal archives with their arm64 slice. Preserve
+  the exact bytes of copied, lock-bound `external/skia-build` archives.
+  A missing native arm64 slice fails publication. The `forge-dev-vellum`
+  profile also bundles WebAssembly libraries under the pinned Vellum
+  version's `web/view/lib`. Only archives containing exclusively WebAssembly
+  objects skip `lipo`. Inspect each object and keep the mandatory byte
+  comparison with the release archive on publication and on every reuse,
+  including a concurrent publication. Leave an existing prefix untouched
+  when its archive is missing or the check fails. The profile also validates WebView,
   and records `features.webview=true` in `sdk-provenance.json`, so imported
   WebView-backed designs can be built by downstream forge consumers without
   silently relying on the source checkout.
@@ -4950,6 +4988,14 @@ control, and event edge observations. Keep their `edge_kind` and
 `destination_param` schemas aligned when changing graph probe diagnostics.
 
 ### SignalGraph notation tools
+
+For `graph render --stems`, the CLI stages every stereo WAV beside the final
+destination and publishes with hard links that refuse replacement. A late
+collision can leave some names published, and a competing writer may replace
+one afterward. Keep text and JSON errors explicit about the paths linked before
+failure and the failed destination; only exit 0 confirms a complete set. The
+destination filesystem must support hard links. Exercise a late mix collision
+through the test-only interleaving and keep the other writer's mix intact.
 
 `graph catalog` needs no file. `.pat` inputs use the public graph-patch parser;
 `validate` and `fmt --notation` use strict saved-edge validation. Keep diagnostic

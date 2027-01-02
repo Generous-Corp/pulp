@@ -4,6 +4,7 @@
 #include <pulp/signal/fft.hpp>
 #include <pulp/signal/windowing.hpp>
 
+#include "support/allow_software_gpu_audio.hpp"
 #include "support/fake_gpu_compute.hpp"
 
 #include <algorithm>
@@ -26,6 +27,7 @@ constexpr const char* kNoGpu =
 }  // namespace
 
 TEST_CASE("GpuStft analyze magnitude matches CPU windowed FFT", "[gpu_audio][stft][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     constexpr uint32_t FFT = 512;
     GpuStft st;
     REQUIRE(st.prepare(FFT, WindowFunction::Type::hann));
@@ -53,6 +55,7 @@ TEST_CASE("GpuStft analyze magnitude matches CPU windowed FFT", "[gpu_audio][stf
 }
 
 TEST_CASE("GpuStft analyze/synthesize overlap-add reconstructs (COLA)", "[gpu_audio][stft][gpu]") {
+    const pulp::test::ScopedSoftwareGpuAudio software;
     constexpr uint32_t FFT = 256, HOP = 128;  // Hann at 50% overlap → COLA
     GpuStft st;
     REQUIRE(st.prepare(FFT, WindowFunction::Type::hann));

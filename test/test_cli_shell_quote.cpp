@@ -15,10 +15,24 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "../tools/cli/cli_common.hpp"
+#include "support/unique_temp_dir.hpp"
 
+#include "../tools/cli/cli_common.hpp"
+#include "../tools/cli/cli_doctor.hpp"
+
+#include <pulp/runtime/system.hpp>
+
+#include <cctype>
 #include <filesystem>
+#include <fstream>
 #include <limits>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 TEST_CASE("yaml_value reads plain and list-item scalars", "[cli][yaml][docs][issue-643]") {
     REQUIRE(yaml_value("slug: getting-started", "slug") == "getting-started");
@@ -101,6 +115,36 @@ TEST_CASE("parse_double_arg accepts finite decimals and rejects non-finite text"
     REQUIRE(value == 4.25);
 }
 
+static bool visual_studio_probe_has_workload(const std::string& version) {
+    return !version.empty();
+}
+
+TEST_CASE("Visual Studio integration requires a matching workload", "[cli][doctor]") {
+    CHECK_FALSE(visual_studio_probe_has_workload(""));
+    CHECK(visual_studio_probe_has_workload("18.0.10000.0"));
+}
+
+TEST_CASE("Windows doctor ignores shell errors when cl is missing", "[cli][doctor]") {
+    const auto missing = windows_compiler_check(false, "cl is not recognized", "");
+    CHECK_FALSE(missing.passed);
+    CHECK(missing.detail.empty());
+    CHECK_FALSE(missing.fix.empty());
+
+    const auto build_tools = windows_compiler_check(false, "cl is not recognized", "Build Tools");
+    CHECK(build_tools.passed);
+    CHECK(build_tools.detail.find("Build Tools") != std::string::npos);
+    CHECK(build_tools.detail.find("not recognized") == std::string::npos);
+
+    const auto compiler = windows_compiler_check(true, "Microsoft C++", "Build Tools");
+    CHECK(compiler.passed);
+    CHECK(compiler.detail == "Microsoft C++");
+    CHECK_FALSE(windows_compiler_check(true, "", "").passed);
+}
+
+TEST_CASE("Visual Studio query includes Build Tools installations", "[cli][doctor]") {
+    CHECK(visual_studio_query("displayName").find(" -products * ") != std::string::npos);
+}
+
 #ifdef _WIN32
 
 TEST_CASE("shell_quote leaves Windows path backslashes literal", "[cli][shell-quote][issue-776]") {
@@ -147,7 +191,91 @@ TEST_CASE("shell_quote leaves cmd.exe metacharacters inert inside quotes",
     REQUIRE(shell_quote(std::string("a&b|c<d>e")) == "\"a&b|c<d>e\"");
 }
 
+TEST_CASE("exec_output runs a quoted program with a redirect", "[cli][shell-quote]") {
+    // The special characters make cmd.exe drop the outer quotes, so without
+    // shell_command_line this runs a program named after the text up to the
+    // first space and gives no output.
+    const pulp::test::ScopedTempDir dir{"pulp quoted (program)"};
+    const auto script = dir.path / "say.cmd";
+    std::ofstream output(script);
+    output << "@echo [%~1] [%~2]\n";
+    output.close();
+    REQUIRE(output.good());
+    CHECK(exec_output(shell_quote(script) + " \"one two\" three 2>nul") == "[one two] [three]");
+    CHECK(exec_output(shell_quote(script) + " \"one two\" \"three\"") == "[one two] [three]");
+    CHECK(exec_output(shell_quote(script)) == "[] []");
+    CHECK(exec_output("echo plain 2>nul").rfind("plain", 0) == 0);
+}
+
+TEST_CASE("the doctor's Visual Studio query answers", "[cli][shell-quote][doctor]") {
+    const auto root = pulp::runtime::get_env("ProgramFiles(x86)").value_or("");
+    const auto executable =
+        std::filesystem::path(root) / "Microsoft Visual Studio/Installer/vswhere.exe";
+    if (!std::filesystem::exists(executable))
+        SKIP("no Visual Studio installer on this machine");
+
+    // Probe without cmd.exe so a quoting regression in exec_output cannot
+    // masquerade as a machine without a C++ workload.
+    const pulp::test::ScopedTempDir dir{"pulp vswhere probe"};
+    const auto output_path = dir.path / "version.txt";
+    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    const HANDLE output =
+        CreateFileW(output_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    &attributes, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(output != INVALID_HANDLE_VALUE);
+    const HANDLE input = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                     &attributes, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (input == INVALID_HANDLE_VALUE)
+        CloseHandle(output);
+    REQUIRE(input != INVALID_HANDLE_VALUE);
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdOutput = output;
+    startup.hStdError = output;
+    startup.hStdInput = input;
+    PROCESS_INFORMATION process{};
+    auto command = L"\"" + executable.wstring() +
+                   L"\" -latest -products * -requiresAny"
+                   L" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+                   L" -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+                   L" -property installationVersion";
+    const bool started =
+        CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+                       nullptr, nullptr, &startup, &process) != 0;
+    CloseHandle(output);
+    CloseHandle(input);
+    REQUIRE(started);
+    CloseHandle(process.hThread);
+    const auto waited = WaitForSingleObject(process.hProcess, INFINITE);
+    DWORD exit_code = 1;
+    const bool got_exit_code = GetExitCodeProcess(process.hProcess, &exit_code) != 0;
+    CloseHandle(process.hProcess);
+    REQUIRE(waited == WAIT_OBJECT_0);
+    REQUIRE(got_exit_code);
+    REQUIRE(exit_code == 0);
+    std::ifstream probe_output(output_path);
+    REQUIRE(probe_output.is_open());
+    std::string expected;
+    std::getline(probe_output, expected);
+    if (!expected.empty() && expected.back() == '\r')
+        expected.pop_back();
+    if (!visual_studio_probe_has_workload(expected))
+        SKIP("no Visual Studio installation with C++ tools");
+
+    const auto version = exec_output(visual_studio_query("installationVersion"));
+    INFO(version);
+    REQUIRE(version == expected);
+    CHECK(std::isdigit(static_cast<unsigned char>(version.front())));
+    CHECK_FALSE(exec_output(visual_studio_query("displayName")).empty());
+}
+
 #else  // POSIX
+
+TEST_CASE("shell_command_line leaves a POSIX command alone", "[cli][shell-quote]") {
+    REQUIRE(shell_command_line("\"/a b/c\" 2>/dev/null") == "\"/a b/c\" 2>/dev/null");
+    REQUIRE(exec_output("\"echo\" \"one two\" 2>/dev/null") == "one two");
+}
 
 TEST_CASE("shell_quote escapes backslash and quote on POSIX", "[cli][shell-quote][issue-776]") {
     REQUIRE(shell_quote(std::string("/usr/bin/git")) == "\"/usr/bin/git\"");

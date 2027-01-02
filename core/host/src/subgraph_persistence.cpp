@@ -1,5 +1,6 @@
 #include <pulp/host/signal_graph_runtime.hpp>
 #include <pulp/host/subgraph_persistence.hpp>
+#include <pulp/runtime/json_text.hpp>
 
 #include "graph_load_refusal.hpp"
 #include "spectral_graph_persistence.hpp"
@@ -486,7 +487,7 @@ std::string to_saved_subgraph_document(
             }
             root.addMember("voice_declarations", declarations);
         }
-        return choc::json::toString(root, true);
+        return runtime::json_text(root, true);
     } catch (...) {
         return {};
     }

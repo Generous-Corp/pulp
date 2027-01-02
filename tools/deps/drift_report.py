@@ -89,6 +89,14 @@ def is_calendar(key: tuple[int, ...]) -> bool:
     return key[0] >= 1000
 
 
+def tag_prefix(tag: str) -> str:
+    """The text in front of the version, which names one project's tag series."""
+    if REVISION_TAG.fullmatch(tag):
+        return "r"
+    start = VERSION_START.search(tag)
+    return tag[:start.start()] if start else tag
+
+
 def release_tags(tags: list[str], pin: tuple[int, ...], tag_pattern: str | None) -> list[tuple[tuple[int, ...], str]]:
     pattern = re.compile(tag_pattern) if tag_pattern else None
     found = []
@@ -134,9 +142,14 @@ def row(name: str, pinned: str, state: str, detail: str, *, attempted: bool,
 
 
 def pinned_commit(dep: dict) -> str | None:
-    for value in (dep["upstream"].get("commit"), dep.get("version")):
-        if isinstance(value, str) and COMMIT_ID.fullmatch(value.lower()):
-            return value.lower()
+    commit, version = dep["upstream"].get("commit"), dep.get("version")
+    if isinstance(commit, str) and COMMIT_ID.fullmatch(commit.lower()):
+        return commit.lower()
+    if isinstance(version, str) and COMMIT_ID.fullmatch(version.lower()):
+        # ``version`` can also hold a date such as 20260101. An abbreviated
+        # commit made only of digits is not told apart from one.
+        if len(version) == 40 or not version.isdigit():
+            return version.lower()
     return None
 
 
@@ -216,8 +229,15 @@ def check_release(dep: dict, sleep) -> dict:
     if released_key is not None:
         overall = highest([(released_key, released)] + ([in_line] if in_line else []))
     else:
-        overall = highest(candidates)
+        # Tag order alone cannot tell a release from a stray tag of another
+        # series, so stay with the pinned tag's own prefix.
+        series = tag_prefix(ref)
+        overall = highest([c for c in candidates if tag_prefix(c[1]) == series])
         note = "newest release taken from tag order"
+        # A project can rename its series, so say what was left out.
+        other = highest([c for c in candidates if tag_prefix(c[1]) != series])
+        if other is not None and newer(other[0], overall[0] if overall else key):
+            note += f"; higher tag in another series: {other[1]}, not compared"
     overall_tag = overall[1] if overall else ref
     behind = in_line_newer or (overall is not None and newer(overall[0], key))
     if behind:

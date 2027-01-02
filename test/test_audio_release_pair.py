@@ -23,6 +23,7 @@ TOOLS = ()
 COMPARE = ["audio", "validate", "compare", "a.wav", "b.wav", "--mode"]
 ARGS = dict(operation="compare", reference="a.wav", file="b.wav", tolerance=-60)
 FAKE_VERSION = "0.1.2"
+INSTALLER = Path(__file__).resolve().parents[1] / "tools/install/install.sh"
 
 
 class AudioRelease(unittest.TestCase):
@@ -72,13 +73,13 @@ class AudioRelease(unittest.TestCase):
     def test_native_upgrade_discovery_and_repair(self):
         # Version skew must never let the direct engine install over a launcher.
         curl = self.home / "curl"
-        curl.write_text('#!/bin/sh\necho attempted >> "$HOME/invoked"\nexit 91\n')
+        curl.write_text('#!/bin/sh\necho attempted >> "$HOME/invoked"\nexit 91\n', encoding="utf-8")
         curl.chmod(0o700)
         cache = self.home / "update-cache.json"
         cache.write_text(json.dumps(dict(schema=1, last_check_epoch_sec=int(time.time()),
-                                         latest_version=self.version, release_notes_url="")))
+                                         latest_version=self.version, release_notes_url="")), encoding="utf-8")
         (self.home / "pending-upgrade").write_text(
-            json.dumps(dict(version=self.version, staged_at=1, binary="")))
+            json.dumps(dict(version=self.version, staged_at=1, binary="")), encoding="utf-8")
         (self.bin / (self.cpp.name + ".pulp.old")).write_bytes(b"previous engine")
         self.env["PULP_USE_CPP"] = "1"
         self.env["PULP_UPGRADE_INSTALL_DRY_RUN"] = "1"
@@ -112,11 +113,12 @@ class AudioRelease(unittest.TestCase):
         self.assertIn("If the Rust launcher works, run: pulp " + " ".join(install), q.stderr)
         repair = ["curl", "-fsSL", "https://www.generouscorp.com/pulp/install.sh", "|", "sh",
                   "-s", "--", "--dir=" + str(self.bin)]
-        self.assertEqual(shlex.split(q.stderr.splitlines()[-1]), repair + ["--version", self.version])
+        printed = q.stderr.splitlines()[-1]
+        self.assertEqual(shlex.split(printed), repair + ["--version=" + self.version])
         self.assertEqual(self.install_snapshot(), before)
         # An older neighbouring tool may change state even for a version query.
         self.cli.rename(self.home / self.cli.name)
-        self.cli.write_text('#!/bin/sh\necho started >> "$HOME/starts"\nexit 92\n')
+        self.cli.write_text('#!/bin/sh\necho started >> "$HOME/starts"\nexit 92\n', encoding="utf-8")
         self.cli.chmod(0o700)
         before = self.install_snapshot()
         for options in [(), ("--json",), ("--check-only",), ("--notes",), ("--install",)]:
@@ -126,10 +128,23 @@ class AudioRelease(unittest.TestCase):
                 self.assertEqual(shlex.split(q.stderr.splitlines()[-1]), repair)
             self.assertEqual(self.install_snapshot(), before)
         self.assertEqual(self.run_cli("--version").returncode, 92)
-        self.assertEqual((self.home / "starts").read_text(), "started\n")
+        self.assertEqual((self.home / "starts").read_text(encoding="utf-8"), "started\n")
         self.assertFalse(self.marker.exists())
         self.assertEqual(self.run_cli(command=curl).returncode, 91)
         self.assertTrue(self.marker.is_file())
+        # Run the printed line through the real installer; only its downloads are trapped.
+        self.marker.unlink()
+        curl.write_text('#!/bin/sh\ncase "$*" in *pulp/install.sh) exec cat "$INSTALLER" ;; esac\n'
+                        'printf "%s\\n" "$@" >> "$HOME/invoked"\nexit 91\n', encoding="utf-8")
+        self.env.update(PATH=f"{self.home}:/usr/bin:/bin", INSTALLER=str(INSTALLER))
+        before = self.install_snapshot()
+        q = self.run_cli("-c", printed, command="/bin/sh")
+        self.assertEqual(q.returncode, 1, q)
+        requests = [arg for arg in self.marker.read_text(encoding="utf-8").splitlines() if "://" in arg]
+        self.marker.unlink()
+        self.assertEqual(len(requests), 1, requests)
+        self.assertIn(f"/releases/download/v{self.version}/pulp-", requests[0])
+        self.assertEqual(self.install_snapshot(), before)
 
     def install_snapshot(self):
         # Include file identity as well as bytes to catch replacement with an identical copy.
@@ -140,7 +155,7 @@ class AudioRelease(unittest.TestCase):
     def test_rollback_never_hands_upgrade_to_an_old_engine(self):
         self.env["PULP_USE_CPP"] = "1"
         self.cpp.unlink()
-        self.cpp.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/invoked"\nexit 91\n')
+        self.cpp.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/invoked"\nexit 91\n', encoding="utf-8")
         self.cpp.chmod(0o700)
         before = self.install_snapshot()
         for options, expected in [((), 0), (("--json",), 0), (("--check-only",), 0),
@@ -152,7 +167,7 @@ class AudioRelease(unittest.TestCase):
         self.assertEqual(self.install_snapshot(), before)
         control = self.run_cli("--no-color", "version", "check")
         self.assertEqual(control.returncode, 91, control)
-        self.assertEqual(self.marker.read_text(), "--no-color\nversion\ncheck\n")
+        self.assertEqual(self.marker.read_text(encoding="utf-8"), "--no-color\nversion\ncheck\n")
 
     def test_matched(self):
         # A compatible downstream project pin is irrelevant to two standalone files.

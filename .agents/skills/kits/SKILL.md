@@ -23,6 +23,11 @@ Kits are valuable because:
 
 `pulp kit ...` is for local or external Pulp-native artifacts that may transform a project, install files, or introduce executable source. The workflow is inspect, plan, verify, approve, apply.
 
+`pulp graph render --stems --output MIX.wav` writes local WAV files at the
+selected paths, including paths inside a project. It does not create or apply
+a kit or change project configuration. Keep the inspect, plan and verify steps
+for an actual kit.
+
 Trust rules:
 
 - metadata commands never run package CMake, JavaScript, scripts, dynamic libraries, remote search, or content installers;
@@ -156,6 +161,11 @@ the shared contract in
 - [`kits`](../kits/SKILL.md) — reusable Pulp code/UI/templates → a project
 - [`content`](../content/SKILL.md) — data-only packs (presets/samples) → an installed plugin
 - [`installable-tools`](../installable-tools/SKILL.md) — machine-level dev/agent tooling under `~/.pulp/tools/`, plus the shared validate-and-uninstall-from-outside-a-checkout bar
+
+`pulp music drum hit` writes a WAV at its selected `-o` path, which may be inside
+a project. That write does not create or apply a kit or change project
+configuration. Keep the plan, verify and approval steps above for actual kit
+changes.
 
 ## Sample-bank schemas live here, but banks are content, not kits
 

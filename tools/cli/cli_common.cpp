@@ -275,7 +275,7 @@ static std::string command_with_user_local_bin(std::string cmd) {
 
 std::string exec_output(const std::string& cmd) {
     std::string result;
-    auto prepared_cmd = command_with_user_local_bin(cmd);
+    auto prepared_cmd = command_with_user_local_bin(shell_command_line(cmd));
     FILE* pipe = popen(prepared_cmd.c_str(), "r");
     if (!pipe) return {};
     char buffer[256];
@@ -560,50 +560,6 @@ fs::path resolve_create_projects_base_dir(const fs::path& repo_root) {
 
 // ── Build Helpers ───────────────────────────────────────────────────────────
 
-#ifdef _WIN32
-static bool windows_host_is_arm64() {
-    auto normalize = [](std::string value) {
-        std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
-            return static_cast<char>(std::toupper(c));
-        });
-        return value;
-    };
-
-    auto arch = normalize(pulp::runtime::get_env("PROCESSOR_ARCHITECTURE").value_or(""));
-    auto wow64 = normalize(pulp::runtime::get_env("PROCESSOR_ARCHITEW6432").value_or(""));
-    return arch == "ARM64" || wow64 == "ARM64";
-}
-
-static std::string windows_visual_studio_generator_args() {
-    if (!find_executable_in_path("cl").empty()) {
-        return {};
-    }
-
-    auto install_path = trim(exec_output(
-        "\"%ProgramFiles(x86)%\\Microsoft Visual Studio\\Installer\\vswhere.exe\""
-        " -latest -products * -requiresAny"
-        " -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
-        " -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64"
-        " -property installationPath 2>nul"));
-    install_path = strip_quotes(install_path);
-    if (install_path.empty()) {
-        return {};
-    }
-
-    std::string args;
-    args += " -G " + shell_quote(std::string("Visual Studio 17 2022"));
-    args += (windows_host_is_arm64() ? " -A ARM64" : " -A x64");
-    args += " -DCMAKE_GENERATOR_INSTANCE=" + shell_quote(install_path);
-    return args;
-}
-
-void append_windows_visual_studio_generator_args(std::string& cmd) {
-    cmd += windows_visual_studio_generator_args();
-}
-#else
-void append_windows_visual_studio_generator_args(std::string&) {}
-#endif
-
 std::string default_create_formats(const fs::path& repo_root, const std::string& type) {
     if (type == "app" || type == "bare") {
         return "Standalone";
@@ -678,7 +634,6 @@ int ensure_repo_build_configured(const fs::path& project_root, const fs::path& b
         "cmake -B " + shell_quote(build_dir) + " -S " + shell_quote(project_root) +
         configure_default_flags(build_dir, /*source_checkout=*/true, examples) +
         " -DPULP_UI_FROM_VELLUM_IN_TREE=OFF";
-    append_windows_visual_studio_generator_args(configure_cmd);
     return run_with_spinner(configure_cmd, "Configuring");
 }
 // AAX Helpers

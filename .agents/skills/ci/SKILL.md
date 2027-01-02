@@ -5145,6 +5145,7 @@ out to be non-hardware (a misdiagnosis worth not repeating). Check in this order
    a false pass); raising is not. So: never raise it, always lower it when you
    shrink. A PR that both grows one hotspot and shrinks another needs a
    `Hotspot-Grow:` trailer *and* a `max_loc` reduction.
+   Count blank lines and comments too. The guard counts a final line even if it lacks a newline.
 2b4. **Header fan-out grew?** The `header-fanout` gate
    (`header_fanout_guard.py`, ledger `header_fanout_guard.json`) counts the
    translation units whose `#include` closure holds each tracked header, from the
@@ -6832,6 +6833,8 @@ bisectable.
   the pre-push/CI guard.
   For CLI helper extractions, use `wc -l` on the remaining source file to
   determine the new ceiling.
+  When two branches shrink the same file, the ceilings conflict in the merge:
+  count the merged file again, neither branch's number is right.
   **Exception — a hotspot already ABOVE its ceiling.** `check_hotspots` only
   fails the PR that itself grew a file, so `main` can drift past a `max_loc`
   while every individual PR stays net-neutral (e.g. `window_host_mac.mm` at 2780
