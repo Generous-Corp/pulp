@@ -172,19 +172,15 @@ def extract_mcp_tools(mcp_cpp: Path) -> set[str]:
 
 def check_offline_abilities(repo: Path, cli_commands: set[str] | None = None) -> list[str]:
     """Check documented offline command coverage without claiming broker authority."""
-    # Small extractor fixtures do not carry the complete command inventory.
-    # A source checkout with command help or a CLI reference must carry it.
-    if not any((repo / path).exists() for path in (
-        "docs/reference/cli.md", "tools/cli/cmd_audio.cpp", "tools/cli/cmd_graph.cpp"
-    )):
-        return []
-
     errors: list[str] = []
     ability_root = repo / "docs" / "abilities"
     expected = set(OFFLINE_ABILITY_FILES)
     actual = {str(path.relative_to(ability_root)) for path in ability_root.glob("*/*.yaml")}
     for missing in sorted(expected - actual):
         errors.append(f"missing ability description: {missing}")
+
+    for unexpected in sorted(actual - expected):
+        errors.append(f"unexpected ability description: {unexpected}")
 
     def source_text(relative: str, field: str, ability: str) -> str:
         path = (repo / relative).resolve()
@@ -226,6 +222,11 @@ def check_offline_abilities(repo: Path, cli_commands: set[str] | None = None) ->
         )
         if not block:
             return False
+        if parent == "graph":
+            graph_source = source_text("tools/cli/cmd_graph.cpp", "graph dispatch", command)
+            graph_operations = re.findall(r'\bop\s*(?:==|!=)\s*"([\w-]+)"', graph_source)
+            if child not in graph_operations:
+                return False
         item = "operation" if parent == "graph" else child
         return re.search(rf"^      - name: {re.escape(item)}[ \t]*$", block.group(1), re.MULTILINE) is not None
 

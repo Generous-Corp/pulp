@@ -868,3 +868,21 @@ if(TARGET pulp-test-cli-skew-banner)
 endif()
 # The lifecycle case stages a fake broker script at the real broker's name.
 pulp_test_spawns(pulp-test-cli-shellout-lifecycle NOT_RUN pulp-control-broker)
+
+function(_pulp_register_controls_offline_reachability)
+    if(NOT TARGET pulp-cli OR NOT TARGET pulp-mcp)
+        return()
+    endif()
+
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_custom_target(pulp-test-controls-reachability)
+    pulp_test_spawns(pulp-test-controls-reachability pulp-cli pulp-mcp)
+    add_test(NAME controls-offline-reachability
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/controls_runtime_reachability.py"
+            --cli "$<TARGET_FILE:pulp-cli>" --mcp "$<TARGET_FILE:pulp-mcp>"
+            --root "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(controls-offline-reachability PROPERTIES
+        LABELS "cli;mcp;controls" TIMEOUT 90
+        PULP_SELECT_WITH_TARGETS "pulp-cli;pulp-mcp")
+endfunction()
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _pulp_register_controls_offline_reachability)

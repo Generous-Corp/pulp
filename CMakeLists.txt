@@ -1333,20 +1333,6 @@ if(NOT ANDROID AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
     add_subdirectory(tools/mcp)
 endif()
 
-# Runtime reachability for the agent-facing offline abilities. The target's
-# only spawned products are this configure's CLI and MCP binaries.
-if(PULP_BUILD_TESTS AND TARGET pulp-cli AND TARGET pulp-mcp)
-    find_package(Python3 COMPONENTS Interpreter REQUIRED)
-    add_custom_target(pulp-test-controls-reachability)
-    pulp_test_spawns(pulp-test-controls-reachability pulp-cli pulp-mcp)
-    add_test(NAME controls-offline-reachability
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/controls_runtime_reachability.py"
-            --cli "$<TARGET_FILE:pulp-cli>" --mcp "$<TARGET_FILE:pulp-mcp>"
-            --root "${CMAKE_SOURCE_DIR}")
-    set_tests_properties(controls-offline-reachability PROPERTIES
-        LABELS "cli;mcp;controls" TIMEOUT 90)
-endif()
-
 # The Phase 15 aggregate exercises the real CLI and MCP binaries, so define it
 # only after both tool subdirectories have had a chance to create their targets.
 # CPU-only and embedded configurations intentionally omit this process-level

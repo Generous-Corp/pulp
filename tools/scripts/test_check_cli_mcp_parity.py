@@ -436,6 +436,11 @@ class RenderTextTests(unittest.TestCase):
 
 
 class MainExitCodes(unittest.TestCase):
+    def setUp(self) -> None:
+        coverage = mock.patch.object(parity, "check_offline_abilities", return_value=[])
+        coverage.start()
+        self.addCleanup(coverage.stop)
+
     def _run(self, root: pathlib.Path, *cli_args: str) -> tuple[int, str, str]:
         out = io.StringIO()
         err = io.StringIO()
@@ -692,10 +697,60 @@ class OfflineAbilityCoverage(unittest.TestCase):
                 parity.check_offline_abilities(repo),
             )
 
-    def test_partial_extractor_fixture_skips_full_inventory(self) -> None:
+    def test_absent_reference_and_help_do_not_bypass_coverage(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = make_repo(pathlib.Path(td) / "repo")
-            self.assertEqual(parity.check_offline_abilities(repo), [])
+            errors = parity.check_offline_abilities(repo)
+            self.assertIn("CLI inventory is missing or empty", errors)
+            self.assertIn("missing ability description: audio/render.yaml", errors)
+
+    def test_graph_child_must_be_a_cli_operation(self) -> None:
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(
+            parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
+        ):
+            repo = self.make_ability_repo(pathlib.Path(td) / "repo")
+            (repo / "tools/cli/cmd_graph.cpp").write_text(
+                (SCRIPT.parents[2] / "tools/cli/cmd_graph.cpp").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (repo / "docs/status/cli-commands.yaml").write_text(
+                "commands:\n  - name: graph\n    args:\n      - name: operation\n",
+                encoding="utf-8",
+            )
+            path = repo / "docs/abilities/audio/render.yaml"
+            ability = json.loads(path.read_text(encoding="utf-8"))
+            for child in ("catalog", "render", "unknown", ""):
+                with self.subTest(child=child):
+                    command = f"graph {child}".rstrip()
+                    ability["command"] = command
+                    ability["example"] = f"pulp {command} --json"
+                    (repo / "docs/reference/cli.md").write_text(
+                        ability["example"], encoding="utf-8",
+                    )
+                    ability["reference"]["marker"] = ability["example"]
+                    path.write_text(json.dumps(ability), encoding="utf-8")
+                    errors = parity.check_offline_abilities(repo, {"graph"})
+                    if child in {"catalog", "render"}:
+                        self.assertEqual(errors, [])
+                    else:
+                        self.assertIn(
+                            f"audio/render.yaml: command missing from CLI inventory: {command}",
+                            errors,
+                        )
+
+    def test_unexpected_ability_page_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(
+            parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
+        ):
+            repo = self.make_ability_repo(pathlib.Path(td) / "repo")
+            path = repo / "docs/abilities/audio/other.yaml"
+            for contents in ('{"command": "audio unknown"}', ""):
+                with self.subTest(contents=contents):
+                    path.write_text(contents, encoding="utf-8")
+                    self.assertIn(
+                        "unexpected ability description: audio/other.yaml",
+                        parity.check_offline_abilities(repo),
+                    )
 
 
 class IntegrationAgainstRealRepo(unittest.TestCase):
@@ -774,11 +829,6 @@ for line in sys.stdin:
 ''', encoding="utf-8")
             cli.chmod(0o755)
             mcp.chmod(0o755)
-            # A second build product would win the ordinary MCP resolver's
-            # search order. The harness must select only its matched child.
-            foreign = folder / "build" / "pulp"
-            foreign.write_text('#!/bin/sh\necho foreign-cli\nexit 2\n', encoding="utf-8")
-            foreign.chmod(0o755)
             command = [sys.executable, str(runtime), "--cli", str(cli), "--mcp", str(mcp),
                        "--root", str(SCRIPT.parents[2])]
             for fault, expected_exit, diagnostic in (

@@ -4,8 +4,8 @@ These descriptions give an agent an intent, a CLI example, the corresponding
 reference and help source, and the exact MCP and unified-control relationship.
 An MCP file tool does not confer a live-instance grant. The coverage check in
 `tools/scripts/check_cli_mcp_parity.py` verifies that each listed command has a
-description, a reference example, CLI help, and the stated MCP listing and
-dispatch when applicable.
+description, a reference example, CLI help, and the stated MCP listing.
+The `controls-offline-reachability` test exercises MCP dispatch through `tools/call`.
 
 | Intent | Description | Callable surface |
 |---|---|---|

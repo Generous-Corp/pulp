@@ -98,7 +98,7 @@ The coordinator and deterministic replay contract live in
 - Responding to a cli-plugin-sync hook reminder
 - Auditing CLI / plugin / docs consistency
 
-## Music drum hit
+## Offline command descriptions
 
 For agent-facing offline abilities, `check_cli_mcp_parity.py` checks the help,
 exact example, full command inventory, MCP listing and explicit CLI-only/live
@@ -111,6 +111,8 @@ entry that forwards to the configured binary so another build product cannot
 satisfy the MCP test.
 Keep a missing, empty or incomplete inventory and an empty explicit CLI source
 as failing static controls.
+
+## Music drum hit
 
 `pulp music drum hit` is a nested CLI verb in `tools/cli/cmd_music.cpp`, reached
 through the existing `music` entry in `tools/cli/pulp_cli.cpp`. Keep its exact

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the six documented offline CLI routes and their three MCP tools."""
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -89,7 +91,7 @@ def check_mcp_graph_render(response: dict) -> None:
 
 
 def stage_matched_cli(cli: Path, stage: Path, env: dict[str, str]) -> Path | None:
-    """Give MCP exactly one eligible child CLI, forwarding to the configured binary."""
+    """Stage one eligible CLI and record its invocations on POSIX."""
     entry = stage / "tools" / "cli" / ("pulp-cpp.exe" if os.name == "nt" else "pulp-cpp")
     entry.parent.mkdir(parents=True)
     if os.name == "nt":
