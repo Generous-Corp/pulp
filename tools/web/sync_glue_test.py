@@ -21,7 +21,7 @@ FILES = {
 def run_checker(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "tools/web/sync_glue.py", *args],
-        cwd=root, text=True, capture_output=True, check=False,
+        cwd=root, text=True, encoding="utf-8", capture_output=True, check=False,
     )
 
 
