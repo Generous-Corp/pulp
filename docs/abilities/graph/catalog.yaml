@@ -1,0 +1,11 @@
+{
+  "id": "graph.catalog",
+  "summary": "Read the registered offline graph node catalog.",
+  "intents": ["which graph nodes can I use", "list graph node types"],
+  "command": "graph catalog",
+  "example": "pulp graph catalog --json",
+  "help": {"path": "tools/cli/cmd_graph.cpp", "marker": "<catalog|inspect|validate|explain|render"},
+  "reference": {"path": "docs/reference/cli.md", "marker": "pulp graph catalog --json"},
+  "mcp": {"tool": "pulp_graph", "operation": "catalog", "scope": "Read the static graph catalog; no application Processor type is promised without an application-owned public catalog."},
+  "control": {"operation_id": null, "reason": "Static catalog discovery does not select a broker-owned live instance or request a control grant."}
+}

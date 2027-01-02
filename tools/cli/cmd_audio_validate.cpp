@@ -3,6 +3,7 @@
 // the existing `pulp audio` verbs are untouched.
 
 #include "cmd_audio_validate.hpp"
+#include "audio_cli_wav_input.hpp"
 #include "audio_loudness.hpp"
 #include "cli_fs_util.hpp"
 
@@ -468,34 +469,18 @@ int run_gate(const std::vector<std::string>& args) {
         std::cerr << "Error: gate requires a WAV file\n";
         return 1;
     }
-    // Keep the exact encoded bytes used for decoding: a later path replacement
-    // must not change the digest attached to this measurement. Float64 WAV can
-    // use twice the decoded float storage; allow bounded container metadata.
+    // The admission path supplies one bounded regular-file snapshot. Gate keeps
+    // its own format, measurement and digest policy over those exact bytes.
+    std::string acquisition_reason;
+    auto snapshot = pulp_cli_audio::read_wav_bytes(input.string(), acquisition_reason);
+    if (!snapshot)
+        return gate_unavailable(input, {}, acquisition_reason, json_output);
+    auto encoded = std::move(*snapshot);
     const auto limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
-    constexpr std::uint64_t kMaxContainerOverhead = 16ull * 1024u * 1024u;
-    const auto max_encoded_bytes = 2u * limits.max_output_bytes + kMaxContainerOverhead;
-    std::vector<std::uint8_t> encoded;
     std::optional<pulp::audio::AudioFileData> data;
-    std::string input_sha256;
+    const std::string input_sha256 =
+        json_output ? pulp::runtime::sha256_hex(encoded.data(), encoded.size()) : std::string{};
     try {
-        std::ifstream stream(input, std::ios::binary | std::ios::ate);
-        if (!stream)
-            return gate_unavailable(input, {}, "gate could not read the WAV file", json_output);
-        const auto size = static_cast<std::streamoff>(stream.tellg());
-        if (size <= 0 || static_cast<std::uint64_t>(size) > max_encoded_bytes ||
-            static_cast<std::uint64_t>(size) > std::numeric_limits<std::size_t>::max() ||
-            size > std::numeric_limits<std::streamsize>::max()) {
-            return gate_unavailable(
-                input, {}, "gate input is empty or exceeds the encoded WAV limit", json_output);
-        }
-        encoded.resize(static_cast<std::size_t>(size));
-        if (!stream.seekg(0) || !stream.read(reinterpret_cast<char*>(encoded.data()), size) ||
-            stream.peek() != std::char_traits<char>::eof() || stream.bad()) {
-            return gate_unavailable(input, {}, "gate could not read the complete WAV file",
-                                    json_output);
-        }
-        if (json_output)
-            input_sha256 = pulp::runtime::sha256_hex(encoded.data(), encoded.size());
         const auto layout = pulp::audio::walk_wave_layout(
             pulp::audio::WaveByteCursor::over(encoded.data(), encoded.size()));
         if (encoded.size() >= 8 && layout.riff_size > encoded.size() - 8)

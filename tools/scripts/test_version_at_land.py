@@ -1708,6 +1708,241 @@ class StandingBumpPrTest(unittest.TestCase):
         self.assertEqual(status, "pr-updated")
         self.assertNotEqual(self._tip(), carried)
 
+    def _merge_header_after_cut(self, *, fail_assignment=False):
+        cfg = replace(self._cfg(), writer_allowed_globs=CONFIG.writer_allowed_globs)
+        self._cfg = lambda: cfg
+        work = self.root / "header"
+        _git(self.origin, "clone", "-q", str(self.origin), str(work))
+        self._config(work)
+        script = work / val.CAPABILITY_SCRIPT
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("""
+import json, sys
+from pathlib import Path
+header = Path("core/runtime/include/pulp/api.hpp")
+record = Path("docs/status/agent-capabilities.json")
+inventory = 274 if "new_api" in header.read_text(encoding="utf-8") else 273
+if "--assign-pending" in sys.argv:
+    if Path("fail-assignment").exists():
+        sys.exit(1)
+    record.write_text(str(inventory), encoding="utf-8")
+value = int(record.read_text(encoding="utf-8"))
+state = "assigned" if value == inventory else "pending"
+if "--status" in sys.argv:
+    print(json.dumps({"inventory_version": {"state": state, "value": value},
+                      "manifest_revision": {"state": "assigned", "value": 103}}))
+elif "--require-assigned" in sys.argv:
+    sys.exit(int(state == "pending"))
+""", encoding="utf-8")
+        header = work / "core/runtime/include/pulp/api.hpp"
+        header.parent.mkdir(parents=True, exist_ok=True)
+        header.write_text("void api();\n", encoding="utf-8")
+        record = work / "docs/status/agent-capabilities.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text("273", encoding="utf-8")
+        _git(work, "add", "--", str(script), str(header), str(record))
+        _git(work, "commit", "-qm", "feat: expose public API")
+        _git(work, "push", "-q", "origin", "HEAD:main")
+        self.assertEqual(self._drain(_FakeGh())[0], "pr-opened")
+        tip = self._tip()
+        self.assertEqual(_git(self.origin, "rev-parse", f"{tip}^"), _git(work, "rev-parse", "HEAD"))
+        _git(work, "fetch", "-q", "origin", val.BUMP_BRANCH)
+        _git(work, "checkout", "-q", "--detach", tip)
+        self._check_assignment(work, 0)
+        _git(work, "checkout", "-qb", "header", "main")
+        header.write_text("void api();\nvoid new_api();\n", encoding="utf-8")
+        if fail_assignment:
+            (work / "fail-assignment").touch()
+            _git(work, "add", "fail-assignment")
+        _git(work, "commit", "-qam", "feat: extend public API")
+        _git(work, "checkout", "-q", "main")
+        _git(work, "merge", "-q", "--no-ff", "header", "-m", "Merge public API change")
+        _git(work, "push", "-q", "origin", "HEAD:main")
+        _git(work, "merge", "-q", "--no-ff", tip, "-m", "Preview standing bump")
+        self._check_assignment(work, 1)
+        return work, tip
+
+    def _check_assignment(self, work, expected):
+        result = subprocess.run([sys.executable, val.CAPABILITY_SCRIPT, "--require-assigned"],
+                                cwd=work, capture_output=True)
+        self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_header_merge_refreshes_assigned_bump_inside_window(self):
+        work, tip = self._merge_header_after_cut()
+        fake = _FakeGh(open_prs=1, covers=False)
+        status, _ = self._drain(fake, coalesce_window=120, now=self._tip_time() + 60)
+        self.assertEqual(status, "pr-updated")
+        self.assertNotEqual(self._tip(), tip)
+        _git(work, "fetch", "-q", "origin", val.BUMP_BRANCH)
+        _git(work, "checkout", "-q", "--detach", "FETCH_HEAD")
+        self._check_assignment(work, 0)
+        self.assertEqual(self._branch_cmake_version(val.BUMP_BRANCH), "0.2.0")
+
+    def _check_pending_assignment_repairs_dead_head_without_heal(self, **dead):
+        work, tip = self._merge_header_after_cut()
+        fake = _FakeGh(open_prs=1, covers=False, armed=False, **dead)
+        status, _ = self._drain(fake, heal_stale=False, coalesce_window=120,
+                                now=self._tip_time() + 60)
+        self.assertEqual(status, "pr-updated")
+        self.assertNotEqual(self._tip(), tip)
+        _git(work, "fetch", "-q", "origin", val.BUMP_BRANCH)
+        _git(work, "checkout", "-q", "--detach", "FETCH_HEAD")
+        self._check_assignment(work, 0)
+
+    def test_pending_assignment_repairs_ejected_head_without_heal(self):
+        self._check_pending_assignment_repairs_dead_head_without_heal(ejected=True)
+
+    def test_pending_assignment_repairs_hold_head_without_heal(self):
+        self._check_pending_assignment_repairs_dead_head_without_heal(hold=True)
+
+    def _edit_build_settings(self, work):
+        _git(work, "checkout", "-q", "--detach", "origin/main")
+        with (work / "CMakeLists.txt").open("a", encoding="utf-8") as out:
+            out.write("\n# Unrelated build setting\n")
+        _git(work, "commit", "-qam", "fix: update build settings")
+        _git(work, "push", "-q", "origin", "HEAD:main")
+
+    def test_assigned_head_survives_unrelated_cmake_edit(self):
+        work, _ = self._merge_header_after_cut()
+        fake = _FakeGh(open_prs=1, covers=False)
+        self.assertEqual(self._drain(fake)[0], "pr-updated")
+        assigned = self._tip()
+        self._edit_build_settings(work)
+        for dead in (False, True):
+            fake = _FakeGh(open_prs=1, covers=False, ejected=dead, armed=not dead)
+            status, _ = self._drain(fake, coalesce_window=120, now=self._tip_time() + 60)
+            self.assertEqual(status, "stale-defer" if dead else "standing-held")
+            self.assertEqual(self._tip(), assigned)
+
+    def test_failed_assignment_alone_keeps_tip(self):
+        work, tip = self._merge_header_after_cut(fail_assignment=True)
+        fake = _FakeGh(open_prs=1, covers=False, body=self._message(tip))
+        status, plan = self._drain(fake, coalesce_window=120, now=self._tip_time() + 60)
+        self.assertEqual(status, "pending-counters")
+        self.assertEqual(self._tip(), tip)
+        self.assertEqual(fake.body_writes(), 0)
+        with contextlib.chdir(work):
+            for flags in ([], ["--json"]):
+                with unittest.mock.patch.object(val, "apply_via_pr", return_value=(status, plan)), \
+                        contextlib.redirect_stdout(io.StringIO()) as out, \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(val.main(["--push", "--route", "pr", *flags]), 1)
+                self.assertIn("pending capability counters", err.getvalue())
+                if flags:
+                    self.assertEqual(json.loads(out.getvalue())["status"], status)
+
+    def test_unconfirmed_assignment_keeps_unrelated_edit_inside_window(self):
+        work, tip = self._merge_header_after_cut()
+        self._edit_build_settings(work)
+        fake = _FakeGh(open_prs=1, covers=False, body=self._message(tip))
+        with unittest.mock.patch.object(val, "_pending_capabilities", side_effect=[True, None]):
+            status, _ = self._drain(fake, coalesce_window=120, now=self._tip_time() + 60)
+        self.assertEqual(status, "pending-counters")
+        self.assertEqual(self._tip(), tip)
+        self.assertEqual(fake.body_writes(), 0)
+
+    def test_failed_assignment_release_now_keeps_current_head(self):
+        _, tip = self._merge_header_after_cut(fail_assignment=True)
+        fake = _FakeGh(open_prs=1, covers=False, body=self._message(tip))
+        status, _ = self._drain(fake, release_now=True, now=self._tip_time() + 60)
+        self.assertEqual(status, "pending-counters")
+        self.assertEqual(self._tip(), tip)
+
+    def test_failed_assignment_allows_changed_release_now(self):
+        self._check_failed_assignment_update(major=True, release_now=True)
+
+    def test_pending_counters_reconciles_stale_description(self):
+        _, tip = self._merge_header_after_cut(fail_assignment=True)
+        fake = _FakeGh(open_prs=1, covers=False, body="stale description")
+        status, _ = self._drain(fake, now=self._tip_time() + 60)
+        self.assertEqual(status, "pending-counters")
+        self.assertEqual(self._tip(), tip)
+        self.assertEqual(fake.body_writes(), 1)
+        self.assertEqual(val._marker_line(fake.body), val._marker_line(self._message(tip)))
+
+    def test_failed_assignment_allows_level_rise(self):
+        self._check_failed_assignment_update(major=True)
+
+    def test_failed_assignment_allows_due_dead_repair(self):
+        self._check_failed_assignment_update(dead=True)
+
+    def _check_failed_assignment_update(self, *, major=False, release_now=False, dead=False):
+        _, tip = self._merge_header_after_cut(fail_assignment=True)
+        if major:
+            self._land("major", "core/runtime/src/baz.cpp", "feat: breaking",
+                       "Version-Bump: sdk=major")
+        fake = _FakeGh(open_prs=1, covers=False, ejected=dead, armed=not dead)
+        status, _ = self._drain(fake, heal_stale=dead, release_now=release_now,
+                                coalesce_window=120, now=self._tip_time() + (7300 if dead else 60))
+        self.assertEqual(status, "pr-updated")
+        self.assertNotEqual(self._tip(), tip)
+        self.assertEqual(self._branch_cmake_version(val.BUMP_BRANCH), "1.0.0" if major else "0.2.0")
+
+    def test_missing_local_pr_object_waits_while_progressing(self):
+        fake = _FakeGh(open_prs=1, covers=False)
+        def missing(repo, *args, **kwargs):
+            if "headRefOid" in args:
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"headRefOid": "f" * 40}))
+            return fake(repo, *args, **kwargs)
+
+        self.assertEqual(self._drain(missing)[0], "stale-wait")
+        self.assertFalse(PrRouteTest._origin_has_branch(self, val.BUMP_BRANCH))
+
+    def test_real_manifest_status(self):
+        root = HERE.parents[1]
+        command = [sys.executable, val.CAPABILITY_SCRIPT, "--status"]
+        result = subprocess.run(command, cwd=root, capture_output=True, check=True,
+                                timeout=val.CAPABILITY_ASSIGN_TIMEOUT_SECS)
+        counters = json.loads(result.stdout)
+        expected = any(c["state"] == "pending" for c in counters.values())
+        with unittest.mock.patch.object(subprocess, "run", return_value=result) as run:
+            self.assertIs(val._pending_capabilities(root), expected)
+        self.assertEqual(run.call_args.args[0], command)
+
+    def test_incomplete_counter_status_cannot_trigger_refresh(self):
+        for status in ({}, {"inventory_version": {"value": 1, "state": "pending"}}):
+            reply = subprocess.CompletedProcess([], 0, stdout=json.dumps(status))
+            with unittest.mock.patch.object(subprocess, "run", return_value=reply):
+                self.assertIsNone(val._pending_capabilities(HERE.parents[1]))
+
+    def test_queued_during_rebuild_keeps_head_and_body(self):
+        _, tip = self._merge_header_after_cut()
+        fake = _FakeGh(open_prs=1, covers=False)
+        with unittest.mock.patch.object(val, "_bump_pr_liveness", side_effect=[
+                ("progressing", "pending"), ("queued", "the bump PR is in the merge queue")]):
+            self.assertEqual(self._drain(fake)[0], "stale-wait")
+        self.assertEqual(self._tip(), tip)
+        self.assertFalse(fake.did("api", "--method", "PATCH"))
+
+    def test_dead_or_red_during_rebuild_requires_heal_or_assignment(self):
+        self.assertEqual(self._drain(_FakeGh(open_prs=0))[0], "pr-opened")
+        tip = self._tip()
+        self._land("major", "core/runtime/src/baz.cpp", "feat: breaking",
+                   "Version-Bump: sdk=major")
+        for latest in ("dead", "red"):
+            fake = _FakeGh(open_prs=1, covers=False, body=self._message(tip))
+            with self.subTest(latest=latest), unittest.mock.patch.object(
+                    val, "_bump_pr_liveness", side_effect=[("progressing", "pending"),
+                                                          (latest, "new failure")]):
+                self.assertEqual(self._drain(fake, heal_stale=False, release_now=True)[0],
+                                 "stale-defer")
+            self.assertEqual(self._tip(), tip)
+
+    def test_queued_covering_head_keeps_its_description(self):
+        self.assertEqual(self._drain(_FakeGh())[0], "pr-opened")
+        for queued in (True, False):
+            fake = _FakeGh(open_prs=1, covers=True, in_queue=queued, body="older text")
+            self.assertEqual(self._drain(fake)[0], "pending")
+            self.assertEqual(fake.did("api", "--method", "PATCH"), not queued)
+
+    def test_unusable_head_or_failed_ancestry_is_unknown(self):
+        head = _git(self.clone, "rev-parse", "HEAD")
+        for oid in ("HEAD", head[:12], 123, "f" * len(head)):
+            reply = subprocess.CompletedProcess([], 0, stdout=json.dumps({"headRefOid": oid}))
+            with self.subTest(oid=oid), unittest.mock.patch.object(val, "_gh", return_value=reply):
+                tip = val._bump_pr_oid(self.clone, "1")
+                self.assertIsNone(val._bump_pr_covers(self.clone, tip, head))
+
     def test_a_capability_landing_leaves_a_head_without_an_assignment_held(self) -> None:
         """Control: the same landing cannot doom a bump that assigns no
         capability counter, so the window still spaces its updates."""

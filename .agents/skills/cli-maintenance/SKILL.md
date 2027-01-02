@@ -59,6 +59,11 @@ Only the list operation omits `file` in `pulp_audio_validate`.
 `gate` is a CLI-only discovery row. `pulp audio validate gate FILE [--json]`
 checks WAV format, audio data and outer chunks within the declared RIFF end;
 it does not judge descriptive metadata contents or bytes beyond that end.
+`pulp audio analyze FILE [--json]` is also CLI-only. It estimates key and tempo
+from one bounded, complete, finite WAV; JSON uses `pulp.audio.analysis.v1` and
+exit 2 with `available: false` when decoding or estimation is unavailable.
+Keep its file acquisition on the same opened regular-file snapshot as gate,
+and keep the migrated shellout target bound to its configured CLI binary.
 
 Keep the installed launcher and MCP version checks ahead of `audio render`
 and `audio validate` execution. Exercise the paired binaries with the
@@ -100,6 +105,20 @@ The coordinator and deterministic replay contract live in
 - Removing or renaming a command
 - Responding to a cli-plugin-sync hook reminder
 - Auditing CLI / plugin / docs consistency
+
+## Offline command descriptions
+
+For agent-facing offline abilities, `check_cli_mcp_parity.py` checks the help,
+exact example, full command inventory, MCP listing and explicit CLI-only/live
+control rulings. The separate `controls-offline-reachability` runtime test calls
+the configured CLI and MCP binaries, including a pathless graph catalog call
+through `tools/call`; source text alone cannot establish an enabled route.
+For graph render, use a valid `audio_in` graph without an input WAV and assert
+the render-specific `missing_input` code on both surfaces. Stage one child CLI
+entry that forwards to the configured binary so another build product cannot
+satisfy the MCP test.
+Keep a missing, empty or incomplete inventory and an empty explicit CLI source
+as failing static controls.
 
 ## Music drum hit
 

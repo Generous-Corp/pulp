@@ -8506,7 +8506,7 @@
         },
         "offline_timeline_cli": {
           "disposition": "exposed",
-          "rationale": "pulp render --tail-frames <n> renders n frames after the sequence ends, so a ringing delay, reverb, or release is captured instead of cut. Zero stays the default, so an unflagged render keeps the length it has always produced.",
+          "rationale": "pulp render --tail-frames <n> renders n frames after the sequence ends, so a ringing delay, reverb, or release is captured instead of cut. Zero stays the default, so an unflagged render keeps the length it has always produced. Its CLI shell-out cases run in a dedicated target bound to the configured pulp-cli and fail when that binary is missing; the former passing skip paths are removed.",
           "evidence": [
             {
               "kind": "cli_definition",
@@ -8527,7 +8527,15 @@
               "kind": "test",
               "path": "test/test_cli_timeline_render_shellout.cpp",
               "needles": [
-                "pulp render rejects a tail option with no value"
+                "pulp render rejects a tail option with no value",
+                "require_migrated_cli();"
+              ]
+            },
+            {
+              "kind": "test",
+              "path": "test/cmake/cli_tests.cmake",
+              "needles": [
+                "pulp-test-cli-timeline-render"
               ]
             }
           ],

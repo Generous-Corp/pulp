@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "comment": "Per-file count of text I/O calls without encoding=. Only ever lowered; regenerate with text_encoding_lint.py --write.",
-  "total": 3988,
+  "total": 3984,
   "files": {
     "test/cmake/test_forge_catalog_install.py": 22,
     "test/harness/test_canvas2d_adapter.py": 1,
@@ -499,7 +499,6 @@
     "tools/scripts/changed_surface_inventory.py": 8,
     "tools/scripts/changed_surface_script_families.py": 1,
     "tools/scripts/check_bundle_architectures.py": 2,
-    "tools/scripts/check_cli_mcp_parity.py": 4,
     "tools/scripts/check_headers_selfcontained.py": 4,
     "tools/scripts/check_installed_rpaths.py": 1,
     "tools/scripts/check_skip_not_pass.py": 2,
