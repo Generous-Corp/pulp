@@ -79,13 +79,10 @@ impl SemverCompat {
             .or_else(|| s.strip_prefix('V'))
             .unwrap_or(s);
         if let Some(caps) = triple_re().captures(body) {
-            // SAFETY: the regex guarantees three decimal-digit groups
-            // of at most 10 digits each, comfortably within u32 for
-            // every realistic version. The `.unwrap_or(0)` is defense
-            // in depth.
-            let major = caps[1].parse().unwrap_or(0);
-            let minor = caps[2].parse().unwrap_or(0);
-            let patch = caps[3].parse().unwrap_or(0);
+            let (Ok(major), Ok(minor), Ok(patch)) =
+                (caps[1].parse(), caps[2].parse(), caps[3].parse()) else {
+                return Self { raw: s.to_owned(), ..Self::default() };
+            };
             Self {
                 raw: s.to_owned(),
                 comparable: true,

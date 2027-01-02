@@ -140,7 +140,7 @@ pub fn analyze(inputs: &Inputs<'_>) -> Vec<Finding> {
             severity: Severity::Warn,
             message: format!(
                 "Project requires CLI >= v{} but installed CLI is v{}{UPGRADE_ADVICE}",
-                inputs.project_cli_min.raw, inputs.cli.raw
+                inputs.project_cli_min.bare(), inputs.cli.bare()
             ),
         });
     }
@@ -154,7 +154,7 @@ pub fn analyze(inputs: &Inputs<'_>) -> Vec<Finding> {
             severity: Severity::Warn,
             message: format!(
                 "Claude plugin requires CLI >= v{} but installed CLI is v{}{UPGRADE_ADVICE}",
-                inputs.plugin_min_cli.raw, inputs.cli.raw
+                inputs.plugin_min_cli.bare(), inputs.cli.bare()
             ),
         });
     }
@@ -166,7 +166,7 @@ pub fn analyze(inputs: &Inputs<'_>) -> Vec<Finding> {
                 severity: Severity::Warn,
                 message: format!(
                     "Project SDK is v{} but installed CLI is v{}{UPGRADE_ADVICE}",
-                    inputs.project_sdk.raw, inputs.cli.raw
+                    inputs.project_sdk.bare(), inputs.cli.bare()
                 ),
             });
         } else {
@@ -174,7 +174,7 @@ pub fn analyze(inputs: &Inputs<'_>) -> Vec<Finding> {
                 severity: Severity::Info,
                 message: format!(
                     "CLI v{} is compatible with project SDK v{}",
-                    inputs.cli.raw, inputs.project_sdk.raw
+                    inputs.cli.bare(), inputs.project_sdk.bare()
                 ),
             });
         }
@@ -210,7 +210,7 @@ pub fn analyze(inputs: &Inputs<'_>) -> Vec<Finding> {
                 severity: Severity::Warn,
                 message: format!(
                     "Project '{}' requires CLI >= v{} but installed CLI is v{}{UPGRADE_ADVICE}",
-                    label, p.cli_min.raw, inputs.cli.raw
+                    label, p.cli_min.bare(), inputs.cli.bare()
                 ),
             });
         }
@@ -222,7 +222,7 @@ pub fn analyze(inputs: &Inputs<'_>) -> Vec<Finding> {
                 severity: Severity::Warn,
                 message: format!(
                     "Project '{}' SDK is v{} but installed CLI is v{}{UPGRADE_ADVICE}",
-                    label, p.sdk.raw, inputs.cli.raw
+                    label, p.sdk.bare(), inputs.cli.bare()
                 ),
             });
         }

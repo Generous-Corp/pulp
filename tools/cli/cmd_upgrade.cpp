@@ -9,7 +9,12 @@
 
 #include <pulp/platform/win32_sane.hpp>
 
+#include <algorithm>
+#include <cstdint>
 #include <iostream>
+#include <regex>
+#include <sstream>
+#include <charconv>
 #include <optional>
 #include <string>
 #include <vector>
@@ -85,13 +90,65 @@ fs::path update_cache_path() {
 
 namespace {
 
+std::optional<std::vector<std::string>> release_parts(std::string& version) {
+    if (!version.empty() && (version.front() == 'v' || version.front() == 'V'))
+        version.erase(0, 1);
+    static const std::regex shape(
+        R"(^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$)");
+    std::smatch match;
+    if (!std::regex_match(version, match, shape))
+        return std::nullopt;
+    std::vector<std::string> parts;
+    for (int i = 1; i <= 3; ++i) {
+        const auto text = match[i].str();
+        uint64_t value;
+        if (std::from_chars(text.data(), text.data() + text.size(), value).ec != std::errc{})
+            return std::nullopt;
+        parts.push_back(text);
+    }
+    std::istringstream pre(match[5].str());
+    for (std::string part; std::getline(pre, part, '.');) {
+        if (part.size() > 1 && part.front() == '0' &&
+            part.find_first_not_of("0123456789") == std::string::npos)
+            return std::nullopt;
+        parts.push_back(part);
+    }
+    return parts;
+}
+
+bool release_is_newer(std::string installed, std::string latest) {
+    const auto a = release_parts(installed), b = release_parts(latest);
+    if (!a || !b || (a->size() == 4 && (*a)[3] == "dev"))
+        return false;
+    for (size_t i = 0; i < std::min(a->size(), b->size()); ++i) {
+        if ((*a)[i] == (*b)[i])
+            continue;
+        const bool an = (*a)[i].find_first_not_of("0123456789") == std::string::npos;
+        const bool bn = (*b)[i].find_first_not_of("0123456789") == std::string::npos;
+        if (an != bn)
+            return an;
+        if (an && (*a)[i].size() != (*b)[i].size())
+            return (*a)[i].size() < (*b)[i].size();
+        return (*a)[i] < (*b)[i];
+    }
+    if (a->size() == b->size())
+        return false;
+    if (a->size() == 3 || b->size() == 3)
+        return b->size() == 3;
+    return a->size() < b->size();
+}
+
 int report_native_version(bool json, const std::string& from, const std::string& to) {
     const bool disabled = updates_disabled();
     const auto path = update_cache_path();
     const auto cache =
         disabled || !to.empty() || path.empty() ? std::nullopt : uc::read_cache_file(path);
     const std::string installed = from.empty() ? PULP_SDK_VERSION : from;
-    const auto latest = disabled ? std::string{} : cache ? cache->latest_version : to;
+    auto latest = disabled ? std::string{} : cache ? cache->latest_version : to;
+    if (!latest.empty() && !release_parts(latest)) {
+        std::cerr << "pulp upgrade: invalid cached release version\n";
+        return 2;
+    }
     const auto url = cache ? cache->release_notes_url : std::string{};
     if (json) {
         using pulp::cli::json_string;
@@ -101,7 +158,7 @@ int report_native_version(bool json, const std::string& from, const std::string&
                                               : "empty";
         std::cout << "{\"installed\":" << json_string(installed)
                   << ",\"latest\":" << json_string(latest) << ",\"is_newer\":"
-                  << (!latest.empty() && uc::is_newer(installed, latest) ? "true" : "false")
+                  << (!latest.empty() && release_is_newer(installed, latest) ? "true" : "false")
                   << ",\"release_notes_url\":" << json_string(url)
                   << ",\"source\":" << json_string(source) << "}\n";
     } else {
@@ -209,9 +266,8 @@ int cmd_upgrade(const std::vector<std::string>& args) {
         std::cerr << "pulp upgrade: use a separate --install command with one --to X.Y.Z target\n";
         return 2;
     }
-    if ((!to_override.empty() && !pulp::cli::pulp_release_version_is_well_formed(to_override)) ||
-        (!from_override.empty() &&
-         !pulp::cli::pulp_release_version_is_well_formed(from_override))) {
+    if ((!to_override.empty() && !release_parts(to_override)) ||
+        (!from_override.empty() && !release_parts(from_override))) {
         std::cerr << "pulp upgrade: expected a release version (X.Y.Z)\n";
         return 2;
     }

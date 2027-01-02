@@ -789,3 +789,27 @@ TEST_CASE("render_report_json escapes strings and control characters",
     REQUIRE(out.find("/tmp/project\\\"with_chars\\nwith-tab\\t") != std::string::npos);
     REQUIRE(out.find("Quoted \\\"Project\\\"\\\\Name\\nTail") != std::string::npos);
 }
+
+TEST_CASE("prefixed pins keep raw JSON and display one prefix", "[cli][version-diag]") {
+    for (const auto* pin : {"4294967296.0.0", "0.4294967296.0", "0.0.4294967296"}) {
+        CHECK_NOTHROW(parse_semver(pin));
+        CHECK_FALSE(parse_semver(pin).comparable);
+    }
+    VersionReport report;
+    report.cli = parse_semver("v1.0.0");
+    report.project_sdk = parse_semver("V99.3.0");
+    report.project_cli_min = parse_semver("V99.3.0");
+    std::ostringstream json;
+    auto* previous = std::cout.rdbuf(json.rdbuf());
+    render_report_json(report);
+    std::cout.rdbuf(previous);
+    CHECK(json.str().find("V99.3.0") != std::string::npos);
+    CHECK(json.str().find("v99.3.0") != std::string::npos);
+    CHECK(json.str().find("vV") == std::string::npos);
+    std::ostringstream text;
+    previous = std::cout.rdbuf(text.rdbuf());
+    render_report(report);
+    std::cout.rdbuf(previous);
+    CHECK(text.str().find("v99.3.0") != std::string::npos);
+    CHECK(text.str().find("vV") == std::string::npos);
+}

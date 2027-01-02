@@ -704,17 +704,13 @@ bool enforce_project_cli_compatibility(const fs::path& project_root,
     if (allow_unsupported_sdk || project_root.empty()) return true;
 
     namespace vd = pulp::cli::version_diag;
-    const auto bare = [](std::string value) {
-        if (!value.empty() && (value.front() == 'v' || value.front() == 'V'))
-            value.erase(0, 1);
-        return value;
-    };
     const auto cli = vd::parse_semver(PULP_SDK_VERSION);
     const auto raw_sdk = read_raw_sdk_version(project_root);
     const auto sdk = read_sdk_version(project_root);
     auto project_cli_min = vd::read_project_cli_min_version(project_root);
     for (const auto& [key, raw, valid] :
-         {std::tuple{"sdk_version", raw_sdk, pulp::cli::pulp_release_version_is_well_formed(sdk)},
+         {std::tuple{"sdk_version", raw_sdk,
+                     is_floating_sdk(project_root) || vd::parse_semver(raw_sdk).comparable},
           std::tuple{"cli_min_version", project_cli_min.raw, project_cli_min.comparable}}) {
         if (!raw.empty() && !valid) {
             std::cerr << "Error: " << command_name << " blocked: invalid " << key
@@ -722,14 +718,12 @@ bool enforce_project_cli_compatibility(const fs::path& project_root,
             return false;
         }
     }
-    project_cli_min.raw = bare(project_cli_min.raw);
     const auto project_sdk = vd::parse_semver(sdk);
     auto preflight = vd::analyze_execution_preflight(cli, project_sdk, project_cli_min);
     if (preflight.supported) return true;
 
     auto format_semver = [](const vd::Semver& value) {
-        return value.raw.empty() ? std::string("(unknown)")
-                                 : "v" + value.raw;
+        return value.raw.empty() ? std::string("(unknown)") : "v" + value.bare();
     };
 
     std::cerr << "Error: " << command_name
@@ -746,7 +740,7 @@ bool enforce_project_cli_compatibility(const fs::path& project_root,
         std::cerr << "  - " << blocker << "\n";
     }
     std::cerr << "\n";
-    const auto& minimum = preflight.required_cli.raw;
+    const auto minimum = preflight.required_cli.bare();
     std::cerr << "With the Rust launcher, run `pulp upgrade --check-only`. "
               << "If it reports " << minimum << ", run `pulp upgrade --install --to " << minimum
               << "` and retry. If it reports a newer release, use that version.\n";

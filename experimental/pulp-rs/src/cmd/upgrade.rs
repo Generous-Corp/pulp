@@ -56,7 +56,7 @@ use serde_json::{json, Value};
 
 use crate::error::{CliError, Result};
 use crate::parse::SemverCompat;
-use crate::update::{self, is_cache_stale, is_newer, now_epoch_sec, Fetcher};
+use crate::update::{self, is_cache_stale, release_is_newer as is_newer, now_epoch_sec, Fetcher};
 
 /// Default GitHub owner/repo for the release feed. Matches the
 /// `PULP_GITHUB_REPO` macro in the C++ CLI.
@@ -210,16 +210,17 @@ fn do_check_only<F: Fetcher>(
     discover(args, fetcher, out, None)
 }
 
-// Reports use the native CLI's triple-only comparison. During installation,
-// order release candidates as well, ignoring build metadata and exempting -dev.
-fn is_install_downgrade(running: &str, target: &str) -> bool {
-    let parse = |s: &str| semver::Version::parse(s.strip_prefix(['v', 'V']).unwrap_or(s));
-    let (Ok(current), Ok(candidate)) = (parse(running), parse(target)) else {
-        return is_newer(target, running);
-    };
-    current.pre.as_str() != "dev"
-        && candidate.pre.as_str() != "dev"
-        && candidate.cmp_precedence(&current).is_lt()
+fn check_implicit_target(running: &str, target: &str) -> Result<()> {
+    let candidate = update::release_version(target)?;
+    let current = update::release_version(running).map_err(|_| CliError::Other(format!(
+        "unknown running launcher version {running:?}. Choose an explicit release with `pulp upgrade --install --to {target}`."
+    )))?;
+    if current.pre.as_str() != "dev" && candidate.cmp_precedence(&current).is_lt() {
+        return Err(CliError::Other(format!(
+            "release {target} is older than the running launcher {running}. To choose that older release, run `pulp upgrade --install --to {target}`."
+        )));
+    }
+    Ok(())
 }
 
 fn discover<F: Fetcher>(
@@ -245,7 +246,7 @@ fn discover<F: Fetcher>(
     // are discoverable immediately. Also refresh impossible cache
     // states, e.g. "latest" older than the running binary.
     let now = now_epoch_sec();
-    let has_target_override = args.to_override.as_deref().is_some_and(|v| !v.is_empty());
+    let has_target_override = args.to_override.is_some();
     let cache_behind_installed =
         !previous.latest_version.is_empty() && is_newer(&previous.latest_version, &installed);
     let should_refresh = !has_target_override
@@ -260,7 +261,7 @@ fn discover<F: Fetcher>(
         next.last_check_epoch_sec = now;
         match fetcher.fetch_latest_release(&owner_repo) {
             Ok(r) => {
-                next.latest_version = r.latest_version;
+                next.latest_version = update::release_version(&r.latest_version)?.to_string();
                 next.release_notes_url = r.release_notes_url;
                 (next, "fetch")
             }
@@ -290,28 +291,16 @@ fn discover<F: Fetcher>(
         .clone()
         .unwrap_or_else(|| cache_entry.latest_version.clone());
 
-    // Use the launcher's build identity even with --from or PULP_RS_CLI_VERSION.
+    let latest = update::release_version(&latest)?.to_string();
     if let Some(running) = install_version.filter(|_| !has_target_override) {
-        if is_install_downgrade(running, &latest) {
-            return Err(CliError::Other(format!(
-                "release {latest} is older than the running launcher {running}. \
-                 To choose that older release, run `pulp upgrade --install --to {latest}`."
-            )));
-        }
+        check_implicit_target(running, &latest)?;
     }
-
-    // Preserve the refresh timestamp even on a TTL fallback. A refused
-    // install must leave both the cache and the installation untouched.
-    if should_refresh {
+    // Failed TTL refreshes retain the check-only backoff. Installs publish
+    // their cache only after the replacement succeeds.
+    if should_refresh && install_version.is_none() {
         if let Some(ref path) = cache_path_opt {
             let _ = update::write_cache(path, &cache_entry);
         }
-    }
-
-    if latest.is_empty() {
-        return Err(CliError::Other(
-            "could not determine latest version (empty cache and fetch failed)".to_owned(),
-        ));
     }
 
     let newer = is_newer(&installed, &latest);
@@ -428,6 +417,12 @@ fn install_at<F: Fetcher>(
     let broker_config = verified_broker_config(&plan, &archive)?;
 
     let (report, broker_install) = crate::install::install_with_broker(&plan, &archive, || {
+        if args.to_override.is_none() {
+            let current = release_set::installed_version(&plan.self_path)?;
+            check_implicit_target(&current, &target)?;
+        }
+        Ok(())
+    }, || {
         let Some(broker_config) = broker_config else {
             return crate::install::ControlBrokerInstall::NotPresent;
         };
@@ -963,16 +958,31 @@ mod tests {
             ("V1.311.0+local", "v1.310.0", true),
             ("1.311.0+local", "1.311.0+ci", false),
             ("1.311.0-dev", "1.310.0", false),
-            ("1.311.0", "1.310.0-dev", false),
-            ("unknown", "1.310.0", false),
+            ("1.311.0", "1.310.0-dev", true),
+            ("unknown", "1.310.0", true),
         ] {
             let fake = OkFetcher::new(target, "");
             let selected = discover(&install, &fake, &mut Vec::new(), Some(running));
             if refuse {
-                assert!(selected.unwrap_err().to_string().contains("older than"));
+                assert!(selected.unwrap_err().to_string().contains("--install --to"));
             } else {
-                assert_eq!(selected.unwrap(), target);
+                assert_eq!(selected.unwrap(), target.strip_prefix(['v', 'V']).unwrap_or(target));
             }
+        }
+    }
+
+    #[test]
+    fn check_only_orders_release_candidates_and_caches_valid_discovery() {
+        let (_home, _g) = isolated_env();
+        for (from, to, newer) in [("1.311.0-rc.1", "V1.311.0", true),
+            ("1.311.0-rc.2", "1.311.0-rc.10", true), ("1.311.0", "1.311.0-rc.1", false)] {
+            let args = UpgradeArgs { check_only: true, json: true, force_refresh: true,
+                from_override: Some(from.into()), ..Default::default() };
+            let mut out = Vec::new();
+            do_check_only(&args, &OkFetcher::new(to, ""), &mut out).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&out).unwrap()["is_newer"], newer);
+            assert_eq!(update::read_cache(&update::cache_path().unwrap()).unwrap().unwrap().latest_version,
+                to.strip_prefix('V').unwrap_or(to));
         }
     }
 
@@ -982,60 +992,65 @@ mod tests {
         use std::fs;
         use std::os::unix::fs::PermissionsExt;
         let running = crate::build_info::baked_cli_version();
-        let version = semver::Version::parse(running.trim_start_matches(['v', 'V'])).unwrap();
+        let version = update::release_version(running).unwrap();
         let newer = format!("{}.0.0", version.major + 1);
-        let older = "0.0.0";
         let protect = version.pre.as_str() != "dev";
-        for (target, from, reported, pin, refuse) in [
-            (older, None, None, false, protect),
-            (older, Some(older), None, false, protect),
-            (older, None, Some(older), false, protect),
-            (newer.as_str(), None, None, false, false),
-            (running, None, None, false, false),
-            (older, None, None, true, false),
+        for (target, pin, destination, complete, refuse) in [
+            ("0.0.0", false, running, true, protect),
+            (newer.as_str(), false, running, true, false),
+            (running, false, running, true, false),
+            ("0.0.0", true, running, true, false),
+            ("v1.311.0", true, running, true, false),
+            ("V1.311.0", true, running, true, false),
+            ("vv1.311.0", true, running, true, true),
+            ("", false, running, true, true),
+            ("garbage", false, running, true, true),
+            ("vv1.311.0", false, running, true, true),
+            (newer.as_str(), false, running, false, true),
+            (newer.as_str(), false, "9999.0.0", true, true),
+            (newer.as_str(), false, "unknown", true, true),
+            ("1.311.0", true, "9999.0.0", true, false),
         ] {
-            let home = tempfile::tempdir().unwrap();
+            let (home, _g) = isolated_env();
             let incoming = tempfile::tempdir().unwrap();
-            let archive = incoming.path().to_str().unwrap();
-            let _env = crate::test_support::EnvVarGuard::set_many(&[
-                ("PULP_HOME", Some(home.path().to_str().unwrap())),
-                ("PULP_RS_CLI_VERSION", reported),
-                ("PULP_UPGRADE_INSTALL_TARBALL_DIR", Some(archive)),
-            ]);
-            let tools = [
-                ("pulp", ""),
-                ("pulp-cpp", "Pulp SDK version: "),
-                ("pulp-mcp", "pulp-mcp "),
-            ];
+            std::env::set_var("PULP_UPGRADE_INSTALL_TARBALL_DIR", incoming.path());
+            std::env::set_var("PULP_RS_CLI_VERSION", "0.0.0");
+            let tools = [("pulp", ""), ("pulp-cpp", "Pulp SDK version: "), ("pulp-mcp", "pulp-mcp ")];
+            let bare = target.strip_prefix(['v', 'V']).unwrap_or(target);
             for (name, prefix) in tools {
-                fs::write(home.path().join(name), "keep").unwrap();
-                let path = incoming.path().join(name);
-                fs::write(&path, format!("#!/bin/sh\necho '{prefix}{target}'\n")).unwrap();
-                fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+                for (dir, value) in [(home.path(), destination), (incoming.path(), bare)] {
+                    let path = dir.join(name);
+                    fs::write(&path, format!("#!/bin/sh\necho '{prefix}{value}'\n")).unwrap();
+                    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+                }
             }
+            if !complete { fs::remove_file(incoming.path().join("pulp-mcp")).unwrap(); }
+            let path = update::cache_path().unwrap();
+            let old = update::CacheEntry { latest_version: "0.0.1".into(), ..Default::default() };
+            update::write_cache(&path, &old).unwrap();
+            let before = fs::read(&path).unwrap();
+            let launcher = home.path().join("pulp");
+            let original = fs::read(&launcher).unwrap();
             let args = UpgradeArgs {
                 install: true,
-                from_override: from.map(str::to_owned),
+                from_override: Some("0.0.0".into()),
                 to_override: pin.then(|| target.to_owned()),
                 ..Default::default()
             };
-            let fake = OkFetcher::new(target, "");
-            let mut out = Vec::new();
-            let result = install_at(&args, &fake, &mut out, Some(home.path().join("pulp")));
-            assert_eq!(fake.calls.get(), u32::from(!pin));
+            let result = install_at(&args, &OkFetcher::new(target, ""), &mut Vec::new(), Some(launcher.clone()));
+            assert_eq!(result.is_err(), refuse, "{target} {destination} {result:?}");
             if refuse {
-                let err = result.unwrap_err().to_string();
-                assert!(err.contains(running), "{err}");
-                assert!(err.contains("--install --to 0.0.0"), "{err}");
-                assert!(out.is_empty());
-                assert_eq!(fs::read_dir(home.path()).unwrap().count(), tools.len());
+                assert_eq!(fs::read(&path).unwrap(), before);
+                assert_eq!(fs::read(&launcher).unwrap(), original);
+                assert!(!home.path().join(".pulp-upgrade.lock").exists());
             } else {
-                result.unwrap();
+                assert_eq!(fs::read(&launcher).unwrap(), fs::read(incoming.path().join("pulp")).unwrap());
+                assert!(update::read_cache(&path).unwrap().unwrap().last_check_epoch_sec > 0);
             }
-            for (name, _) in tools {
-                let actual = fs::read(home.path().join(name)).unwrap();
-                let payload = fs::read(incoming.path().join(name)).unwrap();
-                assert_eq!(actual, if refuse { b"keep".to_vec() } else { payload });
+            for (name, prefix) in tools {
+                let expected = if refuse { format!("#!/bin/sh\necho '{prefix}{destination}'\n").into_bytes() }
+                    else { fs::read(incoming.path().join(name)).unwrap() };
+                assert_eq!(fs::read(home.path().join(name)).unwrap(), expected);
             }
         }
     }
@@ -1167,7 +1182,7 @@ mod tests {
         let err = do_check_only(&UpgradeArgs::default(), &fake, &mut Vec::new()).unwrap_err();
         assert!(err
             .to_string()
-            .contains("could not determine latest version"));
+            .contains("invalid release version"));
     }
 
     #[test]

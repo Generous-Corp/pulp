@@ -268,17 +268,22 @@ pub fn parse_release_response(body: &str) -> Result<FetchResult> {
         .unwrap_or_default()
         .to_owned();
     Ok(FetchResult {
-        latest_version: normalise_tag(tag),
+        latest_version: release_version(tag)?.to_string(),
         release_notes_url: html_url,
     })
 }
 
-/// Strip a leading `v` / `V` from a release tag.
-fn normalise_tag(tag: &str) -> String {
-    tag.strip_prefix('v')
-        .or_else(|| tag.strip_prefix('V'))
-        .unwrap_or(tag)
-        .to_owned()
+/// Parse one optional tag prefix and reject invalid release identities.
+pub(crate) fn release_version(tag: &str) -> Result<semver::Version> {
+    semver::Version::parse(tag.strip_prefix(['v', 'V']).unwrap_or(tag))
+        .map_err(|_| CliError::Other(format!("invalid release version: {tag:?} (expected X.Y.Z)")))
+}
+
+pub(crate) fn release_is_newer(installed: &str, latest: &str) -> bool {
+    match (release_version(installed), release_version(latest)) {
+        (Ok(a), Ok(b)) => a.pre.as_str() != "dev" && b.cmp_precedence(&a).is_gt(),
+        _ => false,
+    }
 }
 
 /// Merge a [`FetchResult`] into `previous`.
@@ -411,6 +416,16 @@ mod tests {
     fn parse_release_response_rejects_malformed_json() {
         let err = parse_release_response("not json").unwrap_err();
         assert!(err.to_string().contains("could not parse"));
+    }
+
+    #[test]
+    fn release_tags_require_one_valid_identity() {
+        for tag in ["", "vv1.2.3", "unknown", "18446744073709551616.0.0"] {
+            assert!(parse_release_response(&serde_json::json!({"tag_name": tag}).to_string()).is_err());
+        }
+        for tag in ["1.2.3", "v1.2.3", "V1.2.3"] {
+            assert_eq!(parse_release_response(&serde_json::json!({"tag_name": tag}).to_string()).unwrap().latest_version, "1.2.3");
+        }
     }
 
     #[test]

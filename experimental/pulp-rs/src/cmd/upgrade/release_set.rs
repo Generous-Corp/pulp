@@ -126,6 +126,14 @@ fn probe(tool: &Path, flag: &str, home: &Path, timeout: Duration) -> io::Result<
     })
 }
 
+pub(super) fn installed_version(path: &Path) -> Result<String> {
+    let scratch = Scratch::new()?;
+    let home = std::path::absolute(scratch.path()).map_err(|e| CliError::io(scratch.path(), e))?;
+    probe(path, "--version", &home, Duration::from_secs(30))
+        .map(|reply| reply.lines().next().unwrap_or_default().to_owned())
+        .map_err(|e| CliError::Other(format!("cannot read destination launcher version: {e}. Choose an explicit release with `pulp upgrade --install --to X.Y.Z`.")))
+}
+
 pub(super) fn check(archive: &ExtractedArchive, version: &str) -> Result<()> {
     let reject = |tool: &str, why: &str| {
         CliError::Other(format!(

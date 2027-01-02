@@ -25,7 +25,11 @@ TEST_CASE("pulp build refuses unsatisfied or invalid project pins", "[cli][upgra
           std::pair{"sdk_version = \"v99.2.3\"\ncli_min_version = \"V99.3.0\"", "--to 99.3.0"},
           std::pair{"sdk_version = \"V99.3.0\"\ncli_min_version = \"v99.2.3\"", "--to 99.3.0"},
           std::pair{R"(sdk_version = "vv99.2.3")", "invalid sdk_version"},
-          std::pair{R"(cli_min_version = "bad")", "invalid cli_min_version"}}) {
+          std::pair{R"(cli_min_version = "bad")", "invalid cli_min_version"},
+          std::pair{R"(sdk_version = "4294967296.0.0")", "invalid sdk_version"},
+          std::pair{R"(cli_min_version = "4294967296.0.0")", "invalid cli_min_version"},
+          std::pair{R"(sdk_version = "0.4294967296.0")", "invalid sdk_version"},
+          std::pair{R"(cli_min_version = "0.0.4294967296")", "invalid cli_min_version"}}) {
         CAPTURE(pins);
         write_text(temp.path / "pulp.toml", std::string("[pulp]\n") + pins + "\n");
         const auto result = run_migrated_cli_in_directory(temp.path, {"build"});
@@ -124,6 +128,17 @@ TEST_CASE("native upgrade reports cached versions and leaves pending upgrades al
     inspect({"--check-only"}, "cache", sdk);
     inspect({}, "cache", sdk);
     inspect({"--to", "0.77.0"}, "override", "0.77.0");
+    inspect({"--to", "V0.77.0"}, "override", "0.77.0");
+    for (const auto& [from, to, newer] : {std::tuple{"v1.311.0-rc.1", "V1.311.0", true},
+                                          std::tuple{"1.311.0-rc.2", "1.311.0-rc.10", true},
+                                          std::tuple{"1.311.0", "1.311.0-rc.1", false}}) {
+        const auto r =
+            exec(native.string(), {"upgrade", "--json", "--from", from, "--to", to}, 30000);
+        CHECK(r.exit_code == 0);
+        CHECK(r.stdout_output.find(newer ? "\"is_newer\":true" : "\"is_newer\":false") !=
+              std::string::npos);
+    }
+    CHECK(exec(native.string(), {"upgrade", "--to", "vv1.2.3"}, 30000).exit_code == 2);
     for (const auto& args :
          std::vector<std::vector<std::string>>{{"upgrade"}, {"upgrade", "--check-only"}}) {
         const auto reply = exec(native.string(), args, 30000);
@@ -138,11 +153,29 @@ TEST_CASE("native upgrade reports cached versions and leaves pending upgrades al
     fs::remove(cache_path);
     inspect({}, "empty", "");
     CHECK_FALSE(fs::exists(cache_path));
+    CHECK_FALSE(fs::exists(temp.path / "downloads"));
     CHECK(read_file(marker) == pending);
     CHECK(read_file(backup) == "untouched");
     disabled.set("1");
-    CHECK(exec(native.string(), {"version", "check"}, 30000).exit_code == 1);
+    const auto cleanup = exec(native.string(), {"version", "check"}, 30000);
+    CHECK(cleanup.exit_code == 1);
+    CHECK(cleanup.stderr_output.find(sdk) != std::string::npos);
     CHECK_FALSE(fs::exists(marker));
     CHECK_FALSE(fs::exists(backup));
 }
 #endif
+
+TEST_CASE("latest SDK with an empty cache is a valid floating pin", "[cli][upgrade-guards]") {
+    require_migrated_cli();
+    const pulp::test::ScopedTempDir temp("pulp-latest-pin");
+    ScopedEnvVar home("HOME"), pulp_home("PULP_HOME"), disabled("PULP_UPDATE_CHECK_DISABLED"),
+        path("PATH");
+    home.set(temp.path.string());
+    pulp_home.set(temp.path.string());
+    disabled.set("1");
+    path.set(temp.path.string());
+    write_text(temp.path / "pulp.toml", "[pulp]\nsdk_version = \"latest\"\n");
+    const auto result = run_migrated_cli_in_directory(temp.path, {"build"});
+    CHECK(result.stderr_output.find("invalid sdk_version") == std::string::npos);
+    CHECK(result.stdout_output.find("Downloading Pulp SDK v") != std::string::npos);
+}

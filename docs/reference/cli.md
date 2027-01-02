@@ -3696,7 +3696,14 @@ The Rust launcher accepts `--no-color` before or after `upgrade`. Supply an
 explicit release as `--install --to X.Y.Z`. A positional version or an empty
 `--to` returns exit 2 before installation.
 A release launcher can repair its own version but requires `--to X.Y.Z` for
-an older one, even with `--from` (`-dev` builds skip this check).
+an older one, even with `--from` (only a running `-dev` launcher skips this check).
+
+Release checks and installs use SemVer precedence, including release candidates.
+Release tags and `--to` accept at most one `v` or `V` prefix. Invalid targets
+are refused before use. An unknown launcher version requires an explicit `--to`.
+Only the running launcher's `-dev` identity exempts it from downgrade protection.
+The launcher checks the destination again while holding its install reservation.
+A failed install preserves the update cache; check-only still caches a valid discovery.
 
 ```bash
 pulp upgrade                                      # refresh the latest release, no install

@@ -8,6 +8,11 @@ requires:
 
 # CLI Maintenance
 
+Project version pins accept at most one `v` or `V` prefix. Check numeric bounds
+before comparing; overflow is an invalid pin. Keep raw diagnostic JSON values,
+but display one `v`. A floating `latest` pin remains valid when an empty SDK
+cache falls back to a development build's version.
+
 ## SDK reference documentation
 
 When CLI help documents the shared SDK, keep the reusable public-surface

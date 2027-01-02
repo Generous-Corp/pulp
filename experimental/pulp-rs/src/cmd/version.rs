@@ -186,9 +186,9 @@ fn show(json: bool, out: &mut impl Write) -> Result<()> {
     }
 
     // User-facing label is `pulp`; the C++ delegate is `pulp-cpp`.
-    writeln!(out, "pulp v{}", snap.cli.raw).map_err(io_err)?;
+    writeln!(out, "pulp v{}", snap.cli.bare()).map_err(io_err)?;
     if !snap.plugin.raw.is_empty() {
-        writeln!(out, "Claude plugin: v{}", snap.plugin.raw).map_err(io_err)?;
+        writeln!(out, "Claude plugin: v{}", snap.plugin.bare()).map_err(io_err)?;
     }
     Ok(())
 }
