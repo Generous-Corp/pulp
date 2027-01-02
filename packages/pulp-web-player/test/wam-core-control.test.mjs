@@ -108,7 +108,15 @@ assert.equal(lastNode.options.outputChannelCount[0], 4);
 assert.equal(lastNode.options.processorOptions.channelCount, 4);
 wide.destroy();
 await assert.rejects(PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js" }),
-  /destroyed|declared bus exceeds/, "wider plug-in cannot silently render in stereo");
+  /declared bus exceeds channelCount/, "wider plug-in cannot silently render in stereo");
+
+descriptor = { type: "descriptor", json: JSON.stringify({ hasAudioInput: true, hasAudioOutput: true }) };
+const legacy = await PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js" });
+assert.equal(legacy.descriptor.hasAudioOutput, true, "legacy descriptor remains usable");
+legacy.destroy();
+descriptor = { type: "descriptor", json: "{}" };
+await assert.rejects(PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js" }),
+  /declared bus exceeds/, "missing bus metadata is not accepted as a valid descriptor");
 
 assert.equal(validWamControlMessage({ type: "unknown" }), false);
 assert.equal(validWamControlMessage({ type: "getState", reqId: 1 }), true);

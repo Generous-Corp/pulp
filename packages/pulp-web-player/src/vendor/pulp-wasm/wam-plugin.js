@@ -136,12 +136,13 @@ export default class PulpWAM {
         break;
       case "descriptor":
         try { this._descriptor = JSON.parse(msg.json); } catch { this._descriptor = {}; }
-        if (!this._descriptor || !Number.isInteger(this._descriptor.inputChannels) ||
-            !Number.isInteger(this._descriptor.outputChannels) ||
-            this._descriptor.inputChannels < 0 || this._descriptor.outputChannels < 0 ||
-            this._descriptor.outputChannels > this._channelCount ||
-            this._descriptor.inputChannels > this._channelCount) {
+        const inputChannels = this._descriptor?.inputChannels ?? (typeof this._descriptor?.hasAudioInput === "boolean" ? (this._descriptor.hasAudioInput ? 2 : 0) : undefined);
+        const outputChannels = this._descriptor?.outputChannels ?? (typeof this._descriptor?.hasAudioOutput === "boolean" ? (this._descriptor.hasAudioOutput ? 2 : 0) : undefined);
+        if (!this._descriptor || !Number.isInteger(inputChannels) || !Number.isInteger(outputChannels) ||
+            inputChannels < 0 || outputChannels < 0 ||
+            outputChannels > this._channelCount || inputChannels > this._channelCount) {
           this._lastError = "WAM declared bus exceeds channelCount; provide the declared width";
+          this._rejectDescriptor?.(new Error(this._lastError));
           this.destroy();
           break;
         }

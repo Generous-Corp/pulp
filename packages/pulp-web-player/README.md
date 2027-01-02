@@ -65,6 +65,7 @@ under the SIL Open Font License 1.1; see `LICENSE` and
 | `root` | container element (defaults to `document.body`) |
 | `title`, `subtitle` | header + overlay copy |
 | `dspUrl`, `processorUrl` | the built plugin's module URLs |
+| `channelCount` | physical WAM bus width for plug-ins wider than stereo (defaults to 2) |
 | `mode` | force `"instrument"` / `"audio-effect"` / `"midi-effect"`; omit to derive from the descriptor |
 | `paramRows` | rows to reserve in the param grid before params arrive |
 | `widgets` | `{ [idOrLabel]: "knob"\|"fader"\|"toggle"\|"combo" }` widget overrides |
