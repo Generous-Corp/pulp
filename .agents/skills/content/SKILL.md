@@ -237,3 +237,6 @@ source through content-pack extraction.
 `pulp create` documentation shares `docs/reference/cli.md` with the content commands. Editing the create section there does not change the content-pack contract.
 
 The `pulp design` section there names a UI for its configure. `content_commands.cpp` runs no configure, so content commands behave the same with either UI and need no such choice.
+
+The audio-only rows in `docs/status/cli-commands.yaml` do not change content
+pack validation, installation, or package ownership.
