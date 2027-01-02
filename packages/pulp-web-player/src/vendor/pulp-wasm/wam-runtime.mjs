@@ -313,11 +313,47 @@ export function validWamControlMessage(msg) {
 
 export function queueWamControlMessage(queue, msg) {
   if (!validWamControlMessage(msg) || queue.length >= 128) return false;
-  const bytes = msg.data == null ? 0 : wamPayloadSize(msg.data);
+  const hasPayload = msg.type === "sysex" || msg.type === "setState";
+  const bytes = hasPayload ? (msg.data instanceof ArrayBuffer ? msg.data.byteLength : msg.data.length) : 0;
+  if (!Number.isSafeInteger(bytes) || bytes < 0) return false;
   let queuedBytes = 0;
   for (const entry of queue) queuedBytes += entry.data == null ? 0 : wamPayloadSize(entry.data);
   if (queuedBytes + bytes > 16 * 1024 * 1024) return false;
-  queue.push(msg);
+
+  // Structured-cloned messages can carry unrelated objects, including on typed
+  // arrays. Retain only protocol fields and an owned, bounded byte buffer.
+  const retained = { type: msg.type };
+  switch (msg.type) {
+    case "param": retained.id = msg.id; retained.value = msg.value; break;
+    case "midi":
+      retained.status = msg.status;
+      retained.data1 = msg.data1;
+      retained.data2 = msg.data2 ?? 0;
+      retained.offset = typeof msg.offset === "number" ? msg.offset | 0 : 0;
+      break;
+    case "getParam": retained.paramId = msg.paramId; retained.reqId = msg.reqId; break;
+    case "getState": retained.reqId = msg.reqId; break;
+    case "prepare": retained.sampleRate = msg.sampleRate; retained.blockSize = msg.blockSize; break;
+    case "transport":
+      retained.isPlaying = !!msg.isPlaying;
+      retained.bpm = msg.bpm;
+      retained.positionBeats = msg.positionBeats;
+      retained.positionSamples = msg.positionSamples;
+      retained.timeSigNumerator = msg.timeSigNumerator;
+      retained.timeSigDenominator = msg.timeSigDenominator;
+      break;
+  }
+  if (hasPayload) {
+    const source = msg.data instanceof ArrayBuffer ? new Uint8Array(msg.data) : msg.data;
+    retained.data = new Uint8Array(bytes);
+    for (let i = 0; i < bytes; ++i) {
+      const value = source[i];
+      if (value !== undefined && typeof value !== "number") return false;
+      retained.data[i] = value;
+    }
+    if (msg.type === "sysex") retained.offset = typeof msg.offset === "number" ? msg.offset | 0 : 0;
+  }
+  queue.push(retained);
   return true;
 }
 

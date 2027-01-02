@@ -47,8 +47,32 @@ assert.equal(validWamControlMessage({ type: "sysex", data: new DataView(new Arra
 assert.equal(validWamControlMessage({ type: "setState", data: new Uint8Array([1, 2]).buffer }), true);
 const arrayQueue = [];
 assert.equal(queueWamControlMessage(arrayQueue, { type: "setState", data: new Array(2 * 1024 * 1024) }), true);
+assert.equal(arrayQueue[0].data.byteLength, 2 * 1024 * 1024, "queued arrays become owned bytes");
+assert.equal(queueWamControlMessage(arrayQueue, { type: "setState", data: new Uint8Array(14 * 1024 * 1024) }), true);
 assert.equal(queueWamControlMessage(arrayQueue, { type: "sysex", data: [0xf0, 0xf7] }), false,
   "array-like payloads count toward the queue byte limit");
+const retainedQueue = [];
+const extraPayload = new Uint8Array(17 * 1024 * 1024);
+assert.equal(queueWamControlMessage(retainedQueue, { type: "reset", extraPayload }), true);
+assert.deepEqual(retainedQueue[0], { type: "reset" }, "extra message properties are not retained");
+for (const type of ["setState", "sysex"]) {
+  assert.equal(queueWamControlMessage(retainedQueue, { type, data: { 0: extraPayload, length: 1 } }), false,
+    "nested array-like values cannot hide retained payloads");
+  const data = new Uint8Array([1, 2]);
+  data.extraPayload = extraPayload;
+  assert.equal(queueWamControlMessage(retainedQueue, { type, data, extraPayload }), true);
+  const retained = retainedQueue.at(-1);
+  assert.equal(retained.extraPayload, undefined);
+  assert.equal(retained.data.extraPayload, undefined);
+  assert.notEqual(retained.data.buffer, data.buffer, "the queue owns its byte buffer");
+  data[0] = 9;
+  assert.deepEqual([...retained.data], [1, 2]);
+}
+assert.equal(queueWamControlMessage(retainedQueue, {
+  type: "transport", isPlaying: extraPayload, bpm: 120, positionBeats: 0,
+  positionSamples: 0, timeSigNumerator: 4, timeSigDenominator: 4,
+}), true);
+assert.equal(retainedQueue.at(-1).isPlaying, true, "transport retains a boolean only");
 const state = wam.getState();
 const reqId = lastNode.messages.at(-1).reqId;
 wam._onMessage({ type: "paramValue", reqId, value: 8 });
