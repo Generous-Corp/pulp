@@ -30,8 +30,14 @@
 //     instance on the same context; the chained-synth voice pool).
 
 import { deriveDisplayUnit } from "../vendor/pulp-wasm/wclap-abi.mjs";
+import { midiMessage } from "./midi-message.js";
 
 const WORKLET_NAME = "pulp-wclap";
+const MAX_STATE_BYTES = 16 * 1024 * 1024;
+const MAX_PENDING_REQUESTS = 32;
+const REQUEST_TIMEOUT_MS = 5000;
+// Startup includes WASM compilation and plug-in activation, unlike state requests.
+const READY_TIMEOUT_MS = 60000;
 const addedModules = new WeakMap(); // ctx.audioWorklet -> Set<workletUrl> already added
 
 async function ensureModule(ctx, workletUrl) {
@@ -102,12 +108,14 @@ export async function createWclapAdapter(ctx, urls = {}, opts = {}) {
   let onStateDirtyCb = null;       // additive: () => void — plugin marked its state dirty
   const stateWaiters = new Map();  // token -> {resolve,reject}
   let stateToken = 0;
+  let destroyed = false;
 
   const buildValues = () => paramInfo.map((p) => paramValues.get(p.id));
 
   const ready = new Promise((resolve, reject) => {
     node.port.onmessage = (e) => {
       const m = e.data;
+      if (destroyed || !m || typeof m !== "object") return;
       switch (m.type) {
         case "ready":
           descriptor = {
@@ -115,6 +123,8 @@ export async function createWclapAdapter(ctx, urls = {}, opts = {}) {
             isInstrument: !!m.descriptor.isInstrument,
             hasAudioInput: !!m.descriptor.hasAudioInput,
             hasAudioOutput: m.descriptor.hasAudioOutput !== false,
+            inputChannels: m.descriptor.inputChannels,
+            outputChannels: m.descriptor.outputChannels,
             hasMidiInput: !!m.descriptor.hasMidiInput,
             hasMidiOutput: !!m.descriptor.hasMidiOutput,
             hasState: !!m.descriptor.hasState,
@@ -175,13 +185,26 @@ export async function createWclapAdapter(ctx, urls = {}, opts = {}) {
         // "tailChanged" / "restartRequested" are advisory host notifications the
         // shared shell does not act on today; ignored (no throw).
         case "stateResult": {
-          const w = stateWaiters.get(m.token); if (!w) break; stateWaiters.delete(m.token);
-          if (m.error) w.reject(new Error(m.error)); else w.resolve(m.bytes ? new Uint8Array(m.bytes) : null);
+          const w = stateWaiters.get(m.token); if (!w || w.kind !== "stateResult") break;
+          if (!m.error && m.bytes != null) {
+            const bytes = m.bytes;
+            if (Array.isArray(bytes)) {
+              if (bytes.length > MAX_STATE_BYTES) break;
+              let valid = true;
+              for (let i = 0; i < bytes.length; i++) {
+                if (!Object.hasOwn(bytes, i) || !Number.isInteger(bytes[i]) || bytes[i] < 0 || bytes[i] > 255) { valid = false; break; }
+              }
+              if (!valid) break;
+            } else if (!(bytes instanceof ArrayBuffer || bytes instanceof Uint8Array) || bytes.byteLength > MAX_STATE_BYTES) break;
+          }
+          clearTimeout(w.timer); stateWaiters.delete(m.token);
+          if (m.error) w.reject(new Error(String(m.error))); else w.resolve(m.bytes ? new Uint8Array(m.bytes) : null);
           break;
         }
         case "setStateResult": {
-          const w = stateWaiters.get(m.token); if (!w) break; stateWaiters.delete(m.token);
-          if (m.error) w.reject(new Error(m.error)); else w.resolve(m.ok);
+          const w = stateWaiters.get(m.token); if (!w || w.kind !== "setStateResult") break;
+          clearTimeout(w.timer); stateWaiters.delete(m.token);
+          if (m.error) w.reject(new Error(String(m.error))); else w.resolve(m.ok);
           break;
         }
         case "meter":
@@ -196,12 +219,29 @@ export async function createWclapAdapter(ctx, urls = {}, opts = {}) {
   });
 
   node.port.postMessage({ type: "load", bytes, pluginIndex }, [bytes]);
-  await ready;
+  let readyTimer;
+  try {
+    await Promise.race([ready, new Promise((_, reject) => {
+      readyTimer = setTimeout(() => reject(new Error("WebCLAP ready timed out")), READY_TIMEOUT_MS);
+    })]);
+  } catch (error) {
+    node.port.onmessage = null;
+    try { node.port.close?.(); } catch {}
+    try { node.disconnect(); } catch {}
+    throw error;
+  } finally { clearTimeout(readyTimer); }
 
-  const requestState = (message, transfer = []) => new Promise((resolve, reject) => {
+  const requestState = (message) => new Promise((resolve, reject) => {
+    if (destroyed) { reject(new Error("WebCLAP adapter was destroyed")); return; }
+    if (stateWaiters.size >= MAX_PENDING_REQUESTS) { reject(new Error("WebCLAP request limit reached")); return; }
     const token = ++stateToken;
-    stateWaiters.set(token, { resolve, reject });
-    node.port.postMessage({ ...message, token }, transfer);
+    const timer = setTimeout(() => {
+      stateWaiters.delete(token);
+      reject(new Error(`WebCLAP ${message.type} timed out`));
+    }, REQUEST_TIMEOUT_MS);
+    stateWaiters.set(token, { kind: message.type === "getState" ? "stateResult" : "setStateResult", resolve, reject, timer });
+    try { node.port.postMessage({ ...message, token }); }
+    catch (error) { clearTimeout(timer); stateWaiters.delete(token); reject(error); }
   });
 
   return {
@@ -210,16 +250,49 @@ export async function createWclapAdapter(ctx, urls = {}, opts = {}) {
 
     getParameterInfo() { return Promise.resolve(paramInfo); },
     getParameterValue(id) { return Promise.resolve(paramValues.get(id)); },
+    supportsParameterScheduling: false,
     setParameterValue(id, value) {
       paramValues.set(id, value);
       node.port.postMessage({ type: "param", id, value });
+    },
+    get parameters() { return paramInfo; },
+    // The current worklet message carries no timestamp. Keep the facade seam
+    // ready for a scheduled event path without claiming timing parity yet.
+    setParameter(id, value, atTime) {
+      if (atTime !== undefined) throw new RangeError("parameter atTime is not supported by this adapter");
+      paramValues.set(id, value);
+      node.port.postMessage({ type: "param", id, value });
+    },
+    supportsTransport: false,
+    setTransport() {
+      throw new RangeError("transport is not supported by this WebCLAP adapter");
+    },
+    get latencySeconds() {
+      const rate = Number(ctx.sampleRate) || 48000;
+      const output = Number(ctx.outputLatency ?? ctx.baseLatency) || 0;
+      return (Number(descriptor?.latencySamples) || 0) / rate + output;
+    },
+    get channels() {
+      return {
+        inputs: Number.isInteger(descriptor?.inputChannels) && descriptor.inputChannels >= 0 ? descriptor.inputChannels : (descriptor?.hasAudioInput === false ? 0 : null),
+        outputs: Number.isInteger(descriptor?.outputChannels) && descriptor.outputChannels >= 0 ? descriptor.outputChannels : (descriptor?.hasAudioOutput === false ? 0 : null),
+      };
+    },
+    supportsMidiScheduling: false,
+    sendMidi(bytes, atTime) {
+      if (atTime !== undefined) throw new RangeError("MIDI atTime is not supported by this adapter");
+      const { data, sysex } = midiMessage(bytes);
+      if (sysex) return this.sendSysex(data, 0);
+      return this.scheduleMidi(data[0], data[1], data[2] ?? 0, 0);
     },
 
     // Raw channel-voice MIDI → CLAP_EVENT_MIDI (the CLAP adapter's fallback path
     // for note-on/off, CC, bend, PC, aftertouch). `offset` is block-quantized to
     // frame 0 (sub-quantum ~2.7 ms at 48 kHz) — inaudible for a keyboard demo.
     scheduleMidi(status, d1, d2, _offset = 0) {
-      node.port.postMessage({ type: "midi", bytes: [status & 0xff, d1 & 0xff, d2 & 0xff] });
+      const short = (status & 0xf0) === 0xc0 || (status & 0xf0) === 0xd0;
+      node.port.postMessage({ type: "midi", bytes: short
+        ? [status & 0xff, d1 & 0x7f] : [status & 0xff, d1 & 0x7f, d2 & 0x7f] });
     },
     sendSysex(bytes, _offset = 0) {
       // Clone (structured-clone copy), do NOT transfer: transferring would detach
@@ -241,7 +314,10 @@ export async function createWclapAdapter(ctx, urls = {}, opts = {}) {
       // Clone, do NOT transfer — see sendSysex: transferring detaches the
       // caller's buffer (the shell reuses its `saved` snapshot across load/save).
       const u8 = bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes);
-      await requestState({ type: "setState", bytes: u8 });
+      if (u8.byteLength > MAX_STATE_BYTES) throw new RangeError("WebCLAP state payload exceeds limit");
+      if (await requestState({ type: "setState", bytes: u8 }) !== true) {
+        throw new Error("WebCLAP state restore was refused");
+      }
     },
 
     get onMidiOut() { return onMidiOutCb; },
@@ -273,9 +349,17 @@ export async function createWclapAdapter(ctx, urls = {}, opts = {}) {
     },
 
     destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      for (const waiter of stateWaiters.values()) {
+        clearTimeout(waiter.timer);
+        waiter.reject(new Error("WebCLAP adapter was destroyed"));
+      }
+      stateWaiters.clear();
       try { node.disconnect(); } catch {}
       try { node.port.postMessage({ type: "destroy" }); } catch {}
       node.port.onmessage = null;
+      try { node.port.close?.(); } catch {}
     },
   };
 }

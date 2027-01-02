@@ -6,8 +6,13 @@
   "type": "module",
   "main": "./src/index.js",
   "module": "./src/index.js",
+  "types": "./src/index.d.ts",
   "exports": {
-    ".": "./src/index.js",
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js",
+      "default": "./src/index.js"
+    },
     "./shell": "./src/shell.js",
     "./adapters/wam": "./src/adapters/wam.js",
     "./adapters/wclap": "./src/adapters/wclap.js",
@@ -25,7 +30,7 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node test/adapter-seam.test.mjs && node test/wclap-adapter.test.mjs && node test/wam-core-control.test.mjs && node test/custom-ui.test.mjs && node test/file-upload.test.mjs && node test/dom-security.test.mjs && node test/gpu-ring-parity.test.mjs && node test/package-license-payload.test.mjs"
+    "test": "node test/adapter-seam.test.mjs && node test/wclap-adapter.test.mjs && node test/wam-core-control.test.mjs && node test/custom-ui.test.mjs && node test/file-upload.test.mjs && node test/dom-security.test.mjs && node test/gpu-ring-parity.test.mjs && node test/web-package-exports.test.mjs && node test/w3-transport-refusal.test.mjs && node test/w3-control-lifetime.test.mjs && node test/w3-shell-state.test.mjs && node test/package-license-payload.test.mjs"
   },
   "keywords": [
     "pulp",

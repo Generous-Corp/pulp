@@ -91,6 +91,23 @@ console.warn = (...a) => warnings.push(a.map(String).join(" "));
 const { mountDemo } = await import("../src/shell.js");
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
+{
+  document.body.childNodes = [];
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  let attempts = 0, failedContext;
+  await mountDemo({ root, mode: "instrument", createAdapter: async (ctx) => {
+    if (++attempts === 1) { failedContext = ctx; throw new Error("startup failed"); }
+    return makeAdapter();
+  } });
+  root.querySelector("#overlay").dispatchEvent({ type: "click" });
+  await settle();
+  ok(failedContext.state === "closed", "failed adapter startup closes its AudioContext");
+  ok(root.querySelector("#overlay").style.display === "flex", "failed startup restores the overlay");
+  root.querySelector("#overlay").dispatchEvent({ type: "click" });
+  await settle();
+  ok(attempts === 2 && globalThis.__player.demo.started, "failed startup can be retried");
+}
 async function mount(extra = {}) {
   document.body.childNodes = [];
   const root = document.createElement("div");

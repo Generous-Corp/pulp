@@ -12,8 +12,8 @@
 
 /** Parameter metadata the shell renders into the auto-generated grid. */
 export interface ParameterInfo {
-  /** Stable numeric id used with get/setParameterValue. */
-  id: number;
+  /** Stable id used with get/setParameterValue. */
+  id: number | string;
   /** Human label shown under the widget. */
   label: string;
   /** "float" | "boolean" | "choice" (a stepped int with `labels`). */
@@ -63,10 +63,36 @@ export interface HostAdapter {
 
   /** Parameter metadata array (may resolve empty until the worklet is ready). */
   getParameterInfo(): Promise<ParameterInfo[]>;
+  /** Optional live metadata catalog, including a valid empty array. */
+  readonly parameters?: ParameterInfo[];
+  /** Null means the plug-in did not declare a bus width. */
+  readonly channels?: { inputs: number | null; outputs: number | null };
   /** Set a parameter by id. Fire-and-forget. */
-  setParameterValue(id: number, value: number): void;
+  setParameterValue(id: number | string, value: number): void;
+  /**
+   * True only when this adapter preserves `atTime` as a scheduled event. When
+   * false, or when no timestamp-aware `setParameter` method exists, the public
+   * facade rejects explicit timestamps before any port write; omitted timestamps
+   * remain the immediate path.
+   */
+  supportsParameterScheduling?: boolean;
+  /**
+   * Optional timestamp-aware seam. `atTime` is AudioContext time in seconds;
+   * the facade passes it through unchanged when `supportsParameterScheduling`
+   * is true. An adapter that does not implement timestamp scheduling must set
+   * that capability to false; the facade also refuses when this method is absent.
+   */
+  setParameter?: (id: number | string, value: number, atTime?: number) => void;
+  /** False when transport cannot reach the plug-in process context. */
+  supportsTransport?: boolean;
+  /** True only when sendMidi preserves an explicit AudioContext timestamp. */
+  supportsMidiScheduling?: boolean;
+  /** Optional timed MIDI path; the required methods below cover immediate MIDI. */
+  sendMidi?: (bytes: Uint8Array, atTime?: number) => void;
+  /** Transport updates require this method and a supported backend. */
+  setTransport?: (t: { playing: boolean; bpm: number; ppq: number; timeSig: readonly [number, number] }) => void;
   /** Read a parameter by id. */
-  getParameterValue(id: number): Promise<number>;
+  getParameterValue(id: number | string): Promise<number>;
 
   /** Send a raw channel-voice MIDI message. `offset` is sample-frames into the block. */
   scheduleMidi(status: number, data1: number, data2: number, offset?: number): void;
@@ -76,7 +102,7 @@ export interface HostAdapter {
   /** Opaque host-state blob (the shell wraps it in the PLST envelope). */
   getState(): Promise<Uint8Array>;
   /** Restore an opaque host-state blob. */
-  setState(bytes: Uint8Array): void;
+  setState(bytes: Uint8Array): void | Promise<void>;
 
   /**
    * Assignable handler the shell sets to receive plugin-produced MIDI.
