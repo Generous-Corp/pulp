@@ -43,7 +43,7 @@ pub struct SemverCompat {
 /// Regex for a pure `M.N.P` semver triple with optional leading `v`.
 fn triple_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^(\d+)\.(\d+)\.(\d+)$").expect("valid regex"))
+    RE.get_or_init(|| Regex::new(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$").expect("valid regex"))
 }
 
 impl SemverCompat {
@@ -79,13 +79,10 @@ impl SemverCompat {
             .or_else(|| s.strip_prefix('V'))
             .unwrap_or(s);
         if let Some(caps) = triple_re().captures(body) {
-            // SAFETY: the regex guarantees three decimal-digit groups
-            // of at most 10 digits each, comfortably within u32 for
-            // every realistic version. The `.unwrap_or(0)` is defense
-            // in depth.
-            let major = caps[1].parse().unwrap_or(0);
-            let minor = caps[2].parse().unwrap_or(0);
-            let patch = caps[3].parse().unwrap_or(0);
+            let (Ok(major), Ok(minor), Ok(patch)) =
+                (caps[1].parse(), caps[2].parse(), caps[3].parse()) else {
+                return Self { raw: s.to_owned(), ..Self::default() };
+            };
             Self {
                 raw: s.to_owned(),
                 comparable: true,
@@ -100,6 +97,11 @@ impl SemverCompat {
                 ..Self::default()
             }
         }
+    }
+
+    /// The version without its optional tag prefix.
+    pub fn bare(&self) -> &str {
+        self.raw.strip_prefix(['v', 'V']).unwrap_or(&self.raw)
     }
 
     /// Ordering by `(major, minor, patch)`. Callers must ensure both
@@ -158,6 +160,7 @@ mod tests {
     fn rejects_prerelease_suffix() {
         let v = SemverCompat::parse("0.24.0-dev");
         assert!(!v.comparable);
+        assert!(!SemverCompat::parse("01.2.3").comparable);
     }
 
     #[test]

@@ -164,29 +164,31 @@ fn upgrade_notes_lane_emits_from_to_json() {
 
 #[test]
 fn upgrade_install_dry_run_plants_pending_marker() {
-    // The install path downloads and replaces both
-    // binaries (Rust pulp + sibling pulp-cpp). Cargo runs us under
-    // `target/` so the build-artifact guard would refuse the swap
-    // anyway, but we set the explicit dry-run env var so the
-    // assertion pins the marker contract, not the guard error.
-    let home = tempfile::tempdir().unwrap();
-    plant_cache("fresh_cache", home.path());
+    let running = pulp_rs::build_info::baked_cli_version();
+    cached_install(running, true);
+    let release = running.split_once('+').map_or(running, |(v, _)| v);
+    cached_install("0.0.0", release.ends_with("-dev"));
+}
 
+fn cached_install(target: &str, allowed: bool) {
+    let home = tempfile::tempdir().unwrap();
+    let cache = home.path().join("update-cache.json");
+    let entry = pulp_rs::update::CacheEntry { latest_version: target.into(),
+        last_check_epoch_sec: pulp_rs::update::now_epoch_sec(), ..Default::default() };
+    pulp_rs::update::write_cache(&cache, &entry).unwrap();
+    let before = fs::read(&cache).unwrap();
     let output = assert_cmd::Command::cargo_bin("pulp")
         .unwrap()
         .args(["upgrade", "--install", "--json"])
         .env("PULP_HOME", home.path())
-        .env("PULP_RS_CLI_VERSION", "0.37.0")
+        .env("PULP_RS_CLI_VERSION", target)
         .env_remove("PULP_UPDATE_CHECK_DISABLED")
         .env("PULP_UPGRADE_INSTALL_DRY_RUN", "1")
         .output()
         .expect("run pulp-rs");
-    assert!(
-        output.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(home.path().join("pending-upgrade").exists());
+    assert_eq!(output.status.code(), Some(i32::from(!allowed)), "{output:?}");
+    assert_eq!(home.path().join("pending-upgrade").exists(), allowed);
+    assert_eq!(fs::read(&cache).unwrap(), before);
 }
 
 /// Integration-level coverage for the build-artifact guard.

@@ -182,10 +182,14 @@ TEST_CASE("read_cache_file returns nullopt only for missing files",
 
     // Malformed → empty entry, not nullopt.
     auto bad = dir / "bad.json";
-    std::ofstream(bad) << "}{not valid";
-    auto result = uc::read_cache_file(bad);
-    REQUIRE(result.has_value());
-    REQUIRE(result->latest_version.empty());
+    for (const auto* text :
+         {"}{not valid", R"({"latest_version":"vv1.2.3"})",
+          R"({"latest_version":"1.2.3","release_notes_url":"https://x/releases/tag/v1.2.4"})"}) {
+        std::ofstream(bad) << text;
+        auto result = uc::read_cache_file(bad);
+        REQUIRE(result.has_value());
+        REQUIRE(result->latest_version.empty());
+    }
     fs::remove_all(dir);
 }
 
@@ -676,4 +680,15 @@ TEST_CASE("banner_shown_for_version gates banner reprint",
     // Simulate a newer release arriving post-refresh.
     cache.latest_version = "0.29.0";
     REQUIRE(should_show("0.27.0"));
+}
+
+TEST_CASE("release feed validates the entire tag before caching", "[cli][update-check]") {
+    CHECK(uc::parse_release_response(R"({"tag_name":"V1.312.0"})").latest_version == "1.312.0");
+    CHECK_FALSE(uc::parse_release_response(R"({"tag_name":"vv1.312.0"})").ok);
+    for (std::string tag : {"V1.312.0", "vv1.312.0", "v1.310.0"}) {
+        const auto url = "https://x/releases/tag/" + tag;
+        const auto body = R"({"tag_name":"v1.312.0","html_url":")" + url + "\"}";
+        const auto link = uc::parse_release_response(body).release_notes_url;
+        CHECK(link == (tag == "V1.312.0" ? url : ""));
+    }
 }

@@ -126,6 +126,18 @@ fn probe(tool: &Path, flag: &str, home: &Path, timeout: Duration) -> io::Result<
     })
 }
 
+/// Read the launcher without running it.
+pub(super) fn launcher_bytes(path: &Path) -> Result<Vec<u8>> {
+    let metadata = fs::symlink_metadata(path).map_err(|e| CliError::io(path, e))?;
+    if !metadata.is_file() {
+        return Err(CliError::Other(format!(
+            "Unsafe tool destination {}. Move the conflicting entry aside and retry.",
+            path.display()
+        )));
+    }
+    fs::read(path).map_err(|e| CliError::io(path, e))
+}
+
 pub(super) fn check(archive: &ExtractedArchive, version: &str) -> Result<()> {
     let reject = |tool: &str, why: &str| {
         CliError::Other(format!(

@@ -53,12 +53,14 @@ fn historical_broker_only_payload_does_not_claim_shared_runtime_as_companion() {
 
 #[test]
 fn upgrade_url_macos_arm64_uses_targz() {
-    let (asset, url) = upgrade_url_for("0.50.0", "darwin", "arm64");
-    assert_eq!(asset, "pulp-darwin-arm64.tar.gz");
-    assert_eq!(
-        url,
-        "https://github.com/Generous-Corp/pulp/releases/download/v0.50.0/pulp-darwin-arm64.tar.gz"
-    );
+    for version in ["0.50.0", "v0.50.0", "V0.50.0"] {
+        let (asset, url) = upgrade_url_for(version, "darwin", "arm64");
+        assert_eq!(asset, "pulp-darwin-arm64.tar.gz");
+        assert_eq!(
+            url,
+            "https://github.com/Generous-Corp/pulp/releases/download/v0.50.0/pulp-darwin-arm64.tar.gz"
+        );
+    }
 }
 
 #[test]
@@ -481,7 +483,7 @@ fn preflight_refuses_conflicting_payloads_before_publishing_anything() {
             conflict.clone()
         };
         fs::write(&sentinel, b"user data").unwrap();
-        let err = install_extracted_with_observer(&plan, &archive, |path| {
+        let err = install_extracted_with_observer(&plan, &archive, || Ok(()), |path| {
             panic!("published {} despite {name}", path.display())
         })
         .unwrap_err();
@@ -506,7 +508,7 @@ fn a_linked_contract_directory_cannot_redirect_publication() {
     let sentinel = other.path().join("materialized_binding_contract.mjs");
     fs::write(&sentinel, b"unrelated").unwrap();
     std::os::unix::fs::symlink(other.path(), bin.path().join("jsx-runtime")).unwrap();
-    let err = install_extracted_with_observer(&plan, &archive, |path| {
+    let err = install_extracted_with_observer(&plan, &archive, || Ok(()), |path| {
         panic!("unexpected publication {}", path.display())
     })
     .unwrap_err();
@@ -520,7 +522,7 @@ fn the_optional_broker_keeps_the_tool_reservation_until_it_returns() {
     let source = tempfile::tempdir().unwrap();
     let plan = runtime_plan(bin.path());
     let archive = full_archive(&source);
-    let (_, result) = install_with_broker(&plan, &archive, || {
+    let (_, result) = install_with_broker(&plan, &archive, || Ok(()), || {
         assert_eq!(fs::read(&plan.self_path).unwrap(), b"new-pulp");
         let err = install_extracted(&plan, &archive).unwrap_err();
         assert!(err.to_string().contains(".pulp-upgrade.lock"), "{err}");
@@ -569,7 +571,7 @@ fn install_extracted_rolls_back_every_payload_after_late_publish_failure() {
         is_zip: false,
     };
     let archive = full_archive(&arch_dir);
-    let error = install_extracted_with_observer(&plan, &archive, |path| {
+    let error = install_extracted_with_observer(&plan, &archive, || Ok(()), |path| {
         if path.file_name().is_some_and(|name| name == pulp_basename()) {
             Err(CliError::Other("injected late publish failure".into()))
         } else {
@@ -1393,7 +1395,7 @@ fn another_upgrade_cannot_publish_between_siblings() {
     let first = make(a.path(), b"first");
     let second = make(b.path(), b"second");
     let mut seen = 0;
-    install_extracted_with_observer(&plan, &first, |_| {
+    install_extracted_with_observer(&plan, &first, || Ok(()), |_| {
         let error = install_extracted(&plan, &second).unwrap_err().to_string();
         assert!(error.contains(".pulp-upgrade.lock"), "{error}");
         assert!(

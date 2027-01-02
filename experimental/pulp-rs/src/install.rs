@@ -47,6 +47,7 @@ pub use install_import_design::import_design_basename;
 /// Download URL of any asset on the release tagged `v<version>`.
 #[must_use]
 pub fn release_asset_url(version: &str, asset: &str) -> String {
+    let version = version.strip_prefix(['v', 'V']).unwrap_or(version);
     format!("https://github.com/Generous-Corp/pulp/releases/download/v{version}/{asset}")
 }
 
@@ -920,6 +921,7 @@ fn check_destination(root: &Path, dst: &Path, directory: bool) -> Result<()> {
 fn install_extracted_with_observer<F>(
     plan: &InstallPlan,
     archive: &ExtractedArchive,
+    before_replace: impl FnOnce() -> Result<()>,
     mut observe_published: F,
 ) -> Result<(InstallReport, UpgradeReservation)>
 where
@@ -939,6 +941,7 @@ where
         )));
     }
     let reservation = reserve_installation(install_dir)?;
+    before_replace()?;
     let transaction = create_unique_install_transaction(install_dir)?;
     let staged_root = transaction.join("payloads");
     let backup_root = transaction.join("backups");
@@ -1114,7 +1117,7 @@ where
 /// [`CliError::Other`] for a build-artifact guard refusal or any staging,
 /// publication, or rollback filesystem failure.
 pub fn install_extracted(plan: &InstallPlan, archive: &ExtractedArchive) -> Result<InstallReport> {
-    install_extracted_with_observer(plan, archive, |_| Ok(())).map(|(report, _)| report)
+    install_extracted_with_observer(plan, archive, || Ok(()), |_| Ok(())).map(|(report, _)| report)
 }
 
 // The broker also publishes the shared runtime. Retain the same reservation
@@ -1122,9 +1125,10 @@ pub fn install_extracted(plan: &InstallPlan, archive: &ExtractedArchive) -> Resu
 pub(crate) fn install_with_broker(
     plan: &InstallPlan,
     archive: &ExtractedArchive,
+    before_replace: impl FnOnce() -> Result<()>,
     broker: impl FnOnce() -> ControlBrokerInstall,
 ) -> Result<(InstallReport, ControlBrokerInstall)> {
-    let (report, _reservation) = install_extracted_with_observer(plan, archive, |_| Ok(()))?;
+    let (report, _reservation) = install_extracted_with_observer(plan, archive, before_replace, |_| Ok(()))?;
     Ok((report, broker()))
 }
 

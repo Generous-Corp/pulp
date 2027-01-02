@@ -56,7 +56,8 @@ use serde_json::{json, Value};
 
 use crate::error::{CliError, Result};
 use crate::parse::SemverCompat;
-use crate::update::{self, is_cache_stale, is_newer, now_epoch_sec, Fetcher};
+use crate::update::{self, is_cache_stale, now_epoch_sec, Fetcher};
+use std::cmp::Ordering;
 
 /// Default GitHub owner/repo for the release feed. Matches the
 /// `PULP_GITHUB_REPO` macro in the C++ CLI.
@@ -180,8 +181,8 @@ fn do_disabled(args: &UpgradeArgs, out: &mut impl Write) -> Result<()> {
 }
 
 fn do_notes(args: &UpgradeArgs, out: &mut impl Write) -> Result<()> {
-    let from = effective_installed(args);
-    let to = args.to_override.clone().unwrap_or_else(|| from.clone());
+    let from = update::release_version(&installed_identity(args))?.to_string();
+    let to = update::release_version(args.to_override.as_deref().unwrap_or(&from))?.to_string();
     if args.json {
         let obj = json!({
             "from": from,
@@ -207,7 +208,34 @@ fn do_check_only<F: Fetcher>(
     fetcher: &F,
     out: &mut impl Write,
 ) -> Result<String> {
-    let installed = effective_installed(args);
+    discover(args, fetcher, out, None).map(|entry| entry.latest_version)
+}
+
+fn check_implicit_target(running: &str, target: &str) -> Result<()> {
+    let candidate = update::release_version(target)?;
+    let current = update::release_version(running).map_err(|_| CliError::Other(format!(
+        "unknown running launcher version {running:?}. Choose an explicit release with `pulp upgrade --install --to {target}`."
+    )))?;
+    if current.pre.as_str() != "dev" && candidate.cmp_precedence(&current).is_lt() {
+        return Err(CliError::Other(format!(
+            "release {target} is older than the running launcher {running}. To choose that older release, run `pulp upgrade --install --to {target}`."
+        )));
+    }
+    Ok(())
+}
+
+fn discover<F: Fetcher>(
+    args: &UpgradeArgs,
+    fetcher: &F,
+    out: &mut impl Write,
+    install_version: Option<&str>,
+) -> Result<update::CacheEntry> {
+    let identity = installed_identity(args);
+    if args.from_override.as_ref() == Some(&identity) {
+        update::release_version(&identity)?;
+    }
+    let current = update::release_version(&identity).ok();
+    let installed = current.as_ref().map_or(identity, ToString::to_string);
     let owner_repo =
         std::env::var("PULP_RS_UPGRADE_REPO").unwrap_or_else(|_| DEFAULT_REPO.to_owned());
 
@@ -224,9 +252,11 @@ fn do_check_only<F: Fetcher>(
     // are discoverable immediately. Also refresh impossible cache
     // states, e.g. "latest" older than the running binary.
     let now = now_epoch_sec();
-    let has_target_override = args.to_override.as_deref().is_some_and(|v| !v.is_empty());
-    let cache_behind_installed =
-        !previous.latest_version.is_empty() && is_newer(&previous.latest_version, &installed);
+    let has_target_override = args.to_override.is_some();
+    let cache_behind_installed = current.as_ref().is_some_and(|current| {
+        update::release_version(&previous.latest_version)
+            .is_ok_and(|cached| cached.cmp_precedence(current).is_lt())
+    });
     let should_refresh = !has_target_override
         && (args.force_refresh
             || previous.latest_version.is_empty()
@@ -239,13 +269,8 @@ fn do_check_only<F: Fetcher>(
         next.last_check_epoch_sec = now;
         match fetcher.fetch_latest_release(&owner_repo) {
             Ok(r) => {
-                next.latest_version = r.latest_version;
+                next.latest_version = update::release_version(&r.latest_version)?.to_string();
                 next.release_notes_url = r.release_notes_url;
-                if let Some(ref path) = cache_path_opt {
-                    // Cache failures are non-fatal here — the user still
-                    // gets an answer.
-                    let _ = update::write_cache(path, &next);
-                }
                 (next, "fetch")
             }
             Err(e) => {
@@ -261,12 +286,6 @@ fn do_check_only<F: Fetcher>(
                         "could not refresh latest version: {e}"
                     )));
                 }
-                if let Some(ref path) = cache_path_opt {
-                    // Preserve the 24h backoff semantics for normal
-                    // TTL refresh failures: carry the previous latest,
-                    // but remember that we tried.
-                    let _ = update::write_cache(path, &next);
-                }
                 (next, "cache")
             }
         }
@@ -280,50 +299,54 @@ fn do_check_only<F: Fetcher>(
         .clone()
         .unwrap_or_else(|| cache_entry.latest_version.clone());
 
-    if latest.is_empty() {
-        return Err(CliError::Other(
-            "could not determine latest version (empty cache and fetch failed)".to_owned(),
-        ));
+    let candidate = update::release_version(&latest)?;
+    let latest = candidate.to_string();
+    if let Some(running) = install_version.filter(|_| !has_target_override) {
+        check_implicit_target(running, &latest)?;
+    }
+    // Failed TTL refreshes retain the check-only backoff. Installs publish
+    // their cache only after the replacement succeeds.
+    if should_refresh && install_version.is_none() {
+        if let Some(ref path) = cache_path_opt {
+            let _ = update::write_cache(path, &cache_entry);
+        }
     }
 
-    let newer = is_newer(&installed, &latest);
+    let order = current.map(|current| current.cmp_precedence(&candidate));
+    let selected = update::CacheEntry {
+        latest_version: latest.clone(),
+        release_notes_url: release_notes_url_for(&owner_repo, &latest, &cache_entry),
+        ..cache_entry
+    };
 
     if args.json {
         let obj = json!({
             "installed": installed,
             "latest":    latest,
-            "is_newer":  newer,
-            "release_notes_url": release_notes_url_for(&owner_repo, &latest, &cache_entry),
+            "is_newer":  order == Some(Ordering::Less),
+            "release_notes_url": selected.release_notes_url,
             "source":    source,
         });
         let s = serde_json::to_string_pretty(&obj).unwrap_or_else(|_| "{}".to_owned());
         writeln!(out, "{s}").map_err(|e| CliError::io("<stdout>", e))?;
-        return Ok(latest);
+        return Ok(selected);
     }
 
     writeln!(out, "Installed: v{installed}").map_err(|e| CliError::io("<stdout>", e))?;
     writeln!(out, "Latest:    v{latest}").map_err(|e| CliError::io("<stdout>", e))?;
-    let notes_url = release_notes_url_for(&owner_repo, &latest, &cache_entry);
-    if !notes_url.is_empty() {
-        writeln!(out, "Notes:     {notes_url}").map_err(|e| CliError::io("<stdout>", e))?;
+    if !selected.release_notes_url.is_empty() {
+        writeln!(out, "Notes:     {}", selected.release_notes_url).map_err(|e| CliError::io("<stdout>", e))?;
     }
-    if newer {
-        // Suppress the "Run --install" hint when we're already on the
-        // install path — `do_install` calls `do_check_only` first to
-        // refresh the cache, and printing the hint right before the
-        // success line is confusing UX. Also avoid the stale "(stub)"
-        // suffix because the install path is real now.
-        if !args.install {
-            writeln!(
-                out,
-                "A newer release is available. Run `pulp upgrade --install` to install it."
-            )
-            .map_err(|e| CliError::io("<stdout>", e))?;
-        }
-    } else if !args.install {
-        writeln!(out, "You're on the latest release.").map_err(|e| CliError::io("<stdout>", e))?;
+    if !args.install {
+        let message = match order {
+            Some(Ordering::Less) => "A newer release is available.",
+            Some(Ordering::Equal) => "You're on the latest release.",
+            Some(Ordering::Greater) => "You're ahead of the latest release.",
+            None => "Cannot compare release versions.",
+        };
+        writeln!(out, "{message}").map_err(|e| CliError::io("<stdout>", e))?;
     }
-    Ok(latest)
+    Ok(selected)
 }
 
 /// Install the launcher, native engine and MCP server as one release.
@@ -361,16 +384,30 @@ fn do_install<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Write)
         Some(path)
     };
 
+    install_at(args, fetcher, out, launcher)
+}
+
+fn install_at<F: Fetcher>(
+    args: &UpgradeArgs,
+    fetcher: &F,
+    out: &mut impl Write,
+    launcher: Option<std::path::PathBuf>,
+) -> Result<()> {
+    // The launcher is this running program. An implicit target was compared
+    // with its version, so those bytes must still be in place at replacement.
+    let original = launcher.as_deref().map(release_set::launcher_bytes).transpose()?;
     // Resolve target version via the discovery path. For real installs,
     // if the user did not provide an explicit `--to`, bypass the 24h TTL
     // so a freshly published release is visible immediately. Keep dry-run
     // installs hermetic for tests and sandbox probes.
     let mut discovery_args = args.clone();
     discovery_args.force_refresh =
-        !dry_run && args.to_override.as_deref().map_or(true, str::is_empty);
+        launcher.is_some() && args.to_override.as_deref().map_or(true, str::is_empty);
     // Install the exact release we just reported. A best-effort cache
     // write can fail or another process can refresh it between calls.
-    let target = do_check_only(&discovery_args, fetcher, out)?;
+    let running = crate::build_info::baked_cli_version();
+    let selected = discover(&discovery_args, fetcher, out, Some(running))?;
+    let target = selected.latest_version.clone();
 
     let Some(launcher) = launcher else {
         return write_pending_marker(args, out);
@@ -394,6 +431,11 @@ fn do_install<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Write)
     let broker_config = verified_broker_config(&plan, &archive)?;
 
     let (report, broker_install) = crate::install::install_with_broker(&plan, &archive, || {
+        if args.to_override.is_none() && Some(release_set::launcher_bytes(&plan.self_path)?) != original {
+            return Err(CliError::Other("Another program changed Pulp during this upgrade. Run it again.".to_owned()));
+        }
+        Ok(())
+    }, || {
         let Some(broker_config) = broker_config else {
             return crate::install::ControlBrokerInstall::NotPresent;
         };
@@ -414,7 +456,7 @@ fn do_install<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Write)
             &mut std::io::stderr(),
         )
     })?;
-    persist_successful_install_cache(&target);
+    persist_successful_install_cache(&target, args.to_override.is_none().then_some(selected));
 
     if !args.json {
         writeln!(out, "  \u{2713} Pulp CLI upgraded to v{target}")
@@ -504,16 +546,23 @@ fn release_notes_url_for(owner_repo: &str, version: &str, cache: &update::CacheE
     }
 }
 
-fn persist_successful_install_cache(version: &str) {
+/// A fetched release replaces the cached one. An explicit version does not
+/// hide a newer release that was already discovered.
+fn persist_successful_install_cache(version: &str, fetched: Option<update::CacheEntry>) {
     let Some(path) = update::cache_path() else {
         return;
     };
     let owner_repo =
         std::env::var("PULP_RS_UPGRADE_REPO").unwrap_or_else(|_| DEFAULT_REPO.to_owned());
-    let previous = update::read_cache(&path).ok().flatten().unwrap_or_default();
-    let installed_is_latest = previous.latest_version.is_empty()
-        || previous.latest_version == version
-        || is_newer(&previous.latest_version, version);
+    let previous = fetched
+        .or_else(|| update::read_cache(&path).ok().flatten())
+        .unwrap_or_default();
+    let installed_is_latest = update::release_version(&previous.latest_version)
+        .ok()
+        .zip(update::release_version(version).ok())
+        .map_or(true, |(cached, installed)| {
+            cached.pre.as_str() == "dev" || cached.cmp_precedence(&installed).is_le()
+        });
     let mut entry = previous.clone();
     entry.schema = update::CACHE_SCHEMA_VERSION;
     entry.last_check_epoch_sec = now_epoch_sec();
@@ -547,12 +596,14 @@ fn write_pending_marker(args: &UpgradeArgs, out: &mut impl Write) -> Result<()> 
 /// Installed-version probe with `--from` override and the shared
 /// CLI-version fallback.
 fn effective_installed(args: &UpgradeArgs) -> String {
-    if let Some(ref v) = args.from_override {
-        if !v.is_empty() {
-            return v.clone();
-        }
-    }
-    crate::build_info::cli_version_string()
+    SemverCompat::parse(&installed_identity(args)).bare().to_owned()
+}
+
+fn installed_identity(args: &UpgradeArgs) -> String {
+    args.from_override
+        .clone()
+        .filter(|version| !version.is_empty())
+        .unwrap_or_else(crate::build_info::cli_version_string)
 }
 
 /// Normalize an incoming version string so a leading `v` doesn't
@@ -882,6 +933,23 @@ mod tests {
     }
 
     #[test]
+    fn prefixed_from_and_to_show_one_prefix() {
+        let (_home, _g) = isolated_env();
+        let bad = parse_args(&["--from".into(), "vv1.2.3".into(), "--to".into(), "1.2.4".into()]);
+        assert!(run_with(&bad, &OkFetcher::new("1.2.4", ""), &mut Vec::new()).is_err());
+        for (flag, expected) in [("--notes", "Migration notes for v1.2.3 -> v1.2.4"),
+            ("--check-only", "Installed: v1.2.3")] {
+            let args = ["--from", "V1.2.3", "--to", "v1.2.4", flag].map(String::from);
+            let args = parse_args(&args);
+            let mut out = Vec::new();
+            run_with(&args, &OkFetcher::new("1.2.4", ""), &mut out).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            assert!(text.contains(expected), "{text}");
+            assert!(!text.contains("vv") && !text.contains("vV"), "{text}");
+        }
+    }
+
+    #[test]
     fn a_failed_optional_broker_is_a_warning_not_a_failed_upgrade() {
         let mut err = Vec::new();
         let outcome = optional_broker_outcome(
@@ -905,12 +973,159 @@ mod tests {
     }
 
     #[test]
+    fn install_guard_preserves_check_only_and_orders_prereleases() {
+        let (home, _g) = isolated_env();
+        let fake = OkFetcher::new("0.0.0", "");
+        let args = parse_args(&["--check-only".into(), "--install".into(), "--json".into()]);
+        let mut out = Vec::new();
+        run_with(&args, &fake, &mut out).unwrap();
+        let report: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(report["latest"], "0.0.0");
+        assert_eq!(report["is_newer"], false);
+        assert!(!home.path().join("pending-upgrade").exists());
+
+        let install = UpgradeArgs { install: true, force_refresh: true, ..Default::default() };
+        for (running, target, refuse) in [
+            ("v1.311.0-rc.1", "V1.310.0", true),
+            ("1.311.0-rc.1", "1.311.0", false),
+            ("1.311.0-rc.10", "1.311.0-rc.2", true),
+            ("1.311.0", "1.311.0-rc.1", true),
+            ("V1.311.0+local", "v1.310.0", true),
+            ("1.311.0+local", "1.311.0+ci", false),
+            ("1.311.0-dev", "1.310.0", false),
+            ("1.311.0", "1.310.0-dev", true),
+            ("unknown", "1.310.0", true),
+        ] {
+            let fake = OkFetcher::new(target, "");
+            let selected = discover(&install, &fake, &mut Vec::new(), Some(running));
+            if refuse {
+                assert!(selected.unwrap_err().to_string().contains("--install --to"));
+            } else {
+                assert_eq!(selected.unwrap().latest_version, target.strip_prefix(['v', 'V']).unwrap_or(target));
+            }
+        }
+    }
+
+    #[test]
+    fn check_only_orders_release_candidates_and_caches_valid_discovery() {
+        let (_home, _g) = isolated_env();
+        for (from, to, newer) in [("1.311.0-rc.1", "V1.311.0", true),
+            ("1.311.0-rc.2", "1.311.0-rc.10", true), ("1.311.0", "1.311.0-rc.1", false)] {
+            let args = UpgradeArgs { check_only: true, json: true, force_refresh: true,
+                from_override: Some(from.into()), ..Default::default() };
+            let mut out = Vec::new();
+            do_check_only(&args, &OkFetcher::new(to, ""), &mut out).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&out).unwrap()["is_newer"], newer);
+            assert_eq!(update::read_cache(&update::cache_path().unwrap()).unwrap().unwrap().latest_version,
+                to.strip_prefix('V').unwrap_or(to));
+        }
+    }
+
+    #[test]
+    fn release_reports_and_notes_validate_identities() {
+        let (_home, _guard) = isolated_env();
+        for (from, expected) in [
+            ("1.312.0-dev", "A newer release is available."),
+            ("v1.312.0", "You're on the latest release."),
+            ("1.313.0", "You're ahead of the latest release."),
+            ("unknown", "Cannot compare release versions."),
+        ] {
+            std::env::set_var("PULP_RS_CLI_VERSION", from);
+            let args = parse_args(&["--to".into(), "V1.312.0".into()]);
+            let mut out = Vec::new();
+            do_check_only(&args, &OkFetcher::new("", ""), &mut out).unwrap();
+            assert!(String::from_utf8(out).unwrap().contains(expected));
+        }
+        for (from, to) in [("vv1.312.0", "1.312.0"), ("1.311.0", "vv1.312.0")] {
+            let args = parse_args(&["--from".into(), from.into(), "--to".into(), to.into()]);
+            assert!(do_notes(&args, &mut Vec::new()).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_protects_the_running_launcher_and_allows_repairs_and_pins() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        let running = crate::build_info::baked_cli_version();
+        let version = update::release_version(running).unwrap();
+        let newer = format!("{}.0.0", version.major + 1);
+        let protect = version.pre.as_str() != "dev";
+        let script = |prefix: &str, value: &str| {
+            format!("#!/bin/sh\n: > \"$0.ran\"\necho '{prefix}{value}'\n")
+        };
+        // A different launcher can appear during the fetch.
+        struct Replacing<'a>(&'a str, &'a std::path::Path, &'a str);
+        impl Fetcher for Replacing<'_> {
+            fn fetch_latest_release(&self, repo: &str) -> Result<update::FetchResult> {
+                fs::write(self.1, self.2).unwrap();
+                OkFetcher::new(self.0, "").fetch_latest_release(repo)
+            }
+        }
+        for (target, pin, destination, complete, refuse) in [
+            ("0.0.0", false, running, true, protect),
+            (newer.as_str(), false, running, true, false),
+            (running, false, running, true, false),
+            ("0.0.0", true, running, true, false),
+            ("v1.311.0", true, running, true, false),
+            ("V1.311.0", true, running, true, false),
+            ("vv1.311.0", true, running, true, true),
+            ("", false, running, true, true),
+            ("vv1.311.0", false, running, true, true),
+            (newer.as_str(), false, running, false, true),
+            (newer.as_str(), false, "9999.0.0", true, true),
+            ("1.311.0", true, "9999.0.0", true, false),
+        ] {
+            let (home, _g) = isolated_env();
+            let incoming = tempfile::tempdir().unwrap();
+            std::env::set_var("PULP_UPGRADE_INSTALL_TARBALL_DIR", incoming.path());
+            std::env::set_var("PULP_RS_CLI_VERSION", "0.0.0");
+            let tools = [("pulp", ""), ("pulp-cpp", "Pulp SDK version: "), ("pulp-mcp", "pulp-mcp ")];
+            let bare = target.strip_prefix(['v', 'V']).unwrap_or(target);
+            for (name, prefix) in tools {
+                for (dir, value) in [(home.path(), running), (incoming.path(), bare)] {
+                    let path = dir.join(name);
+                    fs::write(&path, script(prefix, value)).unwrap();
+                    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+                }
+            }
+            if !complete { fs::remove_file(incoming.path().join("pulp-mcp")).unwrap(); }
+            let path = update::cache_path().unwrap();
+            let old = update::CacheEntry { latest_version: "99999.0.0-rc.1".into(), ..Default::default() };
+            update::write_cache(&path, &old).unwrap();
+            let before = fs::read(&path).unwrap();
+            let args = UpgradeArgs { install: true, from_override: Some("0.0.0".into()),
+                to_override: pin.then(|| target.to_owned()), ..Default::default() };
+            let launcher = home.path().join("pulp");
+            let changed = script("", destination);
+            let fetcher = Replacing(target, &launcher, &changed);
+            let result = install_at(&args, &fetcher, &mut Vec::new(), Some(launcher.clone()));
+            assert_eq!(result.is_err(), refuse, "{target} {destination} {result:?}");
+            if refuse {
+                assert_eq!(fs::read(&path).unwrap(), before);
+                assert!(!home.path().join(".pulp-upgrade.lock").exists());
+            } else {
+                let cache = update::read_cache(&path).unwrap().unwrap();
+                assert!(cache.last_check_epoch_sec > 0);
+                assert_eq!(cache.latest_version, if pin { "99999.0.0-rc.1" } else { bare });
+            }
+            assert!(!home.path().join("pulp.ran").exists());
+            for (name, prefix) in tools {
+                let installed = if name == "pulp" { destination } else { running };
+                let expected = if refuse { script(prefix, installed).into_bytes() }
+                    else { fs::read(incoming.path().join(name)).unwrap() };
+                assert_eq!(fs::read(home.path().join(name)).unwrap(), expected);
+            }
+        }
+    }
+
+    #[test]
     fn install_keeps_the_fetched_release_if_cache_write_fails() {
         let (td, _g) = isolated_env();
         // A directory at the temporary file path reliably blocks the
         // best-effort cache write. The dry run still has its exact release.
         std::fs::create_dir(td.path().join("update-cache.json.tmp")).unwrap();
-        let fake = OkFetcher::new("0.40.0", "https://x");
+        let fake = OkFetcher::new(crate::build_info::baked_cli_version(), "https://x");
         let args = UpgradeArgs {
             install: true,
             json: true,
@@ -921,7 +1136,7 @@ mod tests {
         assert_eq!(fake.calls.get(), 1);
         assert_eq!(
             serde_json::from_slice::<Value>(&out).unwrap()["latest"],
-            "0.40.0"
+            crate::build_info::baked_cli_version()
         );
         assert!(!td.path().join("update-cache.json").exists());
         assert!(td.path().join("pending-upgrade").exists());
@@ -932,7 +1147,7 @@ mod tests {
         let (td, _g) = isolated_env();
         // PULP_UPGRADE_INSTALL_DRY_RUN=1 is set by isolated_env() so
         // the install short-circuits to the marker-only flow.
-        let fake = OkFetcher::new("0.40.0", "https://x");
+        let fake = OkFetcher::new(crate::build_info::baked_cli_version(), "https://x");
         let args = UpgradeArgs {
             install: true,
             ..Default::default()
@@ -1031,7 +1246,7 @@ mod tests {
         let err = do_check_only(&UpgradeArgs::default(), &fake, &mut Vec::new()).unwrap_err();
         assert!(err
             .to_string()
-            .contains("could not determine latest version"));
+            .contains("invalid release version"));
     }
 
     #[test]
@@ -1067,28 +1282,21 @@ mod tests {
     #[test]
     fn persist_successful_install_cache_records_target_release() {
         let (_td, _g) = isolated_env();
-        let old = update::CacheEntry {
-            schema: 1,
-            last_check_epoch_sec: 1,
-            latest_version: "0.78.2".to_owned(),
-            release_notes_url: "https://github.com/danielraffel/pulp/releases/tag/v0.78.2"
-                .to_owned(),
-            banner_shown_for_version: "0.78.2".to_owned(),
-        };
-        update::write_cache(&update::cache_path().unwrap(), &old).unwrap();
-
-        persist_successful_install_cache("0.78.3");
-
-        let cache = update::read_cache(&update::cache_path().unwrap())
-            .unwrap()
-            .unwrap();
-        assert_eq!(cache.latest_version, "0.78.3");
-        assert_eq!(
-            cache.release_notes_url,
-            format!("https://github.com/{DEFAULT_REPO}/releases/tag/v0.78.3")
-        );
-        assert_eq!(cache.banner_shown_for_version, "0.78.3");
-        assert!(cache.last_check_epoch_sec >= 1);
+        let path = update::cache_path().unwrap();
+        for (previous, url) in [("0.78.2", ""), ("99.0.0-dev", ""), ("vv1.312.0", ""),
+            ("v1.312.0", "https://example.test/releases/tag/vv1.312.0")] {
+            let old = update::CacheEntry { latest_version: previous.into(), release_notes_url: url.into(), ..Default::default() };
+            update::write_cache(&path, &old).unwrap();
+            if previous.starts_with("v") {
+                assert_eq!(update::read_cache(&path).unwrap().unwrap().latest_version, "");
+            }
+            persist_successful_install_cache("0.78.3", None);
+            let cache = update::read_cache(&path).unwrap().unwrap();
+            assert_eq!(cache.latest_version, "0.78.3");
+            assert_eq!(cache.banner_shown_for_version, "0.78.3");
+            assert!(cache.last_check_epoch_sec > 0);
+            assert!(cache.release_notes_url.ends_with("/releases/tag/v0.78.3"));
+        }
     }
 
     #[test]
@@ -1104,7 +1312,7 @@ mod tests {
         };
         update::write_cache(&update::cache_path().unwrap(), &old).unwrap();
 
-        persist_successful_install_cache("0.78.2");
+        persist_successful_install_cache("0.78.2", None);
 
         let cache = update::read_cache(&update::cache_path().unwrap())
             .unwrap()

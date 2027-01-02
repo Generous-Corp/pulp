@@ -1077,7 +1077,7 @@ TEST_CASE("native upgrade routes explicit installs to read-only repair guidance"
     const auto source = read_file(
         fs::path{PULP_REPO_ROOT} / "tools" / "cli" / "cmd_upgrade.cpp");
     REQUIRE(source.find("return refuse_native_install(") != std::string::npos);
-    REQUIRE(source.find("pulp_release_version_is_well_formed(to_override)") != std::string::npos);
+    REQUIRE(source.find("!uc::release_parts(to_override)") != std::string::npos);
     for (const char* writer :
          {"RegCreateKeyExW(", "RegSetValueExW(", "setx PULP_MCP_BINARY", "ensure_dir_on_path(",
           "install_sibling_payloads(", "upgrade_install.hpp", "tar_extract_arguments(",

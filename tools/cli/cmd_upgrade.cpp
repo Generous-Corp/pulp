@@ -9,6 +9,8 @@
 
 #include <pulp/platform/win32_sane.hpp>
 
+#include <algorithm>
+#include <compare>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -85,6 +87,26 @@ fs::path update_cache_path() {
 
 namespace {
 
+std::partial_ordering compare_releases(std::string installed, std::string latest) {
+    const auto a = uc::release_parts(installed), b = uc::release_parts(latest);
+    if (!a || !b)
+        return std::partial_ordering::unordered;
+    for (size_t i = 0; i < std::min(a->size(), b->size()); ++i) {
+        if ((*a)[i] == (*b)[i])
+            continue;
+        const bool an = (*a)[i].find_first_not_of("0123456789") == std::string::npos;
+        const bool bn = (*b)[i].find_first_not_of("0123456789") == std::string::npos;
+        if (an != bn)
+            return bn <=> an;
+        if (an && (*a)[i].size() != (*b)[i].size())
+            return (*a)[i].size() <=> (*b)[i].size();
+        return (*a)[i] <=> (*b)[i];
+    }
+    if (a->size() == 3 || b->size() == 3)
+        return (a->size() == 3) <=> (b->size() == 3);
+    return a->size() <=> b->size();
+}
+
 int report_native_version(bool json, const std::string& from, const std::string& to) {
     const bool disabled = updates_disabled();
     const auto path = update_cache_path();
@@ -92,7 +114,8 @@ int report_native_version(bool json, const std::string& from, const std::string&
         disabled || !to.empty() || path.empty() ? std::nullopt : uc::read_cache_file(path);
     const std::string installed = from.empty() ? PULP_SDK_VERSION : from;
     const auto latest = disabled ? std::string{} : cache ? cache->latest_version : to;
-    const auto url = cache ? cache->release_notes_url : std::string{};
+    const auto order = compare_releases(installed, latest);
+    const auto url = cache && !latest.empty() ? cache->release_notes_url : std::string{};
     if (json) {
         using pulp::cli::json_string;
         const auto source = disabled          ? "disabled"
@@ -100,8 +123,8 @@ int report_native_version(bool json, const std::string& from, const std::string&
                             : !latest.empty() ? "cache"
                                               : "empty";
         std::cout << "{\"installed\":" << json_string(installed)
-                  << ",\"latest\":" << json_string(latest) << ",\"is_newer\":"
-                  << (!latest.empty() && uc::is_newer(installed, latest) ? "true" : "false")
+                  << ",\"latest\":" << json_string(latest)
+                  << ",\"is_newer\":" << (order < 0 ? "true" : "false")
                   << ",\"release_notes_url\":" << json_string(url)
                   << ",\"source\":" << json_string(source) << "}\n";
     } else {
@@ -115,6 +138,12 @@ int report_native_version(bool json, const std::string& from, const std::string&
             if (!url.empty())
                 std::cout << "Notes:      " << url << "\n";
         }
+        if (!disabled)
+            std::cout << (order < 0    ? "A newer release is available."
+                          : order == 0 ? "You're on the latest release."
+                          : order > 0  ? "You're ahead of the latest release."
+                                       : "Cannot compare release versions.")
+                      << "\n";
     }
     return 0;
 }
@@ -209,9 +238,8 @@ int cmd_upgrade(const std::vector<std::string>& args) {
         std::cerr << "pulp upgrade: use a separate --install command with one --to X.Y.Z target\n";
         return 2;
     }
-    if ((!to_override.empty() && !pulp::cli::pulp_release_version_is_well_formed(to_override)) ||
-        (!from_override.empty() &&
-         !pulp::cli::pulp_release_version_is_well_formed(from_override))) {
+    if ((!to_override.empty() && !uc::release_parts(to_override)) ||
+        (!from_override.empty() && !uc::release_parts(from_override))) {
         std::cerr << "pulp upgrade: expected a release version (X.Y.Z)\n";
         return 2;
     }

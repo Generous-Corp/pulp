@@ -205,3 +205,21 @@ fn fixtures_match_live_cpp_when_available() {
         );
     }
 }
+
+#[test]
+fn prefixed_pins_keep_raw_json_and_show_one_prefix() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("pulp.toml"), "[pulp]\nsdk_version = \"V99.3.0\"\ncli_min_version = \"V99.3.0\"\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pulp"))
+        .args(["doctor", "--versions", "--json"]).current_dir(home.path())
+        .env_clear().env("HOME", home.path()).env("PULP_HOME", home.path())
+        .env("PULP_RS_CLI_VERSION", "1.0.0").env("PULP_UPDATE_CHECK_DISABLED", "1")
+        .output().unwrap();
+    assert!(out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["project_sdk"]["raw"], "V99.3.0");
+    assert_eq!(report["project_cli_min"]["raw"], "V99.3.0");
+    let findings = report["findings"].to_string();
+    assert!(findings.contains("v99.3.0"));
+    assert!(!findings.contains("vV"));
+}

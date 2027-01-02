@@ -75,7 +75,8 @@ TEST_CASE("parse_semver marks non-triple strings non-comparable",
     // Untagged / dev builds must be flagged non-comparable so skew
     // analysis silently skips them — this is the "untagged builds
     // are silently skipped" rule from the design doc.
-    for (auto s : {"0.24.0-dev", "main", "", "abcd", "1.2", "1.2.3.4"}) {
+    for (auto s : {"0.24.0-dev", "main", "", "abcd", "1.2", "1.2.3.4", "01.2.3", "4294967296.0.0",
+                   "0.4294967296.0", "0.0.4294967296"}) {
         auto v = parse_semver(s);
         REQUIRE_FALSE(v.comparable);
     }
@@ -214,6 +215,34 @@ TEST_CASE("analyze warns when cli_min_version exceeds installed CLI",
         }
     }
     REQUIRE(saw_warn);
+}
+
+TEST_CASE("All five version warnings distinguish a check from an install", "[version-diag]") {
+    VersionReport report;
+    report.cli = parse_semver("1.0.0");
+    report.project_cli_min = parse_semver("1.1.0");
+    report.plugin_min_cli = parse_semver("1.1.0");
+    report.project_sdk = parse_semver("1.1.0");
+    ProjectEntry other;
+    other.name = "Test";
+    other.sdk = parse_semver("1.2.0");
+    other.cli_min = parse_semver("1.3.0");
+    report.projects.push_back(other);
+
+    const auto findings = report.analyze();
+    REQUIRE(findings.size() == 5);
+    for (const auto& finding : findings) {
+        REQUIRE(finding.severity == SkewSeverity::Warn);
+        REQUIRE(finding.message.find("`pulp upgrade --install`") == std::string::npos);
+        REQUIRE(finding.message.ends_with(
+            " — check with `pulp upgrade --check-only`. "
+            "If it shows a newer release that meets all listed version requirements, "
+            "use that version for X.Y.Z in `pulp upgrade --install --to X.Y.Z` "
+            "with the Rust launcher."));
+    }
+
+    report.cli = parse_semver("1.0.0-dev");
+    REQUIRE(report.analyze().empty());
 }
 
 TEST_CASE("analyze is silent when cli_min_version is satisfied",
@@ -760,4 +789,24 @@ TEST_CASE("render_report_json escapes strings and control characters",
     REQUIRE(out.find("/tmp/project/root") != std::string::npos);
     REQUIRE(out.find("/tmp/project\\\"with_chars\\nwith-tab\\t") != std::string::npos);
     REQUIRE(out.find("Quoted \\\"Project\\\"\\\\Name\\nTail") != std::string::npos);
+}
+
+TEST_CASE("prefixed pins keep raw JSON and display one prefix", "[cli][version-diag]") {
+    VersionReport report;
+    report.cli = parse_semver("v1.0.0");
+    report.project_sdk = parse_semver("V99.3.0");
+    report.project_cli_min = parse_semver("V99.3.0");
+    std::ostringstream json;
+    auto* previous = std::cout.rdbuf(json.rdbuf());
+    render_report_json(report);
+    std::cout.rdbuf(previous);
+    CHECK(json.str().find("V99.3.0") != std::string::npos);
+    CHECK(json.str().find("v99.3.0") != std::string::npos);
+    CHECK(json.str().find("vV") == std::string::npos);
+    std::ostringstream text;
+    previous = std::cout.rdbuf(text.rdbuf());
+    render_report(report);
+    std::cout.rdbuf(previous);
+    CHECK(text.str().find("v99.3.0") != std::string::npos);
+    CHECK(text.str().find("vV") == std::string::npos);
 }

@@ -35,6 +35,7 @@
 #include <regex>
 #include <sstream>
 #include <thread>
+#include <tuple>
 
 #include <pulp/platform/child_process.hpp>
 #include <pulp/runtime/system.hpp>
@@ -606,6 +607,8 @@ std::string read_sdk_version(const fs::path& project_root) {
         if (!resolved.empty()) return resolved;
         return PULP_SDK_VERSION;
     }
+    if (version.front() == 'v' || version.front() == 'V')
+        version.erase(0, 1);
     return version;
 }
 
@@ -701,15 +704,26 @@ bool enforce_project_cli_compatibility(const fs::path& project_root,
     if (allow_unsupported_sdk || project_root.empty()) return true;
 
     namespace vd = pulp::cli::version_diag;
-    auto cli = vd::parse_semver(PULP_SDK_VERSION);
-    auto project_sdk = vd::parse_semver(read_sdk_version(project_root));
+    const auto cli = vd::parse_semver(PULP_SDK_VERSION);
+    const auto raw_sdk = read_raw_sdk_version(project_root);
+    const auto sdk = read_sdk_version(project_root);
     auto project_cli_min = vd::read_project_cli_min_version(project_root);
+    for (const auto& [key, raw, valid] :
+         {std::tuple{"sdk_version", raw_sdk,
+                     is_floating_sdk(project_root) || vd::parse_semver(raw_sdk).comparable},
+          std::tuple{"cli_min_version", project_cli_min.raw, project_cli_min.comparable}}) {
+        if (!raw.empty() && !valid) {
+            std::cerr << "Error: " << command_name << " blocked: invalid " << key
+                      << " in pulp.toml (expected X.Y.Z, optionally prefixed with v).\n";
+            return false;
+        }
+    }
+    const auto project_sdk = vd::parse_semver(sdk);
     auto preflight = vd::analyze_execution_preflight(cli, project_sdk, project_cli_min);
     if (preflight.supported) return true;
 
     auto format_semver = [](const vd::Semver& value) {
-        return value.raw.empty() ? std::string("(unknown)")
-                                 : "v" + value.raw;
+        return value.raw.empty() ? std::string("(unknown)") : "v" + value.bare();
     };
 
     std::cerr << "Error: " << command_name
@@ -726,12 +740,10 @@ bool enforce_project_cli_compatibility(const fs::path& project_root,
         std::cerr << "  - " << blocker << "\n";
     }
     std::cerr << "\n";
-    if (preflight.required_cli.comparable) {
-        std::cerr << "With the Rust launcher, run `pulp upgrade --install --to "
-                  << preflight.required_cli.raw << "` and retry.\n";
-    } else {
-        std::cerr << "With the Rust launcher, run `pulp upgrade --install` and retry.\n";
-    }
+    const auto minimum = preflight.required_cli.bare();
+    std::cerr << "With the Rust launcher, run `pulp upgrade --check-only`. "
+              << "If it reports " << minimum << ", run `pulp upgrade --install --to " << minimum
+              << "` and retry. If it reports a newer release, use that version.\n";
     std::cerr << "Use `pulp doctor --versions` to inspect the mismatch.\n";
     std::cerr << "If you need to bypass this guard, rerun with "
               << "`--allow-unsupported-sdk` (unsupported).\n";

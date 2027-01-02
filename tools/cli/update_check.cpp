@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -21,6 +22,7 @@
 #include <regex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -75,13 +77,6 @@ std::int64_t extract_json_int(const std::string& body, const std::string& key) {
     return 0;
 }
 
-std::string normalize_tag(std::string tag) {
-    if (!tag.empty() && (tag.front() == 'v' || tag.front() == 'V')) {
-        tag.erase(tag.begin());
-    }
-    return tag;
-}
-
 // Shell out and capture stdout. POSIX only uses popen; Windows invokes
 // the same shape because `curl` is bundled with modern Windows (10+).
 // If the caller needs a PowerShell fallback, they can override via
@@ -108,6 +103,32 @@ std::string run_capture(const std::string& cmd) {
 
 // ── JSON I/O ────────────────────────────────────────────────────────────────
 
+std::optional<std::vector<std::string>> release_parts(std::string& version) {
+    if (!version.empty() && (version.front() == 'v' || version.front() == 'V'))
+        version.erase(0, 1);
+    static const std::regex shape(
+        R"(^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$)");
+    std::smatch match;
+    if (!std::regex_match(version, match, shape))
+        return std::nullopt;
+    std::vector<std::string> parts;
+    for (int i = 1; i <= 3; ++i) {
+        const auto text = match[i].str();
+        uint64_t value;
+        if (std::from_chars(text.data(), text.data() + text.size(), value).ec != std::errc{})
+            return std::nullopt;
+        parts.push_back(text);
+    }
+    std::istringstream pre(match[5].str());
+    for (std::string part; std::getline(pre, part, '.');) {
+        if (part.size() > 1 && part.front() == '0' &&
+            part.find_first_not_of("0123456789") == std::string::npos)
+            return std::nullopt;
+        parts.push_back(part);
+    }
+    return parts;
+}
+
 CacheEntry parse_cache_json(const std::string& json) {
     CacheEntry e;
     // Missing-field tolerance: extract_* return {} / 0 when absent.
@@ -133,6 +154,14 @@ std::string serialize_cache_json(const CacheEntry& entry) {
     return os.str();
 }
 
+// Whether a release page address, if it names a tag, names this version.
+static bool links_to(const std::string& url, const std::string& version) {
+    constexpr std::string_view tag_path = "/releases/tag/";
+    const auto pos = url.rfind(tag_path);
+    auto tag = pos == std::string::npos ? version : url.substr(pos + tag_path.size());
+    return tag == version || (release_parts(tag) && tag == version);
+}
+
 std::optional<CacheEntry> read_cache_file(const fs::path& cache_path) {
     std::error_code ec;
     if (!fs::exists(cache_path, ec)) return std::nullopt;
@@ -140,7 +169,11 @@ std::optional<CacheEntry> read_cache_file(const fs::path& cache_path) {
     if (!f.is_open()) return std::nullopt;
     std::ostringstream buf;
     buf << f.rdbuf();
-    return parse_cache_json(buf.str());
+    auto entry = parse_cache_json(buf.str());
+    if ((!entry.latest_version.empty() && !release_parts(entry.latest_version)) ||
+        !links_to(entry.release_notes_url, entry.latest_version))
+        return CacheEntry{};
+    return entry;
 }
 
 bool write_cache_file(const fs::path& cache_path, const CacheEntry& entry) {
@@ -424,15 +457,21 @@ FetchResult GitHubReleasesFetcher::fetch_latest_release(const std::string& owner
         r.error = "empty response or curl failed";
         return r;
     }
+    return parse_release_response(body);
+}
+
+FetchResult parse_release_response(const std::string& body) {
+    FetchResult r;
     auto tag = extract_json_string(body, "tag_name");
-    auto html_url = extract_json_string(body, "html_url");
-    if (tag.empty()) {
-        r.error = "could not parse tag_name from response";
+    if (!release_parts(tag)) {
+        r.error = "invalid release version in tag_name";
         return r;
     }
     r.ok = true;
-    r.latest_version = normalize_tag(tag);
-    r.release_notes_url = html_url;
+    r.latest_version = std::move(tag);
+    r.release_notes_url = extract_json_string(body, "html_url");
+    if (!links_to(r.release_notes_url, r.latest_version))
+        r.release_notes_url.clear();
     return r;
 }
 

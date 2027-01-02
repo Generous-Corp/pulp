@@ -8,6 +8,7 @@
 #include "json_writer.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -142,12 +143,15 @@ Semver parse_semver(const std::string& s) {
     // Strip a leading "v" for tolerance with tag-style strings.
     std::string body = (s.front() == 'v' || s.front() == 'V') ? s.substr(1) : s;
 
-    static const std::regex triple(R"(^(\d+)\.(\d+)\.(\d+)$)");
+    static const std::regex triple(R"(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$)");
     std::smatch m;
     if (std::regex_match(body, m, triple)) {
-        out.major = std::stoi(m[1].str());
-        out.minor = std::stoi(m[2].str());
-        out.patch = std::stoi(m[3].str());
+        auto component = [](const std::string& text, uint32_t& value) {
+            return std::from_chars(text.data(), text.data() + text.size(), value).ec == std::errc{};
+        };
+        if (!component(m[1].str(), out.major) || !component(m[2].str(), out.minor) ||
+            !component(m[3].str(), out.patch))
+            return Semver{.raw = s};
         out.comparable = true;
     }
     return out;
@@ -251,18 +255,16 @@ ExecutionPreflight analyze_execution_preflight(const Semver& cli,
     if (cli.comparable && project_cli_min.comparable &&
         compare_semver(project_cli_min, cli) > 0) {
         out.supported = false;
-        out.blockers.push_back(
-            "Project declares cli_min_version v" + project_cli_min.raw +
-            " but installed CLI is v" + cli.raw);
+        out.blockers.push_back("Project declares cli_min_version v" + project_cli_min.bare() +
+                               " but installed CLI is v" + cli.bare());
         note_required(project_cli_min);
     }
 
     if (cli.comparable && project_sdk.comparable &&
         compare_semver(project_sdk, cli) > 0) {
         out.supported = false;
-        out.blockers.push_back(
-            "Project pins SDK v" + project_sdk.raw +
-            " but installed CLI is v" + cli.raw);
+        out.blockers.push_back("Project pins SDK v" + project_sdk.bare() +
+                               " but installed CLI is v" + cli.bare());
         note_required(project_sdk);
     }
 
@@ -271,6 +273,11 @@ ExecutionPreflight analyze_execution_preflight(const Semver& cli,
 
 std::vector<SkewFinding> VersionReport::analyze() const {
     std::vector<SkewFinding> findings;
+    constexpr auto upgrade_advice =
+        " — check with `pulp upgrade --check-only`. "
+        "If it shows a newer release that meets all listed version requirements, "
+        "use that version for X.Y.Z in `pulp upgrade --install --to X.Y.Z` "
+        "with the Rust launcher.";
 
     // Rule 1: hard skew against cli_min_version — the primary reason
     // the design doc surfaces this at all. Warn, never block.
@@ -278,9 +285,8 @@ std::vector<SkewFinding> VersionReport::analyze() const {
         if (compare_semver(project_cli_min, cli) > 0) {
             findings.push_back({
                 SkewSeverity::Warn,
-                "Project requires CLI >= v" + project_cli_min.raw +
-                    " but installed CLI is v" + cli.raw +
-                    " — run `pulp upgrade`",
+                "Project requires CLI >= v" + project_cli_min.bare() + " but installed CLI is v" +
+                    cli.bare() + upgrade_advice,
             });
         }
     }
@@ -294,9 +300,8 @@ std::vector<SkewFinding> VersionReport::analyze() const {
         if (compare_semver(plugin_min_cli, cli) > 0) {
             findings.push_back({
                 SkewSeverity::Warn,
-                "Claude plugin requires CLI >= v" + plugin_min_cli.raw +
-                    " but installed CLI is v" + cli.raw +
-                    " — run `pulp upgrade`",
+                "Claude plugin requires CLI >= v" + plugin_min_cli.bare() +
+                    " but installed CLI is v" + cli.bare() + upgrade_advice,
             });
         }
     }
@@ -308,15 +313,13 @@ std::vector<SkewFinding> VersionReport::analyze() const {
         if (compare_semver(project_sdk, cli) > 0) {
             findings.push_back({
                 SkewSeverity::Warn,
-                "Project SDK is v" + project_sdk.raw +
-                    " but installed CLI is v" + cli.raw +
-                    " — consider `pulp upgrade`",
+                "Project SDK is v" + project_sdk.bare() + " but installed CLI is v" + cli.bare() +
+                    upgrade_advice,
             });
         } else {
             findings.push_back({
                 SkewSeverity::Info,
-                "CLI v" + cli.raw + " is compatible with project SDK v" +
-                    project_sdk.raw,
+                "CLI v" + cli.bare() + " is compatible with project SDK v" + project_sdk.bare(),
             });
         }
     }
@@ -345,9 +348,8 @@ std::vector<SkewFinding> VersionReport::analyze() const {
             compare_semver(p.cli_min, cli) > 0) {
             findings.push_back({
                 SkewSeverity::Warn,
-                "Project '" + label + "' requires CLI >= v" + p.cli_min.raw +
-                    " but installed CLI is v" + cli.raw +
-                    " — run `pulp upgrade`",
+                "Project '" + label + "' requires CLI >= v" + p.cli_min.bare() +
+                    " but installed CLI is v" + cli.bare() + upgrade_advice,
             });
         }
 
@@ -355,9 +357,8 @@ std::vector<SkewFinding> VersionReport::analyze() const {
             compare_semver(p.sdk, cli) > 0) {
             findings.push_back({
                 SkewSeverity::Warn,
-                "Project '" + label + "' SDK is v" + p.sdk.raw +
-                    " but installed CLI is v" + cli.raw +
-                    " — consider `pulp upgrade`",
+                "Project '" + label + "' SDK is v" + p.sdk.bare() + " but installed CLI is v" +
+                    cli.bare() + upgrade_advice,
             });
         }
     }
@@ -378,38 +379,34 @@ int render_report(const VersionReport& report) {
     std::cout << ansi_bold() << "Pulp Version Diagnostics" << ansi_reset()
               << "\n========================\n\n";
 
-    line("CLI:",
-         report.cli.raw.empty() ? std::string("(unknown)")
-                                : "v" + report.cli.raw);
+    line("CLI:", report.cli.raw.empty() ? std::string("(unknown)") : "v" + report.cli.bare());
     if (!report.plugin.raw.empty()) {
-        line("Plugin:", "v" + report.plugin.raw +
-                           (report.plugin_json_path.empty()
-                                ? std::string{}
-                                : "   (" + report.plugin_json_path.string() + ")"));
+        line("Plugin:", "v" + report.plugin.bare() +
+                            (report.plugin_json_path.empty()
+                                 ? std::string{}
+                                 : "   (" + report.plugin_json_path.string() + ")"));
         if (report.plugin_min_cli.comparable) {
             // Render plugin min_cli_version right under the Plugin line
             // so the requirement sits next to the plugin version it's
             // attached to. Four extra spaces of indent (instead of the
             // usual two) visually subordinate it to the Plugin line above.
-            std::cout << "    needs CLI >= v"
-                      << report.plugin_min_cli.raw << "\n";
+            std::cout << "    needs CLI >= v" << report.plugin_min_cli.bare() << "\n";
         }
     } else {
         line("Plugin:", "(not found — install the Claude Code plugin to enable checks)");
     }
 
     if (!report.project_sdk.raw.empty()) {
-        line("SDK:", "v" + report.project_sdk.raw +
-                        (report.project_root.empty()
-                             ? std::string{}
-                             : "   (" + report.project_root.string() + ")"));
+        line("SDK:",
+             "v" + report.project_sdk.bare() +
+                 (report.project_root.empty() ? std::string{}
+                                              : "   (" + report.project_root.string() + ")"));
     } else {
         line("SDK:", "(no active project — run this command from a Pulp project to compare)");
     }
 
     if (report.project_cli_min.comparable) {
-        line("CLI min:", "v" + report.project_cli_min.raw +
-                            "   (from pulp.toml)");
+        line("CLI min:", "v" + report.project_cli_min.bare() + "   (from pulp.toml)");
     }
 
     // Per-project lines (#552). Sourced from the registry at
@@ -425,12 +422,11 @@ int render_report(const VersionReport& report) {
             std::string tag = p.scanned ? " (scanned)" : "";
             if (p.missing_on_disk) tag = " (missing)";
 
-            std::string sdk_display = p.sdk.raw.empty()
-                ? std::string("(sdk ?)")
-                : std::string("sdk v") + p.sdk.raw;
+            std::string sdk_display =
+                p.sdk.raw.empty() ? std::string("(sdk ?)") : std::string("sdk v") + p.sdk.bare();
             std::string cli_min_display = p.cli_min.comparable
-                ? std::string(", cli_min v") + p.cli_min.raw
-                : std::string{};
+                                              ? std::string(", cli_min v") + p.cli_min.bare()
+                                              : std::string{};
 
             std::cout << "    - " << label << tag
                       << " [" << sdk_display << cli_min_display << "]\n"

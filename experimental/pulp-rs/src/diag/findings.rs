@@ -26,6 +26,13 @@ use serde::Serialize;
 use crate::parse::SemverCompat;
 use crate::registry::Project;
 
+const UPGRADE_ADVICE: &str = concat!(
+    " — check with `pulp upgrade --check-only`. ",
+    "If it shows a newer release that meets all listed version requirements, ",
+    "use that version for X.Y.Z in `pulp upgrade --install --to X.Y.Z` ",
+    "with the Rust launcher."
+);
+
 /// Severity tag carried by every [`Finding`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -132,8 +139,8 @@ pub fn analyze(inputs: &Inputs<'_>) -> Vec<Finding> {
         out.push(Finding {
             severity: Severity::Warn,
             message: format!(
-                "Project requires CLI >= v{} but installed CLI is v{} — run `pulp upgrade`",
-                inputs.project_cli_min.raw, inputs.cli.raw
+                "Project requires CLI >= v{} but installed CLI is v{}{UPGRADE_ADVICE}",
+                inputs.project_cli_min.bare(), inputs.cli.bare()
             ),
         });
     }
@@ -146,8 +153,8 @@ pub fn analyze(inputs: &Inputs<'_>) -> Vec<Finding> {
         out.push(Finding {
             severity: Severity::Warn,
             message: format!(
-                "Claude plugin requires CLI >= v{} but installed CLI is v{} — run `pulp upgrade`",
-                inputs.plugin_min_cli.raw, inputs.cli.raw
+                "Claude plugin requires CLI >= v{} but installed CLI is v{}{UPGRADE_ADVICE}",
+                inputs.plugin_min_cli.bare(), inputs.cli.bare()
             ),
         });
     }
@@ -158,8 +165,8 @@ pub fn analyze(inputs: &Inputs<'_>) -> Vec<Finding> {
             out.push(Finding {
                 severity: Severity::Warn,
                 message: format!(
-                    "Project SDK is v{} but installed CLI is v{} — consider `pulp upgrade`",
-                    inputs.project_sdk.raw, inputs.cli.raw
+                    "Project SDK is v{} but installed CLI is v{}{UPGRADE_ADVICE}",
+                    inputs.project_sdk.bare(), inputs.cli.bare()
                 ),
             });
         } else {
@@ -167,7 +174,7 @@ pub fn analyze(inputs: &Inputs<'_>) -> Vec<Finding> {
                 severity: Severity::Info,
                 message: format!(
                     "CLI v{} is compatible with project SDK v{}",
-                    inputs.cli.raw, inputs.project_sdk.raw
+                    inputs.cli.bare(), inputs.project_sdk.bare()
                 ),
             });
         }
@@ -202,8 +209,8 @@ pub fn analyze(inputs: &Inputs<'_>) -> Vec<Finding> {
             out.push(Finding {
                 severity: Severity::Warn,
                 message: format!(
-                    "Project '{}' requires CLI >= v{} but installed CLI is v{} — run `pulp upgrade`",
-                    label, p.cli_min.raw, inputs.cli.raw
+                    "Project '{}' requires CLI >= v{} but installed CLI is v{}{UPGRADE_ADVICE}",
+                    label, p.cli_min.bare(), inputs.cli.bare()
                 ),
             });
         }
@@ -214,8 +221,8 @@ pub fn analyze(inputs: &Inputs<'_>) -> Vec<Finding> {
             out.push(Finding {
                 severity: Severity::Warn,
                 message: format!(
-                    "Project '{}' SDK is v{} but installed CLI is v{} — consider `pulp upgrade`",
-                    label, p.sdk.raw, inputs.cli.raw
+                    "Project '{}' SDK is v{} but installed CLI is v{}{UPGRADE_ADVICE}",
+                    label, p.sdk.bare(), inputs.cli.bare()
                 ),
             });
         }
@@ -260,6 +267,31 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].severity, Severity::Warn);
         assert!(f[0].message.contains("Project requires CLI >= v0.24.0"));
+    }
+
+    #[test]
+    fn all_five_version_warnings_distinguish_a_check_from_an_install() {
+        let cli = sv("1.0.0");
+        let newer = sv("1.1.0");
+        let projects = [ProjectEntry { name: "Test".to_owned(), sdk: sv("1.2.0"),
+            cli_min: sv("1.3.0"), ..Default::default() }];
+        let input = Inputs {
+            cli: &cli,
+            plugin_min_cli: &newer,
+            project_cli_min: &newer,
+            project_sdk: &newer,
+            projects: &projects,
+        };
+        let findings = analyze(&input);
+        assert_eq!(findings.len(), 5);
+        for finding in findings {
+            assert_eq!(finding.severity, Severity::Warn);
+            assert!(!finding.message.contains("`pulp upgrade --install`"));
+            assert!(finding.message.ends_with(UPGRADE_ADVICE));
+        }
+
+        let untagged = sv("1.0.0-dev");
+        assert!(analyze(&Inputs { cli: &untagged, ..input }).is_empty());
     }
 
     #[test]

@@ -37,8 +37,11 @@ project pin are separate.
 - User runs `/upgrade` in Claude Code.
 - User asks "what changed", "what's new", "what breaks", or "how do I
   migrate" after bumping an SDK / CLI version.
-- A `pulp doctor --versions` run surfaces CLI-vs-SDK skew the user wants
-  to resolve.
+- A `pulp doctor --versions` warning says the CLI is older than a project
+  SDK or below a project or plugin minimum. For the intended Rust launcher,
+  run `pulp upgrade --check-only --json`. Only recommend updating when
+  `is_newer` is true and `latest` meets every reported version requirement.
+  Use that exact version for `X.Y.Z` in `pulp upgrade --install --to X.Y.Z`.
 
 This skill does NOT cover:
 
@@ -82,6 +85,14 @@ version or empty `--to` exits 2. Use the absolute path to the intended
 installation after resolving any symlinks. The Rust launcher verifies
 the incoming tools, reserves the original installation, then publishes
 the files. A missing or mismatched current tool stops replacement.
+A release launcher can repair its own version but requires `--to X.Y.Z` for
+an older one, even with `--from`. Compare release candidates by SemVer
+precedence. Only a running launcher ending in `-dev` skips the downgrade check.
+Invalid or empty release tags are refused. An unknown launcher version requires
+an explicit `--to`. A single `v` or `V` prefix is accepted; plans and probes
+use the bare version. Installs update the cache only after success. Check-only
+caches valid discoveries and retains its 24-hour backoff after a failed refresh.
+The launcher must be unchanged when it is replaced.
 Run one updater at a time. If `.pulp-upgrade.lock` remains, confirm no
 updater is active. Keep the backups, inspect the installation and remove
 only the empty lock directory before retrying.
@@ -194,6 +205,8 @@ a Rust CLI that predates this fix, run `pulp upgrade --install` from PowerShell.
 
 ### Shell installer on macOS and Linux
 
+Use either `--version X.Y.Z` or `--version=X.Y.Z` to select a release.
+
 Use `--dir "/absolute/path"` to choose a directory. An empty `--dir=`
 stops installation. If PATH selects another program, use the quoted
 launcher in the output. Preserve a separate `PULP_MCP_BINARY` selection
@@ -266,6 +279,7 @@ source of truth.
    Without an explicit target, `pulp upgrade` and `pulp upgrade --install`
    refresh release information immediately. `pulp upgrade --check-only` can
    use a recent cache. A stale or missing cache can trigger a lookup.
+   Release comparisons include development versions.
 
    When `PULP_UPDATE_CHECK_DISABLED=1`, the Rust launcher skips the
    installation and reports `source: disabled` in JSON. An exit status of

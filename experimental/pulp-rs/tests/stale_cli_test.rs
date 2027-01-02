@@ -428,3 +428,19 @@ fn check_upgrade_routing(rollback: bool) {
     );
     assert!(!root.join("redirect.log").exists());
 }
+
+#[test]
+fn overflowing_project_pins_are_refused_before_build() {
+    let home = tempfile::tempdir().unwrap();
+    for key in ["sdk_version", "cli_min_version"] {
+        for value in ["4294967296.0.0", "0.4294967296.0", "0.0.4294967296"] {
+            fs::write(home.path().join("pulp.toml"), format!("[pulp]\n{key} = \"{value}\"\n")).unwrap();
+            let out = Command::cargo_bin(BIN_NAME).unwrap().arg("build")
+                .current_dir(home.path()).env_clear().env("HOME", home.path())
+                .env("PULP_HOME", home.path()).env("PULP_RS_CLI_VERSION", "1.0.0")
+                .env("PULP_UPDATE_CHECK_DISABLED", "1").output().unwrap();
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("invalid {key}")), "{out:?}");
+        }
+    }
+}

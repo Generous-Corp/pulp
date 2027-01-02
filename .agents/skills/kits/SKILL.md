@@ -102,8 +102,8 @@ Developer notes:
   `pulp doctor --versions --json` before drawing conclusions about the kit.
   If a CLI archive fails its version check, keep the kit's SDK pin and
   retry the installation with the complete release for this platform.
-  With the current Rust launcher, use
-  `pulp upgrade --install --to X.Y.Z` for the intended CLI release.
+  Check for a newer CLI release with `pulp upgrade --check-only`. Install it
+  with `pulp upgrade --install --to X.Y.Z` if it meets the kit's project pins.
   A current `pulp-cpp upgrade --check-only --json` reads local data only.
   If the launcher cannot start, use the installer for that directory.
 - If another upgrade holds `.pulp-upgrade.lock`, wait for it to finish.

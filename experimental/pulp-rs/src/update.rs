@@ -98,7 +98,15 @@ pub fn read_cache(path: &Path) -> Result<Option<CacheEntry>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(CliError::io(path.to_path_buf(), e)),
     };
-    let entry: CacheEntry = serde_json::from_str(&body).unwrap_or_default();
+    let mut entry: CacheEntry = serde_json::from_str(&body).unwrap_or_default();
+    let version = release_version(&entry.latest_version).ok();
+    match version.filter(|v| links_to(&entry.release_notes_url, v)) {
+        Some(version) => entry.latest_version = version.to_string(),
+        None => {
+            entry.latest_version.clear();
+            entry.release_notes_url.clear();
+        }
+    }
     Ok(Some(entry))
 }
 
@@ -262,23 +270,27 @@ pub fn parse_release_response(body: &str) -> Result<FetchResult> {
         .get("tag_name")
         .and_then(Value::as_str)
         .ok_or_else(|| CliError::Other("response missing tag_name field".to_owned()))?;
-    let html_url = v
-        .get("html_url")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let version = release_version(tag)?;
+    let html_url = v.get("html_url").and_then(Value::as_str);
     Ok(FetchResult {
-        latest_version: normalise_tag(tag),
-        release_notes_url: html_url,
+        latest_version: version.to_string(),
+        release_notes_url: html_url
+            .filter(|url| links_to(url, &version))
+            .unwrap_or_default()
+            .to_owned(),
     })
 }
 
-/// Strip a leading `v` / `V` from a release tag.
-fn normalise_tag(tag: &str) -> String {
-    tag.strip_prefix('v')
-        .or_else(|| tag.strip_prefix('V'))
-        .unwrap_or(tag)
-        .to_owned()
+/// Whether a release page address, if it names a tag, names this version.
+fn links_to(url: &str, version: &semver::Version) -> bool {
+    url.rsplit_once("/releases/tag/")
+        .map_or(true, |(_, tag)| release_version(tag).is_ok_and(|t| t == *version))
+}
+
+/// Parse one optional tag prefix and reject invalid release identities.
+pub(crate) fn release_version(tag: &str) -> Result<semver::Version> {
+    semver::Version::parse(tag.strip_prefix(['v', 'V']).unwrap_or(tag))
+        .map_err(|_| CliError::Other(format!("invalid release version: {tag:?} (expected X.Y.Z)")))
 }
 
 /// Merge a [`FetchResult`] into `previous`.
@@ -401,6 +413,21 @@ mod tests {
     }
 
     #[test]
+    fn release_links_must_name_the_selected_version() {
+        for (tag, keep) in [("V1.2.3", true), ("vv1.2.3", false), ("v1.2.2", false)] {
+            let url = format!("https://x/releases/tag/{tag}");
+            let body = serde_json::json!({"tag_name": "v1.2.3", "html_url": url}).to_string();
+            let parsed = parse_release_response(&body).unwrap();
+            assert_eq!(parsed.release_notes_url.is_empty(), !keep);
+            let entry = CacheEntry { latest_version: "1.2.3".into(), release_notes_url: url,
+                ..Default::default() };
+            let path = tempfile::NamedTempFile::new().unwrap().into_temp_path();
+            write_cache(&path, &entry).unwrap();
+            assert_eq!(read_cache(&path).unwrap().unwrap().latest_version.is_empty(), !keep);
+        }
+    }
+
+    #[test]
     fn parse_release_response_rejects_missing_tag() {
         let body = r#"{"html_url": "https://x"}"#;
         let err = parse_release_response(body).unwrap_err();
@@ -411,6 +438,16 @@ mod tests {
     fn parse_release_response_rejects_malformed_json() {
         let err = parse_release_response("not json").unwrap_err();
         assert!(err.to_string().contains("could not parse"));
+    }
+
+    #[test]
+    fn release_tags_require_one_valid_identity() {
+        for tag in ["", "vv1.2.3", "unknown", "18446744073709551616.0.0"] {
+            assert!(parse_release_response(&serde_json::json!({"tag_name": tag}).to_string()).is_err());
+        }
+        for tag in ["1.2.3", "v1.2.3", "V1.2.3"] {
+            assert_eq!(parse_release_response(&serde_json::json!({"tag_name": tag}).to_string()).unwrap().latest_version, "1.2.3");
+        }
     }
 
     #[test]

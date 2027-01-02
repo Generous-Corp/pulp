@@ -336,6 +336,13 @@ endif()
 # These cases run in Vellum-mode merge checks without the import-design helper.
 # Their only spawned repository executable is the configured pulp CLI.
 if(NOT ANDROID AND NOT IOS AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
+add_executable(pulp-test-cli-upgrade-shellout test_cli_upgrade_shellout.cpp)
+target_link_libraries(pulp-test-cli-upgrade-shellout PRIVATE
+    pulp::platform Catch2::Catch2WithMain)
+pulp_bind_cli_shellout_target(pulp-test-cli-upgrade-shellout)
+pulp_test_spawns(pulp-test-cli-upgrade-shellout pulp-cli)
+catch_discover_tests(pulp-test-cli-upgrade-shellout)
+
 add_executable(pulp-test-cli-audio-heritage test_cli_audio_heritage.cpp)
 target_link_libraries(pulp-test-cli-audio-heritage PRIVATE
     pulp::platform pulp::audio Catch2::Catch2WithMain)

@@ -11,6 +11,8 @@
 // runtime link surface in.
 #pragma once
 
+#include <cstdint>
+
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -26,11 +28,14 @@ namespace fs = std::filesystem;
 // detection skips it silently — per the design doc's "untagged builds
 // are silently skipped" rule.
 struct Semver {
-    int major = 0;
-    int minor = 0;
-    int patch = 0;
+    uint32_t major = 0;
+    uint32_t minor = 0;
+    uint32_t patch = 0;
     bool comparable = false;   // true iff parsed as pure M.N.P
-    std::string raw;           // verbatim string for display
+    std::string raw;           // verbatim string for JSON
+    std::string bare() const {
+        return !raw.empty() && (raw.front() == 'v' || raw.front() == 'V') ? raw.substr(1) : raw;
+    }
 };
 
 Semver parse_semver(const std::string& s);

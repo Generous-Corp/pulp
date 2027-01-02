@@ -1,0 +1,20 @@
+{
+ "name": "pulp-test-cli-upgrade-shellout",
+ "record": {
+  "data": "none",
+  "inputs": [],
+  "kind": "compiled",
+  "runtime_targets": [
+   "pulp-cli"
+  ],
+  "sources": [],
+  "spawning_sources": [
+   "test/test_cli_migrated_binary.hpp",
+   "test/test_cli_shellout_helpers.hpp",
+   "test/test_cli_upgrade_shellout.cpp"
+  ],
+  "spawns": "declared",
+  "undeclared_sources": []
+ },
+ "scanned": true
+}

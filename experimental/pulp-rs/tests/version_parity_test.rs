@@ -132,3 +132,23 @@ fn version_flag_prints_only_the_number() {
         assert_eq!(printed.trim_end(), "0.37.0");
     }
 }
+
+#[test]
+fn prefixed_identity_keeps_raw_json_and_displays_one_prefix() {
+    let home = tempfile::tempdir().unwrap();
+    for json in [false, true] {
+        let mut cmd = assert_cmd::Command::cargo_bin("pulp").unwrap();
+        cmd.arg("version").current_dir(home.path()).env_clear()
+            .env("HOME", home.path()).env("PULP_HOME", home.path())
+            .env("PULP_RS_CLI_VERSION", "V99.3.0")
+            .env("PULP_UPDATE_CHECK_DISABLED", "1");
+        if json { cmd.arg("--json"); }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success());
+        if json {
+            assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["cli"]["raw"], "V99.3.0");
+        } else {
+            assert!(String::from_utf8_lossy(&out.stdout).starts_with("pulp v99.3.0\n"));
+        }
+    }
+}
