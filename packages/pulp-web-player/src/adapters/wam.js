@@ -12,12 +12,12 @@ import PulpWAM from "../vendor/pulp-wasm/wam-plugin.js";
 
 /**
  * @param {BaseAudioContext} ctx
- * @param {{ dsp?: string, processor?: string }} urls  SINGLE_FILE DSP + processor module URLs
+ * @param {{ dsp?: string, processor?: string, channelCount?: number }} urls  SINGLE_FILE DSP + processor module URLs
  * @returns {Promise<import("./adapter.js").HostAdapter>}
  */
 export function createWamAdapter(ctx, urls = {}) {
   return PulpWAM
-    .createInstance(ctx, null, { dsp: urls.dsp, processor: urls.processor })
+    .createInstance(ctx, null, { dsp: urls.dsp, processor: urls.processor, channelCount: urls.channelCount })
     .then((wam) => wrapWamInstance(ctx, wam));
 }
 

@@ -37,6 +37,7 @@ on:
       - "examples/super-convolver/**"
       - "packages/pulp-web-player/**"
       - "core/gpu_audio/**"
+      - "tools/web/**"
       - "tools/cmake/PulpWam.cmake"
       - "tools/cmake/PulpWclap.cmake"
       - "tools/cmake/PulpPortableWav.cmake"
@@ -481,6 +482,11 @@ jobs:
       # code of a PUBLISHED npm package. `npm test` also covers the adapter seams.
       - name: web-player unit tests (incl. gpu-ring byte-identity + inertness)
         run: npm --prefix packages/pulp-web-player test
+
+      - name: WAM browser glue byte parity
+        run: |
+          python3 tools/web/sync_glue.py
+          python3 tools/web/sync_glue_test.py
 
       - name: gpu-ring semantics (drops, expiries, stale wets, Engine flip)
         run: node examples/web-demos/gpu-audio/js/gpu-ring.test.mjs
