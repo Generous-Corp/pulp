@@ -55,6 +55,10 @@ wam._onMessage({ type: "paramValue", reqId, value: 8 });
 assert.equal(wam._pending.size, 1, "a parameter reply cannot resolve getState");
 wam._onMessage({ type: "state", reqId, data: new Uint8Array([1, 2]) });
 assert.deepEqual(await state, new Uint8Array([1, 2]));
+await wam.setState([1, 2]);
+assert.deepEqual(lastNode.messages.at(-1).data, new Uint8Array([1, 2]), "array state is normalized");
+await wam.setState(new Uint8Array([3, 4]).buffer);
+assert.deepEqual(lastNode.messages.at(-1).data, new Uint8Array([3, 4]), "ArrayBuffer state is normalized");
 await assert.rejects(wam.setState(new Uint8Array(16 * 1024 * 1024 + 1)), /payload/);
 const pending = wam.getState();
 wam.destroy();
@@ -114,6 +118,9 @@ descriptor = { type: "descriptor", json: JSON.stringify({ hasAudioInput: true, h
 const legacy = await PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js" });
 assert.equal(legacy.descriptor.hasAudioOutput, true, "legacy descriptor remains usable");
 legacy.destroy();
+const initial = await PulpWAM.createInstance(ctx, [5, 6], { processor: "http://localhost/wam-processor.js" });
+assert.deepEqual(lastNode.messages.at(-1).data, new Uint8Array([5, 6]), "initial state is normalized");
+initial.destroy();
 descriptor = { type: "descriptor", json: "{}" };
 await assert.rejects(PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js" }),
   /declared bus exceeds/, "missing bus metadata is not accepted as a valid descriptor");

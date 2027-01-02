@@ -225,8 +225,11 @@ export default class PulpWAM {
   async getState() { return this._request("getState", {}); }
   async setState(data) {
     if (this._destroyed || !this._audioNode) throw new Error("PulpWAM is not available");
-    if (!(data instanceof Uint8Array) || data.byteLength > MAX_STATE_BYTES) throw new RangeError("invalid PulpWAM state payload");
-    this._audioNode.port.postMessage({ type: "setState", data });
+    const length = data instanceof ArrayBuffer ? data.byteLength : data?.length;
+    if (!Number.isSafeInteger(length) || length < 0 || length > MAX_STATE_BYTES)
+      throw new RangeError("invalid PulpWAM state payload");
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    this._audioNode.port.postMessage({ type: "setState", data: bytes });
   }
 
   /** One-shot DSP-state reset: the plugin clears synced phase / delay history /
