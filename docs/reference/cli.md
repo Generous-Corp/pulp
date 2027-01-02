@@ -2488,6 +2488,7 @@ pulp audio validate doctor <wet.wav> --latency --reference <dry.wav>
 pulp audio validate compare <reference.wav> <candidate.wav> [--mode null|spectral] [--tolerance <dbfs>] [--json]
 pulp audio validate assert <audio-run-dir-or-assertions.json>
 pulp audio compare <reference.wav> <candidate.wav> [--profile tonal-balance|added-hf|noise-roughness|graininess|stereo-width|transient-integrity] [--reference-role peer|golden] [--align none|latency|varispeed:R|stretch:R|pitch:S|ratio:auto] [--threshold <t>] [--json report.json]
+pulp audio analyze <file.wav> [--json]
 pulp audio plugin-inspect --plugin <bundle> [--format clap|vst3|au|auv3|lv2]
 pulp audio render --plugin <bundle> --out <file.wav> (--duration-ms <n> | --duration-frames <n>) [options]
 ```
@@ -2543,6 +2544,38 @@ the 100 ms before them; silence padding after a signal counts as no growth.
 Missing or incomplete WAVs keep typed unavailable facts; a digest means all bytes were read.
 The launcher checks the engine version first. An explicit JSON override adds
 `release_pair`; only `doctor` and `compare` get the launcher's extra verdict checks.
+
+**`pulp audio analyze`** estimates key and tempo from one complete, finite WAV.
+This example creates its own 16-second PCM WAV with a repeated C-major tone
+and half-second attacks, then requests the typed report:
+
+```bash
+python3 - <<'PY'
+import math, struct, wave
+rate = 48000
+with wave.open('analysis-input.wav', 'wb') as out:
+    out.setparams((1, 2, rate, 16 * rate, 'NONE', 'not compressed'))
+    for frame in range(16 * rate):
+        if frame >= 12 * rate:
+            sample = 0.0
+        else:
+            t = frame / rate
+            decay = math.exp(-8 * (frame % 24000) / 24000)
+            sample = decay * sum(0.15 * math.sin(2 * math.pi * hz * t)
+                                 for hz in (257.8125, 328.125, 398.4375))
+            if frame % 24000 == 0:
+                sample += 0.8
+        out.writeframesraw(struct.pack('<h', round(max(-1, min(1, sample)) * 32767)))
+PY
+pulp audio analyze analysis-input.wav --json
+```
+
+The JSON uses `pulp.audio.analysis.v1`. A complete result exits 0 with
+`available:true`, `ok:true`, sample rate, channel and frame geometry, key and
+tempo estimates, confidence values and analyzer provenance. A missing, invalid
+or unestimable WAV exits 2 with `available:false`, `ok:false` and a `reason`;
+decoded silence retains its geometry. This command has no MCP route in the
+current CLI-only batch.
 
 **`pulp audio formats --json`** prints one object with a `readers` array and a
 `writers` array, one entry per registered handler in registration order:

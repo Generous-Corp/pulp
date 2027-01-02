@@ -21,14 +21,15 @@
 #include <pulp/tools/audio/model_store.hpp>
 #include <pulp/tools/audio/service.hpp>
 
+#include "audio_png_encoder.hpp"
+#include "cmd_audio_analyze.hpp"
 #include "cmd_audio_compare.hpp"
 #include "cmd_audio_formats.hpp"
 #include "cmd_audio_heritage.hpp"
+#include "cmd_audio_inspect.hpp"
 #include "cmd_audio_plugin_inspect.hpp"
-#include "audio_png_encoder.hpp"
 #include "cmd_audio_png.hpp"
 #include "cmd_audio_render.hpp"
-#include "cmd_audio_inspect.hpp"
 #include "cmd_audio_sampler_mip.hpp"
 #include "cmd_audio_spectrogram.hpp"
 #include "cmd_audio_validate.hpp"
@@ -91,6 +92,9 @@ static void print_audio_usage() {
     std::cout
         << "  pulp audio inspect <file> [--json] [--include-metadata-text] [--absolute-paths] "
            "[--raw --format <fmt> --channels <n> --rate <hz> --endian <le|be> --offset <n>]\n";
+    std::cout << "  pulp audio analyze <file> [--json]\n"
+                 "      Estimate key and tempo from a complete finite WAV. Exit 0 on success, 2 "
+                 "when unavailable.\n";
     std::cout << "  pulp audio heritage <validate|canonicalize|inspect|render> ...\n";
 }
 
@@ -547,6 +551,10 @@ int cmd_audio(const std::vector<std::string>& args) {
     }
     if (args[0] == "inspect") {
         return cmd_audio_inspect({args.begin() + 1, args.end()});
+    }
+
+    if (args[0] == "analyze") {
+        return cmd_audio_analyze({args.begin() + 1, args.end()});
     }
 
     if (args[0] == "heritage") {

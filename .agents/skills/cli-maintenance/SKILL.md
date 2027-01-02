@@ -59,6 +59,11 @@ Only the list operation omits `file` in `pulp_audio_validate`.
 `gate` is a CLI-only discovery row. `pulp audio validate gate FILE [--json]`
 checks WAV format, audio data and outer chunks within the declared RIFF end;
 it does not judge descriptive metadata contents or bytes beyond that end.
+`pulp audio analyze FILE [--json]` is also CLI-only. It estimates key and tempo
+from one bounded, complete, finite WAV; JSON uses `pulp.audio.analysis.v1` and
+exit 2 with `available: false` when decoding or estimation is unavailable.
+Keep its file acquisition on the same opened regular-file snapshot as gate,
+and keep the migrated shellout target bound to its configured CLI binary.
 
 Keep the installed launcher and MCP version checks ahead of `audio render`
 and `audio validate` execution. Exercise the paired binaries with the
