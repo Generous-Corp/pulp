@@ -54,6 +54,12 @@ analyser then reports a 6 dB difference even when the DSP is identical.
 Measure upstream of the muted destination and wait on the audio clock.
 A parameter read alone can report the adapter's cached value before the
 worklet has processed a block.
+The public web-player facade exposes parameter IDs as strings. Its adapter
+lookup must retain each descriptor's original ID type: WAM rack IDs such as
+`1:2` are strings, while another adapter may use numeric IDs. Do not coerce
+the page ID with `Number(id)` before a parameter write. In a browser proof,
+take the ID from the live descriptor, then check the adapter readback and a
+direct widget write after the worklet has processed a block.
 
 ## WebCLAP adapter dependencies are separate from native linking
 
