@@ -35,6 +35,7 @@ struct WaveformViewport {
     void set_visible_range(int64_t start, int64_t length);
     void zoom_in(double factor = 2.0);
     void zoom_out(double factor = 2.0);
+    void zoom_at(float x, double factor);
     void zoom_to_fit();
     void scroll(int64_t delta_samples);
 

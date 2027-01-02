@@ -419,12 +419,12 @@
       "name": "CLAP",
       "category": "format-sdk",
       "license": "MIT",
-      "version": "1.2.10",
+      "version": "1.2.11",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/free-audio/clap.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "1.2.10"
+        "ref": "1.2.11"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -469,7 +469,7 @@
         {"id": "CVE-2026-45352", "reason": "Fixed locally: chunk sizes accept hex digits only."},
         {"id": "CVE-2026-54919", "reason": "Fixed locally: the certificate chain is checked for IP-address hosts."},
         {"id": "CVE-2026-102944", "reason": "Fixed locally: cookies are dropped on a cross-origin redirect."},
-        {"id": "CVE-2026-103930", "reason": "Fixed locally: a request target with control characters is refused."},
+        {"id": "CVE-2026-103930", "reason": "Fixed locally: a request target with line breaks and other control characters except tab is refused."},
         {"id": "CVE-2026-45372", "reason": "Not reachable: affects the server, which Pulp uses only in tests."},
         {"id": "CVE-2026-46527", "reason": "Not reachable: affects the server, which Pulp uses only in tests."},
         {"id": "CVE-2026-77358", "reason": "Not reachable: affects the WebSocket client, which Pulp does not use."}
@@ -565,6 +565,10 @@
         "kind": "git-tag",
         "ref": "1.5.9"
       },
+      "advisories_reviewed": [
+        {"id": "OSV-2020-778", "reason": "Judged fixed in 1.5.9 from reading the decoder (a repeated sub-metadata name now stops decoding instead of freeing the node still being written, and entry sizes are bounded); not reproduced."},
+        {"id": "OSV-2020-828", "reason": "Judged fixed in 1.5.9 from reading the decoder (a repeated sub-metadata name now stops decoding instead of freeing the node still being written, and entry sizes are bounded); not reproduced."}
+      ],
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "notes": "Optional, only fetched when PULP_ENABLE_DRACO=ON. Codex 2026-04-21 wave 2 P2 on #565: reclassified from the developer-supplied vendor-SDK carve-out into the normal dependency graph so strict audits and upstream-drift checks cover it.",
@@ -673,16 +677,16 @@
       "name": "Gradle Wrapper",
       "category": "tooling",
       "license": "Apache-2.0",
-      "version": "8.11",
+      "version": "8.11.1",
       "source_kind": "vendored",
       "repository": "https://github.com/gradle/gradle.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "v8.11.0"
+        "ref": "v8.11.1"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
-      "notes": "Redistributed Android build bootstrap. gradle-wrapper.jar SHA-256: b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13; the JAR manifest identifies Gradle Wrapper and SPDX Apache-2.0, and META-INF/LICENSE contains the full license.",
+      "notes": "Redistributed Android build bootstrap. gradle-wrapper.jar SHA-256: b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13; the JAR manifest identifies Gradle Wrapper and SPDX Apache-2.0, and META-INF/LICENSE contains the full license. The JAR is byte-identical to the official Gradle 9.3.x wrapper JAR; version is the distribution that gradle-wrapper.properties downloads.",
       "source_files": [
         "android/gradlew",
         "android/gradlew.bat",
@@ -1188,12 +1192,12 @@
       "name": "Node.js runtime",
       "category": "design-import",
       "license": "MIT and bundled third-party notices",
-      "version": "22.23.2",
+      "version": "22.24.0",
       "source_kind": "release-asset",
       "repository": "https://github.com/nodejs/node",
       "upstream": {
         "kind": "github_release",
-        "tag": "v22.23.2"
+        "tag": "v22.24.0"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -1252,12 +1256,12 @@
       "name": "Oboe",
       "category": "audio",
       "license": "Apache-2.0",
-      "version": "1.11.0",
+      "version": "1.11.2",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/google/oboe.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "1.11.0"
+        "ref": "1.11.2"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -1563,13 +1567,13 @@
       "name": "SDL3",
       "category": "view",
       "license": "zlib",
-      "version": "release-3.4.18",
+      "version": "release-3.4.22",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/libsdl-org/SDL.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "release-3.4.18",
-        "commit": "829a65d769d935c4852f8159e964312c0957260a"
+        "ref": "release-3.4.22",
+        "commit": "4efb4a0d95e8187a77f2574d197e6843e483c5bf"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -1633,6 +1637,10 @@
         "kind": "git-tag",
         "ref": "v3.12.3"
       },
+      "advisories_reviewed": [
+        {"id": "CVE-2026-8295", "reason": "Not present: the document-builder string_builder::escape_and_append does not exist in v3.12.3."},
+        {"id": "CVE-2026-88358", "reason": "Not present: dom::parser::parse_unpadded does not exist in v3.12.3."}
+      ],
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "link_targets": ["simdjson", "simdjson::simdjson"],
@@ -1669,7 +1677,7 @@
       "vellum_renderer_drift_check": {
         "note": "tools/deps/audit.py --strict reads gpu-runtime's renderer lock at this commit, which must equal vellum-gpu-runtime's upstream.commit, and fails unless its macos-arm64 sha256 equals release_assets.mac-universal.sha256, every other mac-* release asset carries that same digest (an x86_64-only or arm64-only macOS build forwards to gpu-runtime too, and its lock pins one macOS asset), and its milestone equals this entry's version. PULP_VELLUM_CHECKOUT=<vellum checkout> reads the same commit from a local clone instead of raw.githubusercontent.com.",
         "repository": "https://github.com/Generous-Corp/vellum",
-        "commit": "7e34218e2b8d48c04fedac31e7374fee9d87382c",
+        "commit": "db8ef575b1e6ce2045ecf3a89c786aa63296c26a",
         "path": "gpu-runtime/renderer-lock.json",
         "lock_platform": "macos-arm64",
         "pulp_release_asset": "mac-universal"
@@ -2017,13 +2025,13 @@
       "name": "vellum-gpu-runtime",
       "category": "render",
       "license": "MIT",
-      "version": "0.2.16 (7e34218e)",
+      "version": "0.2.17 (db8ef575)",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/Generous-Corp/vellum.git",
       "upstream": {
         "kind": "git-commit",
-        "ref": "7e34218e2b8d48c04fedac31e7374fee9d87382c",
-        "commit": "7e34218e2b8d48c04fedac31e7374fee9d87382c"
+        "ref": "db8ef575b1e6ce2045ecf3a89c786aa63296c26a",
+        "commit": "db8ef575b1e6ce2045ecf3a89c786aa63296c26a"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -2058,7 +2066,7 @@
       "name": "vellum-sdk",
       "category": "render",
       "license": "MIT",
-      "version": "0.2.16",
+      "version": "0.2.17",
       "source_kind": "prebuilt-toolchain",
       "repository": "https://github.com/Generous-Corp/vellum.git",
       "upstream": {
@@ -2258,13 +2266,13 @@
       "name": "Yoga",
       "category": "view",
       "license": "MIT",
-      "version": "v3.2.1",
+      "version": "v3.2.2",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/facebook/yoga.git",
       "upstream": {
         "kind": "git-tag",
-        "ref": "v3.2.1",
-        "commit": "042f5013152eb81c1552dec945b88f7b95ca350f"
+        "ref": "v3.2.2",
+        "commit": "8e31207cf5d5e6bd9ec06b55a5a5b2d492dde2d9"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1, "kind": "authority-expansion-watch-change",
+  "event_id": "20270101-node-editor-controls-watch", "created_at": "2027-01-01T15:01:00Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd", "capability_families": ["render-assets-and-backends"],
+  "rationale": "Pulp-owned graph editor navigation, selection, history, groups, overview and hosted editor controls cross the broad core/view paint selector. Default rendering remains unchanged; additional wire and selection ink is opt-in. No renderer, asset, backend, Vellum implementation or authority boundary changes.",
+  "tests": ["build/test/pulp-test-group-graph-editor '[graph_editor]'", "build/test/pulp-test-group-graph-editor '[graph-editor][editor]'"],
+  "disposition": "watch-only-no-authority", "authority_effect": "none"
+}

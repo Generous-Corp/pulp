@@ -569,7 +569,7 @@ TEST_CASE("cmd_project bump rejects targets newer than the installed CLI",
         REQUIRE(cmd_project({"bump", "99.0.0"}) == 1);
     }
     REQUIRE(capture.err.str().find("is newer than this pulp CLI") != std::string::npos);
-    REQUIRE(capture.err.str().find("pulp upgrade 99.0.0") != std::string::npos);
+    REQUIRE(capture.err.str().find("pulp upgrade --install --to 99.0.0") != std::string::npos);
 }
 
 TEST_CASE("cmd_project bump rejects invalid target versions before project resolution",

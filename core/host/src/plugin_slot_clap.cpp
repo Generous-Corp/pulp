@@ -7,6 +7,7 @@
 // parameter feedback, and the host extensions a plugin uses to report
 // latency, state, and restart needs.
 
+#include "normalized_midi7.hpp"
 #include "plugin_slot_clap_internal.hpp"
 #include "clap_descriptor_metadata.hpp"
 #include "plugin_identity_internal.hpp"
@@ -530,9 +531,6 @@ class ClapSlot final : public detail::RequestDrivenSlot {
             out.message = choc::midi::ShortMessage(status, d1, d2);
             sink.midi_out->add(out);
         };
-        auto velocity7 = [](double v, int floor) {
-            return (uint8_t)std::clamp((int)std::lround(v * 127.0), floor, 127);
-        };
         switch (ev->type) {
         case CLAP_EVENT_NOTE_ON:
         case CLAP_EVENT_NOTE_OFF:
@@ -543,9 +541,11 @@ class ClapSlot final : public detail::RequestDrivenSlot {
                 return;
             const uint8_t ch = (uint8_t)(n.channel < 0 ? 0 : (n.channel & 0x0F));
             if (ev->type == CLAP_EVENT_NOTE_ON)
-                to_midi((uint8_t)(0x90 | ch), (uint8_t)n.key, velocity7(n.velocity, 1));
+                to_midi((uint8_t)(0x90 | ch), (uint8_t)n.key,
+                        format::detail::normalized_to_midi7(n.velocity, 1));
             else
-                to_midi((uint8_t)(0x80 | ch), (uint8_t)n.key, velocity7(n.velocity, 0));
+                to_midi((uint8_t)(0x80 | ch), (uint8_t)n.key,
+                        format::detail::normalized_to_midi7(n.velocity));
             return;
         }
         case CLAP_EVENT_NOTE_EXPRESSION: {
@@ -554,7 +554,8 @@ class ClapSlot final : public detail::RequestDrivenSlot {
             if (x.expression_id != CLAP_NOTE_EXPRESSION_PRESSURE || x.key < 0 || x.key > 127)
                 return;
             const uint8_t ch = (uint8_t)(x.channel < 0 ? 0 : (x.channel & 0x0F));
-            to_midi((uint8_t)(0xA0 | ch), (uint8_t)x.key, velocity7(x.value, 0));
+            to_midi((uint8_t)(0xA0 | ch), (uint8_t)x.key,
+                    format::detail::normalized_to_midi7(x.value));
             return;
         }
         case CLAP_EVENT_MIDI: {

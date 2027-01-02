@@ -195,18 +195,22 @@ fn upgrade_install_dry_run_plants_pending_marker() {
 /// into the live path explicitly.
 #[test]
 fn upgrade_install_refuses_when_running_under_cargo_target() {
+    // A custom CARGO_TARGET_DIR may have no "target" path component.
+    // Even a broken guard must never download or overwrite the test build.
     let home = tempfile::tempdir().unwrap();
-    plant_cache("fresh_cache", home.path());
-
-    let output = assert_cmd::Command::cargo_bin("pulp")
-        .unwrap()
-        .args(["upgrade", "--install"])
+    let target = home.path().join("target");
+    let payload = home.path().join("empty");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::create_dir(&payload).unwrap();
+    let bin = target.join(pulp_rs::install::pulp_basename());
+    std::fs::copy(env!("CARGO_BIN_EXE_pulp"), &bin).unwrap();
+    let output = assert_cmd::Command::new(bin)
+        .args(["upgrade", "--install", "--to", "0.40.0"])
+        .env_clear()
+        .current_dir(home.path())
+        .env("HOME", home.path())
         .env("PULP_HOME", home.path())
-        .env("PULP_RS_CLI_VERSION", "0.37.0")
-        .env_remove("PULP_UPDATE_CHECK_DISABLED")
-        // No DRY_RUN, no LIVE — guard must catch the install attempt.
-        .env_remove("PULP_UPGRADE_INSTALL_DRY_RUN")
-        .env_remove("PULP_UPGRADE_INSTALL_LIVE")
+        .env("PULP_UPGRADE_INSTALL_TARBALL_DIR", payload)
         .output()
         .expect("run pulp-rs");
     assert!(

@@ -546,6 +546,13 @@ struct GpuWaveNetRealtimeNode::Impl {
             auto& pending = pending_ring[pending_head];
             if (!pending.occupied || pending.completed_mask != all_channels_mask)
                 break;
+#if PULP_GPU_AUDIO_SESSIONS
+            if (pending.outcome == detail::SharedIoTraceOutcome::Success &&
+                detail::SessionArrivals::active)
+                detail::SessionArrivals::active->count(pending.ticket.sequence + config.lead_blocks,
+                                                       pending.suppress ? UINT64_MAX
+                                                                        : callback_next.load());
+#endif
             // Late means the callback that would consume this block has
             // already finished; wall-clock time plays no part. A stale block
             // keeps its recovery cause instead.

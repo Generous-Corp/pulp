@@ -6232,10 +6232,12 @@ background one.
 
 **`windows-installer.yml` also runs on a pull request.** It runs
 `test/test_installer_checksums.ps1` in Windows PowerShell 5.1 and PowerShell 7
-when `install.ps1` or that test changes: one hosted job of about two minutes. Do
-not run `install.ps1` with `pwsh` on a Mac or Linux machine instead. PowerShell
-there hands `pulp.exe` to the desktop to open, so the script refuses to run off
-Windows.
+when `install.ps1` or that test changes, then once more in 5.1 as an ordinary
+user. The runner's own account is an administrator, which hides missing rights.
+The command selection cases use a temporary registry key for PATH.
+They leave the real user settings alone and model both NTFS case policies.
+Use Windows for this test. On macOS and Linux, PowerShell hands `pulp.exe`
+to the desktop to open, so the script refuses to run there.
 
 **The one PR-time exception: `Windows CLI compile (MSVC)`.** The 24 h latency is
 not harmless for the CLI, because `release-cli.yml` compiles it with MSVC on every
@@ -6573,6 +6575,10 @@ bisectable.
   fixtures set `PULP_WEB_UI=ON` explicitly. The SuperConvolver UI fixture also
   sets `PULP_WEBUI_GANESH_TEST=ON` and runs with
   `--require-ganesh-test` so CI fails if the test export is missing.
+- **The player tests in `web-plugins.yml` also check the copied WAM glue.**
+  `python3 tools/web/sync_glue.py` compares it byte for byte with
+  `core/format/src/wasm/`. A red step means the two differ. Make the change
+  in `core/format/src/wasm/`, then refresh the copy with `--write`.
 - **`web-plugins.yml` also hosts a non-browser job: `Timeline fixture corpus
   (WASM)`.** It builds `pulp-fixture-runner` through the Emscripten-only root
   `core/interchange/wasm` and runs the timeline conformance corpus under node
@@ -6831,6 +6837,8 @@ bisectable.
   the pre-push/CI guard.
   For CLI helper extractions, use `wc -l` on the remaining source file to
   determine the new ceiling.
+  When two branches shrink the same file, the ceilings conflict in the merge:
+  count the merged file again, neither branch's number is right.
   **Exception — a hotspot already ABOVE its ceiling.** `check_hotspots` only
   fails the PR that itself grew a file, so `main` can drift past a `max_loc`
   while every individual PR stays net-neutral (e.g. `window_host_mac.mm` at 2780

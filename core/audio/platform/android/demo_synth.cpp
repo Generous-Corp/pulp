@@ -49,7 +49,8 @@ public:
             ->setFormat(oboe::AudioFormat::Float)
             ->setChannelCount(oboe::ChannelCount::Stereo)
             ->setDataCallback(this)
-            ->setErrorCallback(this);
+            ->setErrorCallback(this)
+            ->setSpatializationBehavior(oboe::SpatializationBehavior::Never);
 
         if (emulator) {
             // Emulator: conservative settings to avoid HAL pipe starvation.

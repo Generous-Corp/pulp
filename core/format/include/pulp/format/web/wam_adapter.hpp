@@ -53,6 +53,11 @@ struct WamDescriptorData {
     bool has_automation_output = false;
     bool has_mpe_input = false;
     bool has_mpe_output = false;
+    // Declared bus widths. The booleans above preserve the WAM descriptor
+    // fields; these counts let a browser host size a multichannel node without
+    // guessing stereo for every plug-in.
+    int input_channels = 0;
+    int output_channels = 0;
 
     // Delay-compensation / tail hints surfaced to the web host so it can align
     // the plugin like a native adapter would. latency_samples comes from

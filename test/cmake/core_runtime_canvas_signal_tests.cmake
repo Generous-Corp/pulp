@@ -849,6 +849,9 @@ pulp_add_test_suite(pulp-test-convolver-non-uniform GROUP pulp-test-group-core-s
 # On UNIX the callback probe traps locks as well as allocations.
 pulp_add_test_suite(pulp-test-gpu-audio-transport
     SOURCES test_gpu_audio_transport.cpp
+            $<$<BOOL:${PULP_GPU_AUDIO_SESSIONS}>:${CMAKE_SOURCE_DIR}/core/gpu_audio/src/detail/shared_io_convolution_executor.cpp>
+            $<$<BOOL:${PULP_GPU_AUDIO_SESSIONS}>:${CMAKE_SOURCE_DIR}/core/gpu_audio/src/detail/a2_running_facts.cpp>
+            $<$<BOOL:${PULP_GPU_AUDIO_SESSIONS}>:${CMAKE_SOURCE_DIR}/core/gpu_audio/src/detail/a2_calibration_record.cpp>
             $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
             $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>
             ${CMAKE_SOURCE_DIR}/core/gpu_audio/src/gpu_audio_transport.cpp
@@ -856,8 +859,9 @@ pulp_add_test_suite(pulp-test-gpu-audio-transport
     LIBRARIES pulp::audio pulp::runtime Threads::Threads
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/include
                  ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
-    COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
-pulp_test_spawns(pulp-test-gpu-audio-transport NONE REASON "forks itself without exec and loads nothing the tree builds")
+    COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>
+                        $<$<BOOL:${PULP_GPU_AUDIO_SESSIONS}>:PULP_GPU_AUDIO_SESSIONS=1>)
+pulp_test_spawns(pulp-test-gpu-audio-transport NONE REASON "runs another copy of itself to test concurrent log writers")
 
 # Capability and program validators, plus the transport's refusal of a
 # shape those validators would reject. GPU-agnostic, like the transport suite.
@@ -1076,7 +1080,7 @@ pulp_add_test_suite(pulp-test-gpu-neural-model-factory
 if(CMAKE_NM)
     add_test(NAME gpu-audio-a2-archive-names
         COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DARCHIVE=$<TARGET_FILE:pulp-gpu-audio>
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_gpu_audio_a2_archive.cmake)
+            -DSESSIONS=${PULP_GPU_AUDIO_SESSIONS} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_gpu_audio_a2_archive.cmake)
 endif()
 
 # Two independent GPU consumers (WaveNet neural node and staged convolver) as
@@ -1777,9 +1781,16 @@ pulp_add_test_suite(pulp-test-phase-vocoder GROUP pulp-test-group-core-signal
 # Click-free soft-bypass wrapper.
 pulp_add_test_suite(pulp-test-soft-bypass GROUP pulp-test-group-core-signal
     LIBRARIES pulp::signal)
-pulp_add_test_suite(pulp-test-sample-resource
-    SOURCES test_sample_resource.cpp harness/rt_allocation_probe.cpp
-    LIBRARIES pulp::audio pulp::runtime)
+if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    pulp_add_test_suite(pulp-test-sample-resource
+        SOURCES test_sample_resource.cpp native_components/rt_intercept_test_support.cpp
+        LIBRARIES pulp::audio pulp::runtime)
+    target_compile_definitions(pulp-test-sample-resource PRIVATE PULP_SAMPLE_RESOURCE_LOCK_PROBE=1)
+else()
+    pulp_add_test_suite(pulp-test-sample-resource
+        SOURCES test_sample_resource.cpp harness/rt_allocation_probe.cpp
+        LIBRARIES pulp::audio pulp::runtime)
+endif()
 
 # WaveformOverview + WaveformOverviewCache (item 6.12).
 # Links pulp::view so the WaveformView integration smoke compiles.

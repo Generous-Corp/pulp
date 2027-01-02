@@ -10,6 +10,7 @@
 #include <optional>
 
 #include <pulp/format/au_v2_instrument.hpp>
+#include "cf_track_info.hpp"
 #include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/au_v2_adapter.hpp>  // kPulpEditorContextProperty, PulpEditorContext, fill_cocoa_view_info
 #include <pulp/format/detail/playhead_diff.hpp>
@@ -246,6 +247,8 @@ OSStatus PulpAUInstrument::GetPropertyInfo(AudioUnitPropertyID inID, AudioUnitSc
                                            AudioUnitElement inElement, UInt32& outDataSize,
                                            bool& outWritable)
 {
+    if (inID == kAudioUnitProperty_AUHostIdentifier)
+        return detail::au_host_identifier_info(inScope, outDataSize, outWritable);
     if (inID == kAudioUnitProperty_OfflineRender)
         return offline_render_.property_info(inScope, outDataSize, outWritable);
     if (inID == kAudioUnitProperty_ParameterClumpName)
@@ -366,10 +369,19 @@ bool PulpAUInstrument::plugin_produces_midi() const noexcept {
     return processor_ && descriptor_.produces_midi;
 }
 
+void PulpAUInstrument::PropertyChanged(AudioUnitPropertyID inID, AudioUnitScope inScope,
+                                       AudioUnitElement inElement) {
+    if (inID == kAudioUnitProperty_ContextName && processor_)
+        processor_->set_host_track_info(detail::track_info_from_context_name(GetContextName()));
+    ausdk::MusicDeviceBase::PropertyChanged(inID, inScope, inElement);
+}
+
 OSStatus PulpAUInstrument::SetProperty(AudioUnitPropertyID inID, AudioUnitScope inScope,
                                        AudioUnitElement inElement, const void* inData,
                                        UInt32 inDataSize)
 {
+    if (inID == kAudioUnitProperty_AUHostIdentifier)
+        return detail::set_au_host_identifier(processor_.get(), inScope, inData, inDataSize);
     if (inID == kAudioUnitProperty_OfflineRender)
         return offline_render_.set(inScope, inData, inDataSize);
     // The host installs (or clears) the MIDI-output callback on the main
@@ -897,6 +909,12 @@ OSStatus PulpAUInstrument::SaveState(CFPropertyListRef* outData)
 
 OSStatus PulpAUInstrument::RestoreState(CFPropertyListRef plist)
 {
+    // Saved parameter data must fit its declared counts.
+    if (const auto fits = check_saved_parameter_data(plist, store_, processor_.get(),
+                                                     state_restore_gate_, state_keeper_);
+        fits != noErr)
+        return fits;
+
     // Asked first: the base class already writes to the instance.
     std::optional<plugin_state_io::StateKeeper::Loading> loading;
     if (processor_)

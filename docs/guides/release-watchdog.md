@@ -635,6 +635,11 @@ revision number that names no published contract. `auto-release.yml` runs
 is pending, with an `SDK tag withheld` annotation and summary. The plugin tag
 is never held.
 
+When main leaves a counter pending, the drain refreshes an open, unqueued
+SDK bump only if the new assignment differs from the one on the PR. If
+the tag was already withheld, the next ordinary SDK bump assigns the
+counters. Release spacing still applies.
+
 **Recovery when the assignment keeps failing.** The bump run's log names the
 failure (`could not assign pending capability counters`, with the tool's last
 lines, or `timed out` after 300 s). Fix the cause, then assign by hand: on a

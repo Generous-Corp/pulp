@@ -36,7 +36,7 @@ while [ "$#" -gt 0 ]; do
     arg=$1
     shift
     case "$arg" in
-        --version=)  echo "Error: --version needs a value." >&2; exit 2 ;;
+        --version=|--version=-*) echo "Error: --version needs a value." >&2; exit 2 ;;
         --version=*) VERSION="${arg#*=}" ;;
         --version)
             case "${1:-}" in ""|-*) echo "Error: --version needs a value." >&2; exit 2 ;; esac
@@ -45,6 +45,10 @@ while [ "$#" -gt 0 ]; do
         --dir=)      echo "Error: --dir needs a value. Use --dir=. for the current directory." >&2
                      exit 2 ;;
         --dir=*)     INSTALL_DIR="${arg#*=}" ;;
+        --dir)
+            case "${1:-}" in ""|-*) echo "Error: --dir needs a value." >&2; exit 2 ;; esac
+            INSTALL_DIR=$1
+            shift ;;
         --no-modify-path) NO_MODIFY_PATH=1 ;;
         --help|-h)
             echo "Pulp CLI Installer"
@@ -54,6 +58,9 @@ while [ "$#" -gt 0 ]; do
             echo "Options:"
             echo "  --version <ver>    Install specific version (default: latest)"
             echo "  --dir=<path>       Install directory (default: ~/.pulp/bin)"
+            echo "  --dir <path>       Same option. Use --dir=. for the current directory."
+            echo "                     Use a directory without colons or control characters."
+            echo "                     If PATH selects another copy, use the printed command."
             echo "  --no-modify-path   Don't modify PATH or PULP_MCP_BINARY"
             echo ""
             echo "Environment variables:"
@@ -76,6 +83,7 @@ while [ "$#" -gt 0 ]; do
             echo "  Does not install Shipyard or GitHub CLI (gh)."
             exit 0
             ;;
+        *) echo "Error: unknown option. Run with --help for usage." >&2; exit 2 ;;
     esac
 done
 
@@ -83,6 +91,11 @@ done
 case "$INSTALL_DIR" in
     /*) ;;
     *) INSTALL_DIR="$(pwd)/$INSTALL_DIR" ;;
+esac
+
+# Do not turn a directory into extra profile lines or multiple PATH entries.
+case "$INSTALL_DIR" in
+    *[[:cntrl:]]*|*:*) echo "Error: choose a --dir without control characters or colons." >&2; exit 2 ;;
 esac
 
 # ── Platform detection ───────────────────────────────────────────────────────
@@ -227,11 +240,12 @@ refuse_release() {
 # The native engine shipped separately from v0.78.0, the MCP server from
 # v0.102.0. The launcher gained --version in v1.310.0. An untagged local
 # archive must satisfy the current layout.
+RELEASE_VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$'
 release_layout() {
-    printf '%s\n' "$1" | awk -F. '
+    printf '%s\n' "$1" | RELEASE_VERSION_PATTERN="$RELEASE_VERSION_PATTERN" awk -F. '
         NR > 1 { exit 1 }
         /^latest$/ { next }
-        !/^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$/ { exit 1 }
+        $0 !~ ENVIRON["RELEASE_VERSION_PATTERN"] { exit 1 }
         $1 == 0 && $2 < 78 { print "single"; next }
         $1 == 0 && $2 < 102 { print "dual"; next }
         $1 == 0 || ($1 == 1 && $2 < 310) { print "companions" }'
@@ -240,25 +254,25 @@ release_layout() {
 # Bound each version check, including a stalled executable. Give probes no
 # access to the installer stream. Read the native version before project info.
 probe_release() (
-    cd "$TMP_DIR/verify" || exit 1
+    cd "${3:-$VERIFY_DIR}" || exit 1
     unset PULP_USE_CPP PULP_RS_CPP_BINARY PULP_RS_CLI_VERSION PULP_UPGRADE_INSTALL_TARBALL_DIR
     export PULP_UPDATE_CHECK_DISABLED=1 PULP_NO_UPDATE_CHECK=1 PULP_HOME="$TMP_DIR/probe-home"
     ulimit -f 16
-    "$1" "$2" </dev/null >../version.out 2>../version.err &
+    "$1" "$2" </dev/null >"$TMP_DIR/version.out" 2>"$TMP_DIR/version.err" &
     pid=$!
     tries=0
     while kill -0 "$pid" 2>/dev/null; do
         if [ "$tries" -ge 300 ]; then
             kill -KILL "$pid" 2>/dev/null || :
             wait "$pid" 2>/dev/null || :
-            echo "Version check timed out after 30 seconds" >../version.err
+            echo "Version check timed out after 30 seconds" >"$TMP_DIR/version.err"
             exit 1
         fi
         sleep 0.1
         tries=$((tries + 1))
     done
     wait "$pid" || exit 1
-    sed -n '1p' ../version.out
+    sed -n '1p' "$TMP_DIR/version.out"
 )
 
 # Loader failures often identify the missing shared library. Keep the
@@ -275,61 +289,10 @@ if [ "$VERSION" = latest ] && [ -z "${PULP_INSTALL_ARCHIVE:-}" ]; then
     [ -n "$EXPECTED_VERSION" ] || refuse_release "Cannot determine the requested release"
 fi
 LAYOUT=$(release_layout "$EXPECTED_VERSION") || refuse_release "Invalid Pulp release tag"
-mkdir "$TMP_DIR/verify"
-tar xzf "$TMP_DIR/pulp.tar.gz" -C "$TMP_DIR/verify"
-for tool in pulp pulp-cpp pulp-mcp; do
-    entry="$TMP_DIR/verify/$tool"
-    # Optional in an old release does not mean unchecked when present.
-    case "$LAYOUT:$tool" in
-        single:pulp-cpp|single:pulp-mcp|dual:pulp-mcp)
-            if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi ;;
-    esac
-    if [ -L "$entry" ] || [ ! -f "$entry" ] || [ ! -s "$entry" ] || [ ! -x "$entry" ]; then
-        refuse_release "Missing or unusable $tool"
-    fi
-done
-if [ -z "$LAYOUT" ]; then
-    LAUNCHER=$(probe_release ./pulp --version) || probe_failed "pulp --version"
-    printf '%s\n' "$LAUNCHER" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' ||
-        refuse_release "Invalid pulp version"
-    if [ "$EXPECTED_VERSION" != latest ] && [ "$LAUNCHER" != "$EXPECTED_VERSION" ]; then
-        refuse_release "Expected pulp $EXPECTED_VERSION, received $LAUNCHER"
-    fi
-    EXPECTED_VERSION=$LAUNCHER
-fi
-if [ -f "$TMP_DIR/verify/pulp-cpp" ]; then
-    CPP=$(probe_release ./pulp-cpp version) || probe_failed "pulp-cpp version"
-    [ "$CPP" = "Pulp SDK version: $EXPECTED_VERSION" ] ||
-        refuse_release "pulp-cpp does not match pulp $EXPECTED_VERSION"
-fi
-if [ -f "$TMP_DIR/verify/pulp-mcp" ]; then
-    MCP=$(probe_release ./pulp-mcp --version) || probe_failed "pulp-mcp --version"
-    [ "$MCP" = "pulp-mcp $EXPECTED_VERSION" ] ||
-        refuse_release "pulp-mcp does not match pulp $EXPECTED_VERSION"
-fi
-
 mkdir -p "$INSTALL_DIR"
-
-echo "Extracting to $INSTALL_DIR..."
-CONTROL_BROKER_STAGE=""
-CONTROL_PAYLOAD_HAS_COMPANIONS=0
-if [ -f "$TMP_DIR/verify/pulp-control-broker" ]; then
-    mkdir "$TMP_DIR/control-broker-stage"
-    CONTROL_BROKER_STAGE="$TMP_DIR/control-broker-stage/pulp-control-broker"
-    mv "$TMP_DIR/verify/pulp-control-broker" "$CONTROL_BROKER_STAGE"
-    if [ -f "$TMP_DIR/verify/pulp-control-standalone-host" ] &&
-       [ -f "$TMP_DIR/verify/pulp-control-standalone-host.inspector-capabilities.json" ] &&
-       [ -f "$TMP_DIR/verify/libwgpu_native.dylib" ]; then
-        CONTROL_PAYLOAD_HAS_COMPANIONS=1
-        CONTROL_STANDALONE_HOST_STAGE="$TMP_DIR/control-broker-stage/pulp-control-standalone-host"
-        CONTROL_STANDALONE_MANIFEST_STAGE="$CONTROL_STANDALONE_HOST_STAGE.inspector-capabilities.json"
-        CONTROL_STANDALONE_RUNTIME_STAGE="$TMP_DIR/control-broker-stage/libwgpu_native.dylib"
-        mv "$TMP_DIR/verify/pulp-control-standalone-host" "$CONTROL_STANDALONE_HOST_STAGE"
-        mv "$TMP_DIR/verify/pulp-control-standalone-host.inspector-capabilities.json" "$CONTROL_STANDALONE_MANIFEST_STAGE"
-        # The CLI also needs the runtime when optional activation fails.
-        cp -p "$TMP_DIR/verify/libwgpu_native.dylib" "$CONTROL_STANDALONE_RUNTIME_STAGE"
-    fi
-fi
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Keep the originals on the same volume. A missing staged file records
 # a completed rename even when a signal arrives before the next command.
@@ -342,6 +305,36 @@ retire_stage() {
 member_id() {
     if [ "$gnu_stat" = 1 ]; then stat -c '%d:%i:%s' "$1"; else stat -f '%d:%i:%z' "$1"; fi
 }
+
+unstarted_stage() (
+    cd "$stage" || exit 1
+    [ ! -e state ] && [ ! -L state ] || exit 1
+    extras=$(find . ! -name . -prune ! -name pid ! -name old ! -name new ! -name undo ! -name verify \
+        ! -name list ! -name ordered ! -name files ! -name dirs ! -name undo-dirs ! -name retiring -print) || exit 1
+    [ -z "$extras" ] || exit 1
+    invalid=$(find . \( -path ./verify -o -path ./old -o -path ./new -o -path ./undo \) ! -type d -print -o \
+        -path ./verify -prune -o ! -type d ! -type f -print) || exit 1
+    [ -z "$invalid" ] || exit 1
+    if [ ! -e files ] && [ ! -e dirs ] && [ ! -e undo-dirs ] &&
+       { [ -d verify ] || { [ ! -e list ] && [ ! -e ordered ]; }; }; then
+        for dir in old new undo; do
+            [ ! -d "$dir" ] || { entries=$(find "$dir" ! -path "$dir" -print) && [ -z "$entries" ]; } || exit 1
+        done
+        exit 0
+    fi
+    # Every rename consumes an incoming file. A new live directory also
+    # means the swap may have begun, even with all incoming files present.
+    entries=$(cd new && find . ! -name . -print) || exit 1
+    inventory=$(printf '%s\n' "$entries" | LC_ALL=C sort) || exit 1
+    [ -f ordered ] && [ -s ordered ] && [ "$inventory" = "$(cat ordered)" ] || exit 1
+    for record in dirs undo-dirs; do
+        [ -e "$record" ] || continue
+        [ -f "$record" ] || exit 1
+        while IFS= read -r member; do
+            [ -n "$member" ] && [ ! -e "$INSTALL_DIR/$member" ] && [ ! -L "$INSTALL_DIR/$member" ] || exit 1
+        done < "$record"
+    done
+)
 
 finish_install() {
     trap '' HUP INT TERM
@@ -402,13 +395,14 @@ if [ -e "$stage" ] || [ -L "$stage" ]; then
         echo "Pulp installer $owner is running. Wait before retrying." >&2
         exit 1
     fi
-    if { [ -e "$stage/state" ] || [ -L "$stage/state" ] || [ -e "$stage/old" ]; } &&
+    if ! unstarted_stage &&
        ! { [ -f "$stage/state" ] && [ ! -L "$stage/state" ] && [ "$(cat "$stage/state")" = committed ] &&
            [ -f "$stage/files" ] && [ ! -L "$stage/files" ] &&
            awk '!/^[RA][0-9]+:[0-9]+:[0-9]+ .+/ {exit 1} END {if (!NR) exit 1}' "$stage/files"; }; then
         echo "Interrupted installation. Stop all Pulp updates. Read $stage/files." >&2
         echo "For moved entries (absent from new/) still matching the recorded device:inode:size, restore R files from $stage/old and delete A files from $INSTALL_DIR." >&2
         echo "Keep $stage if the plan or state is unclear. Preserve changed files and undo/. Remove only empty new directories listed in undo-dirs." >&2
+        echo "After recovery, move .pulp-install aside before retrying." >&2
         exit 1
     fi
     # A killed installer may have published committed just before its sync.
@@ -430,18 +424,72 @@ echo "pulp-v1 $$" > "$stage/pid"
 gnu_stat=0
 if stat -c '%i' "$stage" >/dev/null 2>&1; then gnu_stat=1; fi
 trap 'finish_install $?' EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-mkdir "$stage/old" "$stage/new" "$stage/undo"
+VERIFY_DIR="$stage/verify"
+mkdir "$VERIFY_DIR"
+tar xzf "$TMP_DIR/pulp.tar.gz" -C "$VERIFY_DIR"
+for tool in pulp pulp-cpp pulp-mcp; do
+    entry="$VERIFY_DIR/$tool"
+    # Optional in an old release does not mean unchecked when present.
+    case "$LAYOUT:$tool" in
+        single:pulp-cpp|single:pulp-mcp|dual:pulp-mcp)
+            if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi ;;
+    esac
+    if [ -L "$entry" ] || [ ! -f "$entry" ] || [ ! -s "$entry" ] || [ ! -x "$entry" ]; then
+        refuse_release "Missing or unusable $tool"
+    fi
+done
+if [ -z "$LAYOUT" ]; then
+    LAUNCHER=$(probe_release ./pulp --version) || probe_failed "pulp --version"
+    printf '%s\n' "$LAUNCHER" | grep -Eq "$RELEASE_VERSION_PATTERN" ||
+        refuse_release "Invalid pulp version"
+    if [ "$EXPECTED_VERSION" != latest ] && [ "$LAUNCHER" != "$EXPECTED_VERSION" ]; then
+        refuse_release "Expected pulp $EXPECTED_VERSION, received $LAUNCHER"
+    fi
+    EXPECTED_VERSION=$LAUNCHER
+fi
+if [ -f "$VERIFY_DIR/pulp-cpp" ]; then
+    CPP=$(probe_release ./pulp-cpp version) || probe_failed "pulp-cpp version"
+    [ "$CPP" = "Pulp SDK version: $EXPECTED_VERSION" ] ||
+        refuse_release "pulp-cpp does not match pulp $EXPECTED_VERSION"
+fi
+HAS_MCP=0
+if [ -f "$VERIFY_DIR/pulp-mcp" ]; then
+    MCP=$(probe_release ./pulp-mcp --version) || probe_failed "pulp-mcp --version"
+    [ "$MCP" = "pulp-mcp $EXPECTED_VERSION" ] ||
+        refuse_release "pulp-mcp does not match pulp $EXPECTED_VERSION"
+    HAS_MCP=1
+fi
+
+echo "Extracting to $INSTALL_DIR..."
+CONTROL_BROKER_STAGE=""
+CONTROL_PAYLOAD_HAS_COMPANIONS=0
+if [ -f "$VERIFY_DIR/pulp-control-broker" ]; then
+    mkdir "$TMP_DIR/control-broker-stage"
+    CONTROL_BROKER_STAGE="$TMP_DIR/control-broker-stage/pulp-control-broker"
+    mv "$VERIFY_DIR/pulp-control-broker" "$CONTROL_BROKER_STAGE"
+    if [ -f "$VERIFY_DIR/pulp-control-standalone-host" ] &&
+       [ -f "$VERIFY_DIR/pulp-control-standalone-host.inspector-capabilities.json" ] &&
+       [ -f "$VERIFY_DIR/libwgpu_native.dylib" ]; then
+        CONTROL_PAYLOAD_HAS_COMPANIONS=1
+        CONTROL_STANDALONE_HOST_STAGE="$TMP_DIR/control-broker-stage/pulp-control-standalone-host"
+        CONTROL_STANDALONE_MANIFEST_STAGE="$CONTROL_STANDALONE_HOST_STAGE.inspector-capabilities.json"
+        CONTROL_STANDALONE_RUNTIME_STAGE="$TMP_DIR/control-broker-stage/libwgpu_native.dylib"
+        mv "$VERIFY_DIR/pulp-control-standalone-host" "$CONTROL_STANDALONE_HOST_STAGE"
+        mv "$VERIFY_DIR/pulp-control-standalone-host.inspector-capabilities.json" "$CONTROL_STANDALONE_MANIFEST_STAGE"
+        # The CLI also needs the runtime when optional activation fails.
+        cp -p "$VERIFY_DIR/libwgpu_native.dylib" "$CONTROL_STANDALONE_RUNTIME_STAGE"
+    fi
+fi
+
 # Reject links, special files and ambiguous line-delimited paths before
 # following any member into a live directory.
-invalid=$(cd "$TMP_DIR/verify" && find . \( -name '*
+invalid=$(cd "$VERIFY_DIR" && find . \( -name '*
 *' -o \( ! -type d ! -type f \) \) -print)
 [ -z "$invalid" ] || refuse_release "Unsupported archive path $invalid"
-cp -pR "$TMP_DIR/verify/." "$stage/new/"
-(cd "$stage/new" && find . ! -name . -print) > "$stage/list"
+mkdir "$stage/old" "$stage/undo"
+(cd "$VERIFY_DIR" && find . ! -name . -print) > "$stage/list"
 LC_ALL=C sort "$stage/list" > "$stage/ordered"
+mv "$VERIFY_DIR" "$stage/new"
 : > "$stage/files"
 : > "$stage/dirs"
 while IFS= read -r entry; do
@@ -487,6 +535,27 @@ mv -f "$stage/done" "$stage/state"
 sync
 swapping=0
 
+quote_sh_profile_value() {
+    QUOTED_VALUE=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
+    printf "'%s'" "$QUOTED_VALUE"
+}
+
+quote_fish_profile_value() {
+    QUOTED_VALUE=$(printf '%s' "$1" |
+        sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")
+    printf "'%s'" "$QUOTED_VALUE"
+}
+
+quote_for_shell() {
+    case "$SHELL_NAME" in
+        fish) quote_fish_profile_value "$1" ;;
+        *) quote_sh_profile_value "$1" ;;
+    esac
+}
+
+SHELL_NAME=$(basename "${SHELL:-/bin/sh}")
+PULP_COMMAND=$(quote_for_shell "$INSTALL_DIR/pulp")
+
 # The broker is deliberately health-only here. The hidden Rust reconciler
 # owns codesign/plist/launchctl validation and rollback; this shell installer
 # never duplicates those security-sensitive operations.
@@ -524,14 +593,14 @@ if [ -n "$CONTROL_BROKER_STAGE" ]; then
     if [ "$CONTROL_BROKER_RECONCILE_FAILED" = "1" ]; then
         echo "Warning: Pulp CLI installed, but control broker activation failed."
         echo "The optional health-only broker is not running; the CLI works without it."
-        echo "Run 'pulp doctor --only Control broker' after correcting the reported error."
+        printf "After correcting the error, run %s doctor --only 'Control broker'\n" "$PULP_COMMAND"
     fi
 fi
 
 # Verify only after service reconciliation. Running the newly installed CLI
 # earlier would enter the bounded legacy-upgrade recovery path while the fresh
 # installer's broker is still deliberately staged outside the install root.
-INSTALLED_VERSION=$(probe_release "$INSTALL_DIR/pulp" --version) || INSTALLED_VERSION=unknown
+INSTALLED_VERSION=$(probe_release "$INSTALL_DIR/pulp" --version "$INSTALL_DIR") || INSTALLED_VERSION=unknown
 echo "Installed: pulp $INSTALLED_VERSION"
 
 # ── SDK ──────────────────────────────────────────────────────────────────────
@@ -543,11 +612,6 @@ echo "Installed: pulp $INSTALLED_VERSION"
 #
 # Skippable for power users who want to manage SDKs manually
 # (PULP_SKIP_SDK_INSTALL=1).
-
-quote_sh_profile_value() {
-    QUOTED_VALUE=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
-    printf "'%s'" "$QUOTED_VALUE"
-}
 
 # sdk status names the cache directory. A partial extraction can have
 # that name and even a version file without a usable package entry point.
@@ -562,6 +626,15 @@ sdk_files_match() {
     grep -Eq '^[[:space:]]*add_library\(Pulp::' "$SDK_CMAKE/PulpTargets.cmake"
 }
 
+sdk_cache_absent() {
+    [ ! -L "$SDK_CACHE" ] || return 1
+    [ -e "$SDK_CACHE" ] || return 0
+    [ -d "$SDK_CACHE" ] && [ -r "$SDK_CACHE" ] && [ -x "$SDK_CACHE" ] || return 1
+    for entry in "$SDK_CACHE"/* "$SDK_CACHE"/.[!.]* "$SDK_CACHE"/..?*; do
+        if [ -e "$entry" ] || [ -L "$entry" ]; then return 1; fi
+    done
+}
+
 SDK_VERIFIED=0
 if [ "${PULP_SKIP_SDK_INSTALL:-0}" != "1" ]; then
     echo ""
@@ -571,7 +644,7 @@ if [ "${PULP_SKIP_SDK_INSTALL:-0}" != "1" ]; then
     SDK_CMAKE="$SDK_CACHE/lib/cmake/Pulp"
     # A retry in an incomplete directory can return the same bad marker or
     # overwrite the user's files. Preserve that directory for inspection.
-    if { [ ! -e "$SDK_CACHE" ] || sdk_files_match; } && (
+    if { sdk_cache_absent || sdk_files_match; } && (
         unset PULP_USE_CPP PULP_RS_CPP_BINARY PULP_RS_CLI_VERSION PULP_UPGRADE_INSTALL_TARBALL_DIR
         "$INSTALL_DIR/pulp" sdk install --version "$SDK_TARGET" </dev/null >"$SDK_LOG" 2>&1 &&
         "$INSTALL_DIR/pulp" sdk status </dev/null >"$TMP_DIR/sdk-status" 2>>"$SDK_LOG" &&
@@ -581,37 +654,96 @@ if [ "${PULP_SKIP_SDK_INSTALL:-0}" != "1" ]; then
     ); then
         SDK_VERIFIED=1
         echo "Verified SDK v$SDK_TARGET package metadata at $SDK_CACHE."
-        echo "A project can still select another SDK. Check its pin with pulp doctor --versions."
+        printf 'Check the project SDK pin with %s doctor --versions.\n' "$PULP_COMMAND"
     else
         echo "Warning: CLI installed, but the downloaded SDK v$SDK_TARGET could not be confirmed."
-        if [ -e "$SDK_CACHE" ] && ! sdk_files_match; then
+        if ! sdk_cache_absent && ! sdk_files_match; then
             echo "Incomplete or mismatched SDK cache at $SDK_CACHE."
             echo "Move only this version directory aside before retrying. Keep other versions and project pins."
         fi
-        echo "Retry with: $(quote_sh_profile_value "$INSTALL_DIR/pulp") sdk install --version $SDK_TARGET"
+        printf 'Retry with: %s sdk install --version %s\n' "$PULP_COMMAND" "$SDK_TARGET"
         tail -5 "$SDK_LOG" 2>/dev/null | sed 's/^/    /'
     fi
 fi
 
 # ── Shell environment ────────────────────────────────────────────────────────
 
-quote_fish_profile_value() {
-    QUOTED_VALUE=$(printf '%s' "$1" |
-        sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")
-    printf "'%s'" "$QUOTED_VALUE"
+PATH_VALUE=$(quote_for_shell "$INSTALL_DIR")
+MCP_VALUE=$(quote_for_shell "$INSTALL_DIR/pulp-mcp")
+PATH_LINE="export PATH=$PATH_VALUE:\$PATH"
+MCP_LINE="export PULP_MCP_BINARY=$MCP_VALUE"
+if [ "$SHELL_NAME" = fish ]; then
+    PATH_LINE="set -gx PATH $PATH_VALUE \$PATH"
+    MCP_LINE="set -gx PULP_MCP_BINARY $MCP_VALUE"
+fi
+
+# This is the installer's current search path. Never run a different program
+# for its version, even if it has files named pulp-cpp and pulp-mcp beside it.
+winner=$(command -v pulp 2>/dev/null || :)
+if [ -n "$winner" ] && ! [ "$winner" -ef "$INSTALL_DIR/pulp" ]; then
+    printf 'Warning: PATH selects %s (version unknown).\n' "$winner" >&2
+    printf 'Installed %s (%s).\n' "$INSTALL_DIR/pulp" "$EXPECTED_VERSION" >&2
+    if [ -z "$LAYOUT" ]; then flag=--version; else flag=--help; fi
+    printf 'Run: /usr/bin/env -u PULP_USE_CPP -u PULP_RS_CLI_VERSION -u PULP_RS_CPP_BINARY %s %s\n' \
+        "$PULP_COMMAND" "$flag" >&2
+fi
+
+has_server=0
+if [ "$HAS_MCP" = 1 ] && [ -x "$INSTALL_DIR/pulp-mcp" ]; then
+    has_server=1
+fi
+# Compare only complete installer-managed blocks, without executing profile text.
+# The inherited value can belong to an earlier install whose files are gone.
+managed_server_matches() {
+    managed_quoted=$(quote_for_shell "$PULP_MCP_BINARY")
+    PULP_MANAGED_VALUE="$PULP_MCP_BINARY" PULP_MANAGED_QUOTED="$managed_quoted" awk '
+        BEGIN { sq = sprintf("%c", 39); dq = sprintf("%c", 34) }
+        $0 == "# >>> Pulp MCP (managed by installer) >>>" { starts++; inside=1; next }
+        $0 == "# <<< Pulp MCP (managed by installer) <<<" { ends++; inside=0; closed=1; next }
+        inside {
+            lines++
+            value = ENVIRON["PULP_MANAGED_VALUE"]
+            quoted = ENVIRON["PULP_MANAGED_QUOTED"]
+            posix = "export PULP_MCP_BINARY=" quoted
+            fishline = "set -gx PULP_MCP_BINARY " quoted
+            bashline = "if [ -z \"${PULP_MCP_BINARY+x}\" ]; then " posix "; fi"
+            if ($0 == posix || $0 == fishline || $0 == bashline) matched=1
+            # Older installer blocks used double quotes for simple literal paths.
+            if (value !~ /[\\"$`]/ && $0 == "export PULP_MCP_BINARY=" dq value dq) matched=1
+        }
+        END { exit !(starts == 1 && ends == 1 && closed && !inside && lines == 1 && matched) }
+    ' "$1" 2>/dev/null
 }
+
+managed_server_selected() {
+    case "$SHELL_NAME" in
+        bash)
+            managed_server_matches "$HOME/.bashrc" ||
+            managed_server_matches "$HOME/.bash_profile" ||
+            managed_server_matches "$HOME/.profile" ;;
+        zsh) managed_server_matches "$HOME/.zshrc" ;;
+        fish) managed_server_matches "$HOME/.config/fish/config.fish" ;;
+        *) managed_server_matches "$HOME/.profile" ;;
+    esac
+}
+
+keep_server=0
+if [ "$has_server" = 1 ] && [ -n "${PULP_MCP_BINARY:-}" ] &&
+   ! [ "$PULP_MCP_BINARY" -ef "$INSTALL_DIR/pulp-mcp" ] &&
+   ! managed_server_selected; then
+    keep_server=1
+    printf 'PULP_MCP_BINARY selects %s. Installed server: %s. Check the client before restarting MCP.\n' \
+        "$PULP_MCP_BINARY" "$INSTALL_DIR/pulp-mcp" >&2
+fi
 
 if [ "$NO_MODIFY_PATH" = "1" ]; then
     echo ""
     echo "Skipping shell-profile modification. Add manually:"
-    PATH_VALUE=$(quote_sh_profile_value "$INSTALL_DIR")
-    printf '  export PATH=%s:$PATH\n' "$PATH_VALUE"
-    if [ -x "$TMP_DIR/verify/pulp-mcp" ] && [ -x "$INSTALL_DIR/pulp-mcp" ]; then
-        MCP_VALUE=$(quote_sh_profile_value "$INSTALL_DIR/pulp-mcp")
-        printf '  export PULP_MCP_BINARY=%s\n' "$MCP_VALUE"
+    printf '  %s\n' "$PATH_LINE"
+    if [ "$has_server" = 1 ] && [ "$keep_server" = 0 ]; then
+        printf '  %s\n' "$MCP_LINE"
     fi
 else
-    SHELL_NAME=$(basename "${SHELL:-/bin/sh}")
     case "$SHELL_NAME" in
         zsh)  PROFILE="$HOME/.zshrc" ;;
         bash)
@@ -625,48 +757,93 @@ else
         *)    PROFILE="$HOME/.profile" ;;
     esac
 
-    PATH_VALUE=$(quote_sh_profile_value "$INSTALL_DIR")
-    MCP_VALUE=$(quote_sh_profile_value "$INSTALL_DIR/pulp-mcp")
-    PATH_LINE="export PATH=${PATH_VALUE}:\$PATH"
-    MCP_LINE="export PULP_MCP_BINARY=${MCP_VALUE}"
-    if [ "$SHELL_NAME" = "fish" ]; then
-        PATH_VALUE=$(quote_fish_profile_value "$INSTALL_DIR")
-        MCP_VALUE=$(quote_fish_profile_value "$INSTALL_DIR/pulp-mcp")
-        PATH_LINE="set -gx PATH ${PATH_VALUE} \$PATH"
-        MCP_LINE="set -gx PULP_MCP_BINARY ${MCP_VALUE}"
-    elif [ "$SHELL_NAME" = "bash" ]; then
-        # Bash may read both files when .bash_profile sources .bashrc. Keep the
-        # installer-owned fallback from overriding an assignment in either
-        # profile, regardless of their source order.
-        MCP_LINE="if [ -z \"\${PULP_MCP_BINARY+x}\" ]; then export PULP_MCP_BINARY=${MCP_VALUE}; fi"
+    if [ "$SHELL_NAME" = "bash" ]; then
+        # Both Bash profiles can run. An earlier assignment takes precedence.
+        MCP_LINE="if [ -z \"\${PULP_MCP_BINARY+x}\" ]; then $MCP_LINE; fi"
     fi
 
+    # Parse literal PATH entries without sourcing a profile. A space inside
+    # quotes belongs to the path. A quote ending before a suffix is not a boundary.
     profile_has_install_path() {
-        PULP_PROFILE_INSTALL_DIR="$INSTALL_DIR" awk '
-            /^[[:space:]]*#/ { next }
-            {
-                statement = $0
-                sub(/^[[:space:]]+/, "", statement)
-                if (statement ~ /^export[[:space:]]+/) {
-                    sub(/^export[[:space:]]+/, "", statement)
-                }
-                if (statement ~ /^PATH[[:space:]]*=/ &&
-                    index(statement, ENVIRON["PULP_PROFILE_INSTALL_DIR"])) {
-                    found = 1
-                }
-                token_count = split(statement, tokens, /[[:space:]]+/)
-                if (tokens[1] == "set") {
-                    for (i = 2; i <= token_count; ++i) {
-                        if (substr(tokens[i], 1, 1) != "-") {
-                            if (tokens[i] == "PATH" &&
-                                index(statement,
-                                      ENVIRON["PULP_PROFILE_INSTALL_DIR"])) {
-                                found = 1
-                            }
-                            break
+        PULP_PROFILE_INSTALL_DIR="$INSTALL_DIR" PULP_PROFILE_SHELL="$SHELL_NAME" awk '
+            BEGIN {
+                want = ENVIRON["PULP_PROFILE_INSTALL_DIR"]
+                fish = ENVIRON["PULP_PROFILE_SHELL"] == "fish"
+                sq = sprintf("%c", 39)
+            }
+            function normalized_path(path) {
+                if (path ~ /^\/+$/) return "/"
+                sub(/\/+$/, "", path)
+                return path
+            }
+            function equal_path(part) {
+                return normalized_path(part) == normalized_path(want)
+            }
+            function matches(line,    i,c,q,n,part,depth,stack,inner) {
+                for (i = 1; i <= length(line); ++i) {
+                    c = substr(line, i, 1)
+                    if (c == "\\" && (q != sq || fish)) {
+                        n = substr(line, i + 1, 1)
+                        if (q == "" || n == "\\" || n == q ||
+                            (q == "\"" && (n == "$" || n == sprintf("%c", 96)))) {
+                            part = part n
+                            ++i
+                            continue
                         }
                     }
+                    # Treat balanced expansions as opaque, never as literal paths.
+                    if (q != sq && c == "$" && substr(line, i + 1, 1) ~ /[({]/) {
+                        n = substr(line, ++i, 1)
+                        stack = (n == "(" ? ")" : "}")
+                        depth = 1
+                        inner = ""
+                        while (depth && ++i <= length(line)) {
+                            c = substr(line, i, 1)
+                            if (c == "\\") { ++i; continue }
+                            if (inner != "") { if (c == inner) inner = ""; continue }
+                            if (c == sq || c == "\"") { inner = c; continue }
+                            if (c == "$" && substr(line, i + 1, 1) ~ /[({]/) {
+                                n = substr(line, ++i, 1)
+                                stack = stack (n == "(" ? ")" : "}")
+                                depth++
+                            } else if (c == substr(stack, depth, 1)) {
+                                stack = substr(stack, 1, --depth)
+                            } else if (c == "(" && substr(stack, depth, 1) == ")") {
+                                stack = stack ")"; depth++
+                            }
+                        }
+                        if (depth) return 0
+                        part = part "\001"
+                        continue
+                    }
+                    if (q != sq && c == sprintf("%c", 96)) {
+                        while (++i <= length(line)) {
+                            c = substr(line, i, 1)
+                            if (c == "\\") { ++i; continue }
+                            if (c == sprintf("%c", 96)) break
+                        }
+                        if (i > length(line)) return 0
+                        part = part "\001"
+                        continue
+                    }
+                    if (q != "" && c == q) { q = ""; continue }
+                    if (q == "" && (c == sq || c == "\"")) { q = c; continue }
+                    if (q == "" && (c == ";" || (fish && c == "#" && part == ""))) break
+                    if (q == "" && c ~ /[[:space:]]/ && !fish) break
+                    if (c == ":" || (fish && q == "" && c ~ /[[:space:]]/)) {
+                        if (equal_path(part)) return 1
+                        part = ""
+                        continue
+                    }
+                    part = part c
                 }
+                return q == "" && equal_path(part)
+            }
+            {
+                if (fish) {
+                    if (!sub(/^[[:space:]]*set[[:space:]]+(-[^[:space:]]+[[:space:]]+)*PATH[[:space:]]+/, "")) next
+                } else if (!sub(/^[[:space:]]*(export[[:space:]]+)?PATH=/, "")) next
+                if (matches($0)) { found = 1; exit }
             }
             END { exit(found ? 0 : 1) }
         ' "$PROFILE" 2>/dev/null
@@ -676,7 +853,7 @@ else
         echo "" >> "$PROFILE"
         echo "# Pulp CLI" >> "$PROFILE"
         printf '%s\n' "$PATH_LINE" >> "$PROFILE"
-        echo "Added $INSTALL_DIR to PATH in $PROFILE"
+        printf 'Added %s to PATH in %s\n' "$INSTALL_DIR" "$PROFILE"
     fi
     ensure_mcp_profile() {
         MCP_PROFILE="$1"
@@ -765,7 +942,7 @@ else
         fi
     }
 
-    if [ -x "$TMP_DIR/verify/pulp-mcp" ] && [ -x "$INSTALL_DIR/pulp-mcp" ]; then
+    if [ "$has_server" = 1 ] && [ "$keep_server" = 0 ]; then
         if [ "$SHELL_NAME" = "bash" ]; then
             ensure_mcp_profile "$HOME/.bashrc"
             if [ -f "$HOME/.bash_profile" ]; then
@@ -786,20 +963,22 @@ echo "Pulp installed successfully!"
 if [ "$SDK_VERIFIED" = 1 ]; then
     echo "Pulp CLI + matching SDK metadata confirmed. Build your project to verify its dependencies."
 else
-    echo "Pulp CLI installed. Check SDK versions with pulp sdk status."
+    printf 'Pulp CLI installed. Check SDK versions with %s sdk status.\n' "$PULP_COMMAND"
 fi
 echo "(Shipyard and GitHub CLI are NOT installed by this script.)"
 echo ""
 echo "Get started:"
-echo "  pulp create MyPlugin     # create your first plugin"
-echo "  pulp doctor              # check your environment"
-echo "  pulp sdk status          # see installed SDK versions"
+printf '  %s create MyPlugin     # create your first plugin\n' "$PULP_COMMAND"
+printf '  %s doctor              # check your environment\n' "$PULP_COMMAND"
+printf '  %s sdk status          # see installed SDK versions\n' "$PULP_COMMAND"
 echo ""
 echo "Stay current (or pin a project):"
-echo "  pulp upgrade --check-only  # check for a newer release"
-echo "  pulp upgrade --install     # install CLI tools with the Rust launcher"
-echo "  pulp sdk install         # add the latest SDK (if newer than installed)"
-echo "  pulp project bump <ver>  # pin THIS project to a specific SDK"
+printf '  %s upgrade --check-only  # check for a newer release\n' "$PULP_COMMAND"
+if [ -z "$LAYOUT" ] && [ -z "${PULP_USE_CPP:-}" ]; then
+    printf '  %s upgrade --install     # install CLI tools with the Rust launcher\n' "$PULP_COMMAND"
+fi
+printf '  %s sdk install         # add the latest SDK\n' "$PULP_COMMAND"
+printf '  %s project pin X.Y.Z   # replace X.Y.Z with the project SDK version\n' "$PULP_COMMAND"
 echo ""
 echo "Or clone the framework:"
 echo "  git clone https://github.com/$REPO.git"
@@ -807,5 +986,8 @@ echo "  cd pulp && ./setup.sh"
 echo "  ./tools/install-shipyard.sh   # optional: source-checkout PR/CI tooling"
 echo ""
 if [ "$NO_MODIFY_PATH" != "1" ]; then
-    echo "Restart your shell or run: source $PROFILE"
+    case "$SHELL_NAME" in
+        fish) echo "Restart your shell and run type -a pulp to check the launcher." ;;
+        *) echo "Restart your shell and run command -v pulp to check the launcher." ;;
+    esac
 fi

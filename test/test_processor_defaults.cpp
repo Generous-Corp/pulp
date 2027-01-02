@@ -21,8 +21,16 @@
 #endif
 
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <future>
 #include <limits>
+#include <memory>
+#include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 using namespace pulp::format;
 using Catch::Matchers::WithinAbs;
@@ -1774,3 +1782,302 @@ TEST_CASE("Arming one opted-out monitor keeps another monitor's recorded read",
     (void)second_processor.param_events();
     CHECK(second.read_while_opted_out());
 }
+
+// Host-track values, sanitizers, and Processor delivery.
+namespace host_track_tests {
+
+using namespace pulp;
+using namespace pulp::format;
+
+namespace {
+
+class Plain : public Processor {
+  public:
+    PluginDescriptor descriptor() const override {
+        return {.name = "Plain", .manufacturer = "Pulp", .bundle_id = "com.pulp.plain"};
+    }
+    void define_parameters(state::StateStore&) override {}
+    void prepare(const PrepareContext&) override {}
+    void process(audio::BufferView<float>&, const audio::BufferView<const float>&,
+                 midi::MidiBuffer&, midi::MidiBuffer&, const ProcessContext&) override {}
+};
+
+class Recording : public Plain {
+  public:
+    void on_host_track_info_changed(const HostTrackInfo& info) override {
+        seen.push_back(info);
+    }
+    std::vector<HostTrackInfo> seen;
+};
+
+HostTrackInfo named(std::string name) {
+    HostTrackInfo info;
+    info.name = std::move(name);
+    return info;
+}
+
+} // namespace
+
+TEST_CASE("host strings are made safe", "[format][host-track]") {
+    CHECK(sanitize_host_string("Break") == "Break");
+    CHECK(sanitize_host_string("caf\xC3\xA9 \xF0\x9F\xA5\x81") == "caf\xC3\xA9 \xF0\x9F\xA5\x81");
+    // C0, DEL, C1 and the line separator go; NUL ends the string.
+    CHECK(sanitize_host_string("a\x01\t\n\x7F\xC2\x85\xE2\x80\xA8z") == "az");
+    CHECK(sanitize_host_string(std::string_view("ab\0cd", 5)) == "ab");
+    // Invalid UTF-8 becomes U+FFFD.
+    const std::string bad = "\xEF\xBF\xBD";
+    CHECK(sanitize_host_string("\x80") == bad);
+    CHECK(sanitize_host_string("\xC0\xAF") == bad);
+    CHECK(sanitize_host_string("\xED\xA0\x80") == bad);
+    CHECK(sanitize_host_string("\xF4\x90\x80\x80") == bad);
+    CHECK(sanitize_host_string("x\xE2\x82") == "x" + bad);
+    CHECK(sanitize_host_string("\xC3x") == bad + "x");
+}
+
+TEST_CASE("host strings are cut on a code point boundary", "[format][host-track]") {
+    CHECK(sanitize_host_string("ab\xC3\xA9", 3) == "ab");
+    CHECK(sanitize_host_string("ab\xC3\xA9", 4) == "ab\xC3\xA9");
+    CHECK(sanitize_host_string(std::string(2000, 'x')).size() == kMaxHostTrackStringBytes);
+}
+
+TEST_CASE("UTF-16 host strings convert, surrogates included", "[format][host-track]") {
+    const auto convert = [](std::u16string text) {
+        return sanitize_host_string_utf16(text.data(), text.size());
+    };
+    const std::string bad = "\xEF\xBF\xBD";
+    CHECK(convert(u"Br\u00E9ak \U0001F941") == "Br\xC3\xA9"
+                                               "ak \xF0\x9F\xA5\x81");
+    CHECK(convert({u'a', char16_t{0xD800}, u'b'}) == "a" + bad + "b");
+    CHECK(convert({char16_t{0xDC00}}) == bad);
+    CHECK(convert({u'a', char16_t{0xD83E}}) == "a" + bad);
+    const std::u16string pair = u"\U0001F941";
+    CHECK(sanitize_host_string_utf16(pair.data(), 1) == bad);
+    CHECK(convert({u'a', u'\u0001', u'b', u'\0', u'c'}) == "ab");
+    CHECK(sanitize_host_string_utf16(nullptr, 8).empty());
+}
+
+TEST_CASE("a processor the host has told nothing reports nothing", "[format][host-track]") {
+    Plain processor;
+    CHECK(processor.host_track_info().empty());
+    CHECK_FALSE(processor.host_track_info().name.has_value());
+    REQUIRE(processor.set_host_track_info(named("")));
+    REQUIRE(processor.host_track_info().name.has_value());
+    CHECK(processor.host_track_info().name->empty());
+}
+
+TEST_CASE("track changes reach the processor and subscribers once", "[format][host-track]") {
+    Recording processor;
+    std::vector<std::string> heard;
+    REQUIRE(processor.set_host_track_info(named("Break\n"))); // before any editor
+    CHECK(processor.host_track_info().name == "Break");
+
+    auto subscription = processor.subscribe_host_track_info([&](const HostTrackInfo& info) {
+        CHECK(processor.seen.back() == info);
+        CHECK(processor.host_track_info() == info);
+        heard.push_back(info.name.value_or("-"));
+    });
+    CHECK(subscription.active());
+    CHECK(heard.empty()); // no replay
+
+    CHECK_FALSE(processor.set_host_track_info(named("Break"))); // unchanged
+    CHECK(processor.set_host_track_info(named("Drums")));
+    CHECK(processor.set_host_track_info(HostTrackInfo{})); // name withdrawn
+    CHECK(heard == std::vector<std::string>{"Drums", "-"});
+    CHECK(processor.seen.size() == 3);
+
+    subscription.reset();
+    CHECK_FALSE(subscription.active());
+    CHECK(processor.set_host_track_info(named("Bass")));
+    CHECK(heard.size() == 2);
+}
+
+TEST_CASE("track information is per instance", "[format][host-track]") {
+    Recording first;
+    Recording second;
+    first.set_host_track_info(named("Break"));
+    CHECK(second.host_track_info().empty());
+    CHECK(second.seen.empty());
+}
+
+TEST_CASE("a subscriber may unsubscribe or publish from its callback", "[format][host-track]") {
+    Recording processor;
+    int first_calls = 0;
+    std::vector<std::string> later;
+    HostTrackInfoSubscription once;
+    HostTrackInfoSubscription other;
+    once = processor.subscribe_host_track_info([&](const HostTrackInfo&) {
+        ++first_calls;
+        once.reset();
+    });
+    other = processor.subscribe_host_track_info(
+        [&](const HostTrackInfo& info) { later.push_back(*info.name); });
+    processor.set_host_track_info(named("a"));
+    processor.set_host_track_info(named("b"));
+    CHECK(first_calls == 1);
+    CHECK(later == std::vector<std::string>{"a", "b"});
+
+    // A newer value replaces the older one for remaining listeners.
+    later.clear();
+    other.reset();
+    auto rename = processor.subscribe_host_track_info([&](const HostTrackInfo& info) {
+        if (info.name == "c")
+            processor.set_host_track_info(named("d"));
+    });
+    other = processor.subscribe_host_track_info(
+        [&](const HostTrackInfo& info) { later.push_back(*info.name); });
+    processor.set_host_track_info(named("c"));
+    CHECK(later == std::vector<std::string>{"d"});
+}
+
+TEST_CASE("a track subscription may outlive its processor", "[format][host-track]") {
+    HostTrackInfoSubscription subscription;
+    {
+        auto processor = std::make_unique<Plain>();
+        subscription = processor->subscribe_host_track_info([](const HostTrackInfo&) {});
+    }
+    CHECK_FALSE(subscription.active());
+    subscription.reset();
+}
+
+// reset() finishes off-thread callbacks before the editor can be freed.
+template <typename Subscribe, typename Publish>
+bool reset_waits_for_running_callback(Subscribe subscribe, Publish publish) {
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool entered = false;
+    bool reset_returned = false;
+    std::atomic<bool> finished{false};
+
+    HostTrackInfoSubscription subscription = subscribe([&] {
+        std::unique_lock<std::mutex> lock(mutex);
+        entered = true;
+        changed.notify_all();
+        changed.wait_for(lock, std::chrono::milliseconds(200), [&] { return reset_returned; });
+        finished = true;
+    });
+    std::thread host([&] { publish(); });
+    bool was_entered = false;
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        was_entered = changed.wait_for(lock, std::chrono::seconds(10), [&] { return entered; });
+    }
+    subscription.reset();
+    const bool finished_first = was_entered && finished;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        reset_returned = true;
+    }
+    changed.notify_all();
+    host.join();
+    return finished_first;
+}
+
+TEST_CASE("unsubscribing waits for a callback running on another thread",
+          "[format][host-track][host-name]") {
+    Plain processor;
+    CHECK(reset_waits_for_running_callback(
+        [&](auto body) {
+            return processor.subscribe_host_track_info([body](const HostTrackInfo&) { body(); });
+        },
+        [&] { processor.set_host_track_info(named("Break")); }));
+    CHECK(reset_waits_for_running_callback(
+        [&](auto body) {
+            return processor.subscribe_host_name([body](const std::string&) { body(); });
+        },
+        [&] { processor.set_host_name("Logic Pro"); }));
+}
+
+TEST_CASE("host callbacks on two threads may unsubscribe each other",
+          "[format][host-track][host-name]") {
+    for (int round = 0; round < 200; ++round) {
+        Plain processor;
+        HostTrackInfoSubscription track;
+        HostNameSubscription name;
+        std::atomic<int> calls{0};
+        track = processor.subscribe_host_track_info([&](const HostTrackInfo&) {
+            ++calls;
+            name.reset();
+        });
+        name = processor.subscribe_host_name([&](const std::string&) {
+            ++calls;
+            track.reset();
+        });
+        std::thread other([&] { processor.set_host_name("Logic Pro"); });
+        processor.set_host_track_info(named("Break"));
+        other.join();
+        REQUIRE(calls == 1);
+    }
+}
+
+TEST_CASE("destroying a processor frees its subscribers' captures without a lock held",
+          "[format][host-track][host-name]") {
+    // A capture may read another processor during its own destruction.
+    struct Shared {
+        Plain other;
+        std::promise<std::string> seen;
+    };
+    struct ReadsOnDestruction {
+        explicit ReadsOnDestruction(std::shared_ptr<Shared> s) : shared(std::move(s)) {}
+        std::shared_ptr<Shared> shared;
+        ~ReadsOnDestruction() {
+            shared->seen.set_value(shared->other.host_name());
+        }
+    };
+    auto shared = std::make_shared<Shared>();
+    shared->other.set_host_name("Logic Pro");
+    auto seen = shared->seen.get_future();
+
+    std::thread([shared] {
+        auto processor = std::make_unique<Plain>();
+        auto capture = std::make_shared<ReadsOnDestruction>(shared);
+        auto subscription =
+            processor->subscribe_host_track_info([capture](const HostTrackInfo&) {});
+        capture.reset();
+        processor.reset();
+    }).detach();
+    REQUIRE(seen.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    CHECK(seen.get() == "Logic Pro");
+}
+
+TEST_CASE("the processor hears the newest host value last from two threads",
+          "[format][host-track][host-name]") {
+    struct Slow : Plain {
+        void on_host_track_info_changed(const HostTrackInfo& info) override {
+            record(*info.name);
+        }
+        void on_host_name_changed(const std::string& name) override {
+            record(name);
+        }
+        void record(const std::string& value) {
+            std::unique_lock<std::mutex> lock(mutex);
+            entered = true;
+            changed.notify_all();
+            if (value == "old")
+                changed.wait_for(lock, std::chrono::milliseconds(200), [&] { return overtaken; });
+            else
+                overtaken = true;
+            last = value;
+            changed.notify_all();
+        }
+        std::mutex mutex;
+        std::condition_variable changed;
+        bool entered = false, overtaken = false;
+        std::string last;
+    };
+    const auto last_heard = [](auto publish) {
+        Slow processor;
+        std::thread other([&] { publish(processor, "old"); });
+        {
+            std::unique_lock<std::mutex> lock(processor.mutex);
+            processor.changed.wait_for(lock, std::chrono::seconds(10),
+                                       [&] { return processor.entered; });
+        }
+        publish(processor, "new");
+        other.join();
+        return processor.last;
+    };
+    CHECK(last_heard([](Slow& p, const char* v) { p.set_host_track_info(named(v)); }) == "new");
+    CHECK(last_heard([](Slow& p, const char* v) { p.set_host_name(v); }) == "new");
+}
+
+} // namespace host_track_tests

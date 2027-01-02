@@ -1,0 +1,11 @@
+{
+  "id": "audio.validate-loudness",
+  "summary": "Measure integrated loudness and peaks in a captured WAV.",
+  "intents": ["check a capture for loudness", "measure true peak in a WAV"],
+  "command": "audio validate doctor",
+  "example": "pulp audio validate doctor capture.wav --loudness --lra-max 15 --json",
+  "help": {"path": "tools/cli/cmd_audio_validate.cpp", "marker": "pulp audio validate doctor capture.wav --loudness"},
+  "reference": {"path": "docs/reference/cli.md", "marker": "pulp audio validate list [--json]"},
+  "mcp": {"tool": "pulp_audio_validate", "operation": "loudness", "scope": "Offline WAV measurement through operation=loudness and file. Discover with operation=list alone; list is passive and release_checked remains false. An unavailable engine can still appear in a successful listing. A measurement checks the release and can refuse with exit 2."},
+  "control": {"operation_id": null, "reason": "Plain-file validation is outside the live-instance broker; an MCP file tool is not a grantable control."}
+}

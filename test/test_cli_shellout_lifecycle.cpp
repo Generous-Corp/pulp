@@ -376,7 +376,7 @@ TEST_CASE("pulp dev fails fast when standalone SDK is ahead of the installed CLI
     REQUIRE(r.exit_code == 1);
     auto combined = r.stdout_output + r.stderr_output;
     REQUIRE(combined.find("requires a newer Pulp CLI") != std::string::npos);
-    REQUIRE(combined.find("pulp upgrade 99.0.0") != std::string::npos);
+    REQUIRE(combined.find("pulp upgrade --install --to 99.0.0") != std::string::npos);
     REQUIRE(combined.find("--allow-unsupported-sdk") != std::string::npos);
 }
 

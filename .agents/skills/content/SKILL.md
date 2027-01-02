@@ -19,11 +19,18 @@ Content packs are valuable because:
 
 ## Trust Boundary
 
+For a model in a content pack, use its byte digest to match a `pulp gpu sessions --json` record. Keep the installed path and file name out of the session metadata.
+
 `pulp add <name>` is for curated developer dependency packages.
 
 `pulp kit ...` is for developer artifacts that may transform a project. Its `verify --execute-screenshots` has no renderer where the UI comes from Vellum and reports `capability-unavailable` per screenshot profile (see the `kits` skill, which also says where a build tree finds the Vellum CLI, and why one on `PATH` counts only at `pulp.lock`'s version).
 
 `pulp content ...` is for end-user data installed into a plugin-specific content directory.
+
+`pulp graph render --stems --output MIX.wav` writes local WAV files at the
+selected paths. It does not install a content pack, even when those paths are
+inside a project. Use the content validation and install steps only for an
+actual pack.
 
 Trust rules:
 
@@ -43,11 +50,26 @@ kind `sample-banks`, and `exports.sampleBanks`. Bank manifests use
 and their lowercase SHA-256 hashes are verified before decode. Preserve future
 edit, analysis, and playback metadata under namespaced `extensions` keys.
 
+A failed release check can mean a tool is missing or cannot load its runtime.
+Keep the sample and project pin unchanged. Use the complete archive for this
+platform and verify the installed tools before rerunning the measurement.
+
+On Windows, close Pulp tools before replacing them with `install.ps1`.
+If recovery stops, keep `.pulp-install`. Leave the verified content pack
+untouched and check the CLI files before retrying the measurement.
+
+If the shell selects another command, use the installer's quoted path
+to recheck the same sample before editing the pack. In PowerShell keep
+the `&` before the path.
+
 To check a verified sample offline, run `pulp audio validate doctor sample.wav --loudness --json`.
 On exit 2, read `reason` and check `availability` for each value. A short sample can have
 integrated loudness even when its loudness range is unavailable. If the reason
-names a version mismatch, run `pulp doctor --versions --json`. Reinstall the
-matching CLI tools and restart MCP before changing the sample or its metadata.
+names a version mismatch, run `pulp doctor --versions --json`. With the installed
+Rust launcher, run `pulp upgrade --install --to X.Y.Z`
+for the intended release. Restart MCP and retry the same sample.
+For an offline check, a current `pulp-cpp upgrade --check-only --json`
+reports cached data. An empty cache tells you nothing about newer releases.
 
 Sampler Heritage profile JSON is not a content pack: validate, canonicalize,
 inspect, and render it with `pulp audio heritage ...`. Use `pulp content` only
@@ -111,6 +133,11 @@ the shared contract in
 - [`kits`](../kits/SKILL.md) — reusable Pulp code/UI/templates → a project
 - [`content`](../content/SKILL.md) — data-only packs (presets/samples) → an installed plugin
 - [`installable-tools`](../installable-tools/SKILL.md) — machine-level dev/agent tooling under `~/.pulp/tools/`, plus the shared validate-and-uninstall-from-outside-a-checkout bar
+
+`pulp music drum hit` writes a WAV at its selected `-o` path, which may be inside
+a project. That write does not install a content pack or change project
+configuration. Use the content validation and install steps above when handling
+an actual pack.
 
 ## Archive entry names are screened portably
 
@@ -216,3 +243,6 @@ source through content-pack extraction.
 `pulp create` documentation shares `docs/reference/cli.md` with the content commands. Editing the create section there does not change the content-pack contract.
 
 The `pulp design` section there names a UI for its configure. `content_commands.cpp` runs no configure, so content commands behave the same with either UI and need no such choice.
+
+The audio-only rows in `docs/status/cli-commands.yaml` do not change content
+pack validation, installation, or package ownership.

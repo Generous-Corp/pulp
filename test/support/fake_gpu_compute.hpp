@@ -55,6 +55,9 @@ class FakeGpuCompute final : public render::GpuCompute {
     void set_result_gain(float gain) noexcept {
         result_gain_ = gain;
     }
+    void set_adapter_type(std::string type) {
+        adapter_type_ = std::move(type);
+    }
     void set_async_mode(AsyncMode mode) noexcept {
         async_mode_ = mode;
     }
@@ -258,6 +261,7 @@ class FakeGpuCompute final : public render::GpuCompute {
     CapabilityReport capabilities() const override {
         CapabilityReport r;
         r.backend = "Fake";
+        r.adapter_type = adapter_type_;
         return r;
     }
 
@@ -386,6 +390,7 @@ class FakeGpuCompute final : public render::GpuCompute {
         return std::chrono::steady_clock::now();
     };
     void* clock_context_ = nullptr;
+    std::string adapter_type_;
     AsyncMode async_mode_ = AsyncMode::Resolve;
     bool blocking_ok_ = true;
     bool poison_next_ = false;
