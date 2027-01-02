@@ -1,9 +1,17 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <pulp/view/waveform_editor.hpp>
+#include <pulp/view/overlay_dismissal.hpp>
+#include <pulp/view/pointer_dispatch.hpp>
+#include <memory>
+#include <pulp/view/waveform_file_loader.hpp>
+#include <pulp/audio/audio_file.hpp>
 #include <pulp/canvas/canvas.hpp>
+#include "support/unique_temp_dir.hpp"
+#include <filesystem>
 #include <vector>
 #include <cmath>
+#include <limits>
 
 using namespace pulp::view;
 using namespace pulp::canvas;
@@ -35,6 +43,106 @@ TEST_CASE("WaveformEditor handles empty audio without invalid viewport state", "
     REQUIRE(editor.visible_start() == 0);
     REQUIRE(editor.visible_length() == 0);
     REQUIRE(editor.playhead() == 0);
+}
+
+TEST_CASE("WaveformEditor paints a partial hour-scale load and stops safely",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 400, 120});
+    editor.begin_loading(3600 * 44100, 44100.0f);
+    RecordingCanvas waiting;
+    editor.paint(waiting);
+    REQUIRE(waiting.count(DrawCommand::Type::fill_text) == 1);
+
+    auto chunk = make_sine(16384);
+    editor.append_loading_samples(chunk.data(), static_cast<int>(chunk.size()));
+    RecordingCanvas partial;
+    editor.paint(partial);
+    REQUIRE(partial.count(DrawCommand::Type::stroke_line) > 0);
+    REQUIRE(editor.loaded_samples() == 16384);
+    editor.cancel_loading();
+    editor.append_loading_samples(chunk.data(), static_cast<int>(chunk.size()));
+    REQUIRE(editor.loaded_samples() == 16384);
+    REQUIRE(editor.load_state() == WaveformLoadState::cancelled);
+}
+
+TEST_CASE("WaveformEditor streaming peaks respect half-open pixel spans",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 2, 100});
+    editor.begin_loading(512, 44100.0f);
+    std::vector<float> samples(512, 0.0f);
+    samples[256] = 1.0f;
+    editor.append_loading_samples(samples.data(), static_cast<int>(samples.size()));
+    editor.finish_loading();
+    editor.set_playhead(512);
+    RecordingCanvas picture;
+    editor.paint(picture);
+
+    bool first_column_flat = false, second_column_has_peak = false;
+    for (const auto& command : picture.commands()) {
+        if (command.type != DrawCommand::Type::stroke_line || command.f[0] != command.f[2])
+            continue;
+        if (command.f[0] == 0.0f && command.f[1] == command.f[3])
+            first_column_flat = true;
+        if (command.f[0] == 1.0f && command.f[1] < command.f[3])
+            second_column_has_peak = true;
+    }
+    REQUIRE(first_column_flat);
+    REQUIRE(second_column_has_peak);
+}
+
+TEST_CASE("WaveformFileLoader reports unreadable input and cancels a bounded read",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 200, 80});
+    WaveformFileLoader loader(editor);
+    REQUIRE_FALSE(loader.open("/no-such-audio-file.wav"));
+    REQUIRE(editor.load_state() == WaveformLoadState::error);
+    REQUIRE_FALSE(editor.load_error().empty());
+    RecordingCanvas error_picture;
+    editor.paint(error_picture);
+    REQUIRE(error_picture.count(DrawCommand::Type::fill_text) == 1);
+
+    const auto dir = pulp::test::make_unique_temp_dir("pulp-waveform-load");
+    const auto path = dir / "source.wav";
+    pulp::audio::AudioFileData file;
+    file.sample_rate = 44100;
+    file.channels = {std::vector<float>(4096, 0.0f), make_sine(4096)};
+    REQUIRE(pulp::audio::write_wav_file(path.string(), file));
+    REQUIRE_FALSE(loader.open(path.string(), 2));
+    REQUIRE(editor.load_state() == WaveformLoadState::error);
+    REQUIRE(loader.open(path.string(), 1));
+    REQUIRE(loader.pump(512) == WaveformLoadState::loading);
+    REQUIRE(loader.frames_read() == 512);
+    REQUIRE(editor.loaded_samples() == 512);
+    editor.set_selection(100, 200);
+    editor.add_marker(300);
+    REQUIRE_FALSE(loader.open("/no-such-audio-file.wav"));
+    REQUIRE(editor.load_state() == WaveformLoadState::loading);
+    REQUIRE(editor.loaded_samples() == 512);
+    REQUIRE(editor.selection_start() == 100);
+    REQUIRE(editor.selection_end() == 200);
+    REQUIRE(editor.regions()[0].start_sample == 300);
+    REQUIRE(loader.pump(512) == WaveformLoadState::loading);
+    CHECK(editor.load_error().empty());
+
+    WaveformFileLoader replacement(editor);
+    REQUIRE(replacement.open(path.string(), 0));
+    REQUIRE(loader.pump(512) == WaveformLoadState::loading);
+    REQUIRE(editor.loaded_samples() == 0);
+    REQUIRE(loader.frames_read() == 1024);
+    REQUIRE(replacement.frames_read() == 0);
+    loader.cancel();
+    REQUIRE(editor.load_state() == WaveformLoadState::loading);
+    REQUIRE(replacement.pump(512) == WaveformLoadState::loading);
+    REQUIRE(replacement.frames_read() == 512);
+    replacement.cancel();
+    loader.cancel();
+    REQUIRE(loader.pump() == WaveformLoadState::cancelled);
+    REQUIRE(editor.loaded_samples() == 512);
+    std::filesystem::remove(path);
+    std::filesystem::remove(dir);
 }
 
 TEST_CASE("WaveformEditor selection", "[view][waveform_editor]") {
@@ -114,6 +222,132 @@ TEST_CASE("WaveformEditor zoom in/out", "[view][waveform_editor]") {
     int zoomed_len = editor.visible_length();
     editor.zoom_out(2.0f);
     REQUIRE(editor.visible_length() > zoomed_len);
+}
+
+TEST_CASE("WaveformEditor zoom keeps the sample under the pointer", "[view][waveform_editor]") {
+    View root;
+    root.set_bounds({0, 0, 800, 200});
+    auto child = std::make_unique<WaveformEditor>();
+    auto& editor = *child;
+    root.add_child(std::move(child));
+    auto data = make_sine(1000);
+    editor.set_audio_data(data.data(), 1000, 100.0f);
+    editor.set_bounds({180, 20, 400, 100});
+    editor.set_visible_range(100, 800);
+
+    SECTION("wheel") {
+        deliver_mouse_wheel(root, {280, 70}, 0, -1, {});
+    }
+    SECTION("pinch") {
+        GestureEvent pinch;
+        pinch.phase = GesturePhase::changed;
+        pinch.position = {280, 70};
+        pinch.delta_scale = 0.25f;
+        auto* target = route_passive_pointer(root, pinch.position).target;
+        REQUIRE(target == &editor);
+        target->on_gesture_event(pinch);
+    }
+    REQUIRE(editor.visible_length() < 800);
+    REQUIRE(editor.visible_start() + editor.visible_length() / 4.0 == Catch::Approx(300).margin(1));
+
+    const auto stable_start = editor.visible_start();
+    const auto stable_length = editor.visible_length();
+    editor.zoom_at(std::numeric_limits<float>::quiet_NaN(), 2.0f);
+    REQUIRE(editor.visible_start() == stable_start);
+    REQUIRE(editor.visible_length() == stable_length);
+}
+
+TEST_CASE("WaveformEditor small zoom steps leave the minimum", "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 100, 40});
+    auto data = make_sine(1000);
+    editor.set_audio_data(data.data(), 1000, 100.0f);
+    editor.set_visible_range(0, 16);
+    for (int length : {17, 18}) {
+        editor.zoom_at(0, 0.97f);
+        CHECK(editor.visible_length() == length);
+    }
+    editor.set_sample_detail_enabled(true);
+    editor.set_visible_range(0, 2);
+    editor.zoom_at(0, 0.97f);
+    CHECK(editor.visible_length() == 3);
+    editor.zoom_at(0, 1.01f);
+    CHECK(editor.visible_length() == 2);
+}
+
+TEST_CASE("WaveformEditor waits for movement and chooses the nearest edge",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 100, 40});
+    auto data = make_sine(2000);
+    editor.set_audio_data(data.data(), 2000, 100.0f);
+    editor.set_visible_range(0, 1000);
+    editor.set_selection(100, 200);
+    editor.add_region({400, 440, "Short"});
+    editor.add_region({440, 550, "Next"});
+    editor.add_marker(750);
+    int changes = 0;
+    editor.on_selection_changed = [&](int, int) { ++changes; };
+    editor.on_regions_changed = [&] { ++changes; };
+    auto send = [&](MousePhase phase, float x) {
+        MouseEvent event;
+        event.phase = phase;
+        event.position = {x, 20};
+        editor.on_mouse_event(event);
+    };
+    for (float x : {13.f, 38.f, 78.f}) {
+        send(MousePhase::press, x);
+        send(MousePhase::release, x);
+        send(MousePhase::press, x);
+        send(MousePhase::drag, x + 1);
+        send(MousePhase::release, x + 1);
+    }
+    CHECK(changes == 0);
+    CHECK(editor.selection_start() == 100);
+    CHECK(editor.regions()[0].start_sample == 400);
+    CHECK(editor.regions()[2].start_sample == 750);
+    SECTION("a changing viewport cancels the grab even when another edge moves under it") {
+        editor.add_region({800, 900, "Later"});
+        send(MousePhase::press, 40);
+        SECTION("follow to another region") {
+            editor.set_follow_playhead(true);
+            editor.set_playhead(1150);
+            REQUIRE(editor.visible_start() == 400);
+        }
+        SECTION("scroll to empty space") {
+            editor.scroll(240);
+            REQUIRE(editor.visible_start() == 240);
+        }
+        send(MousePhase::drag, 44);
+        send(MousePhase::release, 49);
+        CHECK(changes == 0);
+        CHECK(editor.regions().back().start_sample == 800);
+        CHECK(editor.selection_start() == 100);
+        CHECK(editor.selection_end() == 200);
+    }
+    SECTION("an inferred release after scrolling cannot start a selection") {
+        MouseEvent event;
+        for (bool down : {true, false, true}) {
+            event.is_down = down;
+            event.position = {40, 20};
+            editor.on_mouse_event(event);
+            if (down)
+                editor.scroll(240);
+        }
+        CHECK(changes == 0);
+    }
+    SECTION("right drag extends the left slice") {
+        send(MousePhase::press, 43);
+        send(MousePhase::release, 50);
+        CHECK(editor.regions()[0].end_sample == 500);
+        CHECK(changes == 1);
+    }
+    SECTION("left drag extends the right slice") {
+        send(MousePhase::press, 44);
+        send(MousePhase::release, 39);
+        CHECK(editor.regions()[1].start_sample == 390);
+        CHECK(changes == 1);
+    }
 }
 
 TEST_CASE("WaveformEditor zoom to fit", "[view][waveform_editor]") {
@@ -276,6 +510,57 @@ TEST_CASE("WaveformEditor paint produces draw commands", "[view][waveform_editor
     REQUIRE(canvas.count(DrawCommand::Type::stroke_line) > 0);
 }
 
+TEST_CASE("WaveformEditor optional ruler and close sample drawing", "[view][waveform_editor]") {
+    WaveformEditor editor;
+    auto data = make_sine(1000);
+    editor.set_audio_data(data.data(), 1000, 100.0f);
+    editor.set_bounds({0, 0, 100, 100});
+    RecordingCanvas baseline;
+    editor.paint(baseline);
+    REQUIRE(baseline.count(DrawCommand::Type::fill_text) == 0);
+    REQUIRE(baseline.count(DrawCommand::Type::fill_circle) == 0);
+    editor.add_region({400, 400, "Legacy point"});
+    RecordingCanvas legacy_point;
+    editor.paint(legacy_point);
+    REQUIRE(legacy_point.count(DrawCommand::Type::stroke_line) ==
+            baseline.count(DrawCommand::Type::stroke_line));
+
+    editor.set_time_ruler_visible(true);
+    editor.set_sample_detail_enabled(true);
+    editor.set_visible_range(400, 5);
+    RecordingCanvas detail;
+    editor.paint(detail);
+    REQUIRE(detail.count(DrawCommand::Type::fill_text) > 0);
+    REQUIRE(detail.count(DrawCommand::Type::fill_circle) == 5);
+}
+
+TEST_CASE("WaveformEditor optional loudness body stays inside peaks", "[view][waveform_editor]") {
+    WaveformEditor editor;
+    const float data[] = {-1.0f, -0.5f, 0.5f, 1.0f};
+    editor.set_audio_data(data, 4, 4.0f);
+    editor.set_bounds({0, 0, 1, 100});
+    RecordingCanvas baseline;
+    editor.paint(baseline);
+    const auto baseline_rects = baseline.count(DrawCommand::Type::fill_rect);
+    editor.set_loudness_body_visible(true);
+    RecordingCanvas body;
+    editor.paint(body);
+    REQUIRE(body.count(DrawCommand::Type::fill_rect) > baseline_rects);
+}
+
+TEST_CASE("WaveformEditor playhead follows only when enabled", "[view][waveform_editor]") {
+    WaveformEditor editor;
+    auto data = make_sine(1000);
+    editor.set_audio_data(data.data(), 1000, 100.0f);
+    editor.set_visible_range(100, 200);
+    editor.set_playhead(500);
+    REQUIRE(editor.visible_start() == 100);
+    editor.set_follow_playhead(true);
+    editor.set_playhead(600);
+    REQUIRE(editor.visible_start() == 450);
+    REQUIRE(editor.visible_length() == 200);
+}
+
 TEST_CASE("WaveformEditor paint records regions selection and playhead", "[view][waveform_editor]") {
     WaveformEditor editor;
     auto data = make_sine(400);
@@ -384,6 +669,79 @@ TEST_CASE("WaveformEditor mouse click and shift extend selection", "[view][wavef
     REQUIRE(editor.selection_end() == 500);
     REQUIRE(cb_start == 100);
     REQUIRE(cb_end == 500);
+}
+
+TEST_CASE("WaveformEditor drags markers and region edges", "[view][waveform_editor]") {
+    WaveformEditor editor;
+    auto data = make_sine(1000);
+    editor.set_audio_data(data.data(), 1000, 100.0f);
+    editor.set_bounds({0, 0, 100, 40});
+    editor.add_region({200, 300, "Region"});
+    editor.add_marker(600, "Point");
+    int changes = 0;
+    editor.on_regions_changed = [&] { ++changes; };
+
+    MouseEvent event;
+    event.phase = MousePhase::press;
+    event.position = {20, 20};
+    editor.on_mouse_event(event);
+    event.phase = MousePhase::drag;
+    event.position = {15, 20};
+    editor.on_mouse_event(event);
+    event.phase = MousePhase::release;
+    editor.on_mouse_event(event);
+    REQUIRE(editor.regions()[0].start_sample == 150);
+    REQUIRE(editor.regions()[0].end_sample == 300);
+
+    event.phase = MousePhase::press;
+    event.position = {60, 20};
+    editor.on_mouse_event(event);
+    event.phase = MousePhase::drag;
+    event.position = {65, 20};
+    editor.on_mouse_event(event);
+    event.phase = MousePhase::release;
+    editor.on_mouse_event(event);
+    REQUIRE(editor.regions()[1].start_sample == 650);
+    REQUIRE(editor.regions()[1].end_sample == 650);
+    REQUIRE(changes == 2);
+}
+
+TEST_CASE("WaveformEditor region drag survives reentrant and external clearing",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    auto data = make_sine(1000);
+    editor.set_audio_data(data.data(), 1000, 100.0f);
+    editor.set_bounds({0, 0, 100, 40});
+    editor.add_region({200, 300, "First"});
+    int callbacks = 0;
+    editor.on_regions_changed = [&] {
+        ++callbacks;
+        editor.clear_regions();
+        editor.add_region({700, 800, "Replacement"});
+    };
+
+    MouseEvent event;
+    event.phase = MousePhase::press;
+    event.position = {20, 20};
+    editor.on_mouse_event(event);
+    event.phase = MousePhase::drag;
+    event.position = {15, 20};
+    editor.on_mouse_event(event);
+    event.phase = MousePhase::release;
+    editor.on_mouse_event(event);
+    REQUIRE(callbacks == 1);
+    REQUIRE(editor.regions().size() == 1);
+    REQUIRE(editor.regions()[0].start_sample == 700);
+
+    event.phase = MousePhase::press;
+    event.position = {70, 20};
+    editor.on_mouse_event(event);
+    editor.clear_regions();
+    event.phase = MousePhase::release;
+    event.position = {55, 20};
+    editor.on_mouse_event(event);
+    REQUIRE(editor.regions().empty());
+    REQUIRE(callbacks == 1);
 }
 
 TEST_CASE("WaveformEditor mouse drag extends selection and release finalizes", "[view][waveform_editor]") {
@@ -871,4 +1229,290 @@ TEST_CASE("WaveformSnapResolver rejects implicit boundary snaps from out-of-rang
     REQUIRE(valid.snapped);
     REQUIRE(valid.source == WaveformSnapSource::candidate);
     REQUIRE(valid.sample == 960);
+}
+
+#include <pulp/view/screenshot.hpp>
+#include <cstdlib>
+#include <fstream>
+
+TEST_CASE("WaveformEditor captures default and optional detail pictures",
+          "[view][waveform_editor][render]") {
+    const char* proof_dir = std::getenv("PULP_WAVEFORM_PROOF_DIR");
+    if (!proof_dir)
+        return;
+
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 960, 240});
+    auto data = make_sine(96000, 80.0f, 48000.0f);
+    editor.set_audio_data(data.data(), static_cast<int>(data.size()), 48000.0f);
+
+    const auto save_picture = [&](const char* name) {
+        auto png = render_to_png(editor, 960, 240, 1.0f);
+        REQUIRE_FALSE(png.empty());
+        const auto path = std::filesystem::path(proof_dir) / name;
+        std::ofstream out(path, std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(png.data()),
+                  static_cast<std::streamsize>(png.size()));
+        REQUIRE(out.good());
+    };
+
+    save_picture("waveform-default.png");
+    editor.set_time_ruler_visible(true);
+    editor.set_loudness_body_visible(true);
+    editor.add_marker(24000, "Cue");
+    editor.set_markers_visible(true);
+    save_picture("waveform-detail.png");
+    editor.set_sample_detail_enabled(true);
+    editor.set_visible_range(24000, 120);
+    save_picture("waveform-samples.png");
+}
+
+#include <chrono>
+#include <set>
+
+static bool has_visible_hour_peak(WaveformEditor& editor) {
+    RecordingCanvas canvas;
+    editor.paint(canvas);
+    for (const auto& command : canvas.commands()) {
+        if (command.type == DrawCommand::Type::stroke_line && command.f[0] > 8.0f &&
+            std::abs(command.f[0] - command.f[2]) < 0.1f &&
+            std::abs(command.f[1] - command.f[3]) > 10.0f)
+            return true;
+    }
+    return false;
+}
+
+TEST_CASE("WaveformEditor measures first and full picture for an hour file",
+          "[view][waveform_editor][render]") {
+    const char* file = std::getenv("PULP_WAVEFORM_HOUR_FILE");
+    const char* proof_dir = std::getenv("PULP_WAVEFORM_PROOF_DIR");
+    if (!file || !proof_dir)
+        return;
+
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 960, 240});
+    WaveformFileLoader loader(editor);
+    REQUIRE(loader.open(file));
+    REQUIRE(editor.total_samples() == 44100 * 3600);
+    REQUIRE(loader.pump() == WaveformLoadState::loading);
+    REQUIRE(editor.loaded_samples() > 0);
+    // At this scale one decoded chunk spans less than a pixel. Wait for real
+    // peaks to occupy a visible width before timing the first waveform picture.
+    REQUIRE_FALSE(has_visible_hour_peak(editor));
+    const int minimum_visible_samples = editor.total_samples() / 960 * 32;
+    while (editor.loaded_samples() < minimum_visible_samples &&
+           editor.load_state() == WaveformLoadState::loading)
+        loader.pump();
+    REQUIRE(editor.load_state() == WaveformLoadState::loading);
+    REQUIRE(has_visible_hour_peak(editor));
+
+    const auto save_picture = [&](const std::string& name) {
+        auto png = render_to_png(editor, 960, 240, 1.0f);
+        REQUIRE_FALSE(png.empty());
+        const auto path = std::filesystem::path(proof_dir) / name;
+        std::ofstream out(path, std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(png.data()),
+                  static_cast<std::streamsize>(png.size()));
+        REQUIRE(out.good());
+    };
+    save_picture("hour-first.png");
+    const auto first = Clock::now();
+    while (editor.load_state() == WaveformLoadState::loading)
+        loader.pump();
+    REQUIRE(editor.load_state() == WaveformLoadState::complete);
+    REQUIRE(loader.frames_read() == 44100u * 3600u);
+    save_picture("hour-full.png");
+    const auto full = Clock::now();
+
+    std::ofstream metrics(std::filesystem::path(proof_dir) / "hour-timing.txt");
+    REQUIRE(metrics.good());
+    metrics << "first_picture_ms="
+            << std::chrono::duration_cast<std::chrono::milliseconds>(first - start).count()
+            << "\nfull_picture_ms="
+            << std::chrono::duration_cast<std::chrono::milliseconds>(full - start).count()
+            << "\nframes=" << loader.frames_read() << "\n";
+    REQUIRE(metrics.good());
+
+    editor.set_time_ruler_visible(true);
+    editor.set_loudness_body_visible(true);
+    editor.set_sample_detail_enabled(true);
+    const int total = editor.total_samples();
+    for (int i = 0; i < 24; ++i) {
+        const double fraction = static_cast<double>(i) / 23.0;
+        const int length =
+            std::max(128, static_cast<int>(std::round(static_cast<double>(total) *
+                                                      std::pow(128.0 / total, fraction))));
+        const int start_sample = std::max(0, total / 2 - length / 2);
+        editor.set_visible_range(start_sample, length);
+        save_picture("hour-frame-" + std::string(i < 10 ? "0" : "") + std::to_string(i) + ".png");
+    }
+}
+
+TEST_CASE("WaveformEditor ruler labels increase across minute and sample scales",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 960, 240});
+    editor.begin_loading(44100 * 61, 44100.0f);
+    float sample = 0.5f;
+    editor.append_loading_samples(&sample, 1);
+    editor.set_time_ruler_visible(true);
+
+    editor.set_visible_range(44100 * 60 - 5000, 10000);
+    RecordingCanvas minute_canvas;
+    editor.paint(minute_canvas);
+    double previous = -1.0;
+    int count = 0;
+    bool saw_next_minute = false;
+    for (const auto& command : minute_canvas.commands()) {
+        if (command.type != DrawCommand::Type::fill_text)
+            continue;
+        const auto colon = command.text.find(':');
+        REQUIRE(colon != std::string::npos);
+        const int minute = std::stoi(command.text.substr(0, colon));
+        const double second = std::stod(command.text.substr(colon + 1));
+        REQUIRE(second < 60.0);
+        const double time = minute * 60.0 + second;
+        REQUIRE(time > previous);
+        previous = time;
+        saw_next_minute |= minute == 1;
+        ++count;
+    }
+    REQUIRE(count >= 3);
+    REQUIRE(saw_next_minute);
+
+    editor.set_visible_range(44100 * 60, 120);
+    RecordingCanvas sample_canvas;
+    editor.paint(sample_canvas);
+    std::set<std::string> labels;
+    for (const auto& command : sample_canvas.commands()) {
+        if (command.type != DrawCommand::Type::fill_text)
+            continue;
+        REQUIRE(command.text.find("smp") != std::string::npos);
+        REQUIRE(labels.insert(command.text).second);
+    }
+    REQUIRE(labels.size() >= 3);
+}
+
+TEST_CASE("WaveformEditor hour overview needs real peak coverage away from playhead",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 960, 240});
+    editor.begin_loading(44100 * 3600, 44100.0f);
+    std::vector<float> chunk(16384);
+    for (size_t i = 0; i < chunk.size(); ++i)
+        chunk[i] = (i % 2 == 0) ? 0.8f : -0.8f;
+    editor.append_loading_samples(chunk.data(), static_cast<int>(chunk.size()));
+    REQUIRE_FALSE(has_visible_hour_peak(editor));
+    const int minimum_visible_samples = editor.total_samples() / 960 * 32;
+    while (editor.loaded_samples() < minimum_visible_samples)
+        editor.append_loading_samples(chunk.data(), static_cast<int>(chunk.size()));
+    REQUIRE(has_visible_hour_peak(editor));
+}
+
+TEST_CASE("WaveformEditor optional marker keeps visible contrast", "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 960, 240});
+    float samples[960]{};
+    editor.set_audio_data(samples, 960, 48000.0f);
+    editor.add_marker(240, "Cue");
+    editor.set_markers_visible(true);
+    RecordingCanvas canvas;
+    editor.paint(canvas);
+    bool opaque_marker = false;
+    for (const auto& command : canvas.commands()) {
+        if (command.type == DrawCommand::Type::set_stroke_color && command.color.r > 0.9f &&
+            command.color.g > 0.7f && command.color.a >= 0.85f)
+            opaque_marker = true;
+    }
+    REQUIRE(opaque_marker);
+}
+
+TEST_CASE("WaveformEditor ruler keeps time and sample labels inside the view",
+          "[view][waveform_editor]") {
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 960, 240});
+    editor.begin_loading(44100 * 61, 44100.0f);
+    float sample = 0.5f;
+    editor.append_loading_samples(&sample, 1);
+    editor.set_time_ruler_visible(true);
+
+    const auto check_labels = [&](int start, int length) {
+        editor.set_visible_range(start, length);
+        RecordingCanvas canvas;
+        editor.paint(canvas);
+        int labels = 0;
+        bool right_tick = false;
+        for (const auto& command : canvas.commands()) {
+            if (command.type == DrawCommand::Type::fill_text) {
+                REQUIRE(command.f[0] >= 2.0f);
+                REQUIRE(command.f[0] + canvas.measure_text(command.text) <= 958.0f);
+                ++labels;
+            }
+            if (command.type == DrawCommand::Type::stroke_line && command.f[0] >= 900.0f &&
+                std::abs(command.f[1] - command.f[3]) == 5.0f)
+                right_tick = true;
+        }
+        REQUIRE(labels >= 3);
+        REQUIRE(right_tick);
+    };
+    check_labels(0, 44100 * 10);
+    check_labels(44100 * 60 + 16, 128);
+}
+
+TEST_CASE("WaveformEditor legacy impulse keeps its original pixel",
+          "[view][waveform_editor][compatibility]") {
+    constexpr int kSamples = 2646000;
+    constexpr int kImpulse = 416260;
+    std::vector<float> samples(kSamples, 0.0f);
+    samples[kImpulse] = 0.9f;
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 820, 200});
+    editor.set_audio_data(samples.data(), kSamples, 44100.0f);
+
+    RecordingCanvas commands;
+    editor.paint(commands);
+    int impulse_x = -1;
+    for (const auto& command : commands.commands()) {
+        if (command.type == DrawCommand::Type::stroke_line && command.f[0] > 8.0f &&
+            command.f[0] == command.f[2] && std::abs(command.f[1] - command.f[3]) > 20.0f)
+            impulse_x = static_cast<int>(command.f[0]);
+    }
+    if (const char* proof_dir = std::getenv("PULP_WAVEFORM_COMPAT_DIR")) {
+        auto png = render_to_png(editor, 820, 200, 1.0f);
+        REQUIRE_FALSE(png.empty());
+        std::ofstream out(std::filesystem::path(proof_dir) / "legacy-impulse.png",
+                          std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(png.data()),
+                  static_cast<std::streamsize>(png.size()));
+        REQUIRE(out.good());
+    }
+    REQUIRE(impulse_x == 128);
+}
+
+TEST_CASE("WaveformEditor streaming bins retain precise pixel boundaries",
+          "[view][waveform_editor][compatibility]") {
+    constexpr int kSamples = 2646000;
+    constexpr int kImpulse = 416260;
+    std::vector<float> samples(kImpulse + 1, 0.0f);
+    samples[kImpulse] = 0.9f;
+    WaveformEditor editor;
+    editor.set_bounds({0, 0, 820, 200});
+    editor.begin_loading(kSamples, 44100.0f);
+    editor.append_loading_samples(samples.data(), static_cast<int>(samples.size()));
+    REQUIRE(editor.loaded_samples() == kImpulse + 1);
+
+    RecordingCanvas commands;
+    editor.paint(commands);
+    int impulse_x = -1;
+    for (const auto& command : commands.commands()) {
+        if (command.type == DrawCommand::Type::stroke_line && command.f[0] > 8.0f &&
+            command.f[0] == command.f[2] && std::abs(command.f[1] - command.f[3]) > 20.0f)
+            impulse_x = static_cast<int>(command.f[0]);
+    }
+    REQUIRE(impulse_x == 129);
 }

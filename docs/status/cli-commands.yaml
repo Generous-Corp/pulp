@@ -416,7 +416,10 @@ commands:
         description: "Emit machine-readable result and error codes. For graph and notation files the code is the C++ GraphPatchDiagnostic name (Ok, SyntaxError, UnknownNode, UnknownPort, KindMismatch, IllegalCycle, Duplicate, InvalidDocument, UnsupportedContract, ParameterOutOfRange, RestoreFailed, ResourceLimit, FileUnreadable, SampleRateMismatch, UnsupportedChannelLayout); CLI-only codes (missing_option, invalid_option, missing_input, probe/render/save codes) are listed in reference/cli.md#graph"
       - name: --output
         kind: option
-        description: "render: write the offline render to a float WAV file at the render's sample rate. save (required): the path the graph document is written to"
+        description: "render: write the offline render to a float WAV file at the render's sample rate (required with --stems). save (required): the path the graph document is written to"
+      - name: --stems
+        kind: flag
+        description: "render only: publish one stereo float WAV per graph output pair and their stereo mix without replacing names; requires a 4..16 channel output boundary in even pairs and --output. Success is confirmed by exit 0; a late collision reports published_paths and failed_destination"
       - name: --saved-identity
         kind: flag
         description: "save only: write the saved-identity v7 envelope (persisted authored node IDs) that graph diff reads; a plain input whose connections did not all restore is refused (InvalidDocument, connection_not_restored); save, fmt and canonicalize refuse an input with a node record the loader could not add (InvalidDocument, node_not_restored). Saved-identity inputs keep the envelope on save, fmt and canonicalize without the flag"
@@ -877,14 +880,14 @@ commands:
 
   - name: upgrade
     status: usable
-    summary: Use --check-only for discovery on older CLIs or with PULP_USE_CPP. The Rust launcher accepts --no-color. Install with `pulp upgrade --install` or pin the release with `--install --to X.Y.Z`. Positional versions are rejected. Current releases require the launcher, native engine and MCP server. A missing tool or mismatched version stops the upgrade before replacement. SDK installation and project pins are separate.
+    summary: The Rust launcher handles upgrade even with PULP_USE_CPP and accepts --no-color. For older CLIs use --check-only. Install with `pulp upgrade --install` or pin the release with `--install --to X.Y.Z`. Positional versions are rejected. Current releases require the launcher, native engine and MCP server. A missing tool or mismatched version stops the upgrade before replacement. SDK installation and project pins are separate.
     args:
       - name: --install
         kind: flag
-        description: Verify incoming tools, reserve the resolved installation, then replace the tools. Run one updater at a time. Omit --to to request the latest release.
+        description: The Rust launcher verifies the tools and reserves the installation before replacing them. Run one updater at a time. A direct pulp-cpp upgrade --install refuses with exit 2 and leaves files untouched.
       - name: --check-only
         kind: flag
-        description: Use a fresh cache when available. A stale or missing cache can trigger a network query.
+        description: The Rust launcher can refresh a stale or missing cache. The native engine only reads local data and leaves pending upgrades untouched.
       - name: --notes
         kind: flag
         description: Show the requested hop. Use pulp-cpp upgrade --notes for the embedded migration entries.
@@ -954,7 +957,7 @@ commands:
         description: Show what --fix would do without doing it
       - name: --versions
         kind: flag
-        description: Report CLI, SDK and plugin versions and advisory mismatches. After a Windows CLI installation, restart MCP and check the installed tools separately from the project SDK pin.
+        description: Report CLI, SDK and plugin versions and advisory mismatches. If the Unix installer reports another program on PATH, run this check with the quoted launcher path. After a Windows CLI installation, restart MCP and check the installed tools separately from the project SDK pin.
       - name: --validators
         kind: flag
         description: Discover auval / pluginval / clap-validator across well-known paths, verify each candidate's code signature is intact (catches the "ripped out of .app bundle" signature drift that causes amfid to SIGKILL pluginval mid-run), and report ✓/✗/⚠. Exit 0 only when every validator is Healthy.

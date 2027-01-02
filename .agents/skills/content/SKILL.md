@@ -25,6 +25,11 @@ Content packs are valuable because:
 
 `pulp content ...` is for end-user data installed into a plugin-specific content directory.
 
+`pulp graph render --stems --output MIX.wav` writes local WAV files at the
+selected paths. It does not install a content pack, even when those paths are
+inside a project. Use the content validation and install steps only for an
+actual pack.
+
 Trust rules:
 
 - content commands use no `pulp control` session, so none of the control operations a Vellum UI lacks (`docs/reference/capability-control.md`) affects them;
@@ -51,12 +56,17 @@ On Windows, close Pulp tools before replacing them with `install.ps1`.
 If recovery stops, keep `.pulp-install`. Leave the verified content pack
 untouched and check the CLI files before retrying the measurement.
 
+If the Unix installer reports another program on PATH, use its quoted
+launcher path to recheck the same sample before editing the pack.
+
 To check a verified sample offline, run `pulp audio validate doctor sample.wav --loudness --json`.
 On exit 2, read `reason` and check `availability` for each value. A short sample can have
 integrated loudness even when its loudness range is unavailable. If the reason
 names a version mismatch, run `pulp doctor --versions --json`. With the installed
-Rust launcher and no rollback override, run `pulp upgrade --install --to X.Y.Z`
+Rust launcher, run `pulp upgrade --install --to X.Y.Z`
 for the intended release. Restart MCP and retry the same sample.
+For an offline check, a current `pulp-cpp upgrade --check-only --json`
+reports cached data. An empty cache tells you nothing about newer releases.
 
 Sampler Heritage profile JSON is not a content pack: validate, canonicalize,
 inspect, and render it with `pulp audio heritage ...`. Use `pulp content` only
