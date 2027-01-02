@@ -110,7 +110,7 @@ def extract_cli_commands(cli_cpp: Path) -> set[str]:
     if not cli_cpp.exists():
         return set()
 
-    content = strip_c_comments(cli_cpp.read_text(), keep_strings=True)
+    content = strip_c_comments(cli_cpp.read_text(encoding="utf-8"), keep_strings=True)
     names: set[str] = set()
 
     def add_table(table_name: str) -> None:
@@ -154,13 +154,13 @@ def extract_mcp_tools(mcp_cpp: Path) -> set[str]:
     """
     if not mcp_cpp.exists():
         return set()
-    content = mcp_cpp.read_text()
+    content = mcp_cpp.read_text(encoding="utf-8")
     tools = set(re.findall(r'"name"\s*:\s*"(pulp_\w+)"', content))
 
     repo = mcp_cpp.parent.parent.parent
     timeline_artifact = repo / "core" / "timeline" / "schema" / "timeline_mcp_tools.json"
     if timeline_artifact.exists():
-        document = json.loads(timeline_artifact.read_text())
+        document = json.loads(timeline_artifact.read_text(encoding="utf-8"))
         generated_tools = document.get("tools", [])
         tools.update(
             tool["name"]
@@ -348,7 +348,7 @@ def load_baseline(path: Path) -> Baseline:
     """
     if not path.exists():
         return Baseline()
-    raw = json.loads(path.read_text())
+    raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"baseline must be a JSON object: {path}")
     cli_only = raw.get("cli_only", {}) or {}
