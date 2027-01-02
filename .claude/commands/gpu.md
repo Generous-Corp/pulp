@@ -3,7 +3,11 @@ name: gpu
 description: Diagnose GPU health, discover bounded recipes, and collect typed numeric evidence without guessing from screenshots
 ---
 
-Start with the cheapest truthful path:
+For a reported audio fault, read `pulp gpu sessions --json` first. Match the
+plug-in and session ID before comparing counters. An empty array gives no
+evidence about the original run.
+
+For a live probe, start here.
 
 ```bash
 pulp doctor gpu --json

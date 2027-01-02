@@ -145,6 +145,8 @@ WamDescriptorData WamDescriptorData::from_processor(const PluginDescriptor& desc
     d.is_instrument = (desc.category == PluginCategory::Instrument);
     d.has_audio_input = desc.default_input_channels() > 0;
     d.has_audio_output = desc.default_output_channels() > 0;
+    d.input_channels = desc.default_input_channels();
+    d.output_channels = desc.default_output_channels();
     d.has_midi_input = desc.accepts_midi;
     d.has_midi_output = desc.produces_midi;
     d.has_automation_input = true;
@@ -170,6 +172,8 @@ std::string WamDescriptorData::to_json() const {
     ss << "\"hasAutomationOutput\":" << (has_automation_output ? "true" : "false") << ",";
     ss << "\"hasMpeInput\":" << (has_mpe_input ? "true" : "false") << ",";
     ss << "\"hasMpeOutput\":" << (has_mpe_output ? "true" : "false") << ",";
+    ss << "\"inputChannels\":" << input_channels << ",";
+    ss << "\"outputChannels\":" << output_channels << ",";
     ss << "\"latencySamples\":" << latency_samples << ",";
     ss << "\"tailSamples\":" << tail_samples;
     // A rack fills `stages` with its per-stage names; a single plugin leaves it
@@ -1065,6 +1069,8 @@ std::string WamChainBridge::descriptor_json() const {
     d.is_instrument = (last.category == PluginCategory::Instrument);
     d.has_audio_input = first.default_input_channels() > 0;
     d.has_audio_output = last.default_output_channels() > 0;
+    d.input_channels = first.default_input_channels();
+    d.output_channels = last.default_output_channels();
     d.has_midi_input = first.accepts_midi;
     d.has_midi_output = last.produces_midi;
     d.tail_samples = last.tail_samples;

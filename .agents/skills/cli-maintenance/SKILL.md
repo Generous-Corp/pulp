@@ -141,6 +141,13 @@ the command's success, invalid input, unavailable engine, unsupported control,
 help, and output-preservation cases in the shell-out test. Keep the existing
 `music rules check` route and reference entry intact.
 
+The six drum shell-out cases run in `pulp-test-cli-music`, which depends on
+the configured `pulp-cli` and uses that binary even when `PULP_CLI_PATH` points
+elsewhere. Require a missing CLI to fail a selected case; do not skip it.
+After moving cases between targets, refresh the configured script-input
+fragments with `script_test_inputs.py --write`, verify Vellum-mode discovery,
+and run the selected cases plus a missing-binary negative.
+
 ## Doctor gating: separate capability-to-BUILD from capability-to-PUBLISH
 
 `DoctorCheck` carries two independent flags, and picking the wrong one has
@@ -329,6 +336,13 @@ argv and closed JSON adapter/receipt contracts documented in
 `docs/validation/gpu-first-visible-a3-acceptance.md`. A future installed verb
 requires the full checklist below; a convenient script invocation is not that
 authorization.
+
+### Local GPU audio history
+
+Keep `pulp gpu sessions` read-only in both launchers. Skip broker activation
+and update hooks. Read the per-user records without starting a GPU probe.
+The JSON array contains observations from multiple instances. Compare
+counters only within one session.
 
 ### `pulp gpu probe` is a closed callable evidence catalog
 

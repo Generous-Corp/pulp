@@ -1677,7 +1677,7 @@
       "vellum_renderer_drift_check": {
         "note": "tools/deps/audit.py --strict reads gpu-runtime's renderer lock at this commit, which must equal vellum-gpu-runtime's upstream.commit, and fails unless its macos-arm64 sha256 equals release_assets.mac-universal.sha256, every other mac-* release asset carries that same digest (an x86_64-only or arm64-only macOS build forwards to gpu-runtime too, and its lock pins one macOS asset), and its milestone equals this entry's version. PULP_VELLUM_CHECKOUT=<vellum checkout> reads the same commit from a local clone instead of raw.githubusercontent.com.",
         "repository": "https://github.com/Generous-Corp/vellum",
-        "commit": "7e34218e2b8d48c04fedac31e7374fee9d87382c",
+        "commit": "db8ef575b1e6ce2045ecf3a89c786aa63296c26a",
         "path": "gpu-runtime/renderer-lock.json",
         "lock_platform": "macos-arm64",
         "pulp_release_asset": "mac-universal"
@@ -2025,13 +2025,13 @@
       "name": "vellum-gpu-runtime",
       "category": "render",
       "license": "MIT",
-      "version": "0.2.16 (7e34218e)",
+      "version": "0.2.17 (db8ef575)",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/Generous-Corp/vellum.git",
       "upstream": {
         "kind": "git-commit",
-        "ref": "7e34218e2b8d48c04fedac31e7374fee9d87382c",
-        "commit": "7e34218e2b8d48c04fedac31e7374fee9d87382c"
+        "ref": "db8ef575b1e6ce2045ecf3a89c786aa63296c26a",
+        "commit": "db8ef575b1e6ce2045ecf3a89c786aa63296c26a"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -2066,7 +2066,7 @@
       "name": "vellum-sdk",
       "category": "render",
       "license": "MIT",
-      "version": "0.2.16",
+      "version": "0.2.17",
       "source_kind": "prebuilt-toolchain",
       "repository": "https://github.com/Generous-Corp/vellum.git",
       "upstream": {

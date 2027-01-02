@@ -19,6 +19,8 @@ Kits are valuable because:
 
 ## Trust Boundary
 
+Keep local GPU audio session logs out of kits. A kit can supply code that starts recording, but session records belong to the user who ran the plug-in.
+
 `pulp add <name>` is for curated dependency packages from Pulp-controlled registry metadata.
 
 `pulp kit ...` is for local or external Pulp-native artifacts that may transform a project, install files, or introduce executable source. The workflow is inspect, plan, verify, approve, apply.

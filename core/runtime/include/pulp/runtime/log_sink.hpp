@@ -82,6 +82,18 @@ class FileLogSink {
 
     void write(LogLevel level, std::string_view category, std::string_view message) const;
 
+#if PULP_LOG_PREFORMATTED_LINES
+    /// Duplicate the caller's private directory descriptor for all opens and rotations.
+    static std::optional<FileLogSink> open_private_at(int directory_fd, FileLogSinkOptions options);
+    /// Check owner, mode and link count. Reject extended ACLs on macOS.
+    static bool private_descriptor(int fd, bool directory);
+
+    /// Append one preformatted record, adding a newline. Reject embedded line
+    /// breaks, NUL, records over 8 KiB and records too large for the file.
+    /// Returns false on invalid input or a storage failure.
+    bool write_line(std::string_view record) const;
+
+#endif
     /// The sink function for `set_log_sink`.
     LogSink sink() const;
     operator LogSink() const {
