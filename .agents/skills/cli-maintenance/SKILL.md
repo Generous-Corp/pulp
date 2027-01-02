@@ -56,6 +56,9 @@ Keep `audio validate list` ahead of the update hooks. The launcher, `pulp-cpp`
 and `tools/mcp/mcp_audio_tools.cpp` read the rows from
 `tools/audio_validation_catalog.inc`. This listing starts no measurement engine.
 Only the list operation omits `file` in `pulp_audio_validate`.
+`gate` is a CLI-only discovery row. `pulp audio validate gate FILE [--json]`
+checks WAV format, audio data and outer chunks within the declared RIFF end;
+it does not judge descriptive metadata contents or bytes beyond that end.
 
 Keep the installed launcher and MCP version checks ahead of `audio render`
 and `audio validate` execution. Exercise the paired binaries with the
@@ -4973,6 +4976,14 @@ control, and event edge observations. Keep their `edge_kind` and
 `destination_param` schemas aligned when changing graph probe diagnostics.
 
 ### SignalGraph notation tools
+
+For `graph render --stems`, the CLI stages every stereo WAV beside the final
+destination and publishes with hard links that refuse replacement. A late
+collision can leave some names published, and a competing writer may replace
+one afterward. Keep text and JSON errors explicit about the paths linked before
+failure and the failed destination; only exit 0 confirms a complete set. The
+destination filesystem must support hard links. Exercise a late mix collision
+through the test-only interleaving and keep the other writer's mix intact.
 
 `graph catalog` needs no file. `.pat` inputs use the public graph-patch parser;
 `validate` and `fmt --notation` use strict saved-edge validation. Keep diagnostic

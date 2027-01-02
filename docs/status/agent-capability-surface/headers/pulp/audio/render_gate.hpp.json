@@ -1,0 +1,9 @@
+{
+  "domain": "audio",
+  "source": "core/audio/include/pulp/audio/render_gate.hpp",
+  "fingerprint": "sha256:d5f5aebaa6fdc168529e9227dd6e1f955574bdccecacb36acbd250653bae0162",
+  "include": "pulp/audio/render_gate.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Evaluates render rules against an offline audio facts snapshot."
+}
