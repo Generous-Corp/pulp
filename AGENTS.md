@@ -23,10 +23,11 @@ the original fork PR or other delivery ref as the review surface and mark the
 work `owner-decision`; see `.agents/skills/contrib-intake/SKILL.md`.
 
 An action made with Daniel's GitHub login is not proof of his yes: agents can
-also use that login. Record his direct answer and its exact source scope before
-moving to the normal path. A changed source revision needs a new answer. Until
-the hosted-only intake workflow and independent Mac admission guard are proven,
-no unapproved outside code is executed by an agent or CI on a fleet Mac.
+also use that login. Record his direct answer and its exact source and action
+scope before moving to the normal path. A changed source revision needs a new
+answer. Unapproved outside code stays off fleet Macs even after the hosted
+workflow and Mac guard launch. After Daniel approves that exact source, revision
+and action, it may follow the normal governed path.
 
 ## Public SDK ownership
 
