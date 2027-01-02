@@ -48,7 +48,7 @@ enum Command {
     #[command(disable_help_flag = true)]
     Audio(PkgTailArgs),
 
-    /// Run deterministic GPU evidence probes. Delegates to C++.
+    /// Run GPU probes or read GPU audio sessions. Delegates to C++.
     #[command(disable_help_flag = true)]
     Gpu(PkgTailArgs),
 
