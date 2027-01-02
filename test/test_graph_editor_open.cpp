@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <pulp/host/custom_node_type.hpp>
 #include <pulp/host/plugin_slot.hpp>
 #include <pulp/host/signal_graph.hpp>
 #include <pulp/view/hosted_editor_attachment.hpp>
@@ -238,4 +239,44 @@ TEST_CASE("GraphEditorView keeps a node's slot alive while its editor is open",
     REQUIRE(host.detach_calls == 1);
     REQUIRE_FALSE(gev.is_editor_open(id));
     REQUIRE_FALSE(weak.lock());  // attachment was the last owner → freed cleanly
+}
+
+TEST_CASE("Graph edits survive a plugin outside history", "[view][graph-editor][editor]") {
+    SignalGraph graph;
+    pulp::host::CustomNodeType type;
+    type.type_id = "pulp.test.events";
+    type.num_input_ports = type.num_output_ports = 1;
+    type.process_events = [](auto&, const auto&, int, const auto&) {};
+    REQUIRE(graph.register_custom_node_type(type));
+    auto a = graph.add_custom_node(type.type_id, 1, "A");
+    auto b = graph.add_custom_node(type.type_id, 1, "B");
+    REQUIRE(graph.connect(a, 0, b, 0));
+    REQUIRE(graph.connect_graph_event({a, b}) == pulp::host::GraphEventBindingResult::Accepted);
+    GraphEditorView editor(graph);
+    const auto id = editor.add_gain_node_at({500, 40});
+    REQUIRE(id != 0);
+    REQUIRE(editor.can_undo());
+    REQUIRE(add_fake_plugin_node(graph) != 0);
+    editor.on_mouse_down({520, 60});
+    editor.on_mouse_up({520, 60});
+    REQUIRE(editor.can_undo());
+    editor.on_mouse_down({420, 64});
+    editor.on_mouse_up({500, 64});
+    REQUIRE(graph.connections().size() == 2);
+    REQUIRE(graph.connections().back().source_node == b);
+    REQUIRE_FALSE(graph.connections().back().midi);
+    REQUIRE(graph.connections().back().dest_node == id);
+    REQUIRE(graph.graph_event_edge().has_value());
+    REQUIRE(graph.graph_event_edge()->producer == a);
+    REQUIRE(graph.graph_event_edge()->consumer == b);
+    REQUIRE_FALSE(editor.can_undo());
+    editor.on_mouse_down({520, 60});
+    editor.on_mouse_drag({530, 60});
+    editor.on_mouse_up({530, 60});
+    REQUIRE(editor.on_key_event({.key = pulp::view::KeyCode::left}));
+    REQUIRE(editor.node_position(id).x == 509);
+    REQUIRE(editor.copy_selection());
+    REQUIRE(editor.paste_at({800, 40}));
+    REQUIRE(editor.add_gain_node_at({1000, 40}) != 0);
+    REQUIRE_FALSE(editor.can_undo());
 }

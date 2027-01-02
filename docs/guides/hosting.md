@@ -305,8 +305,10 @@ target_link_libraries(my_graph_editor PRIVATE pulp::view pulp::view-graph-editor
 ```
 
 For a `GraphEditorView editor(graph)`, call `editor.set_editor_ink_enabled(true)` to show wires and selection outlines. Call `editor.set_overview_visible(true)` for a map you can click to recenter.
-Pan with the wheel or middle drag. Pinch or hold Command (Ctrl outside macOS) and scroll to zoom. Shift-click to toggle nodes in the selection.
-Drag the selection or nudge it with arrows. Use Command/Ctrl+Z to undo and add Shift to redo. These controls act on the focused view. There is no remote editing command.
+Pan with the wheel or hold Command (Ctrl outside macOS) and scroll to zoom. Middle-drag pan and pinch zoom require a host that forwards those events. The Mac window host forwards pinch only. The Mac plug-in host forwards neither.
+Shift-click to toggle nodes, then drag or nudge with arrows (Shift moves ten units). Use Command/Ctrl+C and V to copy supported nodes and paste at the view center. These shortcuts act on the focused view. There is no remote editing command.
+Command/Ctrl+Z undoes an edit and Shift+Command/Ctrl+Z redoes it. With plug-ins or unavailable history capture, moves, new connections, additions and pastes still work and clear undo and redo. Visual groups have no history. Undo does not recreate a lost group.
+Delete and Backspace require a stopped graph containing only gain and audio or MIDI input and output nodes. Deletion must be undoable and excludes sample region members and boundaries.
 
 The declaration is unavailable when the host headers are unavailable, including
 iOS builds; guard conditional use with `PULP_VIEW_HAS_GRAPH_EDITOR_VIEW`.

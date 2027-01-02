@@ -80,8 +80,12 @@ class GraphEditorView : public View {
     }
     host::GraphEditorLayout editor_layout() const;
     host::NodeId add_gain_node_at(Point canvas_position, std::string name = "Gain");
-    bool undo();
-    bool redo();
+    bool undo() {
+        return step_history_(false);
+    }
+    bool redo() {
+        return step_history_(true);
+    }
     bool can_undo() const {
         return history_.can_undo();
     }
@@ -187,8 +191,12 @@ class GraphEditorView : public View {
     Rect overview_rect_() const;
     Rect graph_bounds_() const;
     void cancel_interaction_();
-    void remap_groups_(const std::unordered_map<host::NodeId, std::string>& before,
-                       const std::unordered_map<std::string, host::NodeId>& after);
+    host::GraphEditCheckpoint checkpoint_(bool verify = false) const;
+    bool record_(host::GraphEditCheckpoint before, const char* label);
+    bool step_history_(bool forward);
+    void remap_(const std::unordered_map<host::NodeId, std::string>& before,
+                const std::unordered_map<std::string, host::NodeId>& after,
+                const host::GraphEditorLayout& layout);
 
     // ── State ───────────────────────────────────────────────────────
     host::SignalGraph& graph_;
@@ -200,7 +208,6 @@ class GraphEditorView : public View {
     Point pan_before_{0, 0};
     bool dragging_nodes_ = false;
     Point drag_last_world_{0, 0};
-    MouseButton last_button_ = MouseButton::left;
 
     // Drag-to-connect state.
     bool dragging_ = false;

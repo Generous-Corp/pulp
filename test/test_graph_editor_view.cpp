@@ -190,6 +190,11 @@ TEST_CASE_METHOD(GainPair, "Graph moves and deletes selected nodes", "[view][gra
     REQUIRE(pulp::view::deliver_key_event(editor, {.key = KeyCode::right}));
     REQUIRE(editor.node_position(first) == Point{11.0f, 10.0f});
     REQUIRE(editor.node_position(second) == Point{241.0f, 10.0f});
+    REQUIRE(editor.on_key_event({KeyCode::left}));
+    REQUIRE(editor.on_key_event({KeyCode::up, kModShift}));
+    REQUIRE(editor.node_position(second) == Point{240, 0});
+    REQUIRE(editor.on_key_event({KeyCode::down}));
+    REQUIRE(editor.node_position(second) == Point{240, 1});
     REQUIRE(editor.node_position(third) == Point{470.0f, 10.0f});
     REQUIRE(pulp::view::deliver_key_event(editor, {.key = KeyCode::delete_}));
     REQUIRE(graph.nodes().size() == 1);
@@ -207,9 +212,9 @@ TEST_CASE("GraphEditorView undoes key and drag moves", "[view][graph_editor]") {
 
     REQUIRE(editor.on_key_event({.key = KeyCode::right}));
     REQUIRE(editor.node_position(node) == Point{11.0f, 10.0f});
-    REQUIRE(editor.undo());
+    REQUIRE(editor.on_key_event({KeyCode::z, kMainModifier}));
     REQUIRE(editor.node_position(graph.nodes().front().id) == Point{10.0f, 10.0f});
-    REQUIRE(editor.redo());
+    REQUIRE(editor.on_key_event({KeyCode::z, kMainModifier | kModShift}));
     REQUIRE(editor.node_position(graph.nodes().front().id) == Point{11.0f, 10.0f});
 
     editor.on_mouse_down({30.0f, 50.0f});
@@ -283,8 +288,24 @@ TEST_CASE("GraphEditorView cancels drag before public edits", "[view][graph_edit
     REQUIRE_FALSE(editor.can_undo());
 }
 
+TEST_CASE_METHOD(GainPair, "Graph middle drag commits or cancels pan", "[view][graph_editor]") {
+    constexpr auto button = pulp::view::MouseButton::middle;
+    for (bool cancel : {false, true}) {
+        REQUIRE(pulp::view::deliver_mouse_down(editor, &editor, {30, 50}, 0, 1, true, button));
+        pulp::view::deliver_mouse_drag(editor, &editor, {40, 55}, 0, 1, button, {});
+        REQUIRE(editor.canvas_to_screen({0, 0}) == (cancel ? Point{20, 10} : Point{10, 5}));
+        if (cancel)
+            pulp::view::deliver_mouse_cancel(editor, &editor, {40, 55}, 0, 1, button);
+        else
+            pulp::view::deliver_mouse_up(editor, &editor, {40, 55}, 0, 1, {}, button);
+        pulp::view::deliver_mouse_drag(editor, &editor, {50, 60}, 0, 1, button, {});
+        REQUIRE(editor.canvas_to_screen({0, 0}) == Point{10, 5});
+    }
+}
+
 TEST_CASE_METHOD(GainPair, "Graph records parallel audio and MIDI", "[view][graph_editor]") {
     editor.on_mouse_down(output_port(10.0f));
+    REQUIRE_FALSE(editor.on_key_event({KeyCode::unknown, kModShift}));
     editor.on_mouse_up(input_port(240.0f));
     REQUIRE(graph.connections().size() == 1);
     REQUIRE_FALSE(graph.connections().front().midi);
@@ -581,8 +602,8 @@ TEST_CASE_METHOD(GainPair, "Graph copies nodes and shows groups", "[view][graph_
     editor.on_mouse_down({710.0f, 340.0f});
     REQUIRE(editor.canvas_to_screen({10.0f, 70.0f}).x != 10.0f);
 
-    REQUIRE(editor.copy_selection());
-    REQUIRE(editor.paste_at({500.0f, 200.0f}));
+    REQUIRE(editor.on_key_event({KeyCode::c, kMainModifier}));
+    REQUIRE(editor.on_key_event({KeyCode::v, kMainModifier}));
     REQUIRE(graph.nodes().size() == 4);
     REQUIRE(graph.connections().size() == 2);
     REQUIRE(editor.selected_nodes().size() == 2);
