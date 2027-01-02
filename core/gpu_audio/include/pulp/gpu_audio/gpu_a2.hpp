@@ -252,6 +252,9 @@ struct GpuA2Status {
     /// The GPU delivers this instance. False whenever `refusal` is not None.
     bool gpu_active = false;
     GpuA2Refusal refusal = GpuA2Refusal::NotPrepared;
+    /// A record covers the running setup. False on the CPU, and on the GPU when
+    /// only GpuNeuralModelRequest::a2_allow_uncalibrated let it run.
+    bool calibrated = false;
 };
 
 } // namespace pulp::gpu_audio

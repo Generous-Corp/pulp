@@ -113,6 +113,7 @@ struct Setup {
     };
     bool product = false; // the public factory with its own backend
     bool uncalibrated = false;
+    bool consent = false; // the public a2_allow_uncalibrated
     bool staged = false;
     const bool* lost = nullptr;
 };
@@ -150,6 +151,7 @@ struct Rig {
         request.a2_gpu = &a2;
         request.a2_calibration = setup.calibration;
         request.a2_host = setup.host;
+        request.a2_allow_uncalibrated = setup.consent;
         request.gpu_max_inflight = setup.inflight;
         using Storage = detail::DawnSharedIoProvider::StorageKind;
         auto result = setup.product
@@ -350,6 +352,69 @@ TEST_CASE("A2 reports a switched-off provider and an unrelated model",
     CHECK_FALSE(empty.a2_status().gpu_active);
 }
 
+TEST_CASE("Consent to an uncalibrated A2 still needs callback times",
+          "[gpu_audio][neural][a2][calibration]") {
+    Setup setup;
+    setup.product = true;
+    setup.consent = true;
+    setup.calibration = {};
+    setup.host.min_callback_gap_ns = 0;
+    check_refused(setup, NoCallbackTiming);
+    setup.host = {.host_sample_rate = 44'100, .host_block_size = 128, .instances = 1};
+    check_refused(setup, NoCallbackTiming);
+    // With three blocks in a callback the first is due before it can be submitted.
+    setup.host.min_callback_gap_ns = kGapNs;
+    setup.host.max_blocks_per_callback = 3;
+    check_refused(setup, DeadlineTooTight);
+}
+
+TEST_CASE("A2 runs on an unmeasured GPU only with the caller's consent",
+          "[gpu_audio][neural][a2][calibration][physical]") {
+    Setup setup;
+    setup.product = true;
+    setup.calibration = GENERATE(0, 1) == 0 ? GpuA2CalibrationResult{} : handle(made_up_record());
+    const auto cause = setup.calibration.calibration ? WrongSdkBuild : NoRecord;
+    check_refused(setup, cause);
+    setup.consent = true;
+    Rig rig(setup);
+    if (!rig.on_gpu())
+        SKIP("no authenticated A2 provider");
+    CHECK_FALSE(rig.node->a2_status().calibrated);
+    for (std::uint32_t i = 0; i < kLead + 2; ++i)
+        rig.block();
+    CHECK(rig.node->a2_status().gpu_active);
+    CHECK(rig.transport.delivery_snapshot().gpu_blocks > 0);
+    CHECK_FALSE(rig.cpu_played());
+    // The deadline still counts: one block without time ends GPU delivery.
+    rig.block(1);
+    rig.check_stopped(DeadlineMissed);
+    for (std::uint32_t i = 0; i < kLead + 1; ++i)
+        rig.block();
+    CHECK(rig.cpu_played());
+    CHECK(rig.transport.delivery_snapshot().silence_blocks == 0);
+}
+
+TEST_CASE("Consent keeps a record's time budget only if the record covers the GPU",
+          "[gpu_audio][neural][a2][calibration][physical]") {
+    Setup setup;
+    setup.consent = true;
+    setup.calibration = handle(made_up_record(500'000)); // needs 600 ms for each block
+    const bool other_gpu = GENERATE(false, true);
+    int checks = 0;
+    setup.facts = [&](A2CalibrationTarget& running) {
+        running = made_up_machine();
+        if (++checks % 2 == 0 && other_gpu) // the second check knows the device
+            running.gpu_name = "Other GPU";
+    };
+    Rig rig(setup);
+    if (!rig.on_gpu())
+        SKIP("no authenticated A2 provider");
+    CHECK(checks == 2);
+    CHECK(rig.node->a2_status().calibrated == !other_gpu);
+    rig.block(200'000'000); // 400 ms until it is due
+    CHECK(rig.node->a2_status().gpu_active == other_gpu);
+}
+
 TEST_CASE("Every A2 refusal has its own name", "[gpu_audio][a2][calibration]") {
     std::set<std::string_view> names;
     constexpr auto last = static_cast<int>(GpuA2Refusal::NoWorkerPriority);
@@ -378,6 +443,10 @@ TEST_CASE("A calibration does not cover a GPU provider that copies its audio",
     }
     // The record and every fact match. With shared memory this setup is accepted.
     CHECK(Rig(Setup{}).node->a2_status().gpu_active);
+    check_refused(staged, GpuA2Refusal::ProviderUnavailable,
+                  GpuAudioUnavailableReason::DeviceInitFailed);
+    staged.consent = true;
+    staged.calibration = {};
     check_refused(staged, GpuA2Refusal::ProviderUnavailable,
                   GpuAudioUnavailableReason::DeviceInitFailed);
 }

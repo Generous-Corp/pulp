@@ -1095,7 +1095,10 @@ GpuA2Status GpuNeuralRealtimeNode::a2_status() const noexcept {
     // has stopped. The backend's refusal then names the cause.
     switch (s.backend_active ? s.recovery() : Recovery::ProviderFailure) {
     case Recovery::None:
-        return {.requested = true, .gpu_active = true, .refusal = GpuA2Refusal::None};
+        return {.requested = true,
+                .gpu_active = true,
+                .refusal = GpuA2Refusal::None,
+                .calibrated = a2->calibrated()};
     case Recovery::ProviderLost:
         // A lost GPU also misses blocks, so the loss is the cause to show.
         return because(GpuA2Refusal::ProviderUnavailable);
