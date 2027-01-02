@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression coverage for the out-of-line Forge dynamics capability map."""
+"""Check catalog discovery and the generated Forge DSP capability map."""
 
 from __future__ import annotations
 
@@ -21,6 +21,20 @@ spec.loader.exec_module(registry)
 
 
 projection = registry.extract(ROOT)
+# Check discovery independently of the extractor. A missing family would
+# otherwise disappear from both sides after regenerating the snapshot. These
+# globs also let the source test selector see paths read inside extract().
+headers = {ROOT / c["header"] for c in projection["catalogs"]}
+public = set(ROOT.glob("core/host/include/pulp/host/forge_*catalog*.hpp"))
+detail = set(ROOT.glob("core/host/include/pulp/host/detail/forge_*catalog*.hpp"))
+sources = {p.stem for p in ROOT.glob("core/host/src/forge_*catalog*.cpp")}
+# Out-of-line factories have one row under their public header. Their
+# descriptor does not need its own row.
+for header in (public | detail) - headers:
+    family = header.stem.removesuffix("_descriptor")
+    assert header in detail and header.stem.endswith("_descriptor"), header
+    assert family in sources and header.parent.parent / (family + ".hpp") in headers, header
+
 assert len(projection["catalogs"]) == 29
 assert sum(len(c["type_ids"]) for c in projection["catalogs"]) == 115
 # The baked-parameter total grows whenever any catalog gains a control, so it
@@ -28,14 +42,19 @@ assert sum(len(c["type_ids"]) for c in projection["catalogs"]) == 115
 # keeps it a cross-check of the extractor's walk (the count is summed from the
 # fresh projection) without a hand edit for every new control; the per-node
 # lists below stay literal where a dropped parameter would matter.
-snapshot_counts = json.loads((ROOT / registry.SNAPSHOT).read_text(encoding="utf-8"))["counts"]
-snapshot = json.loads((ROOT / registry.SNAPSHOT).read_text(encoding="utf-8"))
+# Keep the literal path visible to the script input scanner as well.
+snapshot_path = ROOT / "docs/status/dsp-capabilities.json"
+assert snapshot_path == ROOT / registry.SNAPSHOT
+snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+refresh = "Run `pulp dsp capabilities --write` and review the diff."
+count = sum(len(n["baked_params"]) for c in projection["catalogs"] for n in c["nodes"])
+assert count == snapshot["counts"]["baked_params"], f"DSP parameter count changed. {refresh}"
+
 delay = next(c for c in snapshot["catalogs"] if c["header"].endswith("/forge_character_delay_catalog.hpp"))
 assert len(delay["type_ids"]) == 6
 assert {
     "id": "kLoopHighCutHz", "min": "200.0f", "max": "20000.0f", "default": "20000.0f"
 } in delay["nodes"][0]["baked_params"], "character delay loop high cut missing from snapshot"
-assert sum(len(n["baked_params"]) for c in projection["catalogs"] for n in c["nodes"]) == snapshot_counts["baked_params"]
 
 sequencing = next(
     c for c in projection["catalogs"]
@@ -70,6 +89,5 @@ for factory, requirement in expected.items():
 assert sum(map(len, actual.values())) == 40
 assert not any(c["header"].endswith("forge_dynamics_catalog_descriptor.hpp") for c in projection["catalogs"])
 
-snapshot = json.loads((ROOT / "docs/status/dsp-capabilities.json").read_text())
-assert projection == snapshot, "generated projection differs from committed snapshot"
+assert projection == snapshot, f"DSP snapshot changed. {refresh}"
 print("dsp capability registry dynamics regression: passed (5 factories, 40 params)")

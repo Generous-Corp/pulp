@@ -2,6 +2,13 @@
   "schema_version": 1,
   "_comment": "Declared reads for the pre-push fixture-test step (tools/ci/prepush_fixtures.py). select_for_changes in source_selftests.py already selects a test when its own script, a module it imports, a file it names, a directory it walks or a glob it writes changes. An entry here covers only what a test reaches through paths it builds at run time or through the checker it calls, and each list is read off that script's code (what it scans, globs or loads), not off past failures. Keys are the test script; values are repo globs where ** spans directories.",
   "reads": {
+    "tools/scripts/test_dsp_capability_registry.py": [
+      "core/host/include/pulp/host/forge_*catalog*.hpp",
+      "core/host/include/pulp/host/detail/forge_*catalog*.hpp",
+      "core/host/src/forge_*catalog*.cpp",
+      "tools/scripts/dsp_capability_registry.py",
+      "docs/status/dsp-capabilities.json"
+    ],
     "tools/scripts/test_version_bump_surfaces.py": [
       "tools/cmake/**",
       "**/*.cmake",

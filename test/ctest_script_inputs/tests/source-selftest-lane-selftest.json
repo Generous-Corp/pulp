@@ -31,6 +31,7 @@
    "tools/scripts/test_ccache_pch_isolation.py",
    "tools/scripts/test_check_installed_rpaths.py",
    "tools/scripts/test_ci_throughput_workflows.py",
+   "tools/scripts/test_dsp_capability_registry.py",
    "tools/scripts/test_gates.py",
    "tools/scripts/test_generated_version_bump_check.py",
    "tools/scripts/test_version_bump_surfaces.py",
