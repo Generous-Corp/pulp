@@ -9,5 +9,5 @@
   "rationale": "The GPU audio recorder needs the runtime file sink to write private JSON lines and rotate them in the directory that holds the slot lock.",
   "vellum_needs_basis": "not_applicable",
   "vellum_needs_reason": "Only the Pulp GPU audio session writer uses these methods. The renderer does not consume these logs.",
-  "covers_commits": ["00563ed3ecfe14e588012b70a76f8937abbd7b73", "8a443f04b6063d2f0d7c6b05fe46f877d5f70301", "ebbb9b034685ba784f40c932aa01b6462eb33775"]
+  "covers_commits": ["00563ed3ecfe14e588012b70a76f8937abbd7b73", "895b5a0e428cdfcf7925fbb97bc3671642a51447", "8a443f04b6063d2f0d7c6b05fe46f877d5f70301", "ebbb9b034685ba784f40c932aa01b6462eb33775"]
 }
