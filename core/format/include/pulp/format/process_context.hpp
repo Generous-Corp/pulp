@@ -170,7 +170,8 @@ struct ProcessContext {
     /// VST3 `Vst::ProcessContext::systemTime` (already nanoseconds on
     /// Apple; otherwise host-defined); AU `mach_absolute_time()`
     /// converted via `mach_timebase_info` (the AU adapter performs the
-    /// conversion before writing here); CLAP has no host-time field
+    /// conversion before writing here); the macOS standalone CoreAudio
+    /// callback's output timestamp, converted via the same timebase; CLAP has no host-time field
     /// today, so the adapter leaves the value at 0 (sentinel = "not
     /// provided"); AAX `IACFTransport`'s sample-position only — host
     /// time is unavailable, so leave at 0.
@@ -263,7 +264,9 @@ struct ProcessContext {
     /// bar start itself sends hosted CLAP, VST3 and AU v3 plug-ins one counted
     /// from beat 0, and hosted LV2 plug-ins only when its context has no
     /// validity mask.) A value the playhead does not lie in, when position and
-    /// meter are known, is left unavailable.
+    /// meter are known, is left unavailable. AU v2 also drops a value that
+    /// contradicts itself while the song plays, until the next start; until
+    /// then it can have been wrong for up to about a bar.
     /// Sources: VST3
     /// `barPositionMusic`; AU `currentMeasureDownBeat`; CLAP `bar_start`; LV2
     /// `time:beat - time:barBeat` of one Position. Unavailable on AAX, WAM,

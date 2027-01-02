@@ -18,6 +18,16 @@ releases as the active entries once a candidate is pinned. Use the active
 dependency entries for package attribution. `tools/deps/v8_notices.py --write`
 writes the list of code bundled in V8, so do not edit that part of `NOTICE.md`.
 
+### Sparkle release archives
+
+For standalone macOS apps, keep the Sparkle version and archive digest in
+`tools/cmake/PulpSparkle.cmake` aligned with `tools/deps/manifest.json` and
+`DEPENDENCIES.md`. Compare the published archive digest, resolve the actual
+archive through `PULP_SPARKLE_ARCHIVE`, check the framework signature and
+bundle version, and compare the bundled license. An extracted distribution
+override skips the archive check. A dependency update must preserve the app’s
+existing updater identity and feed unless a separate migration has been tested.
+
 ## When to Use
 
 - User asks about available packages or libraries
@@ -27,6 +37,10 @@ writes the list of code bundled in V8, so do not edit that part of `NOTICE.md`.
 - User says "suggest packages", "find a library for X", "what's available for Y"
 
 ## Package Discovery
+
+Check `delegate.installed` in `pulp audio validate list --json` before
+using advisory comparison. Listing reads local tool paths without
+installing the optional `audio-quality-lab` package.
 
 Search the registry for packages matching a need:
 

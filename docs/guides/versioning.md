@@ -18,6 +18,9 @@ Pulp versions three surfaces independently:
   `tools/deps/patches/`, and the build modules that pin a linked dependency or
   change compiled SDK code count as the SDK surface too, so a fix to one ships
   in an SDK release.
+  `tools/cmake/PulpPermissions.cmake` and `tools/permissions/permissions.json`
+  count as well: both are installed with the SDK and decide which sandbox
+  entitlements a consumer's plug-in gets.
 - **Claude Code plugin** — `.claude-plugin/plugin.json` `version`
   and `.claude-plugin/marketplace.json` `version`.
 - **Shipyard pinned binary** — `[shipyard]` in `tools/toolchain/manifest.toml`
@@ -136,7 +139,7 @@ Verdict rules per surface, in order:
    Version-Bump: sdk=major reason="removed PulpFoo::bar"
    Version-Bump: plugin=skip reason="docs-only PR, no plugin behavior change"
    ```
-   Per-surface. The trailer applies only to surfaces whose paths were actually touched — it cannot authorize a bump for an untouched surface. Such an override is ignored, and `version_bump_check.py` prints a `warning: Version-Bump: <surface>=<level> is ignored` line saying so (the exit status does not change). The SDK's trigger paths include the release bootstrap (`setup.sh` and the fetchers it runs), so a fix there scores a patch on its own.
+   The version check warns and ignores a trailer for a surface the diff leaves untouched. Fixes to the release bootstrap or shell CLI installer qualify for an SDK/CLI patch bump.
 
 ### `skill_sync_check.py`
 

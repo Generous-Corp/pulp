@@ -17,6 +17,12 @@
 #include <thread>
 #include <vector>
 
+#if PULP_LOG_PREFORMATTED_LINES && (defined(__APPLE__) || defined(__linux__))
+#include <csignal>
+#include <fcntl.h>
+#include <sys/resource.h>
+#endif
+
 #if !defined(_WIN32)
 #include <sys/stat.h>
 #include <unistd.h>
@@ -385,6 +391,37 @@ TEST_CASE("FileLogSink rejects names that could escape the log directory", "[log
         CHECK_FALSE(FileLogSink::open(o));
     }
 }
+
+#if PULP_LOG_PREFORMATTED_LINES && (defined(__APPLE__) || defined(__linux__))
+TEST_CASE("FileLogSink retries a preformatted line after a write failure",
+          "[log_sink][file][posix]") {
+    TempDir tmp;
+    const int dir = ::open(tmp.path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    REQUIRE(dir >= 0);
+    auto sink = FileLogSink::open_private_at(dir, options_in(tmp.path));
+    ::close(dir);
+    REQUIRE(sink);
+
+    struct rlimit original{};
+    REQUIRE(::getrlimit(RLIMIT_FSIZE, &original) == 0);
+    const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+    REQUIRE(handler != SIG_ERR);
+    const struct rlimit blocked{0, original.rlim_max};
+    const int block_result = ::setrlimit(RLIMIT_FSIZE, &blocked);
+    const bool wrote = block_result == 0 && sink->write_line("retry");
+    const int restore_result = ::setrlimit(RLIMIT_FSIZE, &original);
+    std::signal(SIGXFSZ, handler);
+
+    REQUIRE(block_result == 0);
+    REQUIRE(restore_result == 0);
+    CHECK_FALSE(wrote);
+    CHECK(sink->dropped_count() == 1);
+    CHECK(fs::file_size(sink->path()) == 0);
+    REQUIRE(sink->write_line("retry"));
+    CHECK(slurp(sink->path()) == "retry\n");
+    CHECK(mode_of(sink->path()) == 0600);
+}
+#endif
 
 #if !defined(_WIN32)
 

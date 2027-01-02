@@ -38,6 +38,7 @@ import CoreAudioKit
 @available(iOS 15.0, macOS 12.0, *)
 struct ContentView: View {
     @StateObject private var host = PulpAUv3Host()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -142,6 +143,9 @@ struct ContentView: View {
                 }
             }
         }
+        .onChange(of: scenePhase) { phase in
+            host.sceneChanged(phase)
+        }
     }
 }
 
@@ -173,8 +177,12 @@ private struct ParameterRow: View {
                     param.setValue(AUValue(newValue), originator: observerToken)
                 }
             Text(String(format: "%.2f", value))
-                .frame(width: 56, alignment: .trailing)
                 .monospacedDigit()
+                // One line at any value: a second line would move the editor below while a control is dragged.
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(width: 80, alignment: .trailing)
+                .accessibilityIdentifier("parameter-value-\(param.address)")
         }
         .onAppear {
             value = Double(param.value)
@@ -281,9 +289,12 @@ struct PulpAUv3EditorView: UIViewControllerRepresentable {
             guard let vc = vc else {
                 placeholder.text = "(no AUv3 editor — extension may have failed to load)"
                 placeholder.isHidden = false
+                view.accessibilityIdentifier = nil
                 return
             }
             placeholder.isHidden = true
+            // The editor lives in another process; a UI test finds its place by this name.
+            view.accessibilityIdentifier = "auv3-editor-mounted"
             addChild(vc)
             vc.view.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(vc.view)
@@ -313,6 +324,9 @@ final class PulpAUv3Host: ObservableObject {
     // they don't fire concurrent instantiations that would each create
     // a fresh AU + tear down the editor view between cycles.
     private var instantiationInFlight: Bool = false
+    private var editorRequestIssued = false
+    private var editorReleased = false
+    private var editorGeneration = 0
 
 #if os(iOS)
     // Editor view controller fetched via AUAudioUnit.requestViewController.
@@ -530,16 +544,46 @@ final class PulpAUv3Host: ObservableObject {
                 // Skia/Dawn-rendered plug-in editor (PulpAUViewController)
                 // is visible in the HostApp window, not just running
                 // headlessly behind the audio render block.
-                #if os(iOS)
-                node.auAudioUnit.requestViewController { vc in
-                    DispatchQueue.main.async {
-                        print("PULP_EDITOR_REQUESTED: requestViewController -> \(vc == nil ? "nil" : "present")")
-                        self.setEditorVC(vc)
-                    }
-                }
-                #endif
+                self.requestEditorViewController()
             }
         }
+    }
+
+    private func requestEditorViewController() {
+        #if os(iOS)
+        guard let node, !editorRequestIssued, !editorReleased else { return }
+        editorRequestIssued = true
+        editorGeneration += 1
+        let generation = editorGeneration
+        node.auAudioUnit.requestViewController { [weak self] vc in
+            DispatchQueue.main.async {
+                // An answer that arrives after the editor was released, or after
+                // a newer request, must not mount a second editor.
+                guard let self, self.editorGeneration == generation else { return }
+                print("PULP_EDITOR_REQUESTED: requestViewController -> \(vc == nil ? "nil" : "present")")
+                self.setEditorVC(vc)
+            }
+        }
+        #endif
+    }
+
+    /// iOS lets no app draw with the GPU in the background, so a Vellum editor is
+    /// closed there and requested again on return. The audio unit and playback go on.
+    func sceneChanged(_ phase: ScenePhase) {
+        #if os(iOS)
+        guard Bundle.main.object(forInfoDictionaryKey: "PulpReleasesEditorInBackground") as? Bool == true else { return }
+        if phase == .background {
+            editorReleased = true
+            editorRequestIssued = false
+            editorGeneration += 1
+            setEditorVC(nil)
+            print("PULP_EDITOR_SCENE: background -> editor closed")
+        } else if phase == .active, editorReleased {
+            editorReleased = false
+            requestEditorViewController()
+            print("PULP_EDITOR_SCENE: active -> editor requested")
+        }
+        #endif
     }
 
     func sendNote(noteOn: Bool, key: UInt8 = 60, velocity: UInt8 = 100) {

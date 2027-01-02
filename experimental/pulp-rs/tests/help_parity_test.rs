@@ -44,7 +44,7 @@ fn expected_installed_banner() -> String {
         )
         .replace(
             "  doctor         Diagnose environment issues\n",
-            "  doctor         Diagnose environment issues\n  gpu            Run deterministic GPU evidence probes\n",
+            "  doctor         Diagnose environment issues\n  gpu            Run GPU probes or read GPU audio sessions\n",
         )
         .replace(
             "  ui             Build or verify an imported UI source snapshot\n",
@@ -224,9 +224,15 @@ fn known_delegated_command_reports_missing_delegate_binary() {
         "control: a resolvable delegate should receive the argv, got: {control_stdout}"
     );
 
+    let home = tempfile::tempdir().unwrap();
     let output = Command::cargo_bin("pulp")
         .expect("binary")
         .args(["ship", "doctor"])
+        .current_dir(home.path())
+        .env("HOME", home.path())
+        .env("PULP_HOME", home.path())
+        .env("PULP_RS_CLI_VERSION", "99.88.77")
+        .env_remove("PULP_USE_CPP")
         .env("PATH", "/nonexistent-pulp-delegate-dir")
         .env_remove("PULP_RS_CPP_BINARY")
         .env_remove("PULP_RS_FALLTHROUGH")
@@ -244,12 +250,13 @@ fn known_delegated_command_reports_missing_delegate_binary() {
         "expected the probed path to be reported, got: {stderr}"
     );
     assert!(
-        stderr.contains("--target pulp-cli"),
-        "expected the source-build remedy, got: {stderr}"
+        stderr.contains("tools/ci/governed-build.sh cmake --build build --target pulp-cli"),
+        "expected the governed source-build remedy, got: {stderr}"
     );
+    let release = option_env!("PULP_RS_BUILD_VERSION").unwrap_or("X.Y.Z");
     assert!(
-        stderr.contains("pulp upgrade"),
-        "expected the installed-CLI remedy, got: {stderr}"
+        stderr.contains(&format!("`pulp upgrade --install --to {release}`")),
+        "expected an explicit repair for this launcher, got: {stderr}"
     );
     assert!(
         !stderr.contains("Did you mean"),

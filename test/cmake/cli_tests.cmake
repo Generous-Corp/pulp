@@ -243,8 +243,7 @@ function(pulp_bind_cli_shellout_target target)
 endfunction()
 
 add_executable(pulp-test-cli-shellout test_cli_shellout.cpp test_cli_fmt_shellout.cpp
-    test_cli_audio_heritage.cpp test_cli_timeline_render_shellout.cpp
-    test_cli_licenses.cpp)
+    test_cli_licenses.cpp test_cli_music_drum_hit.cpp)
 target_link_libraries(pulp-test-cli-shellout PRIVATE pulp::platform pulp::audio Catch2::Catch2WithMain)
 target_compile_definitions(pulp-test-cli-shellout PRIVATE
     PULP_TEST_INSPECTOR_ENABLED=$<BOOL:${PULP_ENABLE_INSPECTOR}>)
@@ -259,7 +258,7 @@ pulp_test_data(pulp-test-cli-shellout WHOLE_CHECKOUT)
 if(TARGET pulp-host)
     add_executable(pulp-test-cli-graph-code-parity test_cli_graph_code_parity.cpp)
     target_link_libraries(pulp-test-cli-graph-code-parity PRIVATE
-        pulp::host pulp::platform Catch2::Catch2WithMain)
+        pulp::host pulp::audio pulp::platform Catch2::Catch2WithMain)
     target_compile_definitions(pulp-test-cli-graph-code-parity PRIVATE
         PULP_CLI_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
     pulp_test_data(pulp-test-cli-graph-code-parity
@@ -322,6 +321,24 @@ if(APPLE)
         PROPERTIES RESOURCE_LOCK pulp_hdiutil)
 else()
     catch_discover_tests(pulp-test-cli-shellout)
+endif()
+
+# These cases run in Vellum-mode merge checks without the import-design helper.
+# Their only spawned repository executable is the configured pulp CLI.
+if(NOT ANDROID AND NOT IOS AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
+add_executable(pulp-test-cli-audio-heritage test_cli_audio_heritage.cpp)
+target_link_libraries(pulp-test-cli-audio-heritage PRIVATE
+    pulp::platform pulp::audio Catch2::Catch2WithMain)
+pulp_bind_cli_shellout_target(pulp-test-cli-audio-heritage)
+pulp_test_spawns(pulp-test-cli-audio-heritage pulp-cli)
+catch_discover_tests(pulp-test-cli-audio-heritage)
+
+add_executable(pulp-test-cli-timeline-render test_cli_timeline_render_shellout.cpp)
+target_link_libraries(pulp-test-cli-timeline-render PRIVATE
+    pulp::platform Catch2::Catch2WithMain)
+pulp_bind_cli_shellout_target(pulp-test-cli-timeline-render)
+pulp_test_spawns(pulp-test-cli-timeline-render pulp-cli)
+catch_discover_tests(pulp-test-cli-timeline-render)
 endif()
 if(TARGET pulp::inspect-client)
     add_executable(pulp-test-cli-inspect-shellout test_cli_inspect_shellout.cpp)
@@ -664,6 +681,8 @@ target_include_directories(pulp-test-cli-upgrade-install PRIVATE ${CMAKE_SOURCE_
 target_compile_definitions(pulp-test-cli-upgrade-install PRIVATE
     PULP_REPO_ROOT="${CMAKE_SOURCE_DIR}")
 target_link_libraries(pulp-test-cli-upgrade-install PRIVATE Catch2::Catch2WithMain)
+pulp_test_spawns(pulp-test-cli-upgrade-install NONE
+    REASON "names process APIs only as text to search for in the CLI sources")
 catch_discover_tests(pulp-test-cli-upgrade-install)
 
 # Release-archive checksum verifier shared by `pulp upgrade` and
@@ -866,3 +885,21 @@ if(TARGET pulp-test-cli-skew-banner)
 endif()
 # The lifecycle case stages a fake broker script at the real broker's name.
 pulp_test_spawns(pulp-test-cli-shellout-lifecycle NOT_RUN pulp-control-broker)
+
+function(_pulp_register_controls_offline_reachability)
+    if(NOT TARGET pulp-cli OR NOT TARGET pulp-mcp)
+        return()
+    endif()
+
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_custom_target(pulp-test-controls-reachability)
+    pulp_test_spawns(pulp-test-controls-reachability pulp-cli pulp-mcp)
+    add_test(NAME controls-offline-reachability
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/test/controls_runtime_reachability.py"
+            --cli "$<TARGET_FILE:pulp-cli>" --mcp "$<TARGET_FILE:pulp-mcp>"
+            --root "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(controls-offline-reachability PROPERTIES
+        LABELS "cli;mcp;controls" TIMEOUT 90
+        PULP_SELECT_WITH_TARGETS "pulp-cli;pulp-mcp")
+endfunction()
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _pulp_register_controls_offline_reachability)

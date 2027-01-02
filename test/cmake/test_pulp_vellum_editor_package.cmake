@@ -158,6 +158,111 @@ if(NOT _build_info_text MATCHES "libvellum-bundle-fixture.dylib")
 endif()
 message(STATUS "UI package libraries reach an assembled bundle and its build-info")
 
+# On Windows a Vellum editor also reads ICU's data and Vellum's fonts from beside
+# its module, so they travel with the libraries. WIN32 is set by hand: the rule
+# is CMake code that runs the same on every host.
+file(MAKE_DIRECTORY "${FIXTURE_DIR}/windows-data/fonts/noto")
+file(WRITE "${FIXTURE_DIR}/windows-data/icudtl.dat" "icu\n")
+file(WRITE "${FIXTURE_DIR}/windows-data/fonts/noto/font.ttf" "font\n")
+file(READ "${FIXTURE_DIR}/bundle/CMakeLists.txt" _windows_fixture)
+string(REPLACE "project(VellumBundle CXX)\n" "project(VellumBundle CXX)\nset(_host_win32 \"\${WIN32}\")\n\
+set_property(GLOBAL PROPERTY VELLUM_PACKAGE_ICU_DATA \"${FIXTURE_DIR}/windows-data/icudtl.dat\")\n\
+set_property(GLOBAL PROPERTY VELLUM_PACKAGE_FONTS \"${FIXTURE_DIR}/windows-data/fonts\")\n"
+    _windows_fixture "${_windows_fixture}")
+string(REPLACE "pulp_add_vellum_editor_package(pulp::vellum-editor VIEW_HEADER root.hpp VIEW_TYPE test::RootView)\n"
+    "set(WIN32 \${FIXTURE_WINDOWS})\n\
+pulp_add_vellum_editor_package(pulp::vellum-editor VIEW_HEADER root.hpp VIEW_TYPE test::RootView)\nset(WIN32 \"\${_host_win32}\")\n"
+    _windows_fixture "${_windows_fixture}")
+file(MAKE_DIRECTORY "${FIXTURE_DIR}/windows-bundle")
+file(COPY "${FIXTURE_DIR}/bundle/module.cpp" "${FIXTURE_DIR}/bundle/root.hpp" DESTINATION "${FIXTURE_DIR}/windows-bundle")
+file(WRITE "${FIXTURE_DIR}/windows-bundle/CMakeLists.txt" "${_windows_fixture}")
+foreach(_windows IN ITEMS TRUE FALSE)
+    set(_build "${FIXTURE_DIR}/windows-bundle-build-${_windows}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${FIXTURE_DIR}/windows-bundle" -B "${_build}"
+            "-DFIXTURE_WINDOWS=${_windows}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(result EQUAL 0)
+        execute_process(COMMAND "${CMAKE_COMMAND}" --build "${_build}" --target Plugin_CLAP
+            RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    endif()
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Windows data fixture (${_windows}) failed:\n${output}${error}")
+    endif()
+    # Beside the module, and in the assembled bundle.
+    file(GLOB_RECURSE _icu "${_build}/*icudtl.dat")
+    file(GLOB_RECURSE _font "${_build}/*font.ttf")
+    list(LENGTH _icu _icu_count)
+    list(LENGTH _font _font_count)
+    file(GLOB_RECURSE _build_info "${_build}/*pulp-build-info.json")
+    list(GET _build_info 0 _build_info)
+    file(READ "${_build_info}" _build_info_text)
+    string(JSON _listed LENGTH "${_build_info_text}" bundled_runtime_libraries)
+    if(_windows)
+        set(_want "2;2;2")
+        if(NOT EXISTS "${_build}/assembled/Contents/arch/icudtl.dat"
+           OR NOT EXISTS "${_build}/assembled/Contents/arch/share/vellum/fonts/noto/font.ttf"
+           OR NOT _build_info_text MATCHES "\"file\": \"icudtl.dat\", \"component\": \"skia-icu-data\"")
+            message(FATAL_ERROR "ICU's data and the fonts are not in the bundle and its build-info:\n${_build_info_text}")
+        endif()
+    else()
+        set(_want "0;0;1")
+    endif()
+    if(NOT "${_icu_count};${_font_count};${_listed}" STREQUAL _want)
+        message(FATAL_ERROR "Windows data (${_windows}): icudtl.dat, font and build-info entries are "
+            "${_icu_count};${_font_count};${_listed}, not ${_want}")
+    endif()
+endforeach()
+message(STATUS "ICU data and fonts reach a Windows module, its bundle and its build-info")
+
+# The C runtime rule. MSVC and the package's facts are set by hand, for the same
+# reason. <name>|<consumer runtime>|<runtime Vellum applies>|<debug libraries>|
+# <build type>|<configuration types>|<expected: ok, stop text, or define>
+set(_MT "MultiThreaded")
+set(_MTd "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+file(MAKE_DIRECTORY "${FIXTURE_DIR}/crt")
+file(WRITE "${FIXTURE_DIR}/crt/CMakeLists.txt" "cmake_minimum_required(VERSION 3.24)\nproject(VellumCrt LANGUAGES NONE)\n"
+    "set(MSVC \"\${FIXTURE_MSVC}\")\n"
+    "set(Vellum_DIR \"\${CMAKE_BINARY_DIR}/vellum\")\n"
+    "if(FIXTURE_DEBUG_LIBRARIES)\n file(WRITE \"\${Vellum_DIR}/VellumTargets-debug.cmake\" \"\")\nendif()\n"
+    "set(CMAKE_CONFIGURATION_TYPES \"\${FIXTURE_CONFIGS}\")\n"
+    "set_property(GLOBAL PROPERTY VELLUM_PACKAGE_MSVC_RUNTIME_LIBRARY \"\${FIXTURE_VELLUM_RUNTIME}\")\n"
+    "include(\"${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake\")\n"
+    "add_library(bridge INTERFACE)\n"
+    "_pulp_vellum_check_msvc_runtime(bridge)\n"
+    "get_target_property(D bridge INTERFACE_COMPILE_DEFINITIONS)\n"
+    "message(STATUS \"DEFINITIONS=\${D}\")\n")
+function(_check_crt name msvc runtime vellum debug_libraries build_type configs expected)
+    set(_build "${FIXTURE_DIR}/crt-build/${name}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${FIXTURE_DIR}/crt" -B "${_build}"
+            "-DFIXTURE_MSVC=${msvc}" "-DCMAKE_MSVC_RUNTIME_LIBRARY=${runtime}" "-DFIXTURE_VELLUM_RUNTIME=${vellum}"
+            "-DFIXTURE_DEBUG_LIBRARIES=${debug_libraries}" "-DCMAKE_BUILD_TYPE=${build_type}" "-DFIXTURE_CONFIGS=${configs}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    string(REGEX REPLACE "[ \t\r\n]+" " " _text "${output}${error}")
+    if(expected STREQUAL "ok" OR expected STREQUAL "define")
+        string(FIND "${_text}" "PULP_VELLUM_NO_DEBUG_LIBRARIES" _defined)
+        if(NOT result EQUAL 0 OR (expected STREQUAL "ok" AND NOT _defined EQUAL -1)
+           OR (expected STREQUAL "define" AND _defined EQUAL -1))
+            message(FATAL_ERROR "C runtime case ${name}: wanted ${expected}, got ${result}:\n${_text}")
+        endif()
+    elseif(result EQUAL 0 OR NOT _text MATCHES "${expected}")
+        message(FATAL_ERROR "C runtime case ${name}: wanted '${expected}', got ${result}:\n${_text}")
+    endif()
+endfunction()
+set(_no_debug "has no debug libraries")
+_check_crt(release           TRUE  "${_MT}"  "${_MTd}" FALSE Release        ""              ok)
+_check_crt(relwithdebinfo    TRUE  "${_MTd}" "${_MTd}" FALSE RelWithDebInfo ""              ok)
+_check_crt(debug             TRUE  "${_MT}"  "${_MTd}" FALSE Debug          ""              "${_no_debug}")
+_check_crt(debug-lowercase   TRUE  "${_MTd}" "${_MT}"  FALSE debug          ""              "${_no_debug}")
+_check_crt(visual-studio     TRUE  "${_MT}"  "${_MTd}" FALSE ""             "Debug;Release" define)
+# A Vellum that applies the release runtime in every configuration needs no refusal.
+_check_crt(debug-fixed       TRUE  "${_MT}"  "${_MT}"  FALSE Debug          ""              ok)
+_check_crt(studio-fixed      TRUE  "${_MT}"  "${_MT}"  FALSE ""             "Debug;Release" ok)
+_check_crt(debug-libraries   TRUE  "${_MTd}" "${_MTd}" TRUE  Debug          ""              ok)
+_check_crt(debug-crt-release TRUE  "MultiThreadedDebug" "${_MT}" FALSE Release ""           "${_no_debug}")
+_check_crt(dynamic           TRUE  "MultiThreadedDLL"   "${_MT}" FALSE Release ""           "static C runtime")
+_check_crt(not-msvc          FALSE "MultiThreadedDLL"   "${_MTd}" FALSE Debug  ""           ok)
+message(STATUS "A Windows build that cannot match Vellum's C runtime is stopped with the reason")
+
 # macOS AUv3 stages UI package libraries beside its framework binary. FRAMEWORK
 # only changes the layout on Apple; elsewhere the same target builds as a plain
 # shared library, and the copy still has to land beside it.
@@ -203,7 +308,7 @@ if(APPLE AND NOT _auv3_runtime MATCHES "Plugin_AUv3Framework.framework/")
 endif()
 message(STATUS "macOS AUv3 stages UI package libraries beside its framework binary with @loader_path")
 
-# iOS AUv3 remains refused until its flat extension has dedicated staging.
+# iOS AUv3 refuses UI-package runtime libraries because the extension is flat.
 file(MAKE_DIRECTORY "${FIXTURE_DIR}/auv3-ios")
 file(WRITE "${FIXTURE_DIR}/auv3-ios/module.cpp" "int vellum_auv3_ios_fixture_module() { return 0; }\n")
 file(WRITE "${FIXTURE_DIR}/auv3-ios/root.hpp" "#pragma once\nnamespace test { struct RootView {}; }\n")
@@ -287,3 +392,24 @@ if(APPLE)
     endif()
     message(STATUS "macOS AUv3 wiring stages and signs UI package libraries inside the framework")
 endif()
+
+# The Skia Dawn provider is copied beside a binary only when it is a shared
+# library. The iOS SDKs export a static one, which has no install name to match.
+foreach(_type IN ITEMS SHARED STATIC)
+    file(MAKE_DIRECTORY "${FIXTURE_DIR}/provider-${_type}")
+    file(WRITE "${FIXTURE_DIR}/provider-${_type}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.24)\nproject(VellumProvider CXX)\nset(APPLE TRUE)\n"
+        "function(pulp_register_macho_linked_runtime_dependency_target target)\n"
+        " set_property(GLOBAL APPEND PROPERTY REGISTERED \"\${target}\")\nendfunction()\n"
+        "add_library(Vellum::SkiaDawnProvider ${_type} IMPORTED)\n"
+        "include(\"${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake\")\n"
+        "get_property(registered GLOBAL PROPERTY REGISTERED)\n"
+        "set(expected_SHARED Vellum::SkiaDawnProvider)\nset(expected_STATIC \"\")\n"
+        "if(NOT \"\${registered}\" STREQUAL \"\${expected_${_type}}\")\n"
+        " message(FATAL_ERROR \"${_type} provider: registered [\${registered}]\")\nendif()\n")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${FIXTURE_DIR}/provider-${_type}" -B "${FIXTURE_DIR}/provider-${_type}/build"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Skia Dawn provider case failed:\n${output}${error}")
+    endif()
+endforeach()

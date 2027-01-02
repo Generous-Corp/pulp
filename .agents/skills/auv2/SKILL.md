@@ -798,6 +798,13 @@ directly—the shared helpers contain exceptions.
 
 ## Gotchas
 
+- **Every AU claims `sandboxSafe` unless it declares otherwise.** A plug-in
+  that needs network or unrestricted files states `PERMISSIONS` on
+  `pulp_add_plugin()`, which writes `resourceUsage` in place of `sandboxSafe`
+  (Apple's header says not to state both). This mapping is provisional until
+  measured in a host. AU v2 has no key for a microphone or a listening socket.
+  See [Permissions](../../../docs/reference/cmake.md#permissions).
+
 ### The host's timeline sample position is a double — round it, never truncate
 
 `CallHostTransportState` reports `outCurrentSampleInTimeLine` as a `Float64`, and some hosts send a value a hair below the true sample: REAPER reports `13823.9999` for sample `13824`. A `static_cast<int64_t>` truncates it, so `position_samples` steps back one sample and then jumps two on the next block. Convert through `pulp::format::detail::host_sample_position()` (`detail/host_sample_position.hpp`). It returns the nearest sample (`std::round`, independent of the rounding mode), or `nullopt` for a non-finite or out-of-range value; leave `TransportField::SamplePosition` unset in that case.
@@ -1605,6 +1612,16 @@ All three AU v2 classes own a `state_restore_gate_` and gate their render:
 * `PulpAUMidiProcessor` emits no MIDI for the block and clears `midi_out_`, so a
   contended block cannot re-deliver the previous block's events.
 
+A contended block has already drained the inbound queue, so each class hands
+that MIDI to `SkippedReleases::keep()`. The next block that runs gets the
+note-offs, pedal up, all notes off and all sound off first, at frame 0. Skipped
+note-ons, other controllers and SysEx are dropped.
+
+MIDI sent while the unit is not initialized is refused with
+`kAudioUnitErr_Uninitialized`, and `Initialize()` empties the inbound queues, so
+nothing from outside a render session sounds later. Keep the check in every
+`Handle*` override: overriding them skips the SDK's own.
+
 If you add a new AU v2 class, give it a gate and pass it to
 `restore_pulp_state()`; the parameter is not optional.
 
@@ -1891,6 +1908,26 @@ There is no bundle id before construction. That is safe because GPU-audio
 devices are created in `prepare()`, never in a constructor. In a Vellum-UI tree
 the GPU device layer's hook registers Dawn's native bootstrap with that bundle.
 
+### Failed saves and refused states
+
+Save and load Pulp's bytes through the adapter's `plugin_state_io::StateKeeper`,
+never with `plugin_state_io::serialize()` / `deserialize()` directly: it writes
+the last good payload when `serialize_plugin_state()` throws, and gives a state a
+new instance refused back unchanged until something changes. Begin its
+`Loading` before the base class `RestoreState()`, which already writes to the
+instance. A save that falls back to the last good payload is written as the
+envelope under the legacy `pulp-state` key: the compact blob cannot say that its
+parameters are newer than its payload. An editor counts as a window the user
+could have changed something in only once the view factory calls
+`WindowAttempt::opened()`.
+`test/support/state_keeper_scenarios.hpp` holds the checks every format runs. See
+"When a save or a load fails" in `docs/guides/formats.md`.
+
+## Saved parameter data must fit its declared counts
+
+Every adapter's `RestoreState` calls `check_saved_parameter_data()` before the
+base class; a new adapter must too.
+
 ## The host downbeat describes the render's first frame
 
 `outCurrentMeasureDownBeat` becomes `bar_start_beats`. The out-param starts as
@@ -1902,6 +1939,25 @@ a slice may have left that bar; it never computes the next bar line.
 REAPER (7.86) sends the sum of the numerators of all earlier bars, as if each
 beat were a quarter note. After any 7/8 or 2/2 bar the value is off for the rest
 of the song, 4/4 included, and it can still land inside the current bar, where
-the containment check accepts it. Do not fold it back by whole bars: that is
-wrong once a second such meter follows. The adapter drops the field when the
-runtime context names REAPER. AU v3 is not adjusted; REAPER's AU v3 was not measured.
+the containment check accepts it. `detail::HostBarStartCheck` therefore follows
+the value while the song plays: it is published at once, and dropped until the
+next start once it contradicts itself (ahead of the playhead, a whole bar or more
+behind it, or moving at any other moment than when the playhead crosses it). So
+a wrong value can show for up to about a bar. The check names no host; a correct
+host must never lose its value, and the tests hold it to that. Each adapter owns
+one check and passes it to `apply_host_callbacks_to_process_context`. AU v3 does
+not use it; REAPER's AU v3 was not measured.
+
+## Track name
+
+`AUBase` stores `kAudioUnitProperty_ContextName` itself and never calls
+`SetProperty` for it; `PropertyChanged` is the hook, on all three adapter bases.
+Removing the property calls no virtual, so the last name stays.
+
+## Host identifier
+
+`kAudioUnitProperty_AUHostIdentifier` is not handled by `AUBase`: each adapter
+takes it in `SetProperty` and describes it in `GetPropertyInfo`, then publishes
+it as `Processor::host_name()`. Do not seed that from
+`runtime_context().host_reported_name`, which is the process's identifier and in
+Logic names the AU hosting process.

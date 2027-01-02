@@ -176,7 +176,7 @@ if(PULP_BUILD_TESTS)
         add_executable(pulp-test-gpu-probe-native-recipes
             ${CMAKE_SOURCE_DIR}/test/test_gpu_probe_native_recipes.cpp)
         target_link_libraries(pulp-test-gpu-probe-native-recipes PRIVATE
-            pulp::tool-gpu-probe-recipes Catch2::Catch2WithMain)
+            pulp::tool-gpu-probe-recipes pulp::gpu-audio Catch2::Catch2WithMain)
         add_test(NAME pulp-test-gpu-probe-native-recipes
             COMMAND pulp-test-gpu-probe-native-recipes)
         set_tests_properties(pulp-test-gpu-probe-native-recipes PROPERTIES

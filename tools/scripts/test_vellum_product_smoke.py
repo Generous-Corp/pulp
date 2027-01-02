@@ -110,6 +110,19 @@ class VellumProductSmokeTests(unittest.TestCase):
         # (test_dispatch_refuses_unpinned_platforms_before_a_native_runner).
         self.assertEqual(choices, list(product_smoke.NATIVE_RUNNERS))
 
+    def test_windows_configures_take_the_visual_studio_the_image_has(self) -> None:
+        # The hosted images moved to Visual Studio 2026 and a fixed 2022 generator found nothing there.
+        workflow = yaml.load(
+            (REPO_ROOT / ".github/workflows/vellum-product-smoke.yml").read_text(encoding="utf-8"),
+            Loader=yaml.BaseLoader,
+        )
+        configures = [step["run"] for job in workflow["jobs"].values() for step in job["steps"]
+                      if "VS_ARCH" in step.get("env", {})]
+        self.assertEqual(len(configures), 2)
+        for run in configures:
+            self.assertIn('generator=(-A "$VS_ARCH")', run)
+            self.assertNotIn("Visual Studio", run)
+
     def test_dispatch_resolves_one_native_hosted_leg(self) -> None:
         expected = self.NATIVE_RUNNERS
         def lock_for(platform: str | None) -> dict:
@@ -606,6 +619,34 @@ class VellumProductSmokeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             product_smoke.check_gpu_probe(probe, 2)
 
+    def test_refused_software_adapter_is_unmeasured(self) -> None:
+        def refused(name: str = "Microsoft Basic Render Driver") -> dict:
+            probe = self.software_probe(name)
+            probe["numeric_sample_count"] = 0
+            for step in probe["passes"]:
+                step.update(verdict="unverified", work_completed=False, expected=None, observed=None,
+                            absolute_error=None, code="stft_software_adapter_refused")
+            return probe
+
+        def run(command: list, stdout: io.BufferedWriter, env: dict) -> subprocess.CompletedProcess:
+            stdout.write(json.dumps(refused()).encode())
+            return subprocess.CompletedProcess(command, 2)
+
+        with (tempfile.TemporaryDirectory() as tmp,
+              mock.patch.object(product_smoke.subprocess, "run", side_effect=run)):
+            self.assertIn("SKIP (UNMEASURED)",
+                          product_smoke.run_gpu_probe(Path("pulp"), Path(tmp) / "stft"))
+        hardware = refused("Apple M3")
+        hardware["adapter"]["class"] = "hardware"
+        failed = refused()
+        failed["verdict"] = "fail"
+        partial = refused()
+        partial["passes"][1]["work_completed"] = True
+        for name, probe, returncode in (("hardware", hardware, 2), ("failed", failed, 1),
+                                        ("partial", partial, 2), ("exit code", refused(), 0)):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                product_smoke.check_gpu_probe(probe, returncode)
+
     def test_gpu_command_fails_when_probe_emits_no_receipt(self) -> None:
         stderr = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(stderr):
@@ -639,12 +680,31 @@ class VellumProductSmokeTests(unittest.TestCase):
         )):
             step.update(verdict="fail", work_completed=False, code=code)
         self.probe["passes"][3].update(observed=0.0, absolute_error=0.0)
-        self.assertIn("0/4", product_smoke.check_gpu_probe(self.probe, 1, disabled=True))
-        with self.assertRaises(ValueError):
-            product_smoke.check_gpu_probe(self.probe, 2, disabled=True)
-        self.probe["passes"][2]["verdict"] = "pass"
+        # A generic failed kernel run cannot establish that policy blocked acquisition.
         with self.assertRaises(ValueError):
             product_smoke.check_gpu_probe(self.probe, 1, disabled=True)
+
+        self.probe.update(adapter={"class": "unknown", "status": "unavailable"},
+                          verdict="unavailable", numeric_sample_count=0, artifacts=[])
+        for step in self.probe["passes"]:
+            step.update(verdict="unavailable", work_completed=False, code="stft_forced_unavailable",
+                        expected=None, observed=None, absolute_error=None)
+        self.assertIn("0/4", product_smoke.check_gpu_probe(self.probe, 2, disabled=True))
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 2)
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 1, disabled=True)
+        for field, value in (("artifacts", [{}]), ("numeric_sample_count", 1),
+                             ("numeric_sample_count", False), ("verdict", "fail"),
+                             ("adapter", {"class": "software", "status": "authentic"})):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                product_smoke.check_gpu_probe({**self.probe, field: value}, 2, disabled=True)
+        for field, value in (("work_completed", True), ("code", "stft_forced_software"),
+                             ("verdict", "pass"), ("observed", 0.0)):
+            bad = copy.deepcopy(self.probe)
+            bad["passes"][2][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                product_smoke.check_gpu_probe(bad, 2, disabled=True)
 
     def test_ctest_receipt_rejects_a_skip_or_missing_test(self) -> None:
         cases = [f'<testcase name="{name}" status="run"/>' for name in product_smoke.GPU_TESTS]

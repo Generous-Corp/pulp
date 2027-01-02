@@ -1,6 +1,7 @@
 #include "atomic_text_file.hpp"
 #include "cli_common.hpp"
 #include "gpu_artifact_publication.hpp"
+#include "gpu_sessions.hpp"
 #include "json_parser.hpp"
 #include "json_writer.hpp"
 
@@ -623,10 +624,13 @@ int cmd_gpu(const std::vector<std::string>& args) {
     if (args.empty() || args.front() == "--help" || args.front() == "-h") {
         std::cout << "Usage: pulp gpu <command> [options]\n\n"
                      "Commands:\n"
+                     "  sessions List recent GPU audio sessions [--json]\n"
                      "  probe    Run a deterministic GPU evidence recipe\n"
                      "  recipes  Discover and scaffold canonical recipe workflows\n";
         return 0;
     }
+    if (args.front() == "sessions")
+        return pulp::cli::gpu_sessions(args, std::cout);
     if (args.front() == "recipes")
         return cmd_gpu_recipes({args.begin() + 1, args.end()});
     if (args.front() != "probe") {

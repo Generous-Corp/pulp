@@ -77,6 +77,9 @@ lose evidence.
 
 ## Consent is not MCP metadata
 
+Call `pulp_control_grant_request` with `instance_id` and exactly one selector.
+Use `profile` for a named profile or `operation_id` for a single operation.
+
 Tool annotations and any client-side confirmation UI are advisory. They never
 create a grant. Grant requests go to the broker, which obtains consent from its
 trusted composition root and rejects absent or replayed decisions. Critical

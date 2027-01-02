@@ -1,6 +1,15 @@
 add_library(pulp-gpu-audio)
 add_library(pulp::gpu-audio ALIAS pulp-gpu-audio)
 
+option(PULP_GPU_AUDIO_SESSIONS "Record local GPU audio diagnostics in preview plug-ins" OFF)
+if(PULP_GPU_AUDIO_SESSIONS)
+    if(NOT APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "GPU audio sessions require macOS or Linux")
+    endif()
+    target_compile_definitions(pulp-runtime PUBLIC PULP_LOG_PREFORMATTED_LINES=1)
+    target_compile_definitions(pulp-gpu-audio PUBLIC PULP_GPU_AUDIO_SESSIONS=1)
+endif()
+
 get_filename_component(_pulp_gpu_audio_render_dir "${CMAKE_CURRENT_SOURCE_DIR}/../render" ABSOLUTE)
 
 target_include_directories(pulp-gpu-audio
@@ -201,6 +210,8 @@ if(TARGET pulp::gpu-device)
         src/gpu_stft.cpp
         src/gpu_spectral_freeze.cpp src/gpu_spectral_morph.cpp
         src/spectral_stack.cpp src/web/web_gpu_convolver.cpp)
+    # software_adapter.hpp lives with the render module.
+    target_include_directories(pulp-gpu-audio PRIVATE "${_pulp_gpu_audio_render_dir}/src")
     target_link_libraries(pulp-gpu-audio PUBLIC pulp::gpu-device pulp::signal)
 else()
     target_sources(pulp-gpu-audio PRIVATE src/gpu_convolver_no_render.cpp

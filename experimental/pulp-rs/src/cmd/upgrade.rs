@@ -2,16 +2,15 @@
 //!
 //! # Scope
 //!
-//! Rust owns release discovery and installation: check for a newer
-//! release, print the delta, stage a pending-upgrade marker, and
-//! install a release binary when requested. Tests use a dry-run
-//! override so they never hot-swap the running test binary.
+//! The launcher checks for a release by default. Only `--install`
+//! replaces tools. It checks the incoming release before any swap.
+//! A test-only dry run writes a marker in place of installing.
 //!
 //! # Flag surface
 //!
 //! ```text
-//! --check-only   Report cached latest-release; do not install.
-//! --notes        Print migration notes for the upgrade hop.
+//! --check-only   Use the cache when fresh, otherwise check for an update.
+//! --notes        Report the requested version hop with empty entries.
 //! --json         Emit structured output on a per-flag basis.
 //! --install      Download and install the selected release.
 //! ```
@@ -39,8 +38,7 @@
 //! }
 //! ```
 //!
-//! `--notes --json` (lightweight — full migration index isn't ported
-//! yet):
+//! `--notes --json` (use the target `pulp-cpp` for migration entries):
 //!
 //! ```json
 //! {
@@ -49,6 +47,8 @@
 //!   "entries": []
 //! }
 //! ```
+
+mod release_set;
 
 use std::io::Write;
 
@@ -73,10 +73,9 @@ pub const DEFAULT_REPO: &str = "Generous-Corp/pulp";
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Default, Clone)]
 pub struct UpgradeArgs {
-    /// `--check-only` — report cached latest without any network /
-    /// install action.
+    /// `--check-only` uses fresh cached release information when available.
     pub check_only: bool,
-    /// `--notes` — print migration notes and exit.
+    /// `--notes` reports the version hop without installing.
     pub notes: bool,
     /// `--json` — emit structured output where applicable.
     pub json: bool,
@@ -149,13 +148,13 @@ pub fn run_with<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Writ
         return do_notes(args, out);
     }
     if args.check_only {
-        return do_check_only(args, fetcher, out);
+        return do_check_only(args, fetcher, out).map(drop);
     }
     if args.install {
         return do_install(args, fetcher, out);
     }
     // Default path: same as --check-only from the user's POV.
-    do_check_only(args, fetcher, out)
+    do_check_only(args, fetcher, out).map(drop)
 }
 
 fn do_disabled(args: &UpgradeArgs, out: &mut impl Write) -> Result<()> {
@@ -203,7 +202,11 @@ fn do_notes(args: &UpgradeArgs, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-fn do_check_only<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Write) -> Result<()> {
+fn do_check_only<F: Fetcher>(
+    args: &UpgradeArgs,
+    fetcher: &F,
+    out: &mut impl Write,
+) -> Result<String> {
     let installed = effective_installed(args);
     let owner_repo =
         std::env::var("PULP_RS_UPGRADE_REPO").unwrap_or_else(|_| DEFAULT_REPO.to_owned());
@@ -295,7 +298,7 @@ fn do_check_only<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Wri
         });
         let s = serde_json::to_string_pretty(&obj).unwrap_or_else(|_| "{}".to_owned());
         writeln!(out, "{s}").map_err(|e| CliError::io("<stdout>", e))?;
-        return Ok(());
+        return Ok(latest);
     }
 
     writeln!(out, "Installed: v{installed}").map_err(|e| CliError::io("<stdout>", e))?;
@@ -320,18 +323,17 @@ fn do_check_only<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Wri
     } else if !args.install {
         writeln!(out, "You're on the latest release.").map_err(|e| CliError::io("<stdout>", e))?;
     }
-    Ok(())
+    Ok(latest)
 }
 
-/// Real install path for the dual-binary Rust/C++ layout.
+/// Install the launcher, native engine and MCP server as one release.
 ///
 /// The C++ self-replace flow swaps the running binary with the file
 /// named `pulp` from the release tarball. In the dual-binary layout
 /// that file is the Rust binary, so delegating would clobber
 /// `pulp-cpp` and break the fallthrough chain. Rust owns the install:
-/// download the tarball, extract, and replace both `pulp` (self) and
-/// the sibling `pulp-cpp` when the archive ships it. Single-binary
-/// tarballs still flow through this path; the cpp slot is a no-op.
+/// check the archive and the tools it contains before the first swap.
+/// Historical single-binary releases keep their original layout.
 ///
 /// Test / sandbox short-circuits:
 ///
@@ -349,15 +351,15 @@ fn do_install<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Write)
         .ok()
         .as_deref()
         == Some("1");
-    if !dry_run {
-        // Fail before any network request when someone invokes the
-        // live install path from cargo's target/ tree. The version is
-        // irrelevant for this guard; it only needs the current exe.
-        let guard_plan = crate::install::InstallPlan::from_version(
-            args.to_override.as_deref().unwrap_or("0.0.0"),
-        )?;
-        crate::install::check_build_artifact_guard(&guard_plan)?;
-    }
+    // Resolve once, before discovery. A launcher symlink may be retargeted
+    // while we wait for a response. Keep writing to the guarded installation.
+    let launcher = if dry_run {
+        None
+    } else {
+        let path = crate::install::InstallPlan::resolve_launcher()?;
+        crate::install::check_launcher_path(&path)?;
+        Some(path)
+    };
 
     // Resolve target version via the discovery path. For real installs,
     // if the user did not provide an explicit `--to`, bypass the 24h TTL
@@ -366,44 +368,35 @@ fn do_install<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Write)
     let mut discovery_args = args.clone();
     discovery_args.force_refresh =
         !dry_run && args.to_override.as_deref().map_or(true, str::is_empty);
-    do_check_only(&discovery_args, fetcher, out)?;
+    // Install the exact release we just reported. A best-effort cache
+    // write can fail or another process can refresh it between calls.
+    let target = do_check_only(&discovery_args, fetcher, out)?;
 
-    let target = resolve_target_version(args)?;
-
-    // Test / sandbox short-circuit. Leaves the legacy
-    // pending-upgrade marker so existing test contracts still pass.
-    if dry_run {
+    let Some(launcher) = launcher else {
         return write_pending_marker(args, out);
-    }
-
-    let plan = crate::install::InstallPlan::from_version(&target)?;
-
-    // Pre-flight: refuse to install if the running binary lives under
-    // cargo's `target/` directory. Fail fast so an accidental
-    // `cargo test` invocation doesn't waste a network round-trip
-    // downloading a release tarball just to refuse the swap. Set
-    // `PULP_UPGRADE_INSTALL_LIVE=1` to override.
-    crate::install::check_build_artifact_guard(&plan)?;
+    };
+    let plan = crate::install::InstallPlan::for_launcher(&target, launcher);
 
     // Test seam: when set, treat the directory as a pre-extracted
     // archive. Skips download + tar — used by the sandbox-e2e dual-
     // binary swap test so we can validate the replacement logic
     // without a real GitHub round-trip.
     let tarball_dir_override = std::env::var("PULP_UPGRADE_INSTALL_TARBALL_DIR").ok();
-    let mut tmp_dir: Option<std::path::PathBuf> = None;
+    let downloaded;
     let archive = if let Some(dir) = tarball_dir_override.as_deref() {
         crate::install::locate_binaries_in_archive(std::path::Path::new(dir))?
     } else {
-        let dir = crate::install::private_temp_dir(&format!("pulp-upgrade-{}", plan.version))?;
-        let archive = crate::install::fetch_and_extract(&plan, &dir);
-        tmp_dir = Some(dir);
-        archive?
+        downloaded = release_set::Scratch::new()?;
+        crate::install::fetch_and_extract(&plan, downloaded.path())?
     };
 
+    release_set::check(&archive, &plan.version)?;
     let broker_config = verified_broker_config(&plan, &archive)?;
 
-    let report = crate::install::install_extracted(&plan, &archive)?;
-    let broker_install = if let Some(broker_config) = broker_config {
+    let (report, broker_install) = crate::install::install_with_broker(&plan, &archive, || {
+        let Some(broker_config) = broker_config else {
+            return crate::install::ControlBrokerInstall::NotPresent;
+        };
         optional_broker_outcome(
             crate::install::install_control_broker_with(&plan, &archive, |_, rollback_binary| {
                 crate::control_broker_service::reconcile_control_broker_service_transactional(
@@ -420,17 +413,8 @@ fn do_install<F: Fetcher>(args: &UpgradeArgs, fetcher: &F, out: &mut impl Write)
             }),
             &mut std::io::stderr(),
         )
-    } else {
-        crate::install::ControlBrokerInstall::NotPresent
-    };
+    })?;
     persist_successful_install_cache(&target);
-    // Best-effort cleanup of our own download dir; leave caller-
-    // provided fixtures alone.
-    if tarball_dir_override.is_none() {
-        if let Some(dir) = tmp_dir.as_deref() {
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
 
     if !args.json {
         writeln!(out, "  \u{2713} Pulp CLI upgraded to v{target}")
@@ -506,26 +490,6 @@ fn verified_broker_config(
             ))
         })?;
     Ok(Some(config))
-}
-
-fn resolve_target_version(args: &UpgradeArgs) -> Result<String> {
-    if let Some(ref v) = args.to_override {
-        if !v.is_empty() {
-            return Ok(v.clone());
-        }
-    }
-    let cache = update::cache_path()
-        .as_deref()
-        .map(update::read_cache)
-        .transpose()?
-        .unwrap_or_default()
-        .unwrap_or_default();
-    if cache.latest_version.is_empty() {
-        return Err(CliError::Other(
-            "could not resolve target version for install (empty cache, no --to)".to_owned(),
-        ));
-    }
-    Ok(cache.latest_version)
 }
 
 fn release_notes_url_for(owner_repo: &str, version: &str, cache: &update::CacheEntry) -> String {
@@ -941,6 +905,29 @@ mod tests {
     }
 
     #[test]
+    fn install_keeps_the_fetched_release_if_cache_write_fails() {
+        let (td, _g) = isolated_env();
+        // A directory at the temporary file path reliably blocks the
+        // best-effort cache write. The dry run still has its exact release.
+        std::fs::create_dir(td.path().join("update-cache.json.tmp")).unwrap();
+        let fake = OkFetcher::new("0.40.0", "https://x");
+        let args = UpgradeArgs {
+            install: true,
+            json: true,
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        run_with(&args, &fake, &mut out).unwrap();
+        assert_eq!(fake.calls.get(), 1);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out).unwrap()["latest"],
+            "0.40.0"
+        );
+        assert!(!td.path().join("update-cache.json").exists());
+        assert!(td.path().join("pending-upgrade").exists());
+    }
+
+    #[test]
     fn install_dry_run_writes_pending_marker() {
         let (td, _g) = isolated_env();
         // PULP_UPGRADE_INSTALL_DRY_RUN=1 is set by isolated_env() so
@@ -1025,22 +1012,56 @@ mod tests {
     }
 
     #[test]
-    fn resolve_target_version_prefers_to_override() {
+    fn selection_prefers_explicit_target_and_never_fetches() {
         let (_td, _g) = isolated_env();
         let args = UpgradeArgs {
             to_override: Some("0.99.0".into()),
             ..Default::default()
         };
-        let v = resolve_target_version(&args).unwrap();
-        assert_eq!(v, "0.99.0");
+        let fake = OkFetcher::new("0.97.0", "https://x");
+        let selected = do_check_only(&args, &fake, &mut Vec::new()).unwrap();
+        assert_eq!(selected, "0.99.0");
+        assert_eq!(fake.calls.get(), 0);
     }
 
     #[test]
-    fn resolve_target_version_errors_on_empty_cache_and_no_to() {
+    fn selection_refuses_an_empty_release() {
         let (_td, _g) = isolated_env();
-        let args = UpgradeArgs::default();
-        let err = resolve_target_version(&args).unwrap_err();
-        assert!(err.to_string().contains("could not resolve target version"));
+        let fake = OkFetcher::new("", "");
+        let err = do_check_only(&UpgradeArgs::default(), &fake, &mut Vec::new()).unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("could not determine latest version"));
+    }
+
+    #[test]
+    fn selection_does_not_reread_an_older_cache_after_a_refresh() {
+        let (td, _g) = isolated_env();
+        let path = update::cache_path().unwrap();
+        let old = update::CacheEntry {
+            latest_version: "0.38.0".into(),
+            ..Default::default()
+        };
+        update::write_cache(&path, &old).unwrap();
+        std::fs::create_dir(td.path().join("update-cache.json.tmp")).unwrap();
+        let fake = OkFetcher::new("0.40.0", "https://x");
+        let args = UpgradeArgs {
+            install: true,
+            force_refresh: true,
+            json: true,
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        let selected = do_check_only(&args, &fake, &mut out).unwrap();
+        assert_eq!(selected, "0.40.0");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out).unwrap()["latest"],
+            selected
+        );
+        assert_eq!(
+            update::read_cache(&path).unwrap().unwrap().latest_version,
+            "0.38.0"
+        );
     }
 
     #[test]

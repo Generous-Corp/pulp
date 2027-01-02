@@ -192,7 +192,6 @@ bool configure_ninja_available();
 // (Makefiles, Debug, examples ON not asked for), printing one line; true when
 // the dir now needs a fresh configure. See configure_defaults.hpp.
 bool migrate_slow_build_dir(const fs::path& build_dir, bool source_checkout, bool examples);
-void append_windows_visual_studio_generator_args(std::string& cmd);
 #ifdef __APPLE__
 bool checkout_supports_au(const fs::path& repo_root);
 #endif
@@ -238,6 +237,7 @@ int cmd_validate(const std::vector<std::string>& args);
 int cmd_ship(const std::vector<std::string>& args);
 int cmd_bake(const std::vector<std::string>& args);
 int cmd_graph(const std::vector<std::string>& args);
+int cmd_music(const std::vector<std::string>& args);
 int cmd_doctor(const std::vector<std::string>& args);
 int cmd_doctor_gpu(const std::vector<std::string>& args);
 int cmd_gpu(const std::vector<std::string>& args);

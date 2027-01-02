@@ -65,6 +65,9 @@ An argument `pulp_add_plugin()` does not recognise (a misspelled keyword, a keyw
 | `VERSION` | No | `"1.0.0"` | Plugin version string |
 | `CATEGORY` | No | `"Effect"` | Plugin category: `Effect`, `Instrument`, or `MidiEffect` |
 | `ACCEPTS_MIDI` | No | Off | Mirrors `PluginDescriptor::accepts_midi` for package metadata. AU v2/AUv3 effects that accept MIDI need this so Pulp emits a MIDI-routable component type (`aumf`) instead of an audio-only effect (`aufx`). MIDI output is controlled by `PluginDescriptor::produces_midi`; there is no `pulp_add_plugin(PRODUCES_MIDI)` flag. |
+| `PERMISSIONS` | No | None | What the plug-in needs beyond the default. See [Permissions](#permissions). |
+| `MICROPHONE_USAGE`, `LOCAL_NETWORK_USAGE` | With that permission | -- | The sentence the system shows when asking. It cannot contain `;`. |
+| `AU_SANDBOX_DECLARATION` | No | `auto` | How the AU v2 plist states sandbox needs: `auto`, `safe`, `resource-usage` or `none`. |
 | `NATIVE_UI` | No | Off | Link the native scripted Skia/Dawn view composition (`Pulp::view-native` and, for Standalone, `Pulp::standalone-native`) without WebView/WebKit. `ScriptedUiSession`, `WidgetBridge`, and `@pulp/react` remain available. Omit this for editors that instantiate `WebViewPanel`; the existing WebView-capable targets remain the default. |
 | `NO_EDITOR` | No | Off | Editor-less (audio-only) plug-in. VST3, CLAP, AU v2 and LV2 modules link `Pulp::format-core` (CLAP also `Pulp::format-clap-core`, the adapter without its GUI extension) instead of the format + view umbrella, so the image carries no view, canvas, render, Skia, Dawn or wgpu code and stages no GPU runtime. The plug-in exposes no editor (Pulp's generated AutoUI editor is not built in); hosts show their generic parameter UI. The processor must not override `create_view()`. Cannot be combined with `NATIVE_UI` or `UI_SCRIPT`. `UI <package>` implies it (see [UI Packages](#ui-packages)). Standalone, AUv3 and AAX outputs keep the default view-linked path, except in an SDK that serves its UI from Vellum, which has no Pulp view to link: there the Standalone is the view-free `Pulp::standalone-contract` and AUv3 and AAX build against `Pulp::format-core`. |
 | `GPU_UI` | No | Off | The plug-in's C++ editor needs the GPU host (a view whose `requires_gpu_host()` is true): link the full editor stack. Without it, macOS plug-ins get the lite editor stack (see `LITE_EDITOR`). |
@@ -112,6 +115,37 @@ also carry `ThirdPartyNotices.json` and `ThirdPartyNotices.txt`, computed from e
 Another SDK registers its notices manifest with
 `pulp_add_notice_manifest(<path/to/notices.json>)`.
 
+### Permissions
+
+A target with `PERMISSIONS` gets only what it declares. A target without it keeps
+what Pulp wrote before, some of which grants access nobody asked for.
+
+```cmake
+pulp_add_plugin(Radio FORMATS AU AUv3 Standalone
+    PERMISSIONS network-client
+    # ...
+)
+```
+
+The names are `network-client`, `network-server`, `local-network`,
+`microphone`, `files-user-selected` and `files-unrestricted`.
+`tools/permissions/permissions.json` holds what each one becomes:
+
+| Format | What is written |
+|---|---|
+| AU v2 | `resourceUsage` for `network-client`, `local-network` and `files-unrestricted`, replacing `sandboxSafe`. The rest cannot be declared, and the host decides. **Provisional:** not yet measured in a host. |
+| AUv3, macOS | Entitlements of the app extension, and usage sentences in its `Info.plist`. |
+| AUv3, iOS | Usage sentences only. |
+| Standalone, macOS | `build/Standalone/<target>.entitlements` and usage sentences. `pulp ship` does not sign with that file yet. |
+| VST3, CLAP, LV2, AAX | Nothing. They run with the host's rights. |
+
+`local-network` never grants a listening right; a plug-in that listens also
+declares `network-server`. `files-unrestricted` is a configure error with AUv3,
+and `PERMISSIONS` is a configure error with your own `Info.plist.au`. A project
+without `PERMISSIONS` gets the same files as before. Written files are not the
+same as signed bundles: the entitlements take effect only when the bundle is
+signed with them.
+
 Reviewed UI kits are consumed explicitly after `pulp kit apply` has generated
 `cmake/pulp-kits.cmake`. Include that file, declare the plugin, then attach the
 chosen kit script:
@@ -151,6 +185,7 @@ optionally a third:
 | `PULP_EDITOR_FACTORY_FUNCTION` | Fully qualified name of a function `::pulp::format::EditorFactory* name()` that returns the package's editor factory. The factory must outlive every editor it creates; a function-local static is the usual shape. It is called on the host's main thread, the first time a host asks for the editor, never at load. |
 | `PULP_EDITOR_FACTORY_HEADER` | The header, on the package's include path, that declares that function. |
 | `PULP_EDITOR_RUNTIME_LIBRARIES` | Optional. Shared-library targets the editor loads at run time. Each format and Standalone module copies them beside its binary and finds them through an `@loader_path` (`$ORIGIN`) rpath only, so the bundle does not depend on where the package's SDK is installed. |
+| `PULP_EDITOR_RUNTIME_DATA` | Optional. Files and directories the editor reads at run time from beside its module, one `<source>\|<path beside the module>\|<component>` entry each. They are copied with the libraries. |
 
 ```cmake
 add_library(my-ui STATIC my_ui_editor.cpp)
@@ -185,7 +220,14 @@ package links Vellum's `Vellum::MirrorView_core`, which exports the
 GPU-backed `PluginViewHost::create()` and factory registry. Pulp registers the
 Dawn bootstrap once per plug-in bundle before creating the editor and lists the
 Vellum dylibs in its link closure as `PULP_EDITOR_RUNTIME_LIBRARIES`, so each
-plug-in bundle carries them. Configure fails closed when the SDK is too old.
+plug-in bundle carries them. On Windows it also lists ICU's `icudtl.dat` and
+Vellum's fonts as `PULP_EDITOR_RUNTIME_DATA`: Skia and Vellum look for them
+beside the module. Configure fails closed when the SDK is too old.
+
+Vellum's Windows SDK holds release libraries for the static C runtime (`/MT`).
+Configure refuses `/MD`. Until the pinned Vellum gives a Debug build the release
+runtime, Debug is refused too, at configure with a single-configuration
+generator and at compile time with Visual Studio. `RelWithDebInfo` works.
 
 A plug-in that declares a package gets `NO_EDITOR`'s view-free link without
 saying so: its VST3, CLAP, AU v2 and LV2 modules link `Pulp::format-core`

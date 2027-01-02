@@ -46,9 +46,9 @@ concurrency:
 permissions:
   contents: read         # read checked-in ruleset JSON
   pull-requests: write   # post/update the drift comment on PRs
-  # GitHub Actions does not expose an `administration` permission key. If either
-  # live surface below returns 403, the workflow reports it as "unreadable",
-  # never silently as "no contexts required".
+  # GitHub Actions does not expose an `administration` permission key, so the
+  # required checks are read from the branch. If that read fails, the workflow
+  # reports it as "unreadable", never silently as "no contexts required".
 
 jobs:
   diff:
@@ -110,27 +110,35 @@ jobs:
           # /rulesets reports "nothing is required" while five contexts actually
           # block merge. Fetch both and union them in the diff below.
           #
-          # Distinguish "no protection configured" (404 -> empty) from
-          # "cannot read" (403 -> unreadable), so a token-scope problem can
-          # never masquerade as an empty required set.
-          http_code=$(
-              gh api -H "Accept: application/vnd.github+json" \
-                  "/repos/${repo}/branches/${PROTECTED_BRANCH}/protection" \
-                  > live-branch-protection.json 2>/dev/null && echo 200 || echo "$?"
-          )
-          if [ "${http_code}" != "200" ]; then
-              if gh api -H "Accept: application/vnd.github+json" \
-                  "/repos/${repo}/branches/${PROTECTED_BRANCH}/protection" 2>&1 \
-                  | grep -q "Branch not protected"; then
-                  echo "Branch '${PROTECTED_BRANCH}' has no classic protection."
-                  echo '{}' > live-branch-protection.json
-              else
-                  echo "Could not read classic branch protection (token scope?)."
-                  echo '{"_unreadable": true}' > live-branch-protection.json
-              fi
-          else
-              echo "Read classic branch protection for '${PROTECTED_BRANCH}'."
+          # GITHUB_TOKEN gets a 403 from /branches/<branch>/protection: that needs
+          # administration access, which a workflow cannot ask for. The branch
+          # itself names the required checks to every reader of the repository.
+          #
+          # An unprotected branch requires nothing. A failed read, or an answer
+          # without the list of checks, is "unreadable" and never an empty list.
+          if ! gh api -H "Accept: application/vnd.github+json" \
+              "/repos/${repo}/branches/${PROTECTED_BRANCH}" > live-branch.json; then
+              echo '{}' > live-branch.json
           fi
+          python3 - <<'PY'
+          import json, pathlib
+
+          try:
+              branch = json.loads(pathlib.Path('live-branch.json').read_text())
+          except ValueError:
+              branch = {}
+          checks = (branch.get('protection') or {}).get('required_status_checks')
+          if branch.get('protected') is False:
+              print('The branch has no protection.')
+              live = {}
+          elif isinstance(checks, dict) and isinstance(checks.get('contexts'), list):
+              print('Read the required checks of the branch.')
+              live = {'required_status_checks': checks}
+          else:
+              print('Could not read the required checks of the branch.')
+              live = {'_unreadable': True}
+          pathlib.Path('live-branch-protection.json').write_text(json.dumps(live))
+          PY
 
       - name: Diff required and advisory checks
         id: diff
@@ -221,7 +229,7 @@ jobs:
           if bp_unreadable:
               lines.append('**Could not read classic branch protection.**')
               lines.append('')
-              lines.append('`GITHUB_TOKEN` likely lacks `administration: read`. Treating this')
+              lines.append('The read failed, or its answer had no list of checks. Treating this')
               lines.append('as drift rather than as "nothing required" — an unreadable surface')
               lines.append('must never look like an empty one.')
               lines.append('')

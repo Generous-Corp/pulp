@@ -38,6 +38,7 @@
         "core/render/src/metal_surface_ios.mm",
         "core/render/src/metal_surface_mac.mm",
         "core/render/src/pulp_render_objc_names.h",
+        "core/render/src/software_adapter.hpp",
         "core/render/src/wavenet_layer_wgsl.hpp"
       ]
     },
@@ -198,12 +199,14 @@
         "core/view/audio/include/pulp/view/sample_asset_drop_target.hpp",
         "core/view/audio/include/pulp/view/visualization_bridge.hpp",
         "core/view/audio/include/pulp/view/visualizers.hpp",
+        "core/view/audio/include/pulp/view/waveform_file_loader.hpp",
         "core/view/audio/include/pulp/view/waveform_overview_view.hpp",
         "core/view/audio/src/audio_inspector_window.cpp",
         "core/view/audio/src/midi_keyboard.cpp",
         "core/view/audio/src/register_audio_import_binders.cpp",
         "core/view/audio/src/sample_asset_drop_target.cpp",
         "core/view/audio/src/sampler_starter.cpp",
+        "core/view/audio/src/waveform_file_loader.cpp",
         "core/view/audio/src/widgets/visualizers.cpp",
         "core/view/include/pulp/design/sampler_starter.hpp"
       ]

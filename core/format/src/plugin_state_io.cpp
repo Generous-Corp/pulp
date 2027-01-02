@@ -856,6 +856,11 @@ std::vector<uint8_t> StateKeeper::save(const state::StateStore& store, const Pro
     const auto state = prepare_save(store, processor);
     if (state.refused)
         return state.refused->bytes;
+    return wrap(state, store, processor, layout);
+}
+
+std::vector<uint8_t> StateKeeper::wrap(const Save& state, const state::StateStore& store,
+                                       const Processor& processor, StoreLayout layout) {
     // An older payload does not carry the current parameters, so write them.
     if (state.payload_is_older && !state.payload->empty())
         return wrap_state(store, processor, StoreLayout::full, *state.payload, true);

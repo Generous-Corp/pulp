@@ -2,6 +2,7 @@
   "schema": "pulp-wide-non-native-reviewed-scanners/v1",
   "reason": "gate-side registered scripts that walk a directory tree and mention tools/, reviewed as NOT reading tools/scripts, tools/testing or tools/import-validation content; a new walker that is neither here nor in wide_non_native_checks.json fails test_every_tools_walking_gate_scanner_is_accounted_for. Kept as data so naming a script here never makes it reachable to the changed-surface families generator.",
   "scanners": {
+    "test/controls_runtime_reachability.py": "walks only the temporary MCP child CLI stage to check that it contains one file",
     "tools/ci/source_selftests.py": "walks test/**/*.cmake for ctest registrations; test/ routes to the native build",
     "tools/ci/test_source_selftests.py": "walks temporary trees",
     "tools/ci/test_sanitizer_gate_inventory.py": "globs test/cmake/*.cmake and .github/workflows/*.yml for ctest registrations and exclusions; reads nothing under tools/scripts, tools/testing or tools/import-validation",

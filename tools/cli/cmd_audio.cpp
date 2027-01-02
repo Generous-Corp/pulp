@@ -21,21 +21,25 @@
 #include <pulp/tools/audio/model_store.hpp>
 #include <pulp/tools/audio/service.hpp>
 
+#include "audio_png_encoder.hpp"
+#include "cmd_audio_analyze.hpp"
 #include "cmd_audio_compare.hpp"
 #include "cmd_audio_formats.hpp"
 #include "cmd_audio_heritage.hpp"
+#include "cmd_audio_inspect.hpp"
 #include "cmd_audio_plugin_inspect.hpp"
-#include "audio_png_encoder.hpp"
 #include "cmd_audio_png.hpp"
 #include "cmd_audio_render.hpp"
-#include "cmd_audio_inspect.hpp"
 #include "cmd_audio_sampler_mip.hpp"
 #include "cmd_audio_spectrogram.hpp"
 #include "cmd_audio_validate.hpp"
 #include "cmd_audio_waveform.hpp"
+#include "audio/audio_command_table.hpp"
 
 static void print_audio_usage() {
     std::cout << "pulp audio — render plug-ins and analyze audio\n\n";
+    std::cout << "Installed render and validate commands require a matching pulp-cpp. "
+                 "Restart MCP and check with pulp doctor --versions --json.\n\n";
     std::cout << "Usage:\n";
     std::cout << "  pulp audio model list [--json]\n";
     std::cout << "  pulp audio model status [--json]\n";
@@ -46,7 +50,9 @@ static void print_audio_usage() {
                  "--channel 0 [--json <path>]\n";
     std::cout << "  pulp audio scope --input-wav <path> --window 2048 --trigger rising-zero "
                  "--channel 0 [--json <path>] [--png <path>]\n";
-    std::cout << "  pulp audio validate <verb> ...   (summarize|doctor|compare|assert)\n";
+    std::cout << "  pulp audio validate <verb> ...   (list|summarize|gate|doctor|compare|assert)\n";
+    std::cout << "  pulp audio validate list --json\n";
+    std::cout << "      Lists offline checks, MCP support and optional Audio Quality Lab status.\n";
     std::cout
         << "  pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json\n"
            "      Measure transfer phase and group delay. See audio validate --help for limits.\n";
@@ -86,6 +92,9 @@ static void print_audio_usage() {
     std::cout
         << "  pulp audio inspect <file> [--json] [--include-metadata-text] [--absolute-paths] "
            "[--raw --format <fmt> --channels <n> --rate <hz> --endian <le|be> --offset <n>]\n";
+    std::cout << "  pulp audio analyze <file> [--json]\n"
+                 "      Estimate key and tempo from a complete finite WAV. Exit 0 on success, 2 "
+                 "when unavailable.\n";
     std::cout << "  pulp audio heritage <validate|canonicalize|inspect|render> ...\n";
 }
 
@@ -484,10 +493,19 @@ int cmd_audio_scope(const std::vector<std::string>& args) {
 
 } // namespace
 
+int cmd_audio_scope_dispatch(const std::vector<std::string>& args) {
+    return cmd_audio_scope(args);
+}
+
 int cmd_audio(const std::vector<std::string>& args) {
     if (args.empty() || args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
         print_audio_usage();
         return 0;
+    }
+
+    for (const auto& row : pulp::cli::audio_command_table()) {
+        if (args[0] == row.name)
+            return row.run({args.begin() + 1, args.end()});
     }
 
     if (args[0] == "validate") {
@@ -533,6 +551,10 @@ int cmd_audio(const std::vector<std::string>& args) {
     }
     if (args[0] == "inspect") {
         return cmd_audio_inspect({args.begin() + 1, args.end()});
+    }
+
+    if (args[0] == "analyze") {
+        return cmd_audio_analyze({args.begin() + 1, args.end()});
     }
 
     if (args[0] == "heritage") {

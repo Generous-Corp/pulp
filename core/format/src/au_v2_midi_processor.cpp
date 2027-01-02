@@ -4,11 +4,13 @@
 // comment in au_v2_midi_processor.hpp for why that base, that entry factory,
 // and that element shape.
 
+#include <AudioToolbox/AudioToolbox.h> // kAudioUnitProperty_CocoaUI, AudioUnitCocoaViewInfo
 #include <AudioUnitSDK/AUOutputElement.h>
 #include <AudioUnitSDK/AUPlugInDispatch.h>
-#include <AudioToolbox/AudioToolbox.h>  // kAudioUnitProperty_CocoaUI, AudioUnitCocoaViewInfo
+#include <optional>
 
 #include <pulp/format/au_v2_midi_processor.hpp>
+#include "cf_track_info.hpp"
 #include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/registry.hpp>
 #include <pulp/runtime/log.hpp>
@@ -84,11 +86,13 @@ PulpAUMidiProcessor::PulpAUMidiProcessor(AudioComponentInstance ci,
     // notification, wired once through the shared AU v2 bridge.
     wire_host_parameter_bridge(store_, GetComponentInstance(),
                                        ui_push_listener_);
+    state_keeper_.start();
     state_dirty_.start(*processor_, [this] {
         // A PresentPreset notice during a gesture can end the host's
         // automation write, so take() waits a while for it to close.
         if (!state_dirty_.take(store_.open_gesture_count() != 0))
             return;
+        state_keeper_.change_reported(true);
         // Apple documents no "state changed" notice. ClassInfo is the saved
         // state; some hosts act only on PresentPreset.
         PropertyChanged(kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0);
@@ -168,6 +172,8 @@ OSStatus PulpAUMidiProcessor::GetPropertyInfo(AudioUnitPropertyID inID,
                                               UInt32& outDataSize,
                                               bool& outWritable)
 {
+    if (inID == kAudioUnitProperty_AUHostIdentifier)
+        return detail::au_host_identifier_info(inScope, outDataSize, outWritable);
     if (inID == kAudioUnitProperty_OfflineRender)
         return offline_render_.property_info(inScope, outDataSize, outWritable);
     if (inID == kAudioUnitProperty_ParameterClumpName)
@@ -248,6 +254,7 @@ OSStatus PulpAUMidiProcessor::GetProperty(AudioUnitPropertyID inID,
         ctx->store = &store_;
         ctx->owner_alive = owner_alive_.capture();
         ctx->contract_sessions = &contract_sessions_;
+        ctx->state_keeper = &state_keeper_;
         return noErr;
     }
     if (inID == kAudioUnitProperty_CocoaUI && g_cocoa_view_info_filler) {
@@ -278,11 +285,20 @@ OSStatus PulpAUMidiProcessor::GetProperty(AudioUnitPropertyID inID,
     return MusicDeviceBase::GetProperty(inID, inScope, inElement, outData);
 }
 
+void PulpAUMidiProcessor::PropertyChanged(AudioUnitPropertyID inID, AudioUnitScope inScope,
+                                          AudioUnitElement inElement) {
+    if (inID == kAudioUnitProperty_ContextName && processor_)
+        processor_->set_host_track_info(detail::track_info_from_context_name(GetContextName()));
+    ausdk::MusicDeviceBase::PropertyChanged(inID, inScope, inElement);
+}
+
 OSStatus PulpAUMidiProcessor::SetProperty(AudioUnitPropertyID inID,
                                           AudioUnitScope inScope,
                                           AudioUnitElement inElement,
                                           const void* inData, UInt32 inDataSize)
 {
+    if (inID == kAudioUnitProperty_AUHostIdentifier)
+        return detail::set_au_host_identifier(processor_.get(), inScope, inData, inDataSize);
     if (inID == kAudioUnitProperty_OfflineRender)
         return offline_render_.set(inScope, inData, inDataSize);
     if (inID == kAudioUnitProperty_MIDIOutputCallback) {
@@ -314,7 +330,15 @@ OSStatus PulpAUMidiProcessor::Initialize()
     // Pre-size the per-block MIDI buffers so the render drain and the
     // Processor's own appends never allocate. Capacity-limited: appends past
     // the reserved bound drop instead of growing the underlying vectors.
-    midi_in_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
+    // Room for a full block and for every release a skipped block left behind.
+    midi_in_.reserve(kMaxEventsPerBlock + SkippedReleases::kMaxEvents, kMaxSysexPerBlock,
+                     kMaxSysexPayloadBytes);
+    skipped_releases_.clear();
+    // MIDI queued in an earlier render session must not sound in this one.
+    while (midi_in_queue_.try_pop()) {
+    }
+    while (sysex_in_queue_.try_pop()) {
+    }
     midi_out_.reserve(kMaxEventsPerBlock, kMaxSysexPerBlock, kMaxSysexPayloadBytes);
     midi_in_.set_realtime_capacity_limit(true);
     midi_out_.set_realtime_capacity_limit(true);
@@ -362,6 +386,8 @@ OSStatus PulpAUMidiProcessor::HandleMIDIEvent(UInt8 inStatus, UInt8 inChannel,
                                               UInt8 inData1, UInt8 inData2,
                                               UInt32 inStartFrame)
 {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     auto ev = decode_midi_event(static_cast<uint8_t>(inStatus),
                                 static_cast<uint8_t>(inChannel),
                                 static_cast<uint8_t>(inData1),
@@ -373,6 +399,8 @@ OSStatus PulpAUMidiProcessor::HandleMIDIEvent(UInt8 inStatus, UInt8 inChannel,
 
 OSStatus PulpAUMidiProcessor::HandleSysEx(const UInt8* inData, UInt32 inLength)
 {
+    if (!IsInitialized())
+        return kAudioUnitErr_Uninitialized;
     if (!inData || inLength == 0) return noErr;
     // Lock-free, bounded copy. AU v2 SysEx carries no per-event sample offset
     // at this SDK layer; it is delivered at block start. A SysEx that does not
@@ -437,6 +465,7 @@ OSStatus PulpAUMidiProcessor::Render(AudioUnitRenderActionFlags& ioActionFlags,
     // Wait-free on the audio thread. add_sysex_copy (not add_sysex(vector))
     // copies into the buffer's pre-reserved realtime payload pool rather than
     // allocating a fresh heap vector per message.
+    skipped_releases_.hand_over(midi_in_);
     while (auto ev = midi_in_queue_.try_pop())
         midi_in_.add(*ev);
     while (auto sx = sysex_in_queue_.try_pop())
@@ -459,8 +488,7 @@ OSStatus PulpAUMidiProcessor::Render(AudioUnitRenderActionFlags& ioActionFlags,
         ProcessContext ctx = make_render_process_context(
             GetOutput(0)->GetStreamFormat().mSampleRate,
             static_cast<int>(inNumberFrames), offline_render_.offline());
-        apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_,
-                                                processor_->runtime_context().host.type);
+        apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_, bar_start_check_);
         block_timing_.publish(ctx, &inTimeStamp, 0);
 
         param_events_.clear();
@@ -511,6 +539,7 @@ OSStatus PulpAUMidiProcessor::Render(AudioUnitRenderActionFlags& ioActionFlags,
         // renders nothing; a MIDI processor's audio bus carries no channels.
         auto render_lock = state_restore_gate_.lock_for_render();
         if (render_lock) {
+            state_keeper_.rendering();
             pulp::runtime::ScopedNoAlloc no_alloc_guard;
             if (panic_state_)
                 service_panic(*processor_, *panic_state_, midi_out_);
@@ -519,6 +548,7 @@ OSStatus PulpAUMidiProcessor::Render(AudioUnitRenderActionFlags& ioActionFlags,
                 panic_state_->observe_midi_out(midi_out_);
             skip_mark.observed();
         } else {
+            skipped_releases_.keep(midi_in_);
             midi_out_.clear();
             midi_out_.clear_sysex();
         }
@@ -614,17 +644,28 @@ OSStatus PulpAUMidiProcessor::SaveState(CFPropertyListRef* outData)
     auto result = MusicDeviceBase::SaveState(outData);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
-    return save_pulp_state(store_, *processor_, outData);
+    return save_pulp_state(store_, *processor_, state_keeper_, outData);
 }
 
 OSStatus PulpAUMidiProcessor::RestoreState(CFPropertyListRef plist)
 {
+    // Saved parameter data must fit its declared counts.
+    if (const auto fits = check_saved_parameter_data(plist, store_, processor_.get(),
+                                                     state_restore_gate_, state_keeper_);
+        fits != noErr)
+        return fits;
+
+    // Asked first: the base class already writes to the instance.
+    std::optional<plugin_state_io::StateKeeper::Loading> loading;
+    if (processor_)
+        loading.emplace(state_keeper_, store_, *processor_);
     auto result = MusicDeviceBase::RestoreState(plist);
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
     // store_ is the source of truth (GetParameter reads it) — no Globals mirror
     // to update.
-    return restore_pulp_state(store_, *processor_, state_restore_gate_, plist);
+    return restore_pulp_state(store_, *processor_, state_restore_gate_, state_keeper_, *loading,
+                              plist);
 }
 
 Float64 PulpAUMidiProcessor::GetLatency()

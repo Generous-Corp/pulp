@@ -584,8 +584,16 @@ describe_source_cache_lock_owner() {
 
 # acquire_source_cache_lock <lockdir> <label>: blocks until this shell owns it.
 acquire_source_cache_lock() {
-    local lockdir="$1" label="$2" waited=0
-    while ! mkdir "$lockdir" 2>/dev/null; do
+    local lockdir="$1" label="$2" waited=0 misses=0 reason
+    while ! reason="$(mkdir "$lockdir" 2>&1)"; do
+        # An owner can release the lock between mkdir and the directory test.
+        if [ ! -d "$lockdir" ]; then
+            misses=$((misses + 1))
+            if [ "$misses" -lt 4 ]; then continue; fi
+            fail "Cannot create shared $label source cache lock $lockdir ($reason)" >&2
+            return 73
+        fi
+        misses=0
         if reclaim_stale_source_cache_lock "$lockdir" "$label"; then
             continue
         fi
@@ -604,7 +612,10 @@ acquire_source_cache_lock() {
         printf 'pid='
         sh -c 'echo $PPID'
         printf 'host=%s\nstarted=%s\n' "$(source_cache_host)" "$(date +%s)"
-    } > "$lockdir/owner"
+    } > "$lockdir/owner" || {
+        release_source_cache_lock "$lockdir"
+        return 73
+    }
 }
 
 release_source_cache_lock() {
@@ -730,17 +741,22 @@ ensure_shared_archive_source() {
     local target="$FETCHCONTENT_CACHE_ROOT/$dir_name"
     local lockdir="$FETCHCONTENT_CACHE_ROOT/.${dir_name}.lock"
 
-    mkdir -p "$FETCHCONTENT_CACHE_ROOT"
+    local marker
+    marker="$(source_cache_marker "$dir_name")"
+    if [ ! -d "$lockdir" ] && [ -d "$target" ] && [ -f "$marker" ] \
+        && { [ -z "$expected_sha256" ] || grep -Fqx "sha256=$expected_sha256" "$marker" 2>/dev/null; } \
+        && [ -d "$target" ] && [ ! -d "$lockdir" ]; then
+        return 0
+    fi
+    mkdir -p "$FETCHCONTENT_CACHE_ROOT" || return 73
 
     (
         set -e
-        acquire_source_cache_lock "$lockdir" "$label"
+        acquire_source_cache_lock "$lockdir" "$label" || exit 73
         # Expanded now: the trap runs after this function's locals are gone.
         # shellcheck disable=SC2064
         trap "release_source_cache_lock '$lockdir'" EXIT
 
-        local marker
-        marker="$(source_cache_marker "$dir_name")"
         if [ -d "$target" ] && [ -e "$marker" ]; then
             if [ -z "$expected_sha256" ] || grep -qx "sha256=$expected_sha256" "$marker"; then
                 return 0
@@ -937,6 +953,8 @@ ensure_shared_git_source_with_retry() {
     for i in $(seq 1 "$attempts"); do
         rc=0
         ensure_shared_git_source "$label" "$repo" "$ref" "$dir_name" "$source_options" || rc=$?
+        # EX_CANTCREAT means we never owned the lock. Leave the target alone.
+        if [ "$rc" -eq 73 ]; then return 73; fi
         if [ "$rc" -eq 0 ]; then
             if [ "$i" -gt 1 ]; then
                 info "$label priming succeeded on attempt $i/$attempts"
@@ -1094,7 +1112,7 @@ gpu_runtime_source_is_pin() (
     # The files on disk are exactly the tree's files (.DS_Store is Finder noise).
     disk="$({ find gpu-runtime cmake \( -type f -o -type l \) 2>/dev/null; \
         [ -e CMakeLists.txt ] && echo CMakeLists.txt; } | grep -Ev '(^|/)\.DS_Store$' | LC_ALL=C sort)"
-    [ "$disk" = "$(printf '%s\n' "$treefiles" | LC_ALL=C sort)" ]
+    [ "$disk" = "$(printf '%s\n' "$treefiles" | LC_ALL=C sort)" ] && [ . -ef "$dir" ]
 )
 
 # prime_gpu_runtime_source <repo-url> <commit> <dir-name>
@@ -1125,13 +1143,18 @@ prime_gpu_runtime_source() {
         dry "verify the shared Vellum gpu-runtime source cache $target is $ref, or fetch that one commit (sparse) into it"
         return 0
     fi
-    mkdir -p "$FETCHCONTENT_CACHE_ROOT"
+    # A rename during verification must send us through the locked check.
+    if [ ! -d "$lockdir" ] && gpu_runtime_source_is_pin "$target" "$ref" && [ ! -d "$lockdir" ]; then
+        info "Shared Vellum gpu-runtime source cache already at $ref"
+        return 0
+    fi
+    mkdir -p "$FETCHCONTENT_CACHE_ROOT" || return 73
 
     (
         set -e
         stage=""
         aside=""
-        acquire_source_cache_lock "$lockdir" "Vellum gpu-runtime"
+        acquire_source_cache_lock "$lockdir" "Vellum gpu-runtime" || exit 73
         trap 'release_source_cache_lock "$lockdir"; [ -z "$stage" ] || rm -rf "$stage"; [ -z "$aside" ] || rm -rf "$aside"' EXIT
 
         if gpu_runtime_source_is_pin "$target" "$ref"; then
@@ -1185,6 +1208,26 @@ prime_gpu_runtime_source() {
     )
 }
 
+git_source_cache_is_pin() (
+    local target="$1" repo="$2" ref="$3" marker="$4" options="$5" modules
+    export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1
+    [ -d "$target/.git" ] && [ -f "$marker" ] || return 1
+    cd "$target" 2>/dev/null || return 1
+    [ "$(git remote get-url origin)" = "$repo" ] || return 1
+    [ "$(git rev-parse --verify HEAD)" = "$(git rev-parse --verify "${ref}^{commit}")" ] || return 1
+    git_source_cache_is_complete . || return 1
+    if [[ " $options " == *" verbatim-eol "* ]]; then
+        [ "$(git config --local core.autocrlf)" = false ] || return 1
+        [ "$(git config --local core.eol)" = lf ] || return 1
+        if source_cache_has_converted_eol .; then return 1; fi
+    fi
+    if [ -f .gitmodules ] && [[ " $options " != *" no-submodules "* ]]; then
+        modules="$(git submodule status --recursive)" || return 1
+        if printf '%s\n' "$modules" | grep -q '^[-+U]'; then return 1; fi
+    fi
+    grep -Fqx "ref=$ref" "$marker" && [ . -ef "$target" ]
+)
+
 ensure_shared_git_source() {
     local label="$1"
     local repo="$2"
@@ -1215,12 +1258,22 @@ ensure_shared_git_source() {
         eol_cfg=(-c core.autocrlf=false -c core.eol=lf)
     fi
 
-    mkdir -p "$FETCHCONTENT_CACHE_ROOT"
+    local marker
+    marker="$(source_cache_marker "$dir_name")"
+    if [ ! -d "$lockdir" ] && git_source_cache_is_pin "$target" "$repo" "$ref" "$marker" "$source_options" 2>/dev/null \
+        && [ ! -d "$lockdir" ]; then
+        return 0
+    fi
+    mkdir -p "$FETCHCONTENT_CACHE_ROOT" || return 73
 
     (
         set -e
-        acquire_source_cache_lock "$lockdir" "$label"
+        acquire_source_cache_lock "$lockdir" "$label" || exit 73
         trap 'release_source_cache_lock "$lockdir"' EXIT
+
+        if git_source_cache_is_pin "$target" "$repo" "$ref" "$marker" "$source_options" 2>/dev/null; then
+            exit 0
+        fi
 
         # Without a completion marker a cache is trusted only if it verifies:
         # a run killed mid-clone leaves .git with an empty index and no files.
@@ -1787,7 +1840,10 @@ if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ] && [ "$PULP_UI" != "none" ] && 
     GPU_RUNTIME_COMMIT="$(vellum_lock_value sha)"
     prime_gpu_runtime_source "https://github.com/Generous-Corp/vellum.git" \
         "$GPU_RUNTIME_COMMIT" "$(fetchcontent_cache_dir_name "vellum_gpu_runtime" "$GPU_RUNTIME_COMMIT")" \
-        || fail "Vellum gpu-runtime source priming failed"
+        || {
+            if [ "$?" -eq 73 ]; then exit 73; fi
+            fail "Vellum gpu-runtime source priming failed"
+        }
 fi
 
 ensure_shared_git_source_with_retry "CHOC" "https://github.com/danielraffel/choc.git" \
@@ -1817,16 +1873,16 @@ if [ -n "$WGPU_RUNTIME_NAME" ] && [ "$PULP_UI" != "none" ]; then
 fi
 
 ensure_shared_git_source_with_retry "SDL3" "https://github.com/libsdl-org/SDL.git" \
-    "release-3.4.18" "$(fetchcontent_cache_dir_name "sdl3" "release-3.4.18")"
+    "release-3.4.22" "$(fetchcontent_cache_dir_name "sdl3" "release-3.4.22")"
 
 ensure_shared_git_source_with_retry "CLAP" "https://github.com/free-audio/clap.git" \
-    "1.2.10" "$(fetchcontent_cache_dir_name "clap" "1.2.10")"
+    "1.2.11" "$(fetchcontent_cache_dir_name "clap" "1.2.11")"
 
 ensure_shared_git_source_with_retry "LV2" "https://github.com/lv2/lv2.git" \
     "v1.18.10" "$(fetchcontent_cache_dir_name "lv2" "v1.18.10")"
 
 ensure_shared_git_source_with_retry "Yoga" "https://github.com/facebook/yoga.git" \
-    "v3.2.1" "$(fetchcontent_cache_dir_name "yoga" "v3.2.1")"
+    "v3.2.2" "$(fetchcontent_cache_dir_name "yoga" "v3.2.2")"
 
 ensure_shared_git_source_with_retry "Catch2" "https://github.com/catchorg/Catch2.git" \
     "v3.16.1" "$(fetchcontent_cache_dir_name "catch2" "v3.16.1")"
@@ -1863,7 +1919,7 @@ ensure_shared_git_source_with_retry "Highway" "https://github.com/google/highway
     "2607d3b5b0113992fe84d3848859eae13b3b52c1" "$(fetchcontent_cache_dir_name "highway" "1.4.0")"
 
 ensure_shared_git_source_with_retry "Mbed TLS" "https://github.com/Mbed-TLS/mbedtls.git" \
-    "107ea89daaefb9867ea9121002fbbdf926780e98" "$(fetchcontent_cache_dir_name "mbedtls" "107ea89daaefb9867ea9121002fbbdf926780e98")"
+    "82e69999f91126589a28b70dd75b69fbcabe2711" "$(fetchcontent_cache_dir_name "mbedtls" "82e69999f91126589a28b70dd75b69fbcabe2711")"
 
 ensure_shared_git_source_with_retry "SheenBidi" "https://github.com/Tehreer/SheenBidi.git" \
     "c0aa79da5b5ff44bd2cbd9ce92963f81e4de6b1e" "$(fetchcontent_cache_dir_name "sheenbidi" "v3.0.0")"

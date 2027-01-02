@@ -90,6 +90,44 @@ output stage and changes latency.
 
 ## Cookbook
 
+### Render a named drum hit from the CLI
+
+The source-owned drum registry is also reachable without building a plug-in:
+
+```text
+pulp music drum hit --voice kick --tone 0.4 --decay 0.7 \
+    --snap 0.5 --noise 0.1 --pitch-drop 0.35 \
+    --velocity 0.85 --seconds 1 --sample-rate 48000 -o kick.wav
+```
+
+Choose exactly one selector. Both `--voice` and `--engine` accept a registry ID
+or one of the short aliases `kick`, `tom`, `cymbal`, `membrane`, `string` and
+`zap`. Aliases select the registry defaults. Named controls accept values from
+0 to 1. Each of these engines supports `--tone`, `--decay`, `--snap` and
+`--noise`.
+
+| Engine ID | Tone | Decay | Snap | Noise | Pitch drop |
+| --- | --- | --- | --- | --- | --- |
+| `kick.oscillator` | Body frequency | Body ring | Click level | Noise level | 0 to 6 octaves |
+| `kick.resonant` | Body frequency | Body ring | Click level | Noise level | Unsupported |
+| `kick.circuit` | Body frequency | Circuit feedback | Click level | Noise level | Unsupported |
+| `snare` | Body frequency | Tone decay | Snap level | Wire level | 0 to 4 octaves |
+| `hat` | Metallic oscillator tuning | Envelope decay | Grit | Noise/metal blend | Unsupported |
+| `clap` | Adds and tunes a sine body | Tail decay | Burst count (1 to 8) | Tail level | Unsupported |
+| `tom.generic`, `tom.simmons` | Body frequency | Envelope decay | Click level | Noise/body blend | 0 to 6 octaves |
+
+On hat, the sample rate caps the tone range. Other engines support no named
+controls. Unsupported controls and unavailable engines exit with code `2`
+before writing. The CLI applies supported controls before `prepare()`.
+
+Use `--json` for a machine-readable result containing the selected engine,
+sample rate, frame count and output path. Unknown options, duplicate options,
+a second selector, an empty output path, out-of-range controls and missing
+values exit with code `2`; a failed WAV write exits with code `1`.
+The oscillator kick defaults to velocity `0.85` so its standard hit leaves
+output headroom. Other engines default to `1`. An explicit `--velocity`
+overrides either default.
+
 ### Render one hit
 
 ```cpp

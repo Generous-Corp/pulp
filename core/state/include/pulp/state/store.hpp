@@ -566,8 +566,11 @@ class StateStore {
     }
 
     /// Install an @c EventLoop used to marshal @c ListenerThread::Main
-    /// listeners onto the main thread. If unset, Main listeners run
-    /// inline on whichever thread fired @c set_value().
+    /// listeners onto the main thread. If unset, a @c set_value() on the main
+    /// thread calls them inline, and one on another thread posts them to the
+    /// main thread (see @c add_listener). Where no
+    /// @c events::MainThreadDispatcher backend identifies the main thread, they
+    /// run inline on whichever thread fired @c set_value().
     ///
     /// Format adapters and standalone hosts install this during plugin
     /// initialization; tests usually leave it unset.
@@ -582,8 +585,8 @@ class StateStore {
     ///
     /// @param callback  Invoked for every change. Pass an empty
     ///                  @c ParamChangeCallback to register a no-op slot.
-    /// @param thread    @c ListenerThread::Main (default) marshals the
-    ///                  callback through the installed @c EventLoop;
+    /// @param thread    @c ListenerThread::Main (default) runs the callback on
+    ///                  the main thread, or through the installed @c EventLoop;
     ///                  @c ListenerThread::Audio runs it inline on the
     ///                  firing thread and asserts caller RT-safety.
     /// @param restore_behavior  @c ListenerRestoreBehavior::Silent preserves
@@ -603,6 +606,15 @@ class StateStore {
     ///       of stale intermediate values. @c ListenerThread::Audio
     ///       listeners are unaffected: they fire inline per change with
     ///       that change's value.
+    ///
+    /// @note The same holds for a @c set_value() off the main thread without an
+    ///       installed @c EventLoop: one call per changed parameter with its
+    ///       value at that moment, in the order the parameters first changed.
+    ///       It arrives when the main loop runs, or at the next
+    ///       @c pump_listeners() or main-thread @c set_value(). A program whose
+    ///       main loop does not run must pump. Remove a Main listener on the
+    ///       main thread: removal on another one does not wait for a call that
+    ///       is already running.
     [[nodiscard]]
     ListenerToken add_listener(ParamChangeCallback callback,
                                ListenerThread thread);
@@ -622,12 +634,14 @@ class StateStore {
     /// fall out of scope.
     void remove_listener(ListenerToken& token);
 
-    /// Drain queued main-thread listener invocations posted by
-    /// @c set_value_rt() / @c set_normalized_rt() from the audio thread.
+    /// Drain queued main-thread listener invocations from
+    /// @c set_value_rt() / @c set_normalized_rt() on the audio thread and from
+    /// @c set_value() on any other thread.
     /// Call this from the main thread (e.g. the editor's per-frame
     /// timer or the host's UI tick).
     ///
-    /// @return Number of changes drained from the queue.
+    /// @return Number of changes drained: each queued real-time change, and one
+    ///         for each parameter @c set_value() changed off the main thread.
     std::size_t pump_listeners();
 
     /// Reconcile opted-in Main listeners with the current parameter snapshot.

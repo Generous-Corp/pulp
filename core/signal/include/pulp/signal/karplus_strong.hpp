@@ -78,7 +78,8 @@ public:
     void set_modulated_frequency(double hz) {
         const double frequency =
             std::clamp(hz, 20.0, 0.25 * sample_rate_);
-        modulated_loop_length_ = sample_rate_ / frequency;
+        // Reading before push already contributes one sample of loop delay.
+        modulated_loop_length_ = sample_rate_ / frequency - 1.0;
         modulated_ = true;
     }
 
@@ -272,7 +273,8 @@ private:
         // longer continuous in the coefficient.
         constexpr double kMinFractional = 0.1;
         double fractional = loop_length_ - std::floor(loop_length_);
-        integer_delay_ = std::floor(loop_length_);
+        // The read precedes push, so the stored tap is one sample younger.
+        integer_delay_ = std::floor(loop_length_) - 1.0;
         if (fractional < kMinFractional) {
             fractional += 1.0;
             integer_delay_ -= 1.0;

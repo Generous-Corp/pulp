@@ -14,6 +14,23 @@ requires:
 
 # upgrade
 
+## Windows installer recovery
+
+Check `Get-Command pulp -All` after an install. A script, alias, function
+or another launcher can take precedence. Use the quoted PowerShell command
+printed by the installer. Keep the leading `&`. Check the client's
+`PULP_MCP_BINARY` separately. Set `PULP_NO_MODIFY_PATH=1` before running
+the installer to leave PATH and both MCP settings alone.
+
+Close running tools. For `install.ps1`, choose a local NTFS directory that
+allows `fsutil file queryFileID`. A refused release needs the complete
+archive and working dependencies. If recovery stops, keep `.pulp-install`.
+Stop all installers. Read `plan.json` and check both file IDs and SHA256
+before restoring backups from `old` or removing additions. Keep files in
+`undo` when ownership is unclear. Install in another directory if needed.
+Restart MCP and check `pulp doctor --versions --json`. The SDK and the
+project pin are separate.
+
 ## When this skill applies
 
 - User asks to upgrade, update, or bump the Pulp CLI.
@@ -35,34 +52,48 @@ This skill does NOT cover:
 
 ## Mental model
 
-Four independently-versioned surfaces, two of which this skill acts on
-directly and one of which it may hand off to `pulp project pin`:
+Check which installation and project the user wants to change.
 
 | Surface | Source of truth | How to upgrade |
 |---------|----------------|----------------|
-| Pulp CLI / SDK | `~/.pulp/bin/pulp` (installed binary) | `pulp upgrade` |
+| CLI tools | `command -v pulp` and its two siblings | `pulp upgrade --install --to X.Y.Z` |
+| SDK cache | `pulp sdk status` | `pulp sdk install --version X.Y.Z` |
 | Consumer project SDK pin | project `pulp.toml` `sdk_version` + `find_package(Pulp X.Y.Z ...)` | `pulp project pin` |
 | Pulp source checkout version | Pulp repo `CMakeLists.txt` / release metadata | `pulp version bump` + release workflow |
 | Claude plugin | `.claude-plugin/plugin.json` | `/plugin install pulp` in Claude Code |
 | Shipyard pin | `tools/install-shipyard.sh` | Dependency Update Workflow (out of scope) |
 
-`pulp upgrade` downloads the new CLI binary and replaces the installed
-one. After the Phase 8 Rust cutover, release archives are dual-binary:
-Rust `pulp` is the user-facing CLI and sibling `pulp-cpp` is installed
-as the C++ fallthrough delegate. A healthy install has both
-`~/.pulp/bin/pulp` and `~/.pulp/bin/pulp-cpp`; use `PULP_USE_CPP=1
-pulp <args>` or direct `pulp-cpp <args>` only for rollback/debug
-comparisons. Do not hand-swap binaries in user/system locations.
-The C++ `cmd_upgrade.cpp` path still matters for pre-cutover users
-upgrading into a Rust release: it must copy the archive's sibling
-payloads, including `pulp-cpp`, before replacing the running `pulp`
-binary.
+The current Rust launcher handles `upgrade` even when `PULP_USE_CPP` is
+set. Keep that override intact. If the version is unknown, use
+`pulp upgrade --check-only` and stop. Some older engines install with
+`--json` alone. Confirm the launcher's `upgrade --help` describes
+`--install` and `.pulp-upgrade.lock` before installing.
+
+Use a current `pulp-cpp upgrade --check-only --json` for a local cache
+check. Inspect `source` for empty or disabled checks. A direct
+`pulp-cpp upgrade --install` exits 2 without changing files. If the
+launcher cannot start, use the installer for the engine’s directory.
+Supply the absolute directory yourself if the engine cannot identify it.
+
+The installed Rust launcher checks for a release when you run `pulp upgrade`.
+For a chosen release, use `pulp upgrade --install --to X.Y.Z`. The Rust
+launcher accepts `--no-color` before or after the command. A positional
+version or empty `--to` exits 2. Use the absolute path to the intended
+installation after resolving any symlinks. The Rust launcher verifies
+the incoming tools, reserves the original installation, then publishes
+the files. A missing or mismatched current tool stops replacement.
+Run one updater at a time. If `.pulp-upgrade.lock` remains, confirm no
+updater is active. Keep the backups, inspect the installation and remove
+only the empty lock directory before retrying.
+Compare `pulp --version`, `pulp-cpp version` and `pulp-mcp --version`
+in that directory. Restart MCP. If the launcher is missing
+or cannot start, rerun the installer. Where PATH selects an older copy,
+use both tools by absolute path from the intended installation.
 
 ## Release archives are verified against `SHA256SUMS` before extraction
 
-Both upgrade paths (Rust `install.rs`, which the shipped `pulp` runs, and
-C++ `cmd_upgrade.cpp` for pre-cutover CLIs) and `pulp sdk install`
-(`cli_sdk.cpp`) fetch the release's `SHA256SUMS` beside the archive and
+The Rust launcher (`install.rs`) and `pulp sdk install` (`cli_sdk.cpp`)
+fetch the release's `SHA256SUMS` beside the archive and
 refuse to run `tar` unless the archive's digest equals its manifest entry
 (exact basename match, no substring). Expect `Verified SHA-256: <digest>`
 on success. Refusals name the expected and observed digests, or say the
@@ -102,61 +133,47 @@ with `pulp upgrade --install --to <current-version>` after correcting a reported
 failure. Custom install roots require explicit first-install acceptance rather
 than being activated merely because `PULP_INSTALL_DIR` was set.
 
-`pulp upgrade --notes` prints migration notes for the hop without
-downloading anything. `pulp upgrade --notes --json` emits the same data
-as a stable-shape JSON document for agent consumption (the `/upgrade`
-slash command is the primary consumer).
+The Rust `pulp upgrade --notes` response reports the hop with empty entries.
+Read the embedded migration index through the matching `pulp-cpp` sibling.
+If the sibling is unavailable, flag missing notes before judging compatibility.
 
 ### Agent pre-flight on an SDK pin change (inherit breaks before you hit them)
 
-When you (an agent) are about to work in a project whose pinned Pulp SDK
-version has moved — or you are the one moving it — run this FIRST, before
-editing or building code against the new pin:
+An old engine’s embedded index cannot cover releases published after
+its build. Treat that check as provisional. Before changing a pin or
+building against a new SDK, verify the destination release's launcher
+and native engine. Set `BIN` to their absolute directory and `OLD` and
+`NEW` to the previous and intended versions. Run the target index.
 
 ```bash
-pulp upgrade --notes --json --from <OLD> --to <NEW>
+"$BIN/pulp" --version
+"$BIN/pulp-cpp" version
+"$BIN/pulp-cpp" upgrade --notes --json --from "$OLD" --to "$NEW"
 ```
 
 The top-level `has_breaking` (bool) and `breaking_count` (int) are the signal
 to branch on without parsing every entry:
 
-- `has_breaking: false` → nothing to inherit; proceed normally.
+- `has_breaking: false` → this index lists no breaking note for the hop.
 - `has_breaking: true` → read each `breaking: true` entry's `body` and adapt
   the code (renamed CMake macros, changed APIs, moved config) BEFORE building,
   instead of waiting to hit the break as a compile error.
 
-`pulp project bump` already prints these notes after a pin change and, when the
-hop crosses a breaking note, shows a banner pointing here. The banner is on by
-default; a user can silence it with `pulp config set upgrade.breaking_notes
-false` or `PULP_NO_BREAKING_NOTES=1`. The JSON `has_breaking` / `breaking_count`
-fields are always present regardless of that setting — only `breaking = true`
-notes raise them, so a normal feature release is silent (low-noise by design).
+The Rust project command does not render migration notes. Query the target
+engine explicitly even when the project command gave no warning.
 
 Use `pulp project pin` only after deciding a consumer project should
 move its SDK pin. It operates on the active project or the registry
 (`--all`); it does not upgrade the global CLI and it refuses to treat
 the Pulp source checkout as a consumer project.
 
-### `pulp upgrade` updates BOTH CLI and SDK by default
+### Verify the SDK separately
 
-Older `pulp upgrade` releases only swapped the CLI binary. Users who ran them
-then built a project that still resolved its months-old SDK and silently missed
-framework fixes. Current behavior:
-
-- Default: fetch latest CLI binary + run `pulp sdk install --version
-  <new>` immediately after the swap, so the matching SDK lands at
-  `~/.pulp/sdk/<new>/` in the same invocation.
-- `--cli-only` flag keeps the CLI-only behavior for the rare case
-  where a user wants the new CLI paired with their current SDK.
-- The SDK install is best-effort: a transient network failure logs a
-  warning and tells the user to retry with `pulp sdk install`. The CLI
-  swap is not rolled back — the user can always retry SDK install.
-- When run from inside a project whose `pulp.toml` pins an explicit
-  SDK version, the SDK install happens (so the new version is
-  available globally) but the project's pin is left ALONE. A clear
-  notice prints — "Project X stays on pinned SDK Y.Y.Y; latest
-  available is Z.Z.Z — `pulp project unpin` to start tracking latest."
-  Pinning is sacred when the user has explicitly pinned.
+The Rust installer leaves the project pin and SDK cache alone. Run
+`pulp sdk status`, download the requested SDK if necessary and verify
+`pulp doctor --versions --json`. A successful CLI install alone says nothing
+about which SDK a build resolves. The historical native installer accepted
+`--cli-only`. The Rust launcher uses `--install` to install CLI tools.
 
 `pulp project pin <version>` is the new primary name for what
 `pulp project bump` did. `bump` survives as a deprecated alias for
@@ -173,7 +190,24 @@ The CLIs select `System32\tar.exe` when available on Windows. Git Bash puts
 GNU tar first on `PATH`, and GNU tar treats `C:\...` as a remote path. In C++,
 pass `pulp::cli::tar_executable()` and `pulp::cli::tar_extract_arguments()`
 directly to the process API. In Rust, use `install::tar_program()`. To upgrade
-a CLI that predates this fix, run `pulp upgrade` from PowerShell.
+a Rust CLI that predates this fix, run `pulp upgrade --install` from PowerShell.
+
+### Shell installer on macOS and Linux
+
+Use `--dir "/absolute/path"` to choose a directory. An empty `--dir=`
+stops installation. If PATH selects another program, use the quoted
+launcher in the output. Preserve a separate `PULP_MCP_BINARY` selection
+until the client owner chooses a server. Set `PULP_NO_MODIFY_PATH=1` to
+leave shell profiles intact.
+
+For current releases the shell installer checks `pulp`, `pulp-cpp` and `pulp-mcp`
+before replacing any of them. Retry a refused archive with the complete
+release. Close running tools first. If recovery stops, keep `.pulp-install`.
+Follow the printed plan. Restore owned replacements and remove only additions
+still matching this install. Preserve changes by another writer.
+Move only the incomplete SDK version directory
+aside before running the printed retry command. Set `PULP_SKIP_SDK_INSTALL=1`
+to skip the SDK. Check the project pin separately.
 
 ## Discovery workflow (`pulp` on PATH is assumed)
 
@@ -182,16 +216,9 @@ requirement. If `pulp` is not on PATH, tell the user to install first
 (`curl -fsSL https://www.generouscorp.com/pulp/install.sh | sh`)
 and stop.
 
-Note: a successful `pulp upgrade` now **self-heals PATH** — after the
-binary swap it appends the CLI's own directory to the user's shell
-profile when it isn't already on `$PATH` (honoring `PULP_NO_MODIFY_PATH`).
-This closes the gap where a CLI first installed via a source / SDK-prefix
-install (`cmake --install --prefix ~/pulp-sdk` → `~/pulp-sdk/bin/pulp`)
-could upgrade successfully yet still be "command not found" in a fresh
-shell. So after an upgrade the user may need to restart their shell or
-`source` the named profile, but no longer has to add PATH by hand. See
-the `cli-maintenance` skill for the implementation
-(`upgrade_install::ensure_dir_on_path`).
+Check `command -v pulp` again after installation. Use the intended absolute
+path if another executable is earlier on PATH. The Rust upgrade command
+leaves shell profiles alone.
 
 ### Plugin ↔ CLI skew banner
 
@@ -236,25 +263,17 @@ source of truth.
 
 3. **Fetch applicable migration notes** for the current hop.
 
-   **Important:** user-invoked `pulp upgrade` and `pulp upgrade
-   --install` force a synchronous release refresh instead of trusting
-   the 24h cache. This is deliberate: v0.78.3 showed that a cache
-   written minutes before a release can make a just-published version
-   invisible. `pulp upgrade --check-only` remains the lightweight
-   cache-aware probe; if you need release-fresh notes, capture the
-   `Latest:` value from a refreshed/default `pulp upgrade` run and
-   forward it as `--to "$LATEST"`.
+   Without an explicit target, `pulp upgrade` and `pulp upgrade --install`
+   refresh release information immediately. `pulp upgrade --check-only` can
+   use a recent cache. A stale or missing cache can trigger a lookup.
 
-   In CI / sandbox lanes, `PULP_UPDATE_CHECK_DISABLED=1` makes
-   `--check-only` network-free. If the cache is empty in that mode, the
-   command reports the installed CLI version plus an explicit
-   disabled/not-queried latest line instead of querying GitHub Releases.
+   When `PULP_UPDATE_CHECK_DISABLED=1`, the Rust launcher skips the
+   installation and reports `source: disabled` in JSON. An exit status of
+   zero alone cannot establish that an installation took place.
 
-   ```bash
-   pulp upgrade --notes --json                  # defaults: from = installed CLI, to = cached latest
-   pulp upgrade --notes --json --to "$LATEST"   # recommended — use value captured from refreshed upgrade check
-   pulp upgrade --notes --json --from X --to Y  # explicit hop
-   ```
+   Capture the selected release from `pulp upgrade --json` and install
+   with `--install --to "$LATEST"`. Query the target engine with both
+   versions as shown above before proposing a project change.
 
 ## Release verification gotcha
 
@@ -356,7 +375,7 @@ the version-at-land bump that assigns the SDK version folds it into
 waited ships in the release tagged on that bump's merge, so the next fold keys
 its note to that earlier release (the earliest `vX.Y.Z` tag containing the
 commit that added the note), appending to its `vX.Y.Z.md`. A note sitting in
-`unreleased/` is not shown by `pulp upgrade --notes` until that fold; confirm
+`unreleased/` is not shown by `pulp-cpp upgrade --notes` until that fold; confirm
 after release that `v<assigned>.md` exists and that `git merge-base --is-ancestor <merge> vX.Y.Z`
 is true against that tag and false against the previous one.
 
@@ -390,7 +409,7 @@ grep -rn "Pulp::view-core" --include=CMakeLists.txt --include=*.cmake .
 (`post_merge_assignment`), so the release number a split lands in is unknown
 while its PR is open. Write the note in a follow-up once the split has merged
 and the number is predictable from the pending bump, and verify it with
-`pulp upgrade --notes --json --from <prev> --to <next>`.
+`pulp-cpp upgrade --notes --json --from <prev> --to <next>`.
 
 ### A transitive link edge removed (a target stops bringing another one)
 
@@ -559,7 +578,7 @@ amending, rewrite the whole block, don't append.
 
 ```
 pulp doctor --versions --json   → parse cli / plugin / project_sdk / findings
-pulp upgrade --notes --json     → parse entries[]
+pulp-cpp upgrade --notes --json     → parse entries[]
 
 present table:  CLI   vX.Y.Z → vA.B.C    (<hop>)
                 plugin vP.Q.R → vP'.Q'.R' (if drift)
@@ -568,15 +587,15 @@ present table:  CLI   vX.Y.Z → vA.B.C    (<hop>)
 list applicable notes (inline, breaking flagged)
 
 ask via AskUserQuestion:
-  - "Upgrade CLI + pin project SDK" → `pulp upgrade` + `pulp project pin` in the active project
-  - "Upgrade CLI only"            → `pulp upgrade`
+  - "Upgrade CLI + pin project SDK" → `pulp upgrade --install` + `pulp project pin` in the active project
+  - "Upgrade CLI only"            → `pulp upgrade --install`
   - "Pin project SDK only"        → `pulp project pin` in the active project or `--all` when explicitly requested
   - "Dismiss"                     → no action, remind user they can re-run `/upgrade`
 ```
 
 ## Testing the slash command
 
-The `/upgrade` command shells out to `pulp upgrade --notes --json`.
+The `/upgrade` command shells out to `pulp-cpp upgrade --notes --json`.
 A regression test lives in `test/test_cli_shellout.cpp` (the
 `[issue-549]` tag) — it asserts that a synthetic hop produces the keys
 the slash command depends on. If you add or rename a key in
@@ -585,11 +604,11 @@ skill AND the slash command AND the test in the same PR.
 
 ## References
 
-- Design: `planning/release-discovery-ux-design-2026-04-20.md` Section C
+- Launcher upgrade logic in `experimental/pulp-rs/src/cmd/upgrade.rs`
 - CLI surface: `tools/cli/cmd_upgrade.cpp`, `tools/cli/migration_index.hpp`
 - Migration doc schema: `docs/migrations/README.md`
 - Diagnostics: `pulp doctor --versions`
 - Update check: `pulp upgrade --check-only`
-- Migration index: `pulp upgrade --notes --json`
+- Migration index: `pulp-cpp upgrade --notes --json`
 - Plugin ↔ CLI skew: `min_cli_version`,
   `tools/scripts/cli_version_check.sh`, and the `plugin_min_cli` JSON field

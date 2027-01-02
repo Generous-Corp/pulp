@@ -122,20 +122,24 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
         # toolchain) plus about 5%: view_editor 86807, settings_view 78533,
         # view_processor 101991 lines. settings_view includes only <memory>,
         # <string> and <vector>, so most of each figure is the standard library.
-        include("${PULP_ROOT_DIR}/test/support/PulpHeaderWeight.cmake")
-        pulp_add_header_weight_test(pulp-vellum-header-weight-view-editor
-            HEADER pulp/vellum/view_editor.hpp USAGE pulp-vellum
-            FORBID "pulp/vellum/editor\\.hpp|/vellum/view/view\\.hpp"
-            MAX_LINES 91200 LABELS "pulp-vellum;header-weight")
-        pulp_add_header_weight_test(pulp-vellum-header-weight-settings-view
-            HEADER pulp/vellum/settings_view.hpp USAGE pulp-vellum
-            FORBID "/vellum/view/"
-            MAX_LINES 82500 LABELS "pulp-vellum;header-weight")
-        pulp_add_header_weight_test(pulp-vellum-header-weight-view-processor
-            HEADER pulp/vellum/view_processor.hpp USAGE pulp-vellum
-            DEFINITIONS PULP_FORMAT_LEGACY_VIEW=0
-            FORBID "ui_components\\.hpp|pulp/vellum/editor\\.hpp"
-            MAX_LINES 107200 LABELS "pulp-vellum;header-weight")
+        # The check asks the compiler with GCC's options (-E -H), which MSVC does
+        # not have; the macOS and Linux builds run it.
+        if(NOT MSVC)
+            include("${PULP_ROOT_DIR}/test/support/PulpHeaderWeight.cmake")
+            pulp_add_header_weight_test(pulp-vellum-header-weight-view-editor
+                HEADER pulp/vellum/view_editor.hpp USAGE pulp-vellum
+                FORBID "pulp/vellum/editor\\.hpp|/vellum/view/view\\.hpp"
+                MAX_LINES 91200 LABELS "pulp-vellum;header-weight")
+            pulp_add_header_weight_test(pulp-vellum-header-weight-settings-view
+                HEADER pulp/vellum/settings_view.hpp USAGE pulp-vellum
+                FORBID "/vellum/view/"
+                MAX_LINES 82500 LABELS "pulp-vellum;header-weight")
+            pulp_add_header_weight_test(pulp-vellum-header-weight-view-processor
+                HEADER pulp/vellum/view_processor.hpp USAGE pulp-vellum
+                DEFINITIONS PULP_FORMAT_LEGACY_VIEW=0
+                FORBID "ui_components\\.hpp|pulp/vellum/editor\\.hpp"
+                MAX_LINES 107200 LABELS "pulp-vellum;header-weight")
+        endif()
 
         # ViewProcessor<> in the mode an SDK with Vellum UI builds:
         # PULP_FORMAT_LEGACY_VIEW=0. format.cpp is compiled here in that mode
@@ -219,6 +223,9 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
                 PULP_TEST_EMBEDDED_BYTECODE_EXPECTED=${_bytecode_expected})
             catch_discover_tests(pulp-test-vellum-embedded-bytecode PROPERTIES
                 LABELS pulp-vellum-editor TIMEOUT 60)
+        endif()
+        if(TARGET pulp-vellum-scripted AND UNIX AND NOT APPLE AND NOT ANDROID)
+            include(${CMAKE_CURRENT_LIST_DIR}/x11_editor_tests.cmake)
         endif()
         if(TARGET pulp-vellum-scripted)
             add_executable(pulp-test-vellum-scripted-wiring test_scripted_editor_wiring.cpp)

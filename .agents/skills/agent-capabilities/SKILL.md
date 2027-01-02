@@ -107,6 +107,10 @@ updated to the directories.
   `agent_capability_registry.py` still carry their own `fingerprint` literal.
   A comment-only or formatting edit changes it too, so format the header first,
   update the literal, and then run `agent_capability_rederive.py`.
+- **A changed header can still be in the frozen legacy baseline.** Then
+  `--accept-fingerprint` answers that no capability binding names it. Review the
+  header, add a `REVIEWED_HEADERS` row with the new digest and run `--write`.
+  Leave its entry in `legacy-unreviewed-baseline.json` as it is.
 - **Reviewed infrastructure headers carry a literal fingerprint.**
   When reviewing a change to an infrastructure header, update that literal and
   regenerate its header record. Cite the stable include path in exposure rows
@@ -137,12 +141,23 @@ updated to the directories.
   methods and make playback copy only from prepared samples. Refresh the
   registry fingerprint and surface record together with the implementation
   change.
+  `pulp/audio/audio_facts.hpp` measures decoded audio offline, and
+  `pulp/audio/render_gate.hpp` checks those facts against render rules.
+  Both are `Pulp::audio` infrastructure with empty capability-key lists.
+  When either header changes, refresh its registry fingerprint and regenerate
+  its surface record. The SDK inventory covers installed headers even when
+  a feature is exposed only through the CLI.
   In `pulp/signal/units.hpp`, the beat-division mapping is capability support.
   The one-pole coefficient calculation is a scalar conversion, so precision
   changes there update the header fingerprint and keep the existing capability key.
   `pulp/signal/modal_bank.hpp` is infrastructure. Check that retunes preserve
   active resonator state and that reactivated modes start silent before
   refreshing its fingerprint.
+- **Freeze-loop capture supports the beat-repeat kernel.**
+  In `pulp/signal/freeze_loop_sampler.hpp`, the effective baked crossfade
+  must fit the selected loop. Keep the short-loop seam regression when
+  changing capture math. Refresh the registry fingerprint and surface record
+  while keeping the existing `signal.beat-repeat-kernel` capability key.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by
@@ -175,6 +190,22 @@ What the layout does not change: a capability row still lives in a shared
 `agent_capability_catalog_*.py` module, and `docs/status/agent-capabilities.json`
 still commits the installed `counts`, so two branches adding capabilities can
 still meet there.
+
+## Sample page ownership review
+
+`pulp/audio/sample_resource.hpp` is reviewed infrastructure. Render reads pin
+one immutable page window without taking shared ownership. Owning snapshots,
+publication and reclamation remain control-side operations. Check the lock
+probe and destruction-thread regression before updating its registry
+fingerprint and surface record. Retired windows can remain owned until a
+publication observes no active readers; do not reclaim them from a callback.
+
+## Pitched feedback delay review
+
+`pulp/signal/pitched_feedback_delay.hpp` is reviewed infrastructure. The
+configured maximum delay bounds the echo time. Power-of-two ring padding
+only supports index wrapping. After formatting an edit to this header,
+refresh its registry fingerprint and regenerate its surface record.
 
 ## Convolver lifecycle review
 
@@ -293,7 +324,23 @@ comment edit in a public header, grep `docs/status/sequencer-exposure` and
 `tools/agent-capabilities/legacy-unreviewed-baseline.json` for its current
 fingerprint, and move a comment-only note into the `.cpp` when either holds it.
 
+## Offline phase-vocoder header review
+
+`pulp/signal/phase_vocoder.hpp` is reviewed infrastructure. It allocates whole
+buffers off the audio thread and has no installed agent capability. Preserve
+exact unity and short-buffer bypass, finite phase history, and bounded phase
+angles before narrowing to the sample type. Review numeric regressions before
+refreshing its registry fingerprint and generated surface fragment. Endpoint
+reconstruction needs separate evidence from steady-tone pitch measurements.
+
 ## Public-header fingerprint refresh
+
+The cymbal, Karplus-Strong string and snare are reviewed infrastructure. The
+cymbal and both string render paths read the delay before writing, so their tap
+offset accounts for the pending write. A zero snare layer level ends that layer's
+strike. Positive level changes preserve its envelope. When changing these
+implementations, refresh the affected registry fingerprints and run the numeric
+onset and layer lifecycle tests alongside the manifest check.
 
 A usage note in `pulp/signal/biquad.hpp` still changes its reviewed fingerprint.
 Refresh the `REVIEWED_HEADERS` entry and regenerate its surface record. Keep
@@ -1238,6 +1285,8 @@ digest in the registry row and in
 `docs/status/agent-capability-surface/headers/<include>.json`, then run
 `--check`. Both files are mapped to this skill, so the edit also needs a
 SKILL.md touch or a `Skill-Update:` trailer.
+
+When a public audio header changes its lifetime or callback contract, refresh the mapped surface ledger and registry together, then add a regression test for the callback boundary before running the manifest check.
 
 ### Adding a function to an existing capability header costs NO contract bump
 
@@ -2500,3 +2549,16 @@ header fingerprint and regenerate its surface fragment with
 that non-finite stream samples cannot enter recursive delay or all-pass state,
 and keep the capability keys empty because these processors are not standalone
 agent bindings.
+
+## Plug-in sandbox permissions are separate
+
+Network, microphone and file access of built plug-ins is not an agent
+capability. It lives in `tools/permissions/permissions.json`, installed beside
+the CMake modules.
+
+## Lo-fi wavetable preparation
+
+`pulp/signal/osc/wt_lofi.hpp` is reviewed playback infrastructure with
+caller-supplied tables. Preparation initializes the default reconstruction
+filter without clearing an already prepared stream. Keep default-path spectral
+coverage and explicit raw-mode checks when refreshing its registry fingerprint.

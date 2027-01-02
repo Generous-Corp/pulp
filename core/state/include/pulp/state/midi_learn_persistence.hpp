@@ -50,6 +50,7 @@ std::vector<uint8_t> serialize_midi_mappings(std::span<const MidiMapping> mappin
 MidiMapParseResult parse_midi_mappings(std::span<const uint8_t> data);
 
 /// Encode mappings as a JSON document (`{"version":1,"mappings":[...]}`).
+/// Throws std::bad_alloc rather than return part of it.
 std::string midi_mappings_to_json(std::span<const MidiMapping> mappings);
 
 /// Parse a JSON document written by `midi_mappings_to_json`. Entries with an

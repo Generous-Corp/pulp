@@ -14,6 +14,7 @@ target_include_directories(pulp-audio
 )
 
 target_sources(pulp-audio PRIVATE
+    src/audio_facts.cpp
     src/analyzer_provider.cpp
     src/audio_file.cpp
     src/audio_reader.cpp
@@ -101,6 +102,7 @@ target_sources(pulp-audio PRIVATE
     src/audio_io_timing.cpp
     src/audio_probe.cpp
     src/audio_boundary_report.cpp
+    src/render_gate.cpp
 )
 
 # The guard must recognize non-finite samples even when SDK users enable fast math.

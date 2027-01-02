@@ -32,9 +32,10 @@ import json
 import re
 import sys
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from cli_command_inventory import extract_rust_commands_from_main as extract_rust_commands
+from gate_common import strip_c_comments
 
 
 # ── Constants ────────────────────────────────────────────────────────────
@@ -60,6 +61,19 @@ PACKAGE_MANAGER_COMMANDS = {
 
 # Usage pseudo-commands do not represent an MCP exposure decision.
 PARITY_EXCLUDED_COMMANDS = PACKAGE_MANAGER_COMMANDS | {"help"}
+
+# These existing offline commands have agent-facing descriptions. Keep the
+# description, CLI help, reference example, MCP projection, and control ruling
+# together as the command surface changes.
+OFFLINE_ABILITIES = {
+    "audio/render.yaml": ("audio render", "tools/cli/cmd_audio_render.cpp", "docs/reference/cli.md", ("pulp_audio_render", None)),
+    "audio/validate-loudness.yaml": ("audio validate doctor", "tools/cli/cmd_audio_validate.cpp",
+                                    "docs/reference/cli.md", ("pulp_audio_validate", "loudness")),
+    "graph/catalog.yaml": ("graph catalog", "tools/cli/cmd_graph.cpp", "docs/reference/cli.md", ("pulp_graph", "catalog")),
+    "graph/render.yaml": ("graph render", "tools/cli/cmd_graph.cpp", "docs/reference/cli.md", ("pulp_graph", "render")),
+    "music/drum-hit.yaml": ("music drum hit", "tools/cli/cmd_music.cpp", "docs/reference/cli.md", None),
+    "music/rules-check.yaml": ("music rules check", "tools/cli/cmd_music.cpp", "docs/reference/cli.md", None),
+}
 
 
 # ── Repo helpers ─────────────────────────────────────────────────────────
@@ -96,7 +110,7 @@ def extract_cli_commands(cli_cpp: Path) -> set[str]:
     if not cli_cpp.exists():
         return set()
 
-    content = cli_cpp.read_text()
+    content = strip_c_comments(cli_cpp.read_text(encoding="utf-8"), keep_strings=True)
     names: set[str] = set()
 
     def add_table(table_name: str) -> None:
@@ -140,13 +154,13 @@ def extract_mcp_tools(mcp_cpp: Path) -> set[str]:
     """
     if not mcp_cpp.exists():
         return set()
-    content = mcp_cpp.read_text()
+    content = mcp_cpp.read_text(encoding="utf-8")
     tools = set(re.findall(r'"name"\s*:\s*"(pulp_\w+)"', content))
 
     repo = mcp_cpp.parent.parent.parent
     timeline_artifact = repo / "core" / "timeline" / "schema" / "timeline_mcp_tools.json"
     if timeline_artifact.exists():
-        document = json.loads(timeline_artifact.read_text())
+        document = json.loads(timeline_artifact.read_text(encoding="utf-8"))
         generated_tools = document.get("tools", [])
         tools.update(
             tool["name"]
@@ -156,6 +170,163 @@ def extract_mcp_tools(mcp_cpp: Path) -> set[str]:
             and tool["name"].startswith("pulp_")
         )
     return tools
+
+
+def ability_page_name(relative: PurePath) -> str:
+    return relative.as_posix()
+
+
+def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def check_offline_abilities(repo: Path, cli_commands: set[str] | None = None) -> list[str]:
+    """Check documented offline command coverage without claiming broker authority."""
+    errors: list[str] = []
+    ability_root = repo.resolve() / "docs" / "abilities"
+    expected = OFFLINE_ABILITIES.keys()
+    actual = {ability_page_name(path.relative_to(ability_root)) for path in ability_root.rglob("*")
+              if path.suffix in {".yaml", ".yml"}}
+    for missing in sorted(expected - actual):
+        errors.append(f"missing ability description: {missing}")
+    for unexpected in sorted(actual - expected):
+        errors.append(f"unexpected ability description: {unexpected}")
+
+    def source_text(relative: str, field: str, directory: str = ".") -> str:
+        try:
+            path = (repo / relative).resolve()
+            if path.is_relative_to(repo.resolve() / directory) and path.is_file():
+                return path.read_text(encoding="utf-8")
+            errors.append(f"{field} source missing or outside {directory}: {relative}")
+        except (OSError, RuntimeError, ValueError) as exc:
+            errors.append(f"{field} source unreadable: {relative}: {exc}")
+        return ""
+
+    def nonblank(value: object) -> bool:
+        return isinstance(value, str) and bool(value.strip())
+
+    def fields(row: object, label: str, strings: str = "", other: str = "") -> None:
+        if not isinstance(row, dict):
+            raise ValueError(f"{label} must be an object")
+        unknown = row.keys() - set(strings.split() + other.split())
+        if unknown:
+            raise ValueError(f"unknown {label} fields: {', '.join(sorted(unknown))}")
+        for key in strings.split():
+            if not nonblank(row.get(key)):
+                raise ValueError(f"{label}.{key} must be a non-blank string")
+
+    inventory_text = source_text("docs/status/cli-commands.yaml", "CLI inventory")
+    section = re.search(r"^commands:[ \t]*\n(.*?)(?=^[^ \t#\n]|\Z)",
+                        inventory_text, re.MULTILINE | re.DOTALL)
+    blocks = re.findall(r"^  - name: ([\w-]+)[ \t]*$(.*?)(?=^  - name: |\Z)",
+                        section[1] if section else "", re.MULTILINE | re.DOTALL)
+    inventory = dict(blocks)
+    if len(inventory) != len(blocks):
+        errors.append("duplicate CLI inventory command")
+    if cli_commands is None:
+        cli_commands = extract_repo_cli_commands(repo)
+    if not inventory:
+        errors.append("CLI inventory is missing or empty")
+    if not cli_commands:
+        errors.append("CLI registration inventory is empty")
+    for name in sorted(cli_commands - inventory.keys()):
+        errors.append(f"CLI command missing from full inventory: {name}")
+    for name in sorted(inventory.keys() - cli_commands):
+        errors.append(f"inventory command has no CLI registration: {name}")
+
+    def inventory_has_route(command: str) -> bool:
+        parent, _, child = command.partition(" ")
+        heading = "args" if parent == "graph" else "subcommands"
+        block = re.search(rf"^    {heading}:[ \t]*$\n((?:^      [^\n]*\n?|^\n)*)",
+                          inventory.get(parent, ""), re.MULTILINE)
+        item = "operation" if parent == "graph" else child
+        if not block or not re.search(rf"^      - name: {re.escape(item)}[ \t]*$", block[1], re.MULTILINE):
+            return False
+        if parent != "graph":
+            return True
+        graph = strip_c_comments(source_text("tools/cli/cmd_graph.cpp", "graph dispatch", "tools/cli"),
+                                 keep_strings=True)
+        return child in re.findall(r'\bif\s*\(\s*op\s*==\s*"([\w-]+)"', graph)
+
+    mcp_source = strip_c_comments(source_text("tools/mcp/pulp_mcp.cpp", "MCP registration"),
+                                  keep_strings=True)
+    listing = re.search(r"^std::string pulp_mcp::server::tools_list_json\(\) \{\n(.*?)^\}",
+                        mcp_source, re.MULTILINE | re.DOTALL)
+
+    def check_mcp(mcp: object, projection: tuple[str, str | None]) -> None:
+        name, expected_operation = projection
+        fields(mcp, "mcp", "tool scope", "operation")
+        if mcp["tool"] != name:
+            raise ValueError(f"mcp.tool must be {name}")
+        descriptors = re.findall(rf'^\s*out\s*\+=\s*R"JSON\((\{{"name":"{name}".*\}}),\)JSON";',
+                                 listing[1] if listing else "", re.MULTILINE)
+        if len(descriptors) != 1:
+            raise ValueError(f"MCP tools/list descriptor {'ambiguous' if descriptors else 'missing'}: {name}")
+        schema = json.loads(descriptors[0], object_pairs_hook=unique_json_object)["inputSchema"]
+        properties = schema.get("properties", {}) if isinstance(schema, dict) else None
+        operation_schema = properties.get("operation", {}) if isinstance(properties, dict) else None
+        if not isinstance(operation_schema, dict) or schema.get("type") != "object":
+            raise ValueError(f"invalid MCP input schema: {name}")
+        operation = mcp.get("operation")
+        if "enum" in operation_schema:
+            enum = operation_schema["enum"]
+            if not isinstance(enum, list) or not enum or not all(map(nonblank, enum)):
+                raise ValueError(f"invalid MCP operation enum: {name}")
+            if not nonblank(operation):
+                raise ValueError("mcp.operation must be a non-blank string")
+            if operation not in enum:
+                raise ValueError(f"MCP operation not listed: {operation}")
+        elif "operation" in mcp:
+            raise ValueError(f"mcp.operation has no schema enum: {name}")
+        if operation != expected_operation:
+            raise ValueError(f"mcp.operation must be {expected_operation}")
+
+    for relative in sorted(expected & actual):
+        command, help_path, reference_path, projection = OFFLINE_ABILITIES[relative]
+        try:
+            ability = json.loads(source_text(f"docs/abilities/{relative}", "ability", "docs/abilities"),
+                                 object_pairs_hook=unique_json_object)
+            strings = "id summary command example" + (" mcp_reason" if projection is None else "")
+            fields(ability, "ability", strings, "intents help reference mcp control")
+            intents = ability.get("intents")
+            if not isinstance(intents, list) or not intents or not all(map(nonblank, intents)):
+                raise ValueError("ability.intents must be a non-empty list of non-blank strings")
+            if ability["command"] != command:
+                raise ValueError(f"ability.command must be {command}")
+            example = ability["example"]
+            if not example.startswith(f"pulp {command} "):
+                errors.append(f"{relative}: example does not call its command")
+            if not inventory_has_route(command):
+                errors.append(f"{relative}: command missing from CLI inventory: {command}")
+            help_row, reference = ability["help"], ability["reference"]
+            fields(help_row, "help", "path marker")
+            fields(reference, "reference", "path marker")
+            help_text = strip_c_comments(source_text(help_row["path"], "help", "tools/cli"), keep_strings=True)
+            reference_text = source_text(reference["path"], "reference", "docs/reference")
+            if help_row["path"] != help_path or reference["path"] != reference_path:
+                errors.append(f"{relative}: help.path and reference.path must match the ability table")
+            if help_row["marker"] not in help_text:
+                errors.append(f"{relative}: CLI help marker missing")
+            if reference["marker"] not in reference_text or example not in reference_text:
+                errors.append(f"{relative}: reference example or marker missing")
+            control = ability["control"]
+            fields(control, "control", other="operation_id reason")
+            if "operation_id" not in control or control["operation_id"] is not None:
+                errors.append(f"{relative}: offline file command cannot claim live control (expected null)")
+            elif not nonblank(control.get("reason")):
+                errors.append(f"{relative}: missing control ruling")
+            if projection is not None:
+                check_mcp(ability["mcp"], projection)
+            elif ability["mcp"] is not None:
+                raise ValueError("CLI-only ability requires mcp to be null")
+        except (AttributeError, KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:
+            errors.append(f"{relative}: {exc}")
+    return errors
 
 
 # ── Baseline ────────────────────────────────────────────────────────────
@@ -177,7 +348,7 @@ def load_baseline(path: Path) -> Baseline:
     """
     if not path.exists():
         return Baseline()
-    raw = json.loads(path.read_text())
+    raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"baseline must be a JSON object: {path}")
     cli_only = raw.get("cli_only", {}) or {}
@@ -400,6 +571,9 @@ def main(argv: list[str] | None = None) -> int:
     mcp_tools = extract_mcp_tools(mcp_source)
     baseline = load_baseline(baseline_path)
     diff = compute_diff(cli_commands, mcp_tools, baseline)
+    ability_errors = check_offline_abilities(repo, cli_commands)
+    if args.cli_source and not cli_commands:
+        ability_errors.append(f"selected CLI source missing or empty: {cli_source}")
 
     if args.json:
         payload = {
@@ -412,12 +586,19 @@ def main(argv: list[str] | None = None) -> int:
             "accepted_mcp_only": sorted(diff.accepted_mcp_only),
             "stale_cli_only_baseline": sorted(diff.stale_cli_only_baseline),
             "stale_mcp_only_baseline": sorted(diff.stale_mcp_only_baseline),
+            "ability_errors": ability_errors,
         }
         print(json.dumps(payload, indent=2))
     else:
         print(render_text(diff, color=not args.no_color, mode=args.mode))
+        for error in ability_errors:
+            print(f"ABILITY: {error}")
+        if ability_errors:
+            print("FAIL: offline ability coverage incomplete.")
+        else:
+            print("OK: offline ability coverage clean.")
 
-    if args.mode == "report" and diff.new_cli_only:
+    if args.mode == "report" and (diff.new_cli_only or ability_errors):
         return 1
     return 0
 

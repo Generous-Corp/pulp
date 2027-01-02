@@ -19,6 +19,8 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/audio/impulse_response.hpp": "Pulp::audio",
     "pulp/audio/format_registry.hpp": "Pulp::audio",
     "pulp/audio/audio_file.hpp": "Pulp::audio",
+    "pulp/audio/audio_facts.hpp": "Pulp::audio",
+    "pulp/audio/render_gate.hpp": "Pulp::audio",
     "pulp/signal/parametric_eq.hpp": "Pulp::signal",
     "pulp/signal/processing_switch_crossfade.hpp": "Pulp::signal",
     "pulp/signal/smoothed_value.hpp": "Pulp::signal",
@@ -195,6 +197,76 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # Public headers can leave the frozen legacy bucket only through one of these
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
+    {
+        "include": "pulp/audio/audio_facts.hpp",
+        "fingerprint": "sha256:1de396e5756f5684e5dc043cb423f27b148bf1a85d5231c49463eed2eb485c77",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Measures decoded audio offline for render validation.",
+    },
+    {
+        "include": "pulp/audio/render_gate.hpp",
+        "fingerprint": "sha256:d5f5aebaa6fdc168529e9227dd6e1f955574bdccecacb36acbd250653bae0162",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Evaluates render rules against an offline audio facts snapshot.",
+    },
+    {
+        "include": "pulp/signal/karplus_strong.hpp",
+        "fingerprint": "sha256:340dcafb3826fe82ac55b407367bc47591290f3bfeeb43803f143fda4746354c",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Existing physical string primitive; static and modulated delay taps account for read-before-write timing without replacing the lossless tuning allpass or damping filters.",
+    },
+    {
+        "include": "pulp/signal/drum/cymbal.hpp",
+        "fingerprint": "sha256:4f5077d5b460ca48112c127bc792b70a7250e0f7be8cb500b8ca02aee5511036",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Existing drum catalog comb voice; delay taps account for the read-before-write sample while retaining damping and excitation paths. No new authoring capability.",
+    },
+    {
+        "include": "pulp/signal/drum/snare.hpp",
+        "fingerprint": "sha256:adf7756a7d24551046732046a10a120d854574ca8facbdbebabbf97e43c44204",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Existing drum catalog voice implementation; zero layer levels clear their envelope while positive level updates preserve the current strike. No new authoring capability.",
+    },
+    {
+        "include": "pulp/audio/device.hpp",
+        "fingerprint": "sha256:8c5c6e35694dad1eb8687271ba52fb00d54e3fec2966fec9c369418e940824bd",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Audio device enumeration and callback contract used by standalone hosts. The callback carries an optional host time with a validity flag that stays false on devices without one; no separate installed agent capability.",
+    },
+    {
+        'include': 'pulp/signal/phase_vocoder.hpp',
+        'fingerprint': 'sha256:e286f2a279451d28f020d98a9d04c344305436bb62d1704ae8378e39fb9e7b81',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Offline mono FFT stretch and pitch primitive; allocating buffer transforms with finite phase history and exact bypass, not an installed agent capability.',
+    },
+    {
+        "include": "pulp/signal/tape_machine_components.hpp",
+        "fingerprint": "sha256:124473981fdd4bc990c6474cc5d1fc28a3d6edfa0d9ea79c933279d806d0d64e",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Tape processing components with prepared recursive state; finite audio history is preserved at the EQ input boundary.",
+    },
+    {
+        'include': 'pulp/signal/osc/wt_lofi.hpp',
+        'fingerprint': 'sha256:537c3b59e2d7cd5acc4c828150581aecf0c3bedafd47883a7b834bc7158ff3eb',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Low-level wavetable playback with caller-supplied tables and prepared reconstruction storage; no separate installed agent capability binding.',
+    },
+    {
+        'include': 'pulp/signal/pitched_feedback_delay.hpp',
+        'fingerprint': 'sha256:466619552673703a8ecb665c58b8efaaedc57f0920b4c093604ebe1ae9b15219',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Prepared feedback delay infrastructure with bounded ring storage and optional in-loop processing; no independent installed agent capability.',
+    },
     {'include': 'pulp/signal/character_delay/primitives.hpp', 'fingerprint': 'sha256:8f6d360cc5ff62363b96182a1bc32fec9f17dd16e6ebc2a2b6369285f94c8851', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Shared delay-loop filter and state primitives; inverse shelves preserve the forward cutoff clamp and invert the prewarped pole without changing sample loops.'},
     {'include': 'pulp/audio/sample_heritage_engine.hpp', 'fingerprint': 'sha256:be05157c7cc2d5d1d48f418e78f80350a96db7376e7ebf3996c359d8365487d1', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Prepared sampler heritage execution and fixed-capacity filter state; processing infrastructure behind the sampler rather than an independent authoring capability.'},
     {'include': 'pulp/audio/sample_heritage_voice_dsp.hpp', 'fingerprint': 'sha256:ce2acce9f6864255ae7d1c3734bd8f69d0e25b184e6eea42f94c39b4d0f3c623', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Typed per-voice heritage block execution with prepared coefficients and fixed filter storage; shared sampler processing infrastructure.'},
@@ -347,7 +419,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
 
     {'include': 'pulp/midi/synthesiser.hpp', 'fingerprint': 'sha256:2611124e14f31cf1481b9605e99d6bdff7c46fe751073ff1922b01e73e97522c', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Polyphonic voice allocator used by instrument processors; reviewed when panic() was added. Not a generator-facing capability.'},
     {'include': 'pulp/midi/panic.hpp', 'fingerprint': 'sha256:5de1b463081d7a2bb4c01c83886bc2b341d54b492c43259dace4a944b67e5495', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Pure MIDI 1.0 panic message generation and held-note offs used by processors and adapters; not a generator-facing capability.'},
-    {'include': 'pulp/audio/audio_device_manager.hpp', 'fingerprint': 'sha256:f6a0109662da123a56a199f8581b5a3d8160b1c44701a283ecb4665c5eabdb6b', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Application-level audio and MIDI device manager: persistence, enabled-input reconnection and hotplug policy used by hosts; not a generator-facing capability.'},
+    {'include': 'pulp/audio/audio_device_manager.hpp', 'fingerprint': 'sha256:affdc69a4cd096da5abe3cb8d74acc1f40b7cbcd65e2d6a9d0bc866821db36c1', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Application-level audio and MIDI device manager: persistence, enabled-input reconnection and hotplug policy used by hosts; not a generator-facing capability.'},
     {'include': 'pulp/audio/output_device_session.hpp', 'fingerprint': 'sha256:b1535a471e5e3531a8bacb5fa55ffb109190dda2f340982d143d6ee53aa878fa', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Host-side output device session: keeps one output device open on the system default or a named device across unplug and replug; application plumbing, not a generator-facing capability.'},
     {'include': 'pulp/audio/pcm_capabilities.hpp', 'fingerprint': 'sha256:d52260fa3447b8c4b48ca1a52e2113cf9c6a3b37b73f2ec0e7ebd43da78d6ed3', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Pure conversion of driver-reported PCM ranges into DeviceInfo lists for the ALSA backend; not a generator-facing capability.'},
     {'include': 'pulp/midi/keyboard_state.hpp', 'fingerprint': 'sha256:34651c7b16a73f0fcc14469e5652039d8350319f4907febad08db449fea8cc34', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Held-key tracker for on-screen keyboards; now also honours All Sound Off and All Notes Off. Not a generator-facing capability.'},
@@ -360,7 +432,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     {'include': 'pulp/midi/clock_chaser.hpp', 'fingerprint': 'sha256:dc0260f2c986ed8fe920a41d34cbf49d5568531a71d172eb0b2468ae79c5a523', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Allocation-free MIDI 1 realtime clock and UMP-System phase/tempo follower. It is a provider adapter over caller-owned transport state and telemetry, not an independent scheduler or generator-facing capability until graph integration is qualified.'},
 
     {'include': 'pulp/audio/live_dsp_telemetry.hpp', 'fingerprint': 'sha256:17577e193b6c51d5596fe6b556630a8c93732eb185eb7bb71e22c7bf988acfe5', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Coherent bounded diagnostic transport, not a generator DSP capability.'},
-    {'include': 'pulp/audio/sample_resource.hpp', 'fingerprint': 'sha256:4c733ef0cfae35564705ba3eea27f79c8c01d87600ba31a6c8d513fe0476a6a2', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Background sample decode service and snapshot handle; reviewed when a zero-frame decode became a load failure with a reason instead of an empty Loaded snapshot. Host infrastructure behind the sampler capabilities, not a generator-facing capability.'},
+    {'include': 'pulp/audio/sample_resource.hpp', 'fingerprint': 'sha256:81d06cdc3dc7db4ce3cde303a2697efccace098ffe9fafcfa81c6761f6b3c1ca', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Background decode and page publication infrastructure. Render reads pin one immutable window without shared ownership or reclamation; owning snapshots remain control-side. This changes no generator capability.'},
     {'include': 'pulp/audio/wav_decoder.hpp', 'fingerprint': 'sha256:be93cd6de97b8892c026130d0000e958895142b741b5f1c0ac03d1cd33aa119e', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Byte-span RIFF/WAVE inspector and decoder for import surfaces; reviewed when interpret_wav_format exposed the fmt interpretation for the layout report. Not a generator-facing capability.'},
     {'include': 'pulp/audio/audio_file_layout.hpp', 'fingerprint': 'sha256:49e06f8a361b5a0bfd310df5d23bc707ae4ad4243386430021ee3d7023c13912', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Developer-tool byte layout report over audio containers (regions, warnings, decoder verdict) behind `pulp audio inspect`; reads headers only. Not a generator-facing capability.'},
     {'include': 'pulp/audio/wave_layout.hpp', 'fingerprint': 'sha256:9edf0909ab697aadaba6dc8dbbbc70a164fa4ecc2e4af5cecfde6aef9ada02ed', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Dependency-free RIFF/WAVE chunk walk and acceptance policy (walk_wave_layout, decide_wave, canonical_wave_header) shared by every WAV reader and the layout report; no generator-facing capability.'},
@@ -760,12 +832,12 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/freeze_loop_sampler.hpp",
-        "fingerprint": "sha256:fa2406081bd7e78a0097eab797da14d2e1854cd0a6972cf6971728050b19348a",
+        "fingerprint": "sha256:7b307c26c0a03f7847bed57dd28dc72387a5af36787b1dc0ea96388cbcb33716",
         "disposition": "capability_support",
         "capability_keys": ["signal.beat-repeat-kernel"],
         "rationale": (
             "Single rolling dry-history and immutable exact-capture owner reused by the "
-            "beat-repeat kernel; legacy freeze and snapshot behavior remains source compatible."
+            "beat-repeat kernel; baked fades fit the selected loop length without changing the API."
         ),
     },
     {
@@ -849,7 +921,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             ),
         }
         for include, fingerprint in [
-            ("pulp/signal/character_delay/vintage.hpp", "sha256:b7a48feafacc26cd0329f97b7d898fbb8921dbb7e779498dc1eabd178ed2ab32"),
+            ("pulp/signal/character_delay/vintage.hpp", "sha256:68cc8e4e7563f6f63ffcf7f53da2f22d33b072c83670839cf5cb7e9970845d47"),
         ]
     ],
     *[
@@ -2231,6 +2303,37 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         "rationale": (
             "Character delay engine shared by delay effects. Input samples that are not finite "
             "enter the loop as silence; the header advertises no generator capability."
+        ),
+    },
+    {
+        "include": "pulp/signal/spatial/binaural_panner.hpp",
+        "fingerprint": "sha256:28ce1ddb0fb8215876553cc2314d07e13ecba5722aad8f02eebcfae04bfbd644",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Fixed-capacity binaural panner support for spatial rendering, with prepared delay "
+            "and filter state. It is a realtime DSP primitive and does not advertise a separate "
+            "installed agent capability."
+        ),
+    },
+    {
+        "include": "pulp/signal/spatial/hrtf.hpp",
+        "fingerprint": "sha256:43fb302e821efeb8ddc67dc1c1d6ac1da531fddcc60143913a342d10587b1727",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Compact HRTF data and computed spherical-head fallback used by the spatial panner. "
+            "This is fixed DSP support with no independent installed agent capability claim."
+        ),
+    },
+    {
+        "include": "pulp/signal/spatial/spatial_models.hpp",
+        "fingerprint": "sha256:efc68d46c43912f004eab62cb8fd612d231d680e381f41b47ace648304d81308",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Prepared distance, occlusion, Doppler and first-order room geometry models for the "
+            "spatial renderer. They are realtime support primitives without a separate capability."
         ),
     },
 ]

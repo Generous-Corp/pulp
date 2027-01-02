@@ -175,6 +175,7 @@ target_sources(pulp-view-audio PRIVATE
     # Pulp-kept waveform editor geometry; its only compiled consumer is the
     # waveform GPU primitives below.
     src/waveform_editor_primitives.cpp
+    audio/src/waveform_file_loader.cpp
     audio/src/eq_curve_view.cpp
     audio/src/graph_scale.cpp
     audio/src/widgets/visualizers.cpp

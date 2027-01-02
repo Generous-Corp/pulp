@@ -1,0 +1,11 @@
+{
+  "id": "audio.render-plugin-file",
+  "summary": "Render an explicit plug-in bundle offline to a WAV and report measured levels.",
+  "intents": ["render a plug-in to a file", "measure a plug-in output without an audio device"],
+  "command": "audio render",
+  "example": "pulp audio render --plugin My.clap --out /tmp/o.wav --duration-ms 500",
+  "help": {"path": "tools/cli/cmd_audio_render.cpp", "marker": "pulp audio render --plugin"},
+  "reference": {"path": "docs/reference/cli.md", "marker": "pulp audio render --plugin <bundle>"},
+  "mcp": {"tool": "pulp_audio_render", "scope": "Offline plug-in render. Supply out to keep the WAV; without it the temporary WAV is discarded."},
+  "control": {"operation_id": null, "reason": "The live-instance render/offline control accepts broker artifacts and an exact instance, not this file command or its plug-in path."}
+}

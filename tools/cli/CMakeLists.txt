@@ -115,6 +115,7 @@ add_executable(pulp-cli
     inspector_shipping_report.cpp
     cmd_bake.cpp
     cmd_graph.cpp
+    cmd_music.cpp
     cmd_graph_diff.cpp
     cmd_graph_probe.cpp
     cmd_graph_render.cpp
@@ -123,10 +124,12 @@ add_executable(pulp-cli
     cmd_validate.cpp
     cmd_sdk.cpp
     cmd_audio.cpp
+    cmd_audio_analyze.cpp
     cmd_bench.cpp
     cmd_bench_hash.cpp
     cmd_bench_parse.cpp
     audio_png_encoder.cpp
+    audio/audio_command_table.cpp
     cmd_audio_plugin_common.cpp
     cmd_audio_render.cpp
     cmd_audio_render_parse.cpp
@@ -305,6 +308,7 @@ pulp_cli_vellum_pin(pulp-cli _pulp_cli_vellum_version)
 target_compile_definitions(pulp-cli PRIVATE
     PULP_ENABLE_PROJECT_PACKAGE=$<BOOL:${PULP_ENABLE_PROJECT_PACKAGE}>
     PULP_ENABLE_DESIGN_IMPORT=$<BOOL:${_pulp_cli_design_import}>
+    PULP_CLI_GRAPH_STEM_TEST_HOOKS=$<BOOL:${PULP_BUILD_TESTS}>
     PULP_CLI_GPU_PROBE_TEST_FAULTS=$<BOOL:${PULP_BUILD_TESTS}>)
 if(TARGET pulp::inspect-client)
     target_link_libraries(pulp-cli PRIVATE pulp::inspect-client)
@@ -355,6 +359,7 @@ foreach(_cli_shellout_suite IN ITEMS
         pulp-test-cli-configure-defaults
         pulp-test-cli-designmd-subcommands
         pulp-test-cli-shellout
+        pulp-test-audio-command-table
         pulp-test-cli-overflow-shellout
         pulp-test-cli-graph-code-parity
         pulp-test-cli-create-shellout
@@ -799,6 +804,12 @@ if(PULP_BUILD_TESTS)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     set_tests_properties(cli-audio-help PROPERTIES
         PASS_REGULAR_EXPRESSION "pulp audio")
+
+    add_test(NAME cli-music-rules-check COMMAND "${CMAKE_COMMAND}"
+        "-DCLI=$<TARGET_FILE:pulp-cli>" "-DFIXTURE_DIR=${CMAKE_SOURCE_DIR}/test/fixtures/music"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_music_rules.cmake")
+    set_tests_properties(cli-music-rules-check PROPERTIES LABELS "cli;music"
+        PULP_SELECT_WITH_TARGETS "pulp-cli" REQUIRED_FILES "$<TARGET_FILE:pulp-cli>")
 
     add_test(NAME cli-audio-formats-json
         COMMAND pulp-cli audio formats --json)

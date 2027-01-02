@@ -278,6 +278,8 @@ bus matching or edit queuing in a backend is a review finding. The CLAP and
 VST3 slots are built this way; see `test_hosted_slot_process_request.cpp`,
 `test_clap_slot_process_fidelity.cpp`, and `test_vst3_slot_process_fidelity.cpp`.
 
+The CLAP and VST3 slots share the format adapters’ MIDI 1.0 velocity conversion.
+
 Those suites drive fake plugins. To check behavior from inside a real bundle,
 use the Pulp Host Probe fixture (`test/fixtures/host_probe`): it is built as a
 VST3 and a CLAP bundle, reports what its host delivered through read-only
@@ -348,6 +350,9 @@ factory lifetime, parameter metadata, automation, MIDI, and state patterns.
 VST3 / AU / LV2 also have real loaders, so treat CLAP as a reference for
 its ABI shape rather than as the only implemented backend. Patterns to mirror:
 
+- On Windows `dl_shim.hpp` also looks for a plug-in's own DLLs beside the
+  plug-in, which a plain `LoadLibrary` does not; a plug-in with a Vellum UI
+  brings several.
 - `dlopen(RTLD_LAZY | RTLD_LOCAL)`; on macOS resolve
   `<bundle>.clap/Contents/MacOS/<name>` before `dlopen`.
 - `dlsym("clap_entry")`; call `entry->init(path)` exactly once before
@@ -1734,6 +1739,12 @@ registry header. Use the family header that owns the DSP you are exposing:
   `forge_space_catalog.hpp`, `forge_synthesis_catalog.hpp`, and
   `forge_sequencing_catalog.hpp` for the remaining Round-2 families.
 
+Delay, Ping Pong, Filter, Gate, Reverb, Phaser, Filter CV and Delay CV treat
+non-finite signal samples as silence. Filter CV and Delay CV use zero
+modulation for non-finite CV samples. Delay, Delay CV and Ping Pong also
+replace non-finite feedback sums with silence before writing delay history.
+Check recovery past the prepared delay taps.
+
 The space catalog's GPU convolution route is an opt-in host realization, not a
 replacement for the CPU node.  Enable it with
 `PULP_HOST_ENABLE_GPU_CONVOLUTION=ON` only in a GPU/provider-configured SDK
@@ -2424,6 +2435,13 @@ connect_feedback / connect_automation`. Missing plugins surface in
 corresponding nodes are still created with null slots so connection ids stay
 stable. `GraphNode` has a `plugin_info` member that survives a failed slot
 load so re-saving an unresolved-plugin node preserves its identity.
+
+Write kept JSON with `runtime::json_text` / `json_quoted`
+(`pulp/runtime/json_text.hpp`), never `choc::json::toString`: CHOC writes through
+a stream that swallows `std::bad_alloc`, so a song saved while memory runs out
+came back with a piece missing and no error. The savers catch `std::bad_alloc`
+and return an empty document. `pulp-test-json-text` fails every memory request
+in turn; add a case there for a new saver.
 
 ### Plugin nodes resolve against known roots — `last_path` is a hint
 
@@ -3897,3 +3915,7 @@ LV2 sends `time:Position` only on a change, so `transport_needs_send` must count
 a moved bar start as one, and also a change between a host, counted and omitted
 `time:barBeat`; otherwise the plug-in keeps an old bar line. `bar_beat_source()`
 is the one place that decides which of the three a context gets.
+
+## Audit note
+
+Feedback history in `SignalGraph` is part of the audio-thread state. When a graph retains samples for a feedback edge, sanitize non-finite source samples before copying them into the retained history so a later finite block can recover.

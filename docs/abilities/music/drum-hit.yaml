@@ -1,0 +1,12 @@
+{
+  "id": "music.drum-hit",
+  "summary": "Render one synthesized drum hit to a mono float WAV.",
+  "intents": ["make one kick hit", "render a drum voice to a WAV"],
+  "command": "music drum hit",
+  "example": "pulp music drum hit --voice kick --tone 0.4 -o kick.wav",
+  "help": {"path": "tools/cli/cmd_music.cpp", "marker": "pulp music drum hit (--voice"},
+  "reference": {"path": "docs/reference/cli.md", "marker": "Render one synthesized drum hit to a mono 32-bit float WAV"},
+  "mcp": null,
+  "mcp_reason": "CLI-only file render; no drum-hit tool is listed or dispatched by MCP.",
+  "control": {"operation_id": null, "reason": "The synthesized hit writes a user-selected WAV and has no live-instance executor or grant."}
+}
