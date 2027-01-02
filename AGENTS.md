@@ -12,6 +12,22 @@ A review subagent runs read-only and returns a patch; an agent edits only worktr
 it created. Set `PULP_AGENT_OWNER` to your lane label so the pre-push ownership
 guard can refuse edits made in another agent's active worktree.
 
+## Code from outside contributors
+
+Before Daniel explicitly approves the exact outside source and revision, read its
+diff only. On any fleet Mac, do not fetch it into a worktree, check it out, build it,
+test it, cherry-pick it, apply its patches, or adopt it onto a Generous-Corp
+branch. This includes a Tart guest on a Mac and a branch created by one of our
+agents. A same-repository PR does not make outside-authored code trusted. Keep
+the original fork PR or other delivery ref as the review surface and mark the
+work `owner-decision`; see `.agents/skills/contrib-intake/SKILL.md`.
+
+An action made with Daniel's GitHub login is not proof of his yes: agents can
+also use that login. Record his direct answer and its exact source scope before
+moving to the normal path. A changed source revision needs a new answer. Until
+the hosted-only intake workflow and independent Mac admission guard are proven,
+no unapproved outside code is executed by an agent or CI on a fleet Mac.
+
 ## Public SDK ownership
 
 Follow the [SDK ownership checklist](docs/reference/sdk-public-surface.md)

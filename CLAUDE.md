@@ -2,6 +2,16 @@
 
 Start with the [code rules](docs/dev/code-rules.md). This file covers the remaining repository conventions.
 
+## Outside contributions
+
+Before Daniel approves the exact source and revision, read an outside
+contribution's diff only. Do not fetch it into a worktree, check it out, build
+or test it, cherry-pick or apply it, or adopt it onto an organization branch on
+any fleet Mac, including inside a Tart guest. An in-repository branch is not
+evidence of internal authorship. Follow `AGENTS.md` and
+`.agents/skills/contrib-intake/SKILL.md`;
+do not treat an action made with Daniel's shared GitHub login as his direct yes.
+
 ## Framework and SDK ownership
 
 Pulp is an MIT-licensed cross-platform audio plugin and application framework built on C++20, Swift on Apple, and Skia on Dawn. The released Apple Silicon SDK uses Vellum. Other platforms use the in-tree view layer. See “Choosing a UI stack” and `VISION.md`.
