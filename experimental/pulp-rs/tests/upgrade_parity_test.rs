@@ -173,11 +173,8 @@ fn upgrade_install_dry_run_plants_pending_marker() {
 fn cached_install(target: &str, allowed: bool) {
     let home = tempfile::tempdir().unwrap();
     let cache = home.path().join("update-cache.json");
-    let entry = pulp_rs::update::CacheEntry {
-        latest_version: target.into(),
-        last_check_epoch_sec: pulp_rs::update::now_epoch_sec(),
-        ..Default::default()
-    };
+    let entry = pulp_rs::update::CacheEntry { latest_version: target.into(),
+        last_check_epoch_sec: pulp_rs::update::now_epoch_sec(), ..Default::default() };
     pulp_rs::update::write_cache(&cache, &entry).unwrap();
     let before = fs::read(&cache).unwrap();
     let output = assert_cmd::Command::cargo_bin("pulp")
@@ -189,11 +186,7 @@ fn cached_install(target: &str, allowed: bool) {
         .env("PULP_UPGRADE_INSTALL_DRY_RUN", "1")
         .output()
         .expect("run pulp-rs");
-    assert_eq!(
-        output.status.code(),
-        Some(i32::from(!allowed)),
-        "{output:?}"
-    );
+    assert_eq!(output.status.code(), Some(i32::from(!allowed)), "{output:?}");
     assert_eq!(home.path().join("pending-upgrade").exists(), allowed);
     assert_eq!(fs::read(&cache).unwrap(), before);
 }

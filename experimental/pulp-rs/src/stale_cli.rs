@@ -689,12 +689,8 @@ mod tests {
             ("vv1.2.3", "", "invalid sdk_version"),
             ("", "bad", "invalid cli_min_version"),
         ] {
-            let project = GuardedProject {
-                root: PathBuf::from("fixture"),
-                standalone: true,
-                sdk: v(sdk),
-                cli_min: v(minimum),
-            };
+            let project = GuardedProject { root: PathBuf::from("fixture"), standalone: true,
+                sdk: v(sdk), cli_min: v(minimum) };
             let Verdict::Refuse(message) = decide(&inputs(&args, &cli, &project)) else {
                 panic!("expected refusal for {sdk:?} and {minimum:?}");
             };

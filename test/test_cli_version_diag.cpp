@@ -75,7 +75,8 @@ TEST_CASE("parse_semver marks non-triple strings non-comparable",
     // Untagged / dev builds must be flagged non-comparable so skew
     // analysis silently skips them — this is the "untagged builds
     // are silently skipped" rule from the design doc.
-    for (auto s : {"0.24.0-dev", "main", "", "abcd", "1.2", "1.2.3.4", "01.2.3"}) {
+    for (auto s : {"0.24.0-dev", "main", "", "abcd", "1.2", "1.2.3.4", "01.2.3", "4294967296.0.0",
+                   "0.4294967296.0", "0.0.4294967296"}) {
         auto v = parse_semver(s);
         REQUIRE_FALSE(v.comparable);
     }
@@ -791,10 +792,6 @@ TEST_CASE("render_report_json escapes strings and control characters",
 }
 
 TEST_CASE("prefixed pins keep raw JSON and display one prefix", "[cli][version-diag]") {
-    for (const auto* pin : {"4294967296.0.0", "0.4294967296.0", "0.0.4294967296"}) {
-        CHECK_NOTHROW(parse_semver(pin));
-        CHECK_FALSE(parse_semver(pin).comparable);
-    }
     VersionReport report;
     report.cli = parse_semver("v1.0.0");
     report.project_sdk = parse_semver("V99.3.0");

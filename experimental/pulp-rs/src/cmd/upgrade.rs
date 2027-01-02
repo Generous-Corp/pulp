@@ -937,10 +937,8 @@ mod tests {
         let (_home, _g) = isolated_env();
         let bad = parse_args(&["--from".into(), "vv1.2.3".into(), "--to".into(), "1.2.4".into()]);
         assert!(run_with(&bad, &OkFetcher::new("1.2.4", ""), &mut Vec::new()).is_err());
-        for (flag, expected) in [
-            ("--notes", "Migration notes for v1.2.3 -> v1.2.4"),
-            ("--check-only", "Installed: v1.2.3"),
-        ] {
+        for (flag, expected) in [("--notes", "Migration notes for v1.2.3 -> v1.2.4"),
+            ("--check-only", "Installed: v1.2.3")] {
             let args = ["--from", "V1.2.3", "--to", "v1.2.4", flag].map(String::from);
             let args = parse_args(&args);
             let mut out = Vec::new();
@@ -986,11 +984,7 @@ mod tests {
         assert_eq!(report["is_newer"], false);
         assert!(!home.path().join("pending-upgrade").exists());
 
-        let install = UpgradeArgs {
-            install: true,
-            force_refresh: true,
-            ..Default::default()
-        };
+        let install = UpgradeArgs { install: true, force_refresh: true, ..Default::default() };
         for (running, target, refuse) in [
             ("v1.311.0-rc.1", "V1.310.0", true),
             ("1.311.0-rc.1", "1.311.0", false),
@@ -1060,6 +1054,7 @@ mod tests {
         let script = |prefix: &str, value: &str| {
             format!("#!/bin/sh\n: > \"$0.ran\"\necho '{prefix}{value}'\n")
         };
+        // A different launcher can appear during the fetch.
         struct Replacing<'a>(&'a str, &'a std::path::Path, &'a str);
         impl Fetcher for Replacing<'_> {
             fn fetch_latest_release(&self, repo: &str) -> Result<update::FetchResult> {
@@ -1067,7 +1062,6 @@ mod tests {
                 OkFetcher::new(self.0, "").fetch_latest_release(repo)
             }
         }
-        // A destination other than the running version appears during the fetch.
         for (target, pin, destination, complete, refuse) in [
             ("0.0.0", false, running, true, protect),
             (newer.as_str(), false, running, true, false),
@@ -1100,15 +1094,11 @@ mod tests {
             let old = update::CacheEntry { latest_version: "99999.0.0-rc.1".into(), ..Default::default() };
             update::write_cache(&path, &old).unwrap();
             let before = fs::read(&path).unwrap();
-            let args = UpgradeArgs {
-                install: true,
-                from_override: Some("0.0.0".into()),
-                to_override: pin.then(|| target.to_owned()),
-                ..Default::default()
-            };
+            let args = UpgradeArgs { install: true, from_override: Some("0.0.0".into()),
+                to_override: pin.then(|| target.to_owned()), ..Default::default() };
             let launcher = home.path().join("pulp");
-            let replacement = script("", destination);
-            let fetcher = Replacing(target, &launcher, &replacement);
+            let changed = script("", destination);
+            let fetcher = Replacing(target, &launcher, &changed);
             let result = install_at(&args, &fetcher, &mut Vec::new(), Some(launcher.clone()));
             assert_eq!(result.is_err(), refuse, "{target} {destination} {result:?}");
             if refuse {

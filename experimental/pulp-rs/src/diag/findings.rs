@@ -273,12 +273,8 @@ mod tests {
     fn all_five_version_warnings_distinguish_a_check_from_an_install() {
         let cli = sv("1.0.0");
         let newer = sv("1.1.0");
-        let projects = [ProjectEntry {
-            name: "Test".to_owned(),
-            sdk: sv("1.2.0"),
-            cli_min: sv("1.3.0"),
-            ..Default::default()
-        }];
+        let projects = [ProjectEntry { name: "Test".to_owned(), sdk: sv("1.2.0"),
+            cli_min: sv("1.3.0"), ..Default::default() }];
         let input = Inputs {
             cli: &cli,
             plugin_min_cli: &newer,
@@ -291,20 +287,11 @@ mod tests {
         for finding in findings {
             assert_eq!(finding.severity, Severity::Warn);
             assert!(!finding.message.contains("`pulp upgrade --install`"));
-            assert!(finding.message.ends_with(concat!(
-                " — check with `pulp upgrade --check-only`. ",
-                "If it shows a newer release that meets all listed version requirements, ",
-                "use that version for X.Y.Z in `pulp upgrade --install --to X.Y.Z` ",
-                "with the Rust launcher."
-            )));
+            assert!(finding.message.ends_with(UPGRADE_ADVICE));
         }
 
         let untagged = sv("1.0.0-dev");
-        assert!(analyze(&Inputs {
-            cli: &untagged,
-            ..input
-        })
-        .is_empty());
+        assert!(analyze(&Inputs { cli: &untagged, ..input }).is_empty());
     }
 
     #[test]
