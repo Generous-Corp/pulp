@@ -11,8 +11,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <limits>
 #include <numbers>
+#include <system_error>
 #if !defined(_WIN32)
 #include <sys/stat.h>
 #endif
@@ -227,19 +229,47 @@ TEST_CASE("audio analyze JSON safely represents file bytes and refuses special i
     require_migrated_cli();
 #if !defined(_WIN32)
     const auto original = write_analysis_fixture();
-    const auto named = original.parent_path() /
-                       (std::string("analyze-") + '\a' + static_cast<char>(0xff) + ".wav");
+    const auto named = original.parent_path() / (original.stem().string() + '\a' + ".wav");
     fs::rename(original, named);
     const auto success = run_migrated_cli({"audio", "analyze", named.string(), "--json"});
     REQUIRE(success.exit_code == 0);
     const auto report = choc::json::parse(success.stdout_output);
-    CHECK(report["input"].getString().find("<0x07><0xff>") != std::string::npos);
+    CHECK(report["input"].getString().find("<0x07>") != std::string::npos);
     fs::remove(named);
     const auto missing = run_migrated_cli({"audio", "analyze", named.string(), "--json"});
     REQUIRE(missing.exit_code == 2);
     const auto missing_report = choc::json::parse(missing.stdout_output);
-    CHECK(missing_report["input"].getString().find("<0xff>") != std::string::npos);
+    CHECK(missing_report["input"].getString().find("<0x07>") != std::string::npos);
 
+    const auto raw_original = write_analysis_fixture();
+    const auto raw_named = raw_original.parent_path() /
+                           (raw_original.stem().string() + static_cast<char>(0xff) + ".wav");
+    std::error_code rename_error;
+    fs::rename(raw_original, raw_named, rename_error);
+    if (rename_error) {
+        std::cout << "A3_RAW_FILENAME_REFUSED: " << rename_error.message() << '\n';
+        fs::remove(raw_original);
+        REQUIRE(rename_error == std::errc::illegal_byte_sequence);
+    } else {
+        std::cout << "A3_RAW_FILENAME_ACCEPTED\n";
+        const auto raw_success =
+            run_migrated_cli({"audio", "analyze", raw_named.string(), "--json"});
+        REQUIRE(raw_success.exit_code == 0);
+        const auto raw_report = choc::json::parse(raw_success.stdout_output);
+        CHECK(raw_report["input"].getString().find("<0xff>") != std::string::npos);
+        fs::remove(raw_named);
+        const auto raw_missing =
+            run_migrated_cli({"audio", "analyze", raw_named.string(), "--json"});
+        REQUIRE(raw_missing.exit_code == 2);
+        const auto raw_missing_report = choc::json::parse(raw_missing.stdout_output);
+        CHECK(raw_missing_report["input"].getString().find("<0xff>") != std::string::npos);
+    }
+#endif
+}
+
+TEST_CASE("audio analyze refuses a FIFO without waiting", "[cli][shellout][audio-analyze]") {
+    require_migrated_cli();
+#if !defined(_WIN32)
     const auto fifo = unique_temp_dir("pulp-audio-analyze-fifo");
     REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
     const auto blocked = run_migrated_cli({"audio", "analyze", fifo.string(), "--json"}, 2000);
