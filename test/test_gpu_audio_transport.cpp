@@ -3724,7 +3724,7 @@ TEST_CASE("GPU session keeps lock and rotation in the same directory", "[gpu_ses
     CHECK(read_log(moved / "0.jsonl").ends_with("}\n"));
 }
 
-TEST_CASE("GPU session refuses readable files even when the writer owns them", "[gpu_session]") {
+TEST_CASE("GPU session skips readable slots and writes to a private slot", "[gpu_session]") {
     SessionHome home;
     HealthHarness h;
     GpuAudioSession log;
@@ -3732,7 +3732,11 @@ TEST_CASE("GPU session refuses readable files even when the writer owns them", "
     log.stop();
     const auto row = read_log(home.live);
     REQUIRE_FALSE(row.empty());
-    for (int i = 1; i < 8; ++i)
+    const auto usable = home.folder / "1.jsonl";
+    std::ofstream{usable};
+    REQUIRE(chmod(usable.c_str(), 0600) == 0);
+    fs::last_write_time(home.live, fs::last_write_time(usable) - std::chrono::hours(1));
+    for (int i = 2; i < 8; ++i)
         fs::create_directory(home.folder / (std::to_string(i) + ".jsonl.lock"));
     SECTION("group read") {
         REQUIRE(chmod(home.live.c_str(), 0640) == 0);
@@ -3759,6 +3763,7 @@ TEST_CASE("GPU session refuses readable files even when the writer owns them", "
     REQUIRE(log.start(h.transport, info));
     log.stop();
     CHECK(read_log(home.live) == row);
+    CHECK(read_log(usable).ends_with("}\n"));
 }
 
 TEST_CASE("GPU session reader preserves labels that share a directory key", "[gpu_session]") {

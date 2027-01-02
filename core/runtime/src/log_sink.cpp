@@ -498,6 +498,10 @@ bool FileLogSink::write_line(std::string_view record) const {
     std::string line(record);
     line += '\n';
     std::lock_guard guard(impl_->mutex);
+    if (impl_->fd < 0 && !impl_->open_file_locked(nullptr)) {
+        ++impl_->dropped;
+        return false;
+    }
     const auto room = impl_->options.max_file_bytes - line.size();
     if (impl_->size > room)
         impl_->rotate_locked();

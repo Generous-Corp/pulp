@@ -76,7 +76,6 @@ struct Log {
                                   O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600)};
             if (runtime::FileLogSink::private_descriptor(candidate.fd, false) &&
                 !flock(candidate.fd, LOCK_EX | LOCK_NB)) {
-                std::swap(lock.fd, candidate.fd);
 #if PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS
                 session_lock_probe();
 #endif
@@ -85,7 +84,10 @@ struct Log {
                                                                       .file_name = name,
                                                                       .max_file_bytes = 256 * 1024,
                                                                       .max_files = 2});
-                return output.has_value();
+                if (output) {
+                    std::swap(lock.fd, candidate.fd);
+                    return true;
+                }
             }
         }
         return false;
