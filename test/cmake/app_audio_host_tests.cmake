@@ -717,6 +717,18 @@ target_link_libraries(pulp-test-cli-audio-inspect PRIVATE pulp::audio pulp::plat
 pulp_bind_cli_shellout_target(pulp-test-cli-audio-inspect)
 catch_discover_tests(pulp-test-cli-audio-inspect)
 
+if(NOT ANDROID AND NOT IOS AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
+    add_executable(pulp-test-cli-audio-analyze test_cli_audio_analyze.cpp)
+    target_link_libraries(pulp-test-cli-audio-analyze PRIVATE
+        pulp::audio pulp::platform Catch2::Catch2WithMain)
+    target_compile_definitions(pulp-test-cli-audio-analyze PRIVATE
+        PULP_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+    pulp_bind_cli_shellout_target(pulp-test-cli-audio-analyze)
+    pulp_test_spawns(pulp-test-cli-audio-analyze pulp-cli)
+    pulp_test_data(pulp-test-cli-audio-analyze NO_DEFINE PATHS docs/status/cli-commands.yaml)
+    catch_discover_tests(pulp-test-cli-audio-analyze)
+endif()
+
 add_executable(pulp-test-cli-audio-compare test_cli_audio_compare.cpp)
 target_link_libraries(pulp-test-cli-audio-compare PRIVATE pulp::platform Catch2::Catch2WithMain)
 pulp_bind_cli_shellout_target(pulp-test-cli-audio-compare)
