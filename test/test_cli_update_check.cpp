@@ -677,3 +677,8 @@ TEST_CASE("banner_shown_for_version gates banner reprint",
     cache.latest_version = "0.29.0";
     REQUIRE(should_show("0.27.0"));
 }
+
+TEST_CASE("release feed validates the entire tag before caching", "[cli][update-check]") {
+    CHECK(uc::parse_release_response(R"({"tag_name":"V1.312.0"})").latest_version == "1.312.0");
+    CHECK_FALSE(uc::parse_release_response(R"({"tag_name":"vv1.312.0"})").ok);
+}

@@ -3656,7 +3656,8 @@ JSON and delegates the text report to the native CLI. Check the five
 `parity_test` fixtures when updating the advice. The report never upgrades
 tools. A mismatch alone cannot identify a suitable release. Only suggest
 `--install --to X.Y.Z` with the Rust launcher when `--check-only` identifies
-a newer version that meets the reported requirements.
+a newer version that meets the reported requirements. Compare release order
+including development versions in reports. The exemption applies during install.
 
 Gotchas:
 

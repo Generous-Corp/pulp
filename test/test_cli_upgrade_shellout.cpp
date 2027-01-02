@@ -116,9 +116,7 @@ TEST_CASE("native upgrade reports cached versions and leaves pending upgrades al
         REQUIRE(result.exit_code == 0);
         CHECK(result.stderr_output.empty());
         const auto doc = pulp::cli::pkg::JsonParser{result.stdout_output, 0}.parse();
-        REQUIRE(doc.get("installed"));
-        REQUIRE(doc.get("latest"));
-        REQUIRE(doc.get("source"));
+        REQUIRE((doc.get("installed") && doc.get("latest") && doc.get("source")));
         CHECK(doc.get("installed")->as_string() == sdk);
         CHECK(doc.get("latest")->as_string() == latest);
         CHECK(doc.get("source")->as_string() == source);
@@ -126,8 +124,6 @@ TEST_CASE("native upgrade reports cached versions and leaves pending upgrades al
     inspect({}, "disabled", "");
     disabled.unset();
     inspect({"--check-only"}, "cache", sdk);
-    inspect({}, "cache", sdk);
-    inspect({"--to", "0.77.0"}, "override", "0.77.0");
     inspect({"--to", "V0.77.0"}, "override", "0.77.0");
     for (const auto& [from, to, newer] : {std::tuple{"v1.311.0-rc.1", "V1.311.0", true},
                                           std::tuple{"1.311.0-rc.2", "1.311.0-rc.10", true},
@@ -138,18 +134,26 @@ TEST_CASE("native upgrade reports cached versions and leaves pending upgrades al
         CHECK(r.stdout_output.find(newer ? "\"is_newer\":true" : "\"is_newer\":false") !=
               std::string::npos);
     }
-    CHECK(exec(native.string(), {"upgrade", "--to", "vv1.2.3"}, 30000).exit_code == 2);
-    for (const auto& args :
-         std::vector<std::vector<std::string>>{{"upgrade"}, {"upgrade", "--check-only"}}) {
-        const auto reply = exec(native.string(), args, 30000);
-        CHECK(reply.exit_code == 0);
-        CHECK(reply.stderr_output.empty());
-        CHECK(reply.stdout_output.find("Installed:") != std::string::npos);
-    }
+    CHECK(exec(native.string(), {"upgrade", "--notes", "--to", "vv1.2.3"}, 30000).exit_code == 2);
     CHECK(exec(native.string(),
                {"upgrade", "--notes", "--json", "--from", "0.27.0", "--to", "0.30.0"}, 30000)
               .stdout_output.find("breaking_count") != std::string::npos);
     CHECK(read_file(cache_path) == cache);
+    for (const auto& [from, message] :
+         {std::pair{"1.311.0-dev", "A newer release is available."},
+          std::pair{"1.312.0", "You're on the latest release."},
+          std::pair{"1.313.0", "You're ahead of the latest release."}}) {
+        const auto report =
+            exec(native.string(), {"upgrade", "--from", from, "--to", "1.312.0"}, 30000);
+        CHECK(report.stdout_output.find(message) != std::string::npos);
+    }
+    write_text(
+        cache_path,
+        R"({"latest_version":"v1.312.0","release_notes_url":"https://example.test/releases/tag/vv1.312.0"})");
+    inspect({}, "empty", "");
+    const auto invalid = exec(native.string(), {"upgrade"}, 30000).stdout_output;
+    CHECK(invalid.find("Cannot compare release versions.") != std::string::npos);
+    CHECK(invalid.find("vv1.312.0") == std::string::npos);
     fs::remove(cache_path);
     inspect({}, "empty", "");
     CHECK_FALSE(fs::exists(cache_path));

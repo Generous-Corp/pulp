@@ -3699,10 +3699,11 @@ A release launcher can repair its own version but requires `--to X.Y.Z` for
 an older one, even with `--from` (only a running `-dev` launcher skips this check).
 
 Release checks and installs use SemVer precedence, including release candidates.
-Release tags and `--to` accept at most one `v` or `V` prefix. Invalid targets
-are refused before use. An unknown launcher version requires an explicit `--to`.
+Release tags and explicit targets accept one optional `v` or `V` prefix.
+Notes validate both versions. An unknown launcher version requires an explicit `--to`.
 Only the running launcher's `-dev` identity exempts it from downgrade protection.
-The launcher checks the destination again while holding its install reservation.
+The launcher checks the destination type before probing it under its upgrade reservation.
+The installer scripts use a separate reservation.
 A failed install preserves the update cache; check-only still caches a valid discovery.
 
 ```bash

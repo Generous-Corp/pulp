@@ -98,7 +98,16 @@ pub fn read_cache(path: &Path) -> Result<Option<CacheEntry>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(CliError::io(path.to_path_buf(), e)),
     };
-    let entry: CacheEntry = serde_json::from_str(&body).unwrap_or_default();
+    let mut entry: CacheEntry = serde_json::from_str(&body).unwrap_or_default();
+    let tag = entry.release_notes_url.rsplit_once("/releases/tag/");
+    let valid_url = tag.map_or(true, |(_, tag)| release_version(tag).is_ok());
+    match release_version(&entry.latest_version).ok().filter(|_| valid_url) {
+        Some(version) => entry.latest_version = version.to_string(),
+        None => {
+            entry.latest_version.clear();
+            entry.release_notes_url.clear();
+        }
+    }
     Ok(Some(entry))
 }
 
@@ -277,13 +286,6 @@ pub fn parse_release_response(body: &str) -> Result<FetchResult> {
 pub(crate) fn release_version(tag: &str) -> Result<semver::Version> {
     semver::Version::parse(tag.strip_prefix(['v', 'V']).unwrap_or(tag))
         .map_err(|_| CliError::Other(format!("invalid release version: {tag:?} (expected X.Y.Z)")))
-}
-
-pub(crate) fn release_is_newer(installed: &str, latest: &str) -> bool {
-    match (release_version(installed), release_version(latest)) {
-        (Ok(a), Ok(b)) => a.pre.as_str() != "dev" && b.cmp_precedence(&a).is_gt(),
-        _ => false,
-    }
 }
 
 /// Merge a [`FetchResult`] into `previous`.

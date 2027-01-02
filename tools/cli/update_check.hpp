@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace pulp::cli::update_check {
 
@@ -183,6 +184,9 @@ struct Fetcher {
 // Invoke-WebRequest on Windows. Parses tag_name + html_url from the
 // JSON body with a regex scan (same strategy as version_diag's
 // plugin.json reader — no JSON dep).
+std::optional<std::vector<std::string>> release_parts(std::string& version);
+FetchResult parse_release_response(const std::string& body);
+
 struct GitHubReleasesFetcher : Fetcher {
     FetchResult fetch_latest_release(const std::string& owner_repo) override;
 };

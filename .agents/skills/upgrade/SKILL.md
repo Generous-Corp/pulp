@@ -279,6 +279,7 @@ source of truth.
    Without an explicit target, `pulp upgrade` and `pulp upgrade --install`
    refresh release information immediately. `pulp upgrade --check-only` can
    use a recent cache. A stale or missing cache can trigger a lookup.
+   Release comparisons include development versions.
 
    When `PULP_UPDATE_CHECK_DISABLED=1`, the Rust launcher skips the
    installation and reports `source: disabled` in JSON. An exit status of
