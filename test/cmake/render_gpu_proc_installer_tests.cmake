@@ -14,9 +14,9 @@
     # test case per process: the first GPU object seals the policy.
     # On Vellum's provider library the device layer has already registered the
     # provider's bootstrap when the test starts; the host's installer, registered
-    # after it, must still decide.
+    # after it, must still decide. Only a build with gpu-runtime uses that library.
     set(_pulp_host_policy_defs "")
-    if(PULP_UI_FROM_VELLUM_IN_TREE)
+    if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
         list(APPEND _pulp_host_policy_defs PULP_TEST_DAWN_FROM_PROVIDER=1)
     endif()
     pulp_add_test_suite(pulp-test-gpu-proc-installer-host-policy
