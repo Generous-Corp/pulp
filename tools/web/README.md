@@ -23,3 +23,13 @@ fail closed until a build owner records an explicit measured allowance.
   }
 }
 ```
+
+The WAM browser glue has one canonical source under
+`core/format/src/wasm/`. Check the generated player copy with:
+
+```sh
+python3 tools/web/sync_glue.py
+```
+
+Regenerate it after a source change with `--write`; CI should run the check
+without `--write` so an accidental hand edit fails closed.

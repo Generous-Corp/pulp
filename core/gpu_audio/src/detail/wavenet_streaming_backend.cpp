@@ -3,6 +3,7 @@
 #include "a2_running_facts.hpp"
 #include "a2_streaming_backend.hpp"
 #include "callback_deadline.hpp"
+#include "session_arrivals.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -224,6 +225,10 @@ bool WaveNetStreamingBackend::receive(StreamingTerminal& terminal) noexcept {
     auto& slot = slots_[head_];
     if (slot.completed_mask != all_channels_mask_)
         return false;
+#if PULP_GPU_AUDIO_SESSIONS
+    if (slot.late && !slot.failed && slot.stamp.epoch == epoch_ && SessionArrivals::active)
+        SessionArrivals::active->reject_neural();
+#endif
     terminal.stamp = slot.stamp;
     // A failure caused by a lost device is reported as the loss.
     if (slot.failed)
@@ -341,6 +346,28 @@ A2StreamingBackend::running_target(const GpuA2SessionAccess::Identity* gpu) cons
 
 A2Refusal A2StreamingBackend::calibration_refusal(std::uint32_t lead_blocks,
                                                   const GpuA2SessionAccess::Identity* gpu) {
+    const auto cause = record_refusal(lead_blocks, gpu);
+    calibrated_ = cause == A2Refusal::None;
+    if (calibrated_ || !config_.allow_uncalibrated)
+        return cause;
+    // Consent replaces only the evidence. Shared memory and a real deadline for
+    // each block are still required.
+    if (gpu != nullptr && !gpu->imported_memory)
+        return A2Refusal::ProviderUnavailable;
+    // A check without a device may have set the budget of a record that the
+    // opened device then failed.
+    needed_ns_ = 0;
+    const auto& host = config_.host;
+    const auto time = least_delivery_time_ns(host.min_callback_gap_ns, host.max_blocks_per_callback,
+                                             lead_blocks, steady_host(lead_blocks));
+    if (time == 0)
+        return A2Refusal::NoCallbackTiming;
+    // One nanosecond stands for a promise that leaves no time at all.
+    return time == 1 ? A2Refusal::DeadlineTooTight : A2Refusal::None;
+}
+
+A2Refusal A2StreamingBackend::record_refusal(std::uint32_t lead_blocks,
+                                             const GpuA2SessionAccess::Identity* gpu) {
     const auto& [calibration, unread] = config_.calibration;
     if (!calibration || !calibration->record || unread != A2Refusal::None)
         return unread == A2Refusal::None ? A2Refusal::NoRecord : unread;
@@ -373,6 +400,7 @@ bool A2StreamingBackend::prepare(const StreamingPrepareContext& context) noexcep
         return false;
     refusal_.store(A2Refusal::None, std::memory_order_release);
     needed_ns_ = 0;
+    calibrated_ = false;
     if (!valid_streaming_prepare_context(context) || config_.model_id.empty() ||
         config_.architecture.empty() || config_.model_version.empty() ||
         config_.artifact_sha256.empty() || context.spec->model_id != config_.model_id ||
@@ -516,6 +544,10 @@ std::size_t A2StreamingBackend::service_until(std::uint64_t deadline_ns) noexcep
             // The session compares with the time this service began, so look at
             // the clock again. A2 needs every block in order, so one late block
             // ends GPU delivery, also of the blocks already on their way.
+#if PULP_GPU_AUDIO_SESSIONS
+            if (SessionArrivals::active)
+                SessionArrivals::active->reject_neural();
+#endif
             refuse_running(A2Refusal::DeadlineMissed);
             slot->disposition = StreamingBackendTerminalDisposition::ProviderFailed;
         } else {

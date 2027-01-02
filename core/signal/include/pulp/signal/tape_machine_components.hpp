@@ -414,6 +414,7 @@ public:
     }
 
     double process(double x) noexcept {
+        x = std::isfinite(x) ? x : 0.0;
         const double y = b0_ * x + b1_ * x1_ - a1_ * y1_;
         x1_ = x;
         y1_ = snap_to_zero(y);

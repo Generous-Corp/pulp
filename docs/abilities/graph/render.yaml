@@ -1,0 +1,11 @@
+{
+  "id": "graph.render-file",
+  "summary": "Render a saved graph offline from a supplied WAV to a float WAV.",
+  "intents": ["render a saved graph to a file", "check a graph with WAV input"],
+  "command": "graph render",
+  "example": "pulp graph render FILE --input INPUT.wav --output OUTPUT.wav --json",
+  "help": {"path": "tools/cli/cmd_graph.cpp", "marker": "render: --input file.wav"},
+  "reference": {"path": "docs/reference/cli.md", "marker": "file writing stays in the CLI"},
+  "mcp": {"tool": "pulp_graph", "operation": "render", "scope": "Read-only graph render result; the CLI owns output WAV publication."},
+  "control": {"operation_id": null, "reason": "Offline saved-graph rendering is not the live-instance graph/file.reload or render/offline broker operation."}
+}

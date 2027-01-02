@@ -16,6 +16,12 @@ requires:
 
 ## Windows installer recovery
 
+Check `Get-Command pulp -All` after an install. A script, alias, function
+or another launcher can take precedence. Use the quoted PowerShell command
+printed by the installer. Keep the leading `&`. Check the client's
+`PULP_MCP_BINARY` separately. Set `PULP_NO_MODIFY_PATH=1` before running
+the installer to leave PATH and both MCP settings alone.
+
 Close running tools. For `install.ps1`, choose a local NTFS directory that
 allows `fsutil file queryFileID`. A refused release needs the complete
 archive and working dependencies. If recovery stops, keep `.pulp-install`.
@@ -57,19 +63,28 @@ Check which installation and project the user wants to change.
 | Claude plugin | `.claude-plugin/plugin.json` | `/plugin install pulp` in Claude Code |
 | Shipyard pin | `tools/install-shipyard.sh` | Dependency Update Workflow (out of scope) |
 
-Check for a nonempty `PULP_USE_CPP` first. It sends even an absolute
-launcher path to C++. With that override or an unknown launcher, use
-`pulp upgrade --check-only` and stop before making changes. The response can
-be cached text. Older native commands may install even with `--json`.
-Keep explicit overrides intact. Confirm the Rust launcher has `--install`
-in its upgrade help and that rollback is inactive before using the Rust
-commands below.
+The current Rust launcher handles `upgrade` even when `PULP_USE_CPP` is
+set. Keep that override intact. If the version is unknown, use
+`pulp upgrade --check-only` and stop. Some older engines install with
+`--json` alone. Confirm the launcher's `upgrade --help` describes
+`--install` and `.pulp-upgrade.lock` before installing.
+
+Use a current `pulp-cpp upgrade --check-only --json` for a local cache
+check. Inspect `source` for empty or disabled checks. A direct
+`pulp-cpp upgrade --install` exits 2 without changing files. If the
+launcher cannot start, use the installer for the engine’s directory.
+Supply the absolute directory yourself if the engine cannot identify it.
 
 The installed Rust launcher checks for a release when you run `pulp upgrade`.
 For a chosen release, use `pulp upgrade --install --to X.Y.Z`. The Rust
 launcher accepts `--no-color` before or after the command. A positional
 version or empty `--to` exits 2. Use the absolute path to the intended
-installation after resolving any symlinks. Run one updater at a time.
+installation after resolving any symlinks. The Rust launcher verifies
+the incoming tools, reserves the original installation, then publishes
+the files. A missing or mismatched current tool stops replacement.
+Run one updater at a time. If `.pulp-upgrade.lock` remains, confirm no
+updater is active. Keep the backups, inspect the installation and remove
+only the empty lock directory before retrying.
 Compare `pulp --version`, `pulp-cpp version` and `pulp-mcp --version`
 in that directory. Restart MCP. If the launcher is missing
 or cannot start, rerun the installer. Where PATH selects an older copy,
@@ -77,9 +92,8 @@ use both tools by absolute path from the intended installation.
 
 ## Release archives are verified against `SHA256SUMS` before extraction
 
-Both upgrade paths (Rust `install.rs`, which the shipped `pulp` runs, and
-C++ `cmd_upgrade.cpp` for pre-cutover CLIs) and `pulp sdk install`
-(`cli_sdk.cpp`) fetch the release's `SHA256SUMS` beside the archive and
+The Rust launcher (`install.rs`) and `pulp sdk install` (`cli_sdk.cpp`)
+fetch the release's `SHA256SUMS` beside the archive and
 refuse to run `tar` unless the archive's digest equals its manifest entry
 (exact basename match, no substring). Expect `Verified SHA-256: <digest>`
 on success. Refusals name the expected and observed digests, or say the
@@ -179,6 +193,12 @@ directly to the process API. In Rust, use `install::tar_program()`. To upgrade
 a Rust CLI that predates this fix, run `pulp upgrade --install` from PowerShell.
 
 ### Shell installer on macOS and Linux
+
+Use `--dir "/absolute/path"` to choose a directory. An empty `--dir=`
+stops installation. If PATH selects another program, use the quoted
+launcher in the output. Preserve a separate `PULP_MCP_BINARY` selection
+until the client owner chooses a server. Set `PULP_NO_MODIFY_PATH=1` to
+leave shell profiles intact.
 
 For current releases the shell installer checks `pulp`, `pulp-cpp` and `pulp-mcp`
 before replacing any of them. Retry a refused archive with the complete

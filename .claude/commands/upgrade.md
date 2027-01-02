@@ -26,12 +26,12 @@ resolving any symlinks. Use this directory for both executables, even if
 PATH selects another installation. If the launcher is missing or cannot
 start, rerun the installer before continuing.
 
-Check for a nonempty `PULP_USE_CPP`, which can send even an absolute path
-to C++. Confirm that the intended Rust launcher's `upgrade --help` shows
-the explicit install flag. If rollback is active or the launcher is
-uncertain, use only `"$BIN/pulp" upgrade --check-only`, then stop. It can
-return cached text. Preserve the override. An older native command can
-install with `--json` alone.
+The current Rust launcher handles `upgrade` even with `PULP_USE_CPP` set.
+Preserve that setting. If the CLI is unknown, use only
+`"$BIN/pulp" upgrade --check-only` and stop. An older engine can install
+with `--json` alone. Verify that `"$BIN/pulp" upgrade --help` shows
+`--install` and `.pulp-upgrade.lock`. A current `pulp-cpp` checks only the
+local cache and refuses `--install` with exit 2.
 
 With the Rust launcher, use `--install --to X.Y.Z` to select a version.
 A positional version or empty `--to` exits 2. You can add `--no-color`
@@ -147,7 +147,9 @@ approval of the latest release, use the same launcher as in step 2.
 "$BIN/pulp" doctor --versions --json
 ```
 
-Stop on a failed upgrade. Check that the reported version matches the
+Stop on a failed upgrade. If a required tool failed verification, obtain
+a complete release for this host before retrying. Run one updater at a
+time. Check that the reported version matches the
 requested one, then restart any running MCP server. SDK installation and
 project pinning are separate actions. Before changing the project, verify
 that the sibling `"$BIN/pulp-cpp" version` also reports the target release.

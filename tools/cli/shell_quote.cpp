@@ -58,3 +58,15 @@ std::string shell_quote(const std::string& s) {
 std::string shell_quote(const std::filesystem::path& p) {
     return shell_quote(p.string());
 }
+
+std::string shell_command_line(const std::string& cmd) {
+#ifdef _WIN32
+    // popen runs `cmd.exe /c <cmd>`. When the text starts with a quote, cmd.exe
+    // drops that quote and the last one in the line, unless the line has only
+    // those two and no special character. `"C:\Program Files\x.exe" -v 2>nul`
+    // then runs C:\Program. An outer pair gives cmd.exe the quotes to drop.
+    if (!cmd.empty() && cmd.front() == '"')
+        return "\"" + cmd + "\"";
+#endif
+    return cmd;
+}

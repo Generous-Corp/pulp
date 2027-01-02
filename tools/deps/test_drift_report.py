@@ -82,6 +82,22 @@ class CheckTests(unittest.TestCase):
             row = check(dep(ref=pin), refs=tag_listing(pin, later))
             self.assertEqual((row["state"], row["latest_in_line"]), ("behind", later))
 
+    def test_tag_order_fallback_keeps_to_the_pinned_tag_prefix(self) -> None:
+        row = check(dep(ref="mbedtls-3.6.0"), released=None,
+                    refs=tag_listing("mbedtls-3.6.0", "mbedos-16.03-release"))
+        self.assertEqual((row["state"], row["latest_overall"]), ("current", "mbedtls-3.6.0"))
+        self.assertIn("higher tag in another series: mbedos-16.03-release, not compared", row["detail"])
+
+    def test_lower_tag_in_another_series_is_not_mentioned(self) -> None:
+        row = check(dep(ref="v3.6.0"), released=None,
+                    refs=tag_listing("v3.6.0", "mbedtls-2.28.0"))
+        self.assertNotIn("another series", row["detail"])
+
+    def test_date_version_is_not_compared_as_a_commit(self) -> None:
+        row = check(dep("git-branch", "master") | {"version": "20260101"},
+                    refs=f"{PIN_SHA}\trefs/heads/master")
+        self.assertEqual((row["state"], row["attempted"]), ("not_checked", False))
+
     def test_older_release_answer_is_not_behind(self) -> None:
         row = check(dep(), refs=tag_listing("v1.1.0", "v1.2.0"), released="v1.1.0")
         self.assertEqual(row["state"], "current")

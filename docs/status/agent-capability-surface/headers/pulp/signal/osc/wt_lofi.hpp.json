@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/osc/wt_lofi.hpp",
-  "fingerprint": "sha256:b9cf6a0f9a3938f2131b0df3a59aa0e45ef9d8e302ef9c47ba201f11afdc9668",
+  "fingerprint": "sha256:537c3b59e2d7cd5acc4c828150581aecf0c3bedafd47883a7b834bc7158ff3eb",
   "include": "pulp/signal/osc/wt_lofi.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Low-level wavetable playback with caller-supplied tables and prepared reconstruction storage; no separate installed agent capability binding."
 }

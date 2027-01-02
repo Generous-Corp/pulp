@@ -1034,6 +1034,57 @@ OSStatus restore_state(state::StateStore& store, Processor& processor, StateRest
 
 } // namespace
 
+bool saved_parameter_data_fits(const std::uint8_t* bytes, std::size_t size) noexcept {
+    constexpr std::size_t kHeaderSize = 12;
+    constexpr std::size_t kPairSize = 8;
+    std::size_t at = 0;
+    while (at < size) {
+        if (size - at < kHeaderSize)
+            return false;
+        const std::uint8_t* field = bytes + at + 8;
+        const std::uint32_t count = (std::uint32_t{field[0]} << 24) |
+                                    (std::uint32_t{field[1]} << 16) |
+                                    (std::uint32_t{field[2]} << 8) | std::uint32_t{field[3]};
+        at += kHeaderSize;
+        // Divide, so that no declared count can overflow the comparison.
+        if (count > (size - at) / kPairSize)
+            return false;
+        at += count * kPairSize;
+    }
+    return true;
+}
+
+OSStatus check_saved_parameter_data(CFPropertyListRef plist, state::StateStore& store,
+                                    Processor* processor, StateRestoreGate& gate,
+                                    plugin_state_io::StateKeeper& keeper) {
+    if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID())
+        return noErr;
+    const auto dict = static_cast<CFDictionaryRef>(plist);
+    const void* value = CFDictionaryGetValue(dict, CFSTR(kAUPresetDataKey));
+    if (!value || CFGetTypeID(value) != CFDataGetTypeID())
+        return noErr;
+    const auto data = static_cast<CFDataRef>(value);
+    if (saved_parameter_data_fits(CFDataGetBytePtr(data),
+                                  static_cast<std::size_t>(CFDataGetLength(data))))
+        return noErr;
+
+    if (processor && !processor->class_info_owns_plugin_state()) {
+        const plugin_state_io::StateKeeper::Loading loading(keeper, store, *processor);
+        const auto restore_lock = gate.lock_for_restore();
+        for (const StateKey key : {kCompactKey, kLegacyKey}) {
+            const void* state = CFDictionaryGetValue(dict, state_key(key));
+            if (!state || CFGetTypeID(state) != CFDataGetTypeID())
+                continue;
+            const auto blob = static_cast<CFDataRef>(state);
+            keeper.refused(
+                {CFDataGetBytePtr(blob), static_cast<std::size_t>(CFDataGetLength(blob))}, store,
+                *processor, loading, key);
+            break;
+        }
+    }
+    return kAudioUnitErr_InvalidPropertyValue;
+}
+
 OSStatus save_pulp_state(state::StateStore& store, Processor& processor,
                          CFPropertyListRef* out_data) {
     if (!out_data)

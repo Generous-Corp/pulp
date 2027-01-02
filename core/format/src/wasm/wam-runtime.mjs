@@ -140,8 +140,7 @@ export function parseMidiOutRecords(bytes, len) {
 }
 
 // Wrap an instantiated module's exports with typed-array views and the wam_*
-// ABI. All heap access goes through fresh views because memory growth
-// invalidates old ArrayBuffer references.
+// ABI. Heap views refresh only when memory growth changes the backing buffer.
 export function makeBridge(exports) {
   const mem = () => exports.memory;
   // Cache the heap views instead of rebuilding a Uint8Array/Float32Array on
@@ -282,6 +281,82 @@ export function makeBridge(exports) {
 // Emscripten's malloc never relocates a live allocation, so the channel
 // addresses written into the pointer arrays here stay valid even if the heap
 // grows later; only the cached typed-array views (bridge.f32()) are refreshed.
+function validWamParamId(id) {
+  return (Number.isSafeInteger(id) && id >= 0) ||
+    (typeof id === "string" && id.length <= 64 && /^\d+(?::\d+)?$/.test(id));
+}
+
+function wamPayloadSize(data) {
+  if (data instanceof ArrayBuffer) return data.byteLength;
+  if (ArrayBuffer.isView(data)) return data.buffer.byteLength;
+  if (data && typeof data === "object" && Number.isSafeInteger(data.length) && data.length >= 0)
+    return data.length * 8;
+  return Infinity;
+}
+
+export function validWamControlMessage(msg) {
+  if (!msg || typeof msg !== "object") return false;
+  switch (msg.type) {
+    case "destroy": case "reset": return true;
+    case "param": return validWamParamId(msg.id) && Number.isFinite(msg.value);
+    case "midi": return [msg.status, msg.data1, msg.data2 ?? 0].every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+    case "sysex": return !(msg.data instanceof ArrayBuffer) && !(msg.data instanceof DataView) && wamPayloadSize(msg.data) <= 1024 * 1024;
+    case "getState": return Number.isSafeInteger(msg.reqId) && msg.reqId > 0;
+    case "getParam": return Number.isSafeInteger(msg.reqId) && msg.reqId > 0 && validWamParamId(msg.paramId);
+    case "setState": return wamPayloadSize(msg.data) <= 16 * 1024 * 1024;
+    case "prepare": return Number.isFinite(msg.sampleRate) && msg.sampleRate > 0 && Number.isInteger(msg.blockSize) && msg.blockSize > 0 && msg.blockSize <= 128;
+    case "transport": return [msg.bpm, msg.positionBeats, msg.positionSamples,
+      msg.timeSigNumerator, msg.timeSigDenominator].every(Number.isFinite);
+    default: return false;
+  }
+}
+
+export function queueWamControlMessage(queue, msg) {
+  if (!validWamControlMessage(msg) || queue.length >= 128) return false;
+  const hasPayload = msg.type === "sysex" || msg.type === "setState";
+  const bytes = hasPayload ? (msg.data instanceof ArrayBuffer ? msg.data.byteLength : msg.data.length) : 0;
+  if (!Number.isSafeInteger(bytes) || bytes < 0) return false;
+  let queuedBytes = 0;
+  for (const entry of queue) queuedBytes += entry.data == null ? 0 : wamPayloadSize(entry.data);
+  if (queuedBytes + bytes > 16 * 1024 * 1024) return false;
+
+  // Structured-cloned messages can carry unrelated objects, including on typed
+  // arrays. Retain only protocol fields and an owned, bounded byte buffer.
+  const retained = { type: msg.type };
+  switch (msg.type) {
+    case "param": retained.id = msg.id; retained.value = msg.value; break;
+    case "midi":
+      retained.status = msg.status;
+      retained.data1 = msg.data1;
+      retained.data2 = msg.data2 ?? 0;
+      retained.offset = typeof msg.offset === "number" ? msg.offset | 0 : 0;
+      break;
+    case "getParam": retained.paramId = msg.paramId; retained.reqId = msg.reqId; break;
+    case "getState": retained.reqId = msg.reqId; break;
+    case "prepare": retained.sampleRate = msg.sampleRate; retained.blockSize = msg.blockSize; break;
+    case "transport":
+      retained.isPlaying = !!msg.isPlaying;
+      retained.bpm = msg.bpm;
+      retained.positionBeats = msg.positionBeats;
+      retained.positionSamples = msg.positionSamples;
+      retained.timeSigNumerator = msg.timeSigNumerator;
+      retained.timeSigDenominator = msg.timeSigDenominator;
+      break;
+  }
+  if (hasPayload) {
+    const source = msg.data instanceof ArrayBuffer ? new Uint8Array(msg.data) : msg.data;
+    retained.data = new Uint8Array(bytes);
+    for (let i = 0; i < bytes; ++i) {
+      const value = source[i];
+      if (value !== undefined && typeof value !== "number") return false;
+      retained.data[i] = value;
+    }
+    if (msg.type === "sysex") retained.offset = typeof msg.offset === "number" ? msg.offset | 0 : 0;
+  }
+  queue.push(retained);
+  return true;
+}
+
 export function makeWamAudioPorts(bridge, maxChannels, maxFrames) {
   const inBufs = [], outBufs = [];
   for (let c = 0; c < maxChannels; c++) {
@@ -304,23 +379,23 @@ export function makeWamAudioPorts(bridge, maxChannels, maxFrames) {
     // Copy each source channel (a Float32Array) into its wasm channel buffer.
     // A straight per-channel copy — no interleave. A missing source channel is
     // zero-filled so a stale block never leaks through.
-    writeInput(channels, frames) {
+    writeInput(channels, frames, activeChannels = maxChannels) {
       const h = bridge.f32();
-      for (let c = 0; c < maxChannels; c++) {
+      for (let c = 0; c < Math.min(activeChannels, maxChannels); c++) {
         const base = inBufs[c] >> 2;
         const src = channels && channels[c];
-        if (src) h.set(src.subarray(0, frames), base);
+        if (src) for (let f = 0; f < frames; f++) h[base + f] = src[f];
         else h.fill(0, base, base + frames);
       }
     },
     // Copy the wasm output channels back into the caller's per-channel
     // Float32Arrays (min of what the caller has and what we own).
-    readInto(channels, frames) {
+    readInto(channels, frames, activeChannels = maxChannels) {
       const h = bridge.f32();
-      const n = Math.min(channels.length, maxChannels);
+      const n = Math.min(channels.length, maxChannels, activeChannels);
       for (let c = 0; c < n; c++) {
         const base = outBufs[c] >> 2;
-        channels[c].set(h.subarray(base, base + frames));
+        for (let f = 0; f < frames; f++) channels[c][f] = h[base + f];
       }
     },
     // Random-access sample helpers (used by the deterministic Node runners).

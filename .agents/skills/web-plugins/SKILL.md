@@ -1675,3 +1675,21 @@ false and asserts in debug. It lives in a side table keyed by `this`, because
 `Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
 `test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
 data member for it. Reference: `docs/reference/runtime-environment.md`.
+
+`PulpWebUi.cmake` also fetches Yoga with its own `GIT_TAG`. Move it together with the pin in
+`PulpDependencies.cmake`; `tools/scripts/check_yoga_oracle_pin.py` fails when the two differ.
+
+## WAM startup, bus width and the copied glue
+
+- `PulpWAM.createInstance()` returns only after the worklet posted a valid
+  descriptor. It rejects after 1.5 s without one, where it used to hand back a
+  node with no descriptor. `initialize()` runs once per instance; a repeated or
+  overlapping call rejects and keeps the first node.
+- Web Audio fixes the bus width when the node is built. Pass
+  `urls.channelCount` (1 to 32, default 2). A descriptor that declares a wider
+  bus than that is refused, so a wide plug-in needs the width up front.
+- Control requests are bounded: 32 pending, 5 s each, 16 MiB of state. After
+  `destroy()` every pending request rejects.
+- `core/format/src/wasm/` is the source of `wam-plugin.js`, `wam-processor.js`
+  and `wam-runtime.mjs`. Edit there, then run
+  `python3 tools/web/sync_glue.py --write` to refresh the player's copy.

@@ -278,6 +278,8 @@ bus matching or edit queuing in a backend is a review finding. The CLAP and
 VST3 slots are built this way; see `test_hosted_slot_process_request.cpp`,
 `test_clap_slot_process_fidelity.cpp`, and `test_vst3_slot_process_fidelity.cpp`.
 
+The CLAP and VST3 slots share the format adapters’ MIDI 1.0 velocity conversion.
+
 Those suites drive fake plugins. To check behavior from inside a real bundle,
 use the Pulp Host Probe fixture (`test/fixtures/host_probe`): it is built as a
 VST3 and a CLAP bundle, reports what its host delivered through read-only
@@ -1797,6 +1799,18 @@ Two reasons, both learned the hard way:
   FIRs; the age macro next to them is a baked param only because its filter
   banks are pre-designed at `prepare()` and the audio thread merely interpolates
   between two of them.
+
+For a fixed-tempo echo that gets darker on each pass, choose `delay.clean`,
+keep modulation depth at zero and bind `loop_high_cut_hz` (node-local ID 11).
+It adjusts the cutoff of the two existing channel SVFs with a bounded scalar
+update. It never replaces the filters or prepares a tape-speed FIR bank.
+At 20,000 Hz it bypasses the extra stage. The catalog uses
+`process_with_feedback_only_tone()`. At 3,500 Hz the first echo keeps the
+chosen character and every return loses more highs. Direct `process()`
+also filters the first echo. A filter on the final wet
+output only applies once. Test a moving cutoff under the allocation probe
+because testing the bypass alone skips every coefficient update. Verify
+echo spacing and relative high-frequency energy separately.
 
 A related ordering trap: a node's `prepare()` typically configures construction
 options and only THEN calls the DSP's `set_sample_rate`, so every config setter

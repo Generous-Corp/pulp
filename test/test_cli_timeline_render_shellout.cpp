@@ -6,7 +6,7 @@
 // missing or unparsable value is refused with its own message on stderr rather
 // than silently rendering a shorter file, and that the refusal exits non-zero.
 
-#include "test_cli_shellout_helpers.hpp"
+#include "test_cli_migrated_binary.hpp"
 
 using namespace pulp::platform;
 namespace fs = std::filesystem;
@@ -21,9 +21,9 @@ bool contains(const std::string& haystack, const std::string& needle) {
 } // namespace
 
 TEST_CASE("pulp render advertises the tail option in its usage", "[cli][render][tail]") {
-    if (!binary_exists()) { SUCCEED("skipped: pulp not built"); return; }
+    require_migrated_cli();
 
-    auto r = run_pulp({"render", "--help"});
+    auto r = run_migrated_cli({"render", "--help"});
 
     REQUIRE_FALSE(r.timed_out);
     REQUIRE(r.exit_code == 0);
@@ -31,9 +31,9 @@ TEST_CASE("pulp render advertises the tail option in its usage", "[cli][render][
 }
 
 TEST_CASE("pulp render rejects a tail option with no value", "[cli][render][tail]") {
-    if (!binary_exists()) { SUCCEED("skipped: pulp not built"); return; }
+    require_migrated_cli();
 
-    auto r = run_pulp({"render", "project.json", "--out", "out.wav", "--tail-frames"});
+    auto r = run_migrated_cli({"render", "project.json", "--out", "out.wav", "--tail-frames"});
 
     REQUIRE_FALSE(r.timed_out);
     REQUIRE(r.exit_code == 2);
@@ -42,13 +42,14 @@ TEST_CASE("pulp render rejects a tail option with no value", "[cli][render][tail
 
 TEST_CASE("pulp render rejects an unparsable tail rather than rendering without one",
           "[cli][render][tail]") {
-    if (!binary_exists()) { SUCCEED("skipped: pulp not built"); return; }
+    require_migrated_cli();
 
     // Each of these would read as zero under a parser that stops at the first
     // bad character, silently producing the untailed file the caller did not ask
     // for. The refusal has to come from the parse, not from the render.
     for (const auto* value : {"abc", "12x", "-1", "1.5", "0x10"}) {
-        auto r = run_pulp({"render", "project.json", "--out", "out.wav", "--tail-frames", value});
+        auto r = run_migrated_cli(
+            {"render", "project.json", "--out", "out.wav", "--tail-frames", value});
 
         INFO("tail value: " << value);
         REQUIRE_FALSE(r.timed_out);
@@ -58,12 +59,12 @@ TEST_CASE("pulp render rejects an unparsable tail rather than rendering without 
 }
 
 TEST_CASE("pulp render rejects a tail wider than the renderer accepts", "[cli][render][tail]") {
-    if (!binary_exists()) { SUCCEED("skipped: pulp not built"); return; }
+    require_migrated_cli();
 
     // One past the option's width. Truncating to the low 32 bits would render a
     // tail of zero and report success, which is the failure this rejects.
-    auto r = run_pulp({"render", "project.json", "--out", "out.wav", "--tail-frames",
-                       "4294967296"});
+    auto r = run_migrated_cli(
+        {"render", "project.json", "--out", "out.wav", "--tail-frames", "4294967296"});
 
     REQUIRE_FALSE(r.timed_out);
     REQUIRE(r.exit_code == 2);
@@ -72,10 +73,10 @@ TEST_CASE("pulp render rejects a tail wider than the renderer accepts", "[cli][r
 
 TEST_CASE("pulp render still refuses an unknown option next to a valid tail",
           "[cli][render][tail]") {
-    if (!binary_exists()) { SUCCEED("skipped: pulp not built"); return; }
+    require_migrated_cli();
 
-    auto r = run_pulp({"render", "project.json", "--out", "out.wav", "--tail-frames", "512",
-                       "--tail"});
+    auto r = run_migrated_cli(
+        {"render", "project.json", "--out", "out.wav", "--tail-frames", "512", "--tail"});
 
     REQUIRE_FALSE(r.timed_out);
     REQUIRE(r.exit_code == 2);

@@ -1,0 +1,12 @@
+{
+  "id": "music.rules-check",
+  "summary": "Validate a bounded data-only music rule file and report diagnostics.",
+  "intents": ["check a music rule file", "why is this chord rule invalid"],
+  "command": "music rules check",
+  "example": "pulp music rules check path/to/rules.json --json",
+  "help": {"path": "tools/cli/cmd_music.cpp", "marker": "Usage: pulp music rules check"},
+  "reference": {"path": "docs/reference/cli.md", "marker": "Validate a deterministic, data-only music rule file"},
+  "mcp": null,
+  "mcp_reason": "CLI-only data-file check; no RPC-shaped rule-check operation is registered.",
+  "control": {"operation_id": null, "reason": "A data-file validator has no live-instance executor or grant."}
+}

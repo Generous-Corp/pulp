@@ -4,7 +4,7 @@
     "catalogs": 29,
     "type_ids": 115,
     "factories": 77,
-    "baked_params": 403
+    "baked_params": 404
   },
   "catalogs": [
     {
@@ -321,6 +321,12 @@
               "min": "0.0f",
               "max": "1.0f",
               "default": "0.0f"
+            },
+            {
+              "id": "kLoopHighCutHz",
+              "min": "200.0f",
+              "max": "20000.0f",
+              "default": "20000.0f"
             }
           ]
         }
