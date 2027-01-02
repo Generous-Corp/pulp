@@ -66,6 +66,7 @@ assert.equal(validWamControlMessage({ type: "setState", data: smallView }), fals
   "queued state accounts for its retained backing buffer");
 assert.equal(validWamControlMessage({ type: "sysex", data: smallView }), false,
   "queued SysEx accounts for its retained backing buffer");
+await assert.rejects(wam.setState("16777217"), /payload/, "numeric strings cannot allocate state buffers");
 await assert.rejects(wam.setState(new Uint8Array(16 * 1024 * 1024 + 1)), /payload/);
 const pending = wam.getState();
 wam.destroy();

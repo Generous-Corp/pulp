@@ -225,11 +225,18 @@ export default class PulpWAM {
   async getState() { return this._request("getState", {}); }
   async setState(data) {
     if (this._destroyed || !this._audioNode) throw new Error("PulpWAM is not available");
-    const length = data instanceof ArrayBuffer ? data.byteLength : data?.length;
+    if (!data || typeof data !== "object") throw new RangeError("invalid PulpWAM state payload");
+    const length = data instanceof ArrayBuffer ? data.byteLength : data.length;
     if (!Number.isSafeInteger(length) || length < 0 || length > MAX_STATE_BYTES)
       throw new RangeError("invalid PulpWAM state payload");
-    const bytes = data instanceof Uint8Array && data.byteLength === data.buffer.byteLength
-      ? data : new Uint8Array(data);
+    let bytes;
+    if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
+    else if (data instanceof Uint8Array && data.byteLength === data.buffer.byteLength) bytes = data;
+    else {
+      bytes = new Uint8Array(length);
+      bytes.set(data);
+    }
+    if (bytes.byteLength > MAX_STATE_BYTES) throw new RangeError("invalid PulpWAM state payload");
     this._audioNode.port.postMessage({ type: "setState", data: bytes });
   }
 
