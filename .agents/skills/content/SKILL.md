@@ -56,6 +56,9 @@ On Windows, close Pulp tools before replacing them with `install.ps1`.
 If recovery stops, keep `.pulp-install`. Leave the verified content pack
 untouched and check the CLI files before retrying the measurement.
 
+If the Unix installer reports another program on PATH, use its quoted
+launcher path to recheck the same sample before editing the pack.
+
 To check a verified sample offline, run `pulp audio validate doctor sample.wav --loudness --json`.
 On exit 2, read `reason` and check `availability` for each value. A short sample can have
 integrated loudness even when its loudness range is unavailable. If the reason

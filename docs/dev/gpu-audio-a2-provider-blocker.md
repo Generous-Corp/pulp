@@ -76,12 +76,19 @@ uncalibrated interface: it accepts work without knowing whether the GPU can
 meet a realtime deadline.
 
 `GpuNeuralModelRequest::a2_gpu` connects that session to the neural node. The
-node uses the GPU only when `a2_calibration` holds a record that was measured
+node by default uses the GPU only when `a2_calibration` holds a record that was measured
 with the same model, SDK commit, Dawn revision, Mac model, macOS build and GPU,
 for the same host rate and buffer size, and for at least as many instances. Any
 count below four is checked as four. The slowest measured block plus 20 % must
 fit in the time that `a2_host` promises. Everything except the GPU name is
 checked before a device is opened, and all of it before anything is submitted.
+
+`a2_allow_uncalibrated` lets a product offer A2 on the GPU as an experiment
+before its machines are measured. It replaces the record and nothing else:
+shared memory, stated callback times and the deadline check on each block still
+apply, and the CPU model still takes over. `a2_status().calibrated` tells the
+two cases apart. Set it only for a control that the user turns on, and do not
+call the result realtime.
 
 While it runs, every block must also bring its `GpuAudioCallbackTiming` and
 have that much time left. A block without timing, with too little time, or with
@@ -96,7 +103,8 @@ without a clean source stamp. It does not measure the node's own worker thread.
 While a plug-in runs, the deadline check on each block covers that part.
 Every host rate and buffer size is measured with four instances, which stand for
 one to four, and every rate also with one, which can be slower than four. If one
-instance fails, or was not measured, A2 stays on the CPU model at that rate.
+instance fails, or was not measured, A2 stays on the CPU model at that rate
+unless the product set `a2_allow_uncalibrated`.
 
 A library built without `PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP` refuses every
 record. Each product must qualify its own measured records and verify delivery
