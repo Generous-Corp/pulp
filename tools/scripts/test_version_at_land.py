@@ -1815,20 +1815,21 @@ elif "--require-assigned" in sys.argv:
             self.assertEqual(self._tip(), assigned)
 
     def test_failed_assignment_alone_keeps_tip(self):
-        _, tip = self._merge_header_after_cut(fail_assignment=True)
+        work, tip = self._merge_header_after_cut(fail_assignment=True)
         fake = _FakeGh(open_prs=1, covers=False, body=self._message(tip))
         status, plan = self._drain(fake, coalesce_window=120, now=self._tip_time() + 60)
         self.assertEqual(status, "pending-counters")
         self.assertEqual(self._tip(), tip)
         self.assertEqual(fake.body_writes(), 0)
-        for flags in ([], ["--json"]):
-            with unittest.mock.patch.object(val, "apply_via_pr", return_value=(status, plan)), \
-                    contextlib.redirect_stdout(io.StringIO()) as out, \
-                    contextlib.redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(val.main(["--push", "--route", "pr", *flags]), 1)
-            self.assertIn("pending capability counters", err.getvalue())
-            if flags:
-                self.assertEqual(json.loads(out.getvalue())["status"], status)
+        with contextlib.chdir(work):
+            for flags in ([], ["--json"]):
+                with unittest.mock.patch.object(val, "apply_via_pr", return_value=(status, plan)), \
+                        contextlib.redirect_stdout(io.StringIO()) as out, \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(val.main(["--push", "--route", "pr", *flags]), 1)
+                self.assertIn("pending capability counters", err.getvalue())
+                if flags:
+                    self.assertEqual(json.loads(out.getvalue())["status"], status)
 
     def test_unconfirmed_assignment_keeps_unrelated_edit_inside_window(self):
         work, tip = self._merge_header_after_cut()
