@@ -12,7 +12,7 @@
 #
 # This test pins the contract that install.sh now ALSO installs the SDK
 # unless explicitly opted out, AND that the closing message tells the
-# user how to manage SDKs going forward (upgrade, install, project bump).
+# user how to manage SDKs going forward (upgrade, install, project pin).
 #
 # Static checks only — does not actually curl install or download
 # anything. Looks at install.sh source for the right invocations and
@@ -57,17 +57,17 @@ assert_grep \
 # Contract 4: closing message tells user about pulp sdk status
 assert_grep \
   "closing message documents pulp sdk status" \
-  'pulp sdk status'
+  '%s sdk status.*PULP_COMMAND'
 
-# Contract 5: closing message documents pulp project bump for pinning
+# Contract 5: closing message documents pulp project pin for pinning
 assert_grep \
-  "closing message documents pulp project bump (pinning path)" \
-  'pulp project bump'
+  "closing message documents pulp project pin (pinning path)" \
+  '%s project pin X.Y.Z.*PULP_COMMAND'
 
 # Contract 6: closing message documents pulp upgrade
 assert_grep \
   "closing message documents pulp upgrade" \
-  'pulp upgrade'
+  '%s upgrade --check-only.*PULP_COMMAND'
 
 # Contract 7: header comment still says CLI installer (sanity — file
 # wasn't truncated/regressed)

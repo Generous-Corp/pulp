@@ -2528,6 +2528,10 @@
             "kind": "option"
           },
           {
+            "name": "--stems",
+            "kind": "flag"
+          },
+          {
             "name": "--saved-identity",
             "kind": "flag"
           },
@@ -3472,6 +3476,77 @@
               },
               {
                 "name": "--json",
+                "kind": "flag",
+                "required": false
+              }
+            ],
+            "subcommands": []
+          },
+          {
+            "name": "drum hit",
+            "arguments": [
+              {
+                "name": "--voice",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--engine",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--tone",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--decay",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--snap",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--noise",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--pitch-drop",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--velocity",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--seconds",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "--sample-rate",
+                "kind": "option",
+                "required": false
+              },
+              {
+                "name": "-o",
+                "kind": "option",
+                "required": true
+              },
+              {
+                "name": "--json",
+                "kind": "flag",
+                "required": false
+              },
+              {
+                "name": "--help",
                 "kind": "flag",
                 "required": false
               }
@@ -5708,7 +5783,7 @@
       {
         "name": "claude-marketplace:pulp",
         "disposition": "pulp-owned",
-        "version": "0.588.0",
+        "version": "0.589.0",
         "source": "./",
         "min_cli_version": "0.31.0",
         "registration_keys": [
@@ -5723,13 +5798,13 @@
           "version"
         ],
         "catalog_name": "pulp",
-        "catalog_version": "0.588.0",
+        "catalog_version": "0.589.0",
         "catalog_metadata_version": "1.0.0"
       },
       {
         "name": "claude-plugin:pulp",
         "disposition": "pulp-owned",
-        "version": "0.588.0",
+        "version": "0.589.0",
         "commands": "./.claude/commands",
         "skills": "./.agents/skills",
         "registration_keys": [

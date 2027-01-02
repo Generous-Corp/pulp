@@ -142,6 +142,8 @@ public:
     /// Set the sample rate. Safe to call again on a rate change.
     void prepare(double sample_rate) {
         if (sample_rate > 0.0) sample_rate_ = sample_rate;
+        if (reconstruction_ && oversample_ > 1 && coeffs_.empty())
+            rebuild_filter();
     }
 
     /// Select the table nearest scan position `pos` (0 = first, 1 = last),

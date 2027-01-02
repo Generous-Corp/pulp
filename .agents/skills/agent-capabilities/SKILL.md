@@ -141,6 +141,12 @@ updated to the directories.
   methods and make playback copy only from prepared samples. Refresh the
   registry fingerprint and surface record together with the implementation
   change.
+  `pulp/audio/audio_facts.hpp` measures decoded audio offline, and
+  `pulp/audio/render_gate.hpp` checks those facts against render rules.
+  Both are `Pulp::audio` infrastructure with empty capability-key lists.
+  When either header changes, refresh its registry fingerprint and regenerate
+  its surface record. The SDK inventory covers installed headers even when
+  a feature is exposed only through the CLI.
   In `pulp/signal/units.hpp`, the beat-division mapping is capability support.
   The one-pole coefficient calculation is a scalar conversion, so precision
   changes there update the header fingerprint and keep the existing capability key.
@@ -2549,3 +2555,10 @@ agent bindings.
 Network, microphone and file access of built plug-ins is not an agent
 capability. It lives in `tools/permissions/permissions.json`, installed beside
 the CMake modules.
+
+## Lo-fi wavetable preparation
+
+`pulp/signal/osc/wt_lofi.hpp` is reviewed playback infrastructure with
+caller-supplied tables. Preparation initializes the default reconstruction
+filter without clearing an already prepared stream. Keep default-path spectral
+coverage and explicit raw-mode checks when refreshing its registry fingerprint.

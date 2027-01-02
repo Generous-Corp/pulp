@@ -3,15 +3,19 @@
 // the C++ loader and to the shipped CLI and requires the same spelling, so a
 // renamed or rewritten code in either place fails here.
 
+#include "../tools/cli/graph_stem_publish.hpp"
 #include "test_cli_shellout_helpers.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <choc/text/choc_JSON.h>
+#include <pulp/audio/audio_file.hpp>
 #include <pulp/host/graph_history.hpp>
 #include <pulp/host/graph_patch.hpp>
 #include <pulp/host/graph_serializer.hpp>
 #include <pulp/host/signal_graph_runtime.hpp>
 
+#include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <regex>
@@ -161,6 +165,334 @@ TEST_CASE("graph CLI success code and fmt use the C++ spelling", "[cli][shellout
     const auto fmt_doc = run_pulp({"graph", "fmt", saved.string(), "--json"});
     REQUIRE(fmt_doc.exit_code == 0);
     REQUIRE(cli_code(fmt_doc) == ok);
+}
+
+TEST_CASE("graph render writes two stereo stems whose sum is the mix",
+          "[cli][shellout][graph][stems]") {
+    if (!fs::exists(pulp_binary()))
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-graph-stems");
+    fs::create_directories(dir);
+    pulp::host::SignalGraph graph;
+    const auto input = graph.add_input_node(4, "tracks");
+    const auto output = graph.add_output_node(4, "stereo pairs");
+    REQUIRE(input != 0);
+    REQUIRE(output != 0);
+    for (int channel = 0; channel < 4; ++channel)
+        REQUIRE(graph.connect(input, channel, output, channel));
+    const auto patch = dir / "two-tracks.pulpgraph";
+    std::ofstream(patch, std::ios::binary) << pulp::host::GraphSerializer::to_json(graph);
+
+    pulp::audio::AudioFileData source;
+    source.sample_rate = 48000;
+    source.channels.resize(4, std::vector<float>(128));
+    for (std::size_t frame = 0; frame < 128; ++frame) {
+        source.channels[0][frame] = 0.10f + static_cast<float>(frame) * 0.0001f;
+        source.channels[1][frame] = -0.08f;
+        source.channels[2][frame] = -0.03f;
+        source.channels[3][frame] = 0.05f + static_cast<float>(frame) * 0.0002f;
+    }
+    const auto input_wav = dir / "tracks.wav";
+    REQUIRE(
+        pulp::audio::write_wav_file(input_wav.string(), source, pulp::audio::WavBitDepth::Float32));
+    const auto mix_path = dir / "mix.wav";
+    const auto rendered =
+        run_pulp({"graph", "render", patch.string(), "--input", input_wav.string(), "--output",
+                  mix_path.string(), "--stems", "--json"});
+    INFO(rendered.stdout_output << rendered.stderr_output);
+    REQUIRE(rendered.exit_code == 0);
+    REQUIRE(rendered.stderr_output.empty());
+    const auto report = choc::json::parse(rendered.stdout_output);
+    REQUIRE(report["complete"].getBool());
+    REQUIRE(report["output"].getString() == mix_path.string());
+    REQUIRE(report["channels"].getInt64() == 2);
+    REQUIRE(report["raw_channels"].getInt64() == 4);
+    REQUIRE(report["stems"].size() == 2);
+    const auto first_path = std::string(report["stems"][std::uint32_t{0}].getString());
+    const auto second_path = std::string(report["stems"][std::uint32_t{1}].getString());
+    REQUIRE(first_path == (dir / "mix.stem-1.wav").string());
+    REQUIRE(second_path == (dir / "mix.stem-2.wav").string());
+    const auto mix = pulp::audio::read_audio_file(mix_path.string());
+    const auto first = pulp::audio::read_audio_file(first_path);
+    const auto second = pulp::audio::read_audio_file(second_path);
+    REQUIRE(mix);
+    REQUIRE(first);
+    REQUIRE(second);
+    REQUIRE(mix->num_channels() == 2);
+    REQUIRE(report["channels"].getInt64() == static_cast<std::int64_t>(mix->num_channels()));
+    REQUIRE(first->num_channels() == 2);
+    REQUIRE(second->num_channels() == 2);
+    REQUIRE(mix->num_frames() == 128);
+    REQUIRE(first->num_frames() == 128);
+    REQUIRE(second->num_frames() == 128);
+    for (std::size_t frame = 0; frame < 128; ++frame)
+        for (std::size_t channel = 0; channel < 2; ++channel) {
+            REQUIRE(std::abs(first->channels[channel][frame] - source.channels[channel][frame]) <
+                    1.0e-6f);
+            REQUIRE(std::abs(second->channels[channel][frame] -
+                             source.channels[channel + 2][frame]) < 1.0e-6f);
+            REQUIRE(std::abs(mix->channels[channel][frame] - first->channels[channel][frame] -
+                             second->channels[channel][frame]) < 1.0e-6f);
+        }
+    // Negative controls: omitting track two or swapping the two track names
+    // cannot satisfy the expected track identity and sum.
+    REQUIRE(std::abs(mix->channels[0][0] - first->channels[0][0]) > 0.01f);
+    REQUIRE(std::abs(first->channels[0][0] - source.channels[2][0]) > 0.01f);
+
+    const auto exists = run_pulp({"graph", "render", patch.string(), "--input", input_wav.string(),
+                                  "--output", mix_path.string(), "--stems", "--json"});
+    REQUIRE(exists.exit_code == 2);
+    REQUIRE(cli_code(exists) == "output_exists");
+    const auto kept_mix = pulp::audio::read_audio_file(mix_path.string());
+    REQUIRE(kept_mix);
+    REQUIRE(kept_mix->channels[0] == mix->channels[0]);
+    REQUIRE(kept_mix->channels[1] == mix->channels[1]);
+
+    const auto omitted = run_pulp(
+        {"graph", "render", patch.string(), "--input", input_wav.string(), "--stems", "--json"});
+    REQUIRE(omitted.exit_code == 2);
+    REQUIRE(cli_code(omitted) == "missing_output");
+    pulp::host::SignalGraph wrong;
+    REQUIRE(wrong.add_output_node(3, "odd channels") != 0);
+    const auto wrong_patch = dir / "wrong.pulpgraph";
+    std::ofstream(wrong_patch, std::ios::binary) << pulp::host::GraphSerializer::to_json(wrong);
+    const auto held_path = dir / "held.wav";
+    std::ofstream(held_path, std::ios::binary) << "preserve this file";
+    const auto refused = run_pulp({"graph", "render", wrong_patch.string(), "--output",
+                                   held_path.string(), "--stems", "--json"});
+    REQUIRE(refused.exit_code == 2);
+    REQUIRE(cli_code(refused) == "invalid_stem_layout");
+    std::ifstream held(held_path, std::ios::binary);
+    std::string held_text;
+    std::getline(held, held_text);
+    REQUIRE(held_text == "preserve this file");
+    REQUIRE_FALSE(fs::exists(dir / "held.stem-1.wav"));
+}
+
+TEST_CASE("graph stems refuses each unsupported limit, layout and existing mix",
+          "[cli][shellout][graph][stems]") {
+    INFO("configured CLI: " << pulp_binary());
+    REQUIRE(fs::is_regular_file(pulp_binary()));
+    const auto dir = unique_temp_dir("pulp-graph-stem-refusals");
+    fs::create_directories(dir);
+    pulp::host::SignalGraph graph;
+    const auto input = graph.add_input_node(4, "tracks");
+    const auto output = graph.add_output_node(4, "stereo pairs");
+    REQUIRE(input != 0);
+    REQUIRE(output != 0);
+    for (int channel = 0; channel < 4; ++channel)
+        REQUIRE(graph.connect(input, channel, output, channel));
+    const auto patch = dir / "four-channels.pulpgraph";
+    std::ofstream(patch, std::ios::binary) << pulp::host::GraphSerializer::to_json(graph);
+    pulp::audio::AudioFileData source;
+    source.sample_rate = 48000;
+    source.channels.resize(4, std::vector<float>(1, 0.1f));
+    const auto input_wav = dir / "one-frame.wav";
+    REQUIRE(
+        pulp::audio::write_wav_file(input_wav.string(), source, pulp::audio::WavBitDepth::Float32));
+
+    SECTION("sample cap refuses before rendering") {
+        const auto mix = dir / "limit.wav";
+        const auto result =
+            run_pulp({"graph", "render", patch.string(), "--input", input_wav.string(), "--output",
+                      mix.string(), "--frames", "14400001", "--stems", "--json"});
+        INFO(result.stdout_output << result.stderr_output);
+        REQUIRE(result.exit_code == 2);
+        REQUIRE(result.stderr_output.empty());
+        REQUIRE(cli_code(result) == "output_limit");
+        REQUIRE_FALSE(fs::exists(mix));
+        REQUIRE_FALSE(fs::exists(dir / "limit.stem-1.wav"));
+    }
+    SECTION("two audio outputs refuse") {
+        pulp::host::SignalGraph two;
+        REQUIRE(two.add_output_node(4, "first") != 0);
+        REQUIRE(two.add_output_node(4, "second") != 0);
+        const auto file = dir / "two-outputs.pulpgraph";
+        std::ofstream(file, std::ios::binary) << pulp::host::GraphSerializer::to_json(two);
+        const auto result = run_pulp({"graph", "render", file.string(), "--output",
+                                      (dir / "two.wav").string(), "--stems", "--json"});
+        INFO(result.stdout_output << result.stderr_output);
+        REQUIRE(result.exit_code == 2);
+        REQUIRE(result.stderr_output.empty());
+        REQUIRE(cli_code(result) == "invalid_stem_layout");
+        REQUIRE_FALSE(fs::exists(dir / "two.wav"));
+    }
+    SECTION("stereo-only output refuses") {
+        pulp::host::SignalGraph stereo;
+        REQUIRE(stereo.add_output_node(2, "stereo") != 0);
+        const auto file = dir / "stereo.pulpgraph";
+        std::ofstream(file, std::ios::binary) << pulp::host::GraphSerializer::to_json(stereo);
+        const auto result = run_pulp({"graph", "render", file.string(), "--output",
+                                      (dir / "stereo.wav").string(), "--stems", "--json"});
+        INFO(result.stdout_output << result.stderr_output);
+        REQUIRE(result.exit_code == 2);
+        REQUIRE(result.stderr_output.empty());
+        REQUIRE(cli_code(result) == "invalid_stem_layout");
+        REQUIRE_FALSE(fs::exists(dir / "stereo.wav"));
+    }
+    SECTION("existing mix alone refuses without publishing stems") {
+        const auto mix = dir / "mix-only.wav";
+        std::ofstream(mix, std::ios::binary) << "preserve mix";
+        const auto result =
+            run_pulp({"graph", "render", patch.string(), "--input", input_wav.string(), "--output",
+                      mix.string(), "--frames", "1", "--stems", "--json"});
+        INFO(result.stdout_output << result.stderr_output);
+        REQUIRE(result.exit_code == 2);
+        REQUIRE(result.stderr_output.empty());
+        const auto report = choc::json::parse(result.stdout_output);
+        REQUIRE(report["code"].getString() == "output_exists");
+        REQUIRE_FALSE(report.hasObjectMember("published_paths"));
+        REQUIRE(read_file(mix) == "preserve mix");
+        REQUIRE_FALSE(fs::exists(dir / "mix-only.stem-1.wav"));
+        REQUIRE_FALSE(fs::exists(dir / "mix-only.stem-2.wav"));
+    }
+    SECTION("duplicate stems option refuses") {
+        const auto mix = dir / "duplicate.wav";
+        const auto result = run_pulp({"graph", "render", patch.string(), "--output", mix.string(),
+                                      "--stems", "--stems", "--json"});
+        INFO(result.stdout_output << result.stderr_output);
+        REQUIRE(result.exit_code == 2);
+        REQUIRE(result.stderr_output.empty());
+        REQUIRE(cli_code(result) == "invalid_option");
+        REQUIRE_FALSE(fs::exists(mix));
+    }
+}
+
+TEST_CASE("graph stems retain raw peak when the stereo mix cancels",
+          "[cli][shellout][graph][stems]") {
+    INFO("configured CLI: " << pulp_binary());
+    REQUIRE(fs::is_regular_file(pulp_binary()));
+    const auto dir = unique_temp_dir("pulp-graph-stem-cancellation");
+    fs::create_directories(dir);
+    pulp::host::SignalGraph graph;
+    const auto input = graph.add_input_node(4, "tracks");
+    const auto output = graph.add_output_node(4, "stereo pairs");
+    for (int channel = 0; channel < 4; ++channel)
+        REQUIRE(graph.connect(input, channel, output, channel));
+    const auto patch = dir / "cancel.pulpgraph";
+    std::ofstream(patch, std::ios::binary) << pulp::host::GraphSerializer::to_json(graph);
+    pulp::audio::AudioFileData source;
+    source.sample_rate = 48000;
+    source.channels = {{0.3f}, {-0.2f}, {-0.3f}, {0.2f}};
+    const auto input_wav = dir / "tracks.wav";
+    REQUIRE(
+        pulp::audio::write_wav_file(input_wav.string(), source, pulp::audio::WavBitDepth::Float32));
+    const auto mix_path = dir / "cancel.wav";
+    const auto result = run_pulp({"graph", "render", patch.string(), "--input", input_wav.string(),
+                                  "--output", mix_path.string(), "--stems", "--json"});
+    INFO(result.stdout_output << result.stderr_output);
+    REQUIRE(result.exit_code == 0);
+    REQUIRE(result.stderr_output.empty());
+    const auto report = choc::json::parse(result.stdout_output);
+    REQUIRE(std::abs(report["peak"].getFloat64() - 0.3) < 1.0e-6);
+    REQUIRE(std::abs(report["mix_peak"].getFloat64()) < 1.0e-6);
+    const auto first = pulp::audio::read_audio_file((dir / "cancel.stem-1.wav").string());
+    const auto second = pulp::audio::read_audio_file((dir / "cancel.stem-2.wav").string());
+    const auto mix = pulp::audio::read_audio_file(mix_path.string());
+    REQUIRE(first);
+    REQUIRE(second);
+    REQUIRE(mix);
+    REQUIRE(std::abs(first->channels[0][0]) > 0.29f);
+    REQUIRE(std::abs(second->channels[0][0]) > 0.29f);
+    REQUIRE(std::abs(mix->channels[0][0]) < 1.0e-6f);
+    REQUIRE(std::abs(mix->channels[1][0]) < 1.0e-6f);
+}
+
+TEST_CASE("late stem publication collision preserves another writer's replacement",
+          "[cli][shellout][graph][stems]") {
+    const auto dir = unique_temp_dir("pulp-graph-stem-collision");
+    fs::create_directories(dir);
+    const auto staged_first = dir / "private-first.wav";
+    const auto staged_second = dir / "private-second.wav";
+    const auto first = dir / "mix.stem-1.wav";
+    const auto second = dir / "mix.stem-2.wav";
+    const auto replacement = dir / "replacement.wav";
+    std::ofstream(staged_first, std::ios::binary) << "staged first";
+    std::ofstream(staged_second, std::ios::binary) << "staged second";
+    std::ofstream(replacement, std::ios::binary) << "another writer";
+    const auto result = pulp_cli::graph_detail::publish_staged_graph_wavs(
+        {{staged_first, first}, {staged_second, second}}, [&](std::size_t index) {
+            if (index != 0)
+                return;
+#ifdef _WIN32
+            fs::remove(first);
+#endif
+            fs::rename(replacement, first);
+            std::ofstream(second, std::ios::binary) << "second destination held";
+        });
+    REQUIRE(result.error == std::errc::file_exists);
+    REQUIRE(result.published_count == 1);
+    REQUIRE(result.failed_destination == second);
+    std::ifstream kept_first(first, std::ios::binary);
+    std::ifstream kept_second(second, std::ios::binary);
+    std::string first_text;
+    std::string second_text;
+    std::getline(kept_first, first_text);
+    std::getline(kept_second, second_text);
+    REQUIRE(first_text == "another writer");
+    REQUIRE(second_text == "second destination held");
+}
+
+TEST_CASE("graph CLI late mix collision reports partial publication without a false complete set",
+          "[cli][shellout][graph][stems]") {
+    if (!fs::exists(pulp_binary()))
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-graph-late-mix");
+    fs::create_directories(dir);
+    pulp::host::SignalGraph graph;
+    const auto input = graph.add_input_node(4, "tracks");
+    const auto output = graph.add_output_node(4, "stereo pairs");
+    for (int channel = 0; channel < 4; ++channel)
+        REQUIRE(graph.connect(input, channel, output, channel));
+    const auto patch = dir / "two-tracks.pulpgraph";
+    std::ofstream(patch, std::ios::binary) << pulp::host::GraphSerializer::to_json(graph);
+    pulp::audio::AudioFileData source;
+    source.sample_rate = 48000;
+    source.channels.resize(4, std::vector<float>(128, 0.1f));
+    const auto input_wav = dir / "tracks.wav";
+    REQUIRE(
+        pulp::audio::write_wav_file(input_wav.string(), source, pulp::audio::WavBitDepth::Float32));
+    pulp::audio::AudioFileData competing_mix;
+    competing_mix.sample_rate = 48000;
+    competing_mix.channels.resize(2, std::vector<float>(128, -0.4f));
+    const auto competing_path = dir / "competing.wav";
+    REQUIRE(pulp::audio::write_wav_file(competing_path.string(), competing_mix,
+                                        pulp::audio::WavBitDepth::Float32));
+    ScopedEnvVar collision("PULP_GRAPH_STEM_TEST_MIX_SOURCE");
+    collision.set(competing_path.string());
+    for (const bool json : {true, false}) {
+        const auto mix_path = dir / (json ? "json-mix.wav" : "text-mix.wav");
+        std::vector<std::string> args{"graph",           "render",           patch.string(),
+                                      "--input",         input_wav.string(), "--output",
+                                      mix_path.string(), "--stems"};
+        if (json)
+            args.push_back("--json");
+        const auto result = run_pulp(args);
+        INFO(result.stdout_output << result.stderr_output);
+        REQUIRE(result.exit_code == 2);
+        const auto first = dir / (json ? "json-mix.stem-1.wav" : "text-mix.stem-1.wav");
+        const auto second = dir / (json ? "json-mix.stem-2.wav" : "text-mix.stem-2.wav");
+        if (json) {
+            REQUIRE(result.stderr_output.empty());
+            const auto report = choc::json::parse(result.stdout_output);
+            REQUIRE_FALSE(report["valid"].getBool());
+            REQUIRE_FALSE(report["complete"].getBool());
+            REQUIRE(report["code"].getString() == "output_exists");
+            REQUIRE(report["published_paths"].size() == 2);
+            REQUIRE(report["published_paths"][std::uint32_t{0}].getString() == first.string());
+            REQUIRE(report["published_paths"][std::uint32_t{1}].getString() == second.string());
+            REQUIRE(report["failed_destination"].getString() == mix_path.string());
+        } else {
+            REQUIRE(result.stdout_output.empty());
+            REQUIRE(result.stderr_output.find(first.string()) != std::string::npos);
+            REQUIRE(result.stderr_output.find(second.string()) != std::string::npos);
+            REQUIRE(result.stderr_output.find(mix_path.string()) != std::string::npos);
+            REQUIRE(result.stderr_output.find("failed destination") != std::string::npos);
+        }
+        REQUIRE(fs::exists(first));
+        REQUIRE(fs::exists(second));
+        REQUIRE(read_file(mix_path) == read_file(competing_path));
+    }
 }
 
 TEST_CASE("graph CLI fmt prints the C++ canonical notation for flow 1 and flow 2",

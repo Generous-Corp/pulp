@@ -19,6 +19,8 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/audio/impulse_response.hpp": "Pulp::audio",
     "pulp/audio/format_registry.hpp": "Pulp::audio",
     "pulp/audio/audio_file.hpp": "Pulp::audio",
+    "pulp/audio/audio_facts.hpp": "Pulp::audio",
+    "pulp/audio/render_gate.hpp": "Pulp::audio",
     "pulp/signal/parametric_eq.hpp": "Pulp::signal",
     "pulp/signal/processing_switch_crossfade.hpp": "Pulp::signal",
     "pulp/signal/smoothed_value.hpp": "Pulp::signal",
@@ -196,6 +198,20 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
     {
+        "include": "pulp/audio/audio_facts.hpp",
+        "fingerprint": "sha256:1de396e5756f5684e5dc043cb423f27b148bf1a85d5231c49463eed2eb485c77",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Measures decoded audio offline for render validation.",
+    },
+    {
+        "include": "pulp/audio/render_gate.hpp",
+        "fingerprint": "sha256:d5f5aebaa6fdc168529e9227dd6e1f955574bdccecacb36acbd250653bae0162",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Evaluates render rules against an offline audio facts snapshot.",
+    },
+    {
         "include": "pulp/signal/karplus_strong.hpp",
         "fingerprint": "sha256:340dcafb3826fe82ac55b407367bc47591290f3bfeeb43803f143fda4746354c",
         "disposition": "infrastructure",
@@ -229,6 +245,20 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         'disposition': 'infrastructure',
         'capability_keys': [],
         'rationale': 'Offline mono FFT stretch and pitch primitive; allocating buffer transforms with finite phase history and exact bypass, not an installed agent capability.',
+    },
+    {
+        "include": "pulp/signal/tape_machine_components.hpp",
+        "fingerprint": "sha256:124473981fdd4bc990c6474cc5d1fc28a3d6edfa0d9ea79c933279d806d0d64e",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Tape processing components with prepared recursive state; finite audio history is preserved at the EQ input boundary.",
+    },
+    {
+        'include': 'pulp/signal/osc/wt_lofi.hpp',
+        'fingerprint': 'sha256:537c3b59e2d7cd5acc4c828150581aecf0c3bedafd47883a7b834bc7158ff3eb',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Low-level wavetable playback with caller-supplied tables and prepared reconstruction storage; no separate installed agent capability binding.',
     },
     {
         'include': 'pulp/signal/pitched_feedback_delay.hpp',
@@ -891,7 +921,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             ),
         }
         for include, fingerprint in [
-            ("pulp/signal/character_delay/vintage.hpp", "sha256:b7a48feafacc26cd0329f97b7d898fbb8921dbb7e779498dc1eabd178ed2ab32"),
+            ("pulp/signal/character_delay/vintage.hpp", "sha256:68cc8e4e7563f6f63ffcf7f53da2f22d33b072c83670839cf5cb7e9970845d47"),
         ]
     ],
     *[

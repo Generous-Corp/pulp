@@ -24,6 +24,11 @@ docs:
     summary: Design decisions with the reason for each and what it costs
 
   # Guides
+  - slug: waveform-editor
+    path: guides/waveform-editor.md
+    kind: guide
+    summary: Zoom, adjust regions and load a waveform in UI-sized chunks
+
   - slug: graph-file-reload
     path: guides/graph-file-reload.md
     kind: guide

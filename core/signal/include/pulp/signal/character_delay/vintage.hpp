@@ -88,6 +88,7 @@ public:
     double band_edge_hz() const noexcept { return kVintageAntiAliasFraction * internal_rate_; }
 
     double process(double x, double delay_seconds) noexcept {
+        x = std::isfinite(x) ? x : 0.0;
         const double band_limited = pre_emphasis_.process(anti_alias_.process(x));
 
         // "ADC": clock the host-rate signal onto the internal grid and quantize

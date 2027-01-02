@@ -37,6 +37,8 @@ class A2StreamingBackend : public StreamingBackend {
         // backend refuses to prepare, before it opens a device if it can.
         GpuA2CalibrationResult calibration{};
         GpuA2HostSetup host{};
+        // The caller accepts a machine that no record covers.
+        bool allow_uncalibrated = false;
         // A calibration covers imported memory only.
         DawnSharedIoProvider::StorageKind storage =
             DawnSharedIoProvider::StorageKind::ImportedHostPointer;
@@ -87,6 +89,10 @@ class A2StreamingBackend : public StreamingBackend {
         const auto cause = refusal();
         return cause != A2Refusal::None && cause != A2Refusal::ProviderUnavailable;
     }
+    // Any thread, except during prepare. False when only the caller's consent let A2 run.
+    bool calibrated() const noexcept {
+        return calibrated_;
+    }
     // Silent blocks the node must run before the first live one.
     virtual std::uint32_t warm_up_blocks() const noexcept {
         return kA2WarmUpBlocks;
@@ -117,6 +123,8 @@ class A2StreamingBackend : public StreamingBackend {
                                           const GpuA2SessionAccess::Identity* gpu);
 
   private:
+    A2Refusal record_refusal(std::uint32_t lead_blocks, const GpuA2SessionAccess::Identity* gpu);
+
     struct Slot {
         StreamingBlockStamp stamp{};
         std::uint64_t deadline_ns = 0;
@@ -150,6 +158,7 @@ class A2StreamingBackend : public StreamingBackend {
     std::uint32_t block_size_ = 0;
     bool prepared_ = false;
     bool device_lost_ = false;
+    bool calibrated_ = false;
 
     std::atomic<A2Refusal> refusal_{A2Refusal::None};
     // What the calibration says each block needs.

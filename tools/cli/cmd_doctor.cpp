@@ -542,25 +542,21 @@ int cmd_doctor(const std::vector<std::string>& args) {
                 }
             }
 
-            // Best-effort cached "latest remote" reading. We DELIBERATELY
-            // do not make a network call here — `pulp doctor` must be
-            // offline-safe. The update-cache is populated by `pulp
-            // upgrade --check-only` and the background check on every
-            // invocation, so it's almost always fresh.
+            // A cached release can be stale. Keep this check offline.
             auto cache_path = update_cache_path();
             if (!cache_path.empty()) {
                 if (auto cache = pulp::cli::update_check::read_cache_file(cache_path);
                     cache && !cache->latest_version.empty()) {
-                    std::cout << "    Latest remote: v" << cache->latest_version
-                              << " (cached). Run `pulp upgrade --check-only` to refresh.\n";
+                    std::cout
+                        << "    Latest remote: v" << cache->latest_version
+                        << " (cached). Use the Rust launcher to refresh with `pulp upgrade`.\n";
                     // Behind-the-times hint when local newest < latest remote
                     if (!newest_local.empty() &&
                         pulp::cli::update_check::is_newer(
                             newest_local, cache->latest_version)) {
-                        std::cout << "\n  \xe2\x84\xb9 A newer SDK (v"
-                                  << cache->latest_version
-                                  << ") is available — run `pulp upgrade`\n"
-                                  << "    to fetch the matching CLI + SDK pair.\n";
+                        std::cout << "\n  \xe2\x84\xb9 A newer SDK (v" << cache->latest_version
+                                  << ") is available. Install with `pulp sdk install --version "
+                                  << cache->latest_version << "`.\n";
                     }
                 }
             }
