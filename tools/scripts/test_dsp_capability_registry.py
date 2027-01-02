@@ -42,10 +42,16 @@ assert sum(len(c["type_ids"]) for c in projection["catalogs"]) == 115
 # keeps it a cross-check of the extractor's walk (the count is summed from the
 # fresh projection) without a hand edit for every new control; the per-node
 # lists below stay literal where a dropped parameter would matter.
-snapshot = json.loads((ROOT / "docs/status/dsp-capabilities.json").read_text(encoding="utf-8"))
+snapshot = json.loads((ROOT / registry.SNAPSHOT).read_text(encoding="utf-8"))
 refresh = "Run `pulp dsp capabilities --write` and review the diff."
 count = sum(len(n["baked_params"]) for c in projection["catalogs"] for n in c["nodes"])
 assert count == snapshot["counts"]["baked_params"], f"DSP parameter count changed. {refresh}"
+
+delay = next(c for c in snapshot["catalogs"] if c["header"].endswith("/forge_character_delay_catalog.hpp"))
+assert len(delay["type_ids"]) == 6
+assert {
+    "id": "kLoopHighCutHz", "min": "200.0f", "max": "20000.0f", "default": "20000.0f"
+} in delay["nodes"][0]["baked_params"], "character delay loop high cut missing from snapshot"
 
 sequencing = next(
     c for c in projection["catalogs"]

@@ -85,7 +85,7 @@ pub const COMMANDS: &[Entry] = &[
     },
     Entry {
         name: "gpu",
-        summary: "Run deterministic GPU evidence probes",
+        summary: "Run GPU probes or read GPU audio sessions",
     },
     Entry {
         name: "ship",

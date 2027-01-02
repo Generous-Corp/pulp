@@ -19,6 +19,8 @@ Content packs are valuable because:
 
 ## Trust Boundary
 
+For a model in a content pack, use its byte digest to match a `pulp gpu sessions --json` record. Keep the installed path and file name out of the session metadata.
+
 `pulp add <name>` is for curated developer dependency packages.
 
 `pulp kit ...` is for developer artifacts that may transform a project. Its `verify --execute-screenshots` has no renderer where the UI comes from Vellum and reports `capability-unavailable` per screenshot profile (see the `kits` skill, which also says where a build tree finds the Vellum CLI, and why one on `PATH` counts only at `pulp.lock`'s version).
@@ -56,8 +58,9 @@ On Windows, close Pulp tools before replacing them with `install.ps1`.
 If recovery stops, keep `.pulp-install`. Leave the verified content pack
 untouched and check the CLI files before retrying the measurement.
 
-If the Unix installer reports another program on PATH, use its quoted
-launcher path to recheck the same sample before editing the pack.
+If the shell selects another command, use the installer's quoted path
+to recheck the same sample before editing the pack. In PowerShell keep
+the `&` before the path.
 
 To check a verified sample offline, run `pulp audio validate doctor sample.wav --loudness --json`.
 On exit 2, read `reason` and check `availability` for each value. A short sample can have

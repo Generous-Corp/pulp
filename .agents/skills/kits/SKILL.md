@@ -19,6 +19,8 @@ Kits are valuable because:
 
 ## Trust Boundary
 
+Keep local GPU audio session logs out of kits. A kit can supply code that starts recording, but session records belong to the user who ran the plug-in.
+
 `pulp add <name>` is for curated dependency packages from Pulp-controlled registry metadata.
 
 `pulp kit ...` is for local or external Pulp-native artifacts that may transform a project, install files, or introduce executable source. The workflow is inspect, plan, verify, approve, apply.
@@ -107,8 +109,9 @@ Developer notes:
 - If another upgrade holds `.pulp-upgrade.lock`, wait for it to finish.
   If it stopped, keep the backups and inspect the installation before
   removing only an empty lock directory. Leave the kit and its SDK pin intact.
-- If the Unix installer reports another launcher, rerun the comparison
-  with the installer's absolute path. Check the client's MCP selection.
+- If the shell selects another command, rerun the comparison using the
+  installer's absolute path. In PowerShell check `Get-Command pulp -All`.
+  Check the client's MCP selection separately.
 - On Windows, close Pulp tools before reinstalling. Preserve `.pulp-install`
   if recovery stops. Start MCP again after the repair and compare the same
   kit fixtures before changing project settings.

@@ -325,6 +325,13 @@ argv and closed JSON adapter/receipt contracts documented in
 requires the full checklist below; a convenient script invocation is not that
 authorization.
 
+### Local GPU audio history
+
+Keep `pulp gpu sessions` read-only in both launchers. Skip broker activation
+and update hooks. Read the per-user records without starting a GPU probe.
+The JSON array contains observations from multiple instances. Compare
+counters only within one session.
+
 ### `pulp gpu probe` is a closed callable evidence catalog
 
 `pulp gpu probe --recipe <id> --artifacts <absolute-dir> [--negative-control]
@@ -1654,7 +1661,9 @@ non-executable temporary directory can still hold the download.
 Test Windows installer recovery with `test/test_installer_checksums.ps1`
 under Windows PowerShell 5.1 and PowerShell 7. Keep the staged file ID and
 SHA256 checks together. A failed flush on retry must preserve the backups.
-A successful shell installer test does not cover these Windows paths.
+Exercise the printed command with a complete second installation on PATH,
+an alias, a function and a script. Only launch known fixtures in a controlled
+test. Keep the process MCP override independent of the user setting.
 
 ### A stale installed CLI applies ITS defaults — the stale-CLI guard
 

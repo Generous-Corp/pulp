@@ -3141,7 +3141,20 @@ samples.
 Close the running tools before using `install.ps1`. Use a local NTFS
 directory where `fsutil file queryFileID` can read file IDs. Use
 `PULP_INSTALL_DIR` to choose the destination. `PULP_NO_MODIFY_PATH=1`
-keeps the installer from changing PATH or the MCP setting.
+keeps the installer from changing PATH or the MCP setting. Choose a directory
+without line breaks or control characters. A semicolon separates PATH entries,
+so a directory with a semicolon requires this opt-out. The installer keeps
+existing PATH variables expandable. If new terminals still see the old PATH,
+sign out and back in.
+
+Check `Get-Command pulp -All` in the terminal you use for measurements.
+An alias, function, script or another installation can take precedence.
+The installer reports what its own shell selects without running that
+command. Use the printed `--help` command to reach this
+installation directly. Keep the initial `&` and the quotes when changing
+the arguments. A client can select its own server through `PULP_MCP_BINARY`.
+Check that selection before restarting the client. The installer preserves
+a separate process override when updating its managed user setting.
 
 The installer checks the archive and the versions of `pulp.exe`,
 `pulp-cpp.exe` and `pulp-mcp.exe` before replacing any current tool.
@@ -3156,7 +3169,8 @@ before restoring a backup or removing a newly installed file. Preserve any
 file another writer may own. If ownership is unclear, install in a new
 directory. Follow the printed instructions for a stale cleanup marker.
 
-After installation, restart MCP and run `pulp doctor --versions --json`.
+After installation, restart MCP. Use the printed launcher path with
+`doctor --versions --json` to check the project.
 The PowerShell installer installs CLI tools. Install the SDK separately
 with `pulp sdk install --version X.Y.Z` if needed.
 
@@ -3984,6 +3998,11 @@ build, and (optionally) open PRs across many repositories.
 ### gpu
 
 **Status**: usable
+
+Use `pulp gpu sessions [--json]` to read the newest 500 observations from
+[GPU audio sessions](../guides/gpu-audio-sessions.md) on this computer.
+The command works over SSH as the same user, even after the host exits.
+Times are Unix milliseconds. JSON output is an array, newest first.
 
 Run a bounded numeric or image-content probe through Pulp's existing GPU seams:
 
