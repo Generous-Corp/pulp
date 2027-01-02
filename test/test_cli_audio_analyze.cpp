@@ -1,6 +1,6 @@
 // Shell-out coverage for the built-in key/tempo analysis command.
 
-#include "test_cli_shellout_helpers.hpp"
+#include "test_cli_migrated_binary.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -88,19 +88,19 @@ void extend_declared_riff(const fs::path& path) {
 
 TEST_CASE("audio analyze help and route are discoverable without a WAV",
           "[cli][shellout][audio-analyze]") {
-    REQUIRE(binary_exists());
-    const auto parent_help = run_pulp({"audio", "--help"});
+    require_migrated_cli();
+    const auto parent_help = run_migrated_cli({"audio", "--help"});
     REQUIRE(parent_help.exit_code == 0);
     CHECK(parent_help.stdout_output.find("pulp audio analyze <file> [--json]") !=
           std::string::npos);
 
-    const auto help = run_pulp({"audio", "analyze", "--help"});
+    const auto help = run_migrated_cli({"audio", "analyze", "--help"});
     REQUIRE(help.exit_code == 0);
     CHECK(help.stdout_output.find("pulp audio analyze <file.wav> [--json]") != std::string::npos);
     CHECK(help.stdout_output.find("pulp.audio.analysis.v1") != std::string::npos);
     CHECK(help.stdout_output.find("Exit 0: complete; 2: unavailable") != std::string::npos);
 
-    const auto unknown = run_pulp({"audio", "analyz", "--help"});
+    const auto unknown = run_migrated_cli({"audio", "analyz", "--help"});
     CHECK(unknown.exit_code == 1);
     CHECK(unknown.stderr_output.find("Unknown audio subcommand") != std::string::npos);
 }
@@ -122,9 +122,9 @@ TEST_CASE("audio inventory names analyze and gate as CLI-only entries",
 
 TEST_CASE("audio analyze reports the typed built-in analysis result",
           "[cli][shellout][audio-analyze]") {
-    REQUIRE(binary_exists());
+    require_migrated_cli();
     const auto path = write_analysis_fixture();
-    const auto run = run_pulp({"audio", "analyze", path.string(), "--json"});
+    const auto run = run_migrated_cli({"audio", "analyze", path.string(), "--json"});
     REQUIRE(run.exit_code == 0);
     const auto report = choc::json::parse(run.stdout_output);
     CHECK(report["schema"].getString() == "pulp.audio.analysis.v1");
@@ -149,9 +149,9 @@ TEST_CASE("audio analyze reports the typed built-in analysis result",
 
 TEST_CASE("audio analyze refuses missing input with exit 2 and JSON diagnostics",
           "[cli][shellout][audio-analyze]") {
-    REQUIRE(binary_exists());
+    require_migrated_cli();
     const auto missing = fs::temp_directory_path() / "pulp-audio-analyze-missing.wav";
-    const auto run = run_pulp({"audio", "analyze", missing.string(), "--json"});
+    const auto run = run_migrated_cli({"audio", "analyze", missing.string(), "--json"});
     CHECK(run.exit_code == 2);
     const auto report = choc::json::parse(run.stdout_output);
     CHECK(report["schema"].getString() == "pulp.audio.analysis.v1");
@@ -159,7 +159,7 @@ TEST_CASE("audio analyze refuses missing input with exit 2 and JSON diagnostics"
     CHECK(report["exit_code"].get<int>() == 2);
     CHECK_FALSE(report["reason"].getString().empty());
 
-    const auto bad_option = run_pulp({"audio", "analyze", "--bad", "--json"});
+    const auto bad_option = run_migrated_cli({"audio", "analyze", "--bad", "--json"});
     CHECK(bad_option.exit_code == 2);
     const auto bad_report = choc::json::parse(bad_option.stdout_output);
     CHECK(bad_report["schema"].getString() == "pulp.audio.analysis.v1");
@@ -168,9 +168,9 @@ TEST_CASE("audio analyze refuses missing input with exit 2 and JSON diagnostics"
 
 TEST_CASE("audio analyze distinguishes decoded silence from invalid input",
           "[cli][shellout][audio-analyze]") {
-    REQUIRE(binary_exists());
+    require_migrated_cli();
     const auto silence = write_silence_fixture();
-    const auto silent_run = run_pulp({"audio", "analyze", silence.string(), "--json"});
+    const auto silent_run = run_migrated_cli({"audio", "analyze", silence.string(), "--json"});
     REQUIRE(silent_run.exit_code == 2);
     const auto silent_report = choc::json::parse(silent_run.stdout_output);
     CHECK_FALSE(silent_report["available"].getBool());
@@ -184,7 +184,7 @@ TEST_CASE("audio analyze distinguishes decoded silence from invalid input",
     fs::remove(silence);
 
     const auto truncated = write_truncated_fixture();
-    const auto invalid_run = run_pulp({"audio", "analyze", truncated.string(), "--json"});
+    const auto invalid_run = run_migrated_cli({"audio", "analyze", truncated.string(), "--json"});
     REQUIRE(invalid_run.exit_code == 2);
     const auto invalid_report = choc::json::parse(invalid_run.stdout_output);
     CHECK_FALSE(invalid_report["available"].getBool());
@@ -199,14 +199,14 @@ TEST_CASE("audio analyze distinguishes decoded silence from invalid input",
 
 TEST_CASE("audio analyze refuses non-finite samples and incomplete declared envelopes",
           "[cli][shellout][audio-analyze]") {
-    REQUIRE(binary_exists());
+    require_migrated_cli();
     auto path = write_analysis_fixture();
     auto data = pulp::audio::read_audio_file(path.string());
     REQUIRE(data.has_value());
     data->channels[0].back() = std::numeric_limits<float>::quiet_NaN();
     fs::remove(path);
     REQUIRE(pulp::audio::write_wav_file(path.string(), *data, pulp::audio::WavBitDepth::Float32));
-    const auto bad = run_pulp({"audio", "analyze", path.string(), "--json"});
+    const auto bad = run_migrated_cli({"audio", "analyze", path.string(), "--json"});
     REQUIRE(bad.exit_code == 2);
     const auto bad_report = choc::json::parse(bad.stdout_output);
     CHECK_FALSE(bad_report["available"].getBool());
@@ -215,7 +215,7 @@ TEST_CASE("audio analyze refuses non-finite samples and incomplete declared enve
 
     path = write_silence_fixture();
     extend_declared_riff(path);
-    const auto outer = run_pulp({"audio", "analyze", path.string(), "--json"});
+    const auto outer = run_migrated_cli({"audio", "analyze", path.string(), "--json"});
     REQUIRE(outer.exit_code == 2);
     const auto outer_report = choc::json::parse(outer.stdout_output);
     CHECK(outer_report["reason"].getString().find("envelope") != std::string::npos);
@@ -224,29 +224,71 @@ TEST_CASE("audio analyze refuses non-finite samples and incomplete declared enve
 
 TEST_CASE("audio analyze JSON safely represents file bytes and refuses special inputs",
           "[cli][shellout][audio-analyze]") {
-    REQUIRE(binary_exists());
+    require_migrated_cli();
 #if !defined(_WIN32)
     const auto original = write_analysis_fixture();
     const auto named = original.parent_path() /
                        (std::string("analyze-") + '\a' + static_cast<char>(0xff) + ".wav");
     fs::rename(original, named);
-    const auto success = run_pulp({"audio", "analyze", named.string(), "--json"});
+    const auto success = run_migrated_cli({"audio", "analyze", named.string(), "--json"});
     REQUIRE(success.exit_code == 0);
     const auto report = choc::json::parse(success.stdout_output);
     CHECK(report["input"].getString().find("<0x07><0xff>") != std::string::npos);
     fs::remove(named);
-    const auto missing = run_pulp({"audio", "analyze", named.string(), "--json"});
+    const auto missing = run_migrated_cli({"audio", "analyze", named.string(), "--json"});
     REQUIRE(missing.exit_code == 2);
     const auto missing_report = choc::json::parse(missing.stdout_output);
     CHECK(missing_report["input"].getString().find("<0xff>") != std::string::npos);
 
     const auto fifo = unique_temp_dir("pulp-audio-analyze-fifo");
     REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
-    const auto blocked = run_pulp({"audio", "analyze", fifo.string(), "--json"}, 2000);
+    const auto blocked = run_migrated_cli({"audio", "analyze", fifo.string(), "--json"}, 2000);
     CHECK_FALSE(blocked.timed_out);
     CHECK(blocked.exit_code == 2);
     const auto blocked_report = choc::json::parse(blocked.stdout_output);
     CHECK(blocked_report["reason"].getString().find("regular") != std::string::npos);
     fs::remove(fifo);
+#endif
+}
+
+TEST_CASE("audio analyze refuses a foreign CLI override without launching it",
+          "[cli][shellout][audio-analyze][binding]") {
+    require_migrated_cli();
+    const auto directory = unique_temp_dir("pulp-cli-analyze-foreign");
+    fs::create_directories(directory);
+    const auto sentinel = directory / "launched.txt";
+#if defined(_WIN32)
+    const auto marker = directory / "foreign-pulp.cmd";
+    write_text(marker, "@echo launched > \"" + sentinel.string() + "\"\r\n");
+#else
+    const auto marker = directory / "foreign-pulp";
+    write_text(marker, "#!/bin/sh\nprintf launched > \"" + sentinel.string() + "\"\n");
+    fs::permissions(marker, fs::perms::owner_exec, fs::perm_options::add);
+#endif
+    {
+        ScopedEnvVar override("PULP_CLI_PATH");
+        override.set(marker.string());
+        const auto result = run_migrated_cli({"audio", "analyze", "--help"});
+        REQUIRE(result.exit_code == -1);
+        REQUIRE(result.stderr_output.find("PULP_CLI_PATH does not match") != std::string::npos);
+    }
+    CHECK_FALSE(fs::exists(sentinel));
+    fs::remove_all(directory);
+}
+
+TEST_CASE("audio analyze refuses a missing configured CLI",
+          "[cli][shellout][audio-analyze][binding]") {
+    require_migrated_cli();
+#if defined(PULP_CLI_BINARY)
+    const auto absent = unique_temp_dir("pulp-cli-analyze-absent") / "pulp-cpp";
+    const auto binding = inspect_migrated_cli(absent, PULP_CLI_BINARY);
+    REQUIRE_FALSE(binding.ready);
+    REQUIRE(binding.diagnostic.find("configured pulp CLI is missing") != std::string::npos);
+    if (std::getenv("PULP_TEST_MIGRATED_CLI_MISSING_PROBE")) {
+        INFO(binding.diagnostic);
+        REQUIRE(binding.ready);
+    }
+#else
+    FAIL("PULP_CLI_BINARY is required for this target");
 #endif
 }

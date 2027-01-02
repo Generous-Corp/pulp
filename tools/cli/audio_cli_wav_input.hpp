@@ -63,9 +63,9 @@ inline std::optional<std::vector<std::uint8_t>> read_wav_bytes(const std::string
     try {
 #if defined(_WIN32)
         const auto wide_path = std::filesystem::path(path);
-        const HANDLE handle = CreateFileW(
-            wide_path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        const HANDLE handle = CreateFileW(wide_path.c_str(), GENERIC_READ,
+                                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (handle == INVALID_HANDLE_VALUE) {
             reason = "input must be an existing regular WAV file";
             return {};
@@ -79,9 +79,8 @@ inline std::optional<std::vector<std::uint8_t>> read_wav_bytes(const std::string
         BY_HANDLE_FILE_INFORMATION info{};
         LARGE_INTEGER size{};
         if (GetFileType(handle) != FILE_TYPE_DISK || !GetFileInformationByHandle(handle, &info) ||
-            (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
-            !GetFileSizeEx(handle, &size) || size.QuadPart <= 0 ||
-            static_cast<std::uint64_t>(size.QuadPart) > max_bytes) {
+            (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !GetFileSizeEx(handle, &size) ||
+            size.QuadPart <= 0 || static_cast<std::uint64_t>(size.QuadPart) > max_bytes) {
             reason = "input must be a bounded regular WAV file";
             return {};
         }
@@ -104,7 +103,7 @@ inline std::optional<std::vector<std::uint8_t>> read_wav_bytes(const std::string
             return {};
         }
 #else
-        const int descriptor = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        const int descriptor = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (descriptor < 0) {
             reason = "input must be an existing regular WAV file";
             return {};

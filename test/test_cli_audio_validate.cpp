@@ -404,7 +404,7 @@ TEST_CASE("audio validate gate keeps text and JSON exit classes distinct",
 #endif
 }
 
-TEST_CASE("audio validate gate refuses a pipe promptly and still reads a regular WAV",
+TEST_CASE("audio validate gate reads regular targets and refuses pipes through links",
           "[cli][shellout][audio-validate][gate][acquisition]") {
     if (!binary_exists())
         SKIP("pulp not built");
@@ -428,6 +428,22 @@ TEST_CASE("audio validate gate refuses a pipe promptly and still reads a regular
     const auto passed = gate_report(regular, 0);
     CHECK(passed["input"]["sha256"].getString().size() == 64u);
     CHECK(passed["passed"].getBool());
+
+    const auto regular_link = directory / "latest.wav";
+    fs::create_symlink(regular.filename(), regular_link);
+    const auto linked = gate_report(regular_link, 0);
+    CHECK(linked["input"]["sha256"].getString() == passed["input"]["sha256"].getString());
+    CHECK(linked["input"]["path"].getString() == regular_link.filename().string());
+
+    const auto pipe_link = directory / "pipe-link.wav";
+    fs::create_symlink(pipe.filename(), pipe_link);
+    const auto linked_pipe =
+        run_pulp({"audio", "validate", "gate", pipe_link.string(), "--json"}, 2000);
+    REQUIRE_FALSE(linked_pipe.timed_out);
+    REQUIRE(linked_pipe.exit_code == 2);
+    const auto linked_report = choc::json::parse(linked_pipe.stdout_output);
+    CHECK_FALSE(linked_report["available"].getBool());
+    CHECK(linked_report["outcome"]["status"].getString() == "refused");
     fs::remove_all(directory);
 #endif
 }
