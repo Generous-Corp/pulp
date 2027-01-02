@@ -327,6 +327,33 @@ TEST_CASE("Forge CharacterDelay bake produces its default repeat",
     CHECK(std::abs(repeat_sample - 16800) <= 96);
 }
 
+TEST_CASE("Forge delay starts at the first baked time without a warm-up",
+          "[forge][character-delay][catalog][initial-time]") {
+    for (const auto& mode : kRealizations) {
+        CAPTURE(mode.type_id);
+        const auto type = catalog::make_character_delay_node(mode.character, mode.tier);
+        DirectDelay delay(type);
+        DirectDelay reference(type);
+        FixedParamView params;
+        for (float time_ms : {250.0f, 500.0f}) {
+            CAPTURE(time_ms);
+            params.set(catalog::kTimeMs, time_ms);
+            // Set only the reference time before reset. A warm-up callback
+            // would also publish float feedback over the engine's double
+            // default, enough to change physical tape's recirculated hiss.
+            auto& preset = *static_cast<catalog::CharacterDelayInstance*>(reference.instance);
+            preset.delay.set_time_ms(time_ms);
+            reference.type.reset(reference.instance);
+            const auto first = deterministic_render(delay, params);
+            const auto expected = deterministic_render(reference, params);
+            REQUIRE(std::any_of(expected.begin(), expected.end(),
+                                [](float sample) { return std::abs(sample) > 0.01f; }));
+            CHECK((first == expected));
+            delay.type.reset(delay.instance);
+        }
+    }
+}
+
 TEST_CASE("An open catalog filter preserves each direct delay realization",
           "[forge][character-delay][catalog][loop-tone]") {
     for (const auto& mode : kRealizations) {

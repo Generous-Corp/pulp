@@ -22,6 +22,69 @@ using namespace pulp::test::character_delay;
 // ═══════════════════════════════════════════════════════════════════════════
 // 1 — Engine-time accuracy
 // ═══════════════════════════════════════════════════════════════════════════
+TEST_CASE("the first rendered sample takes the latest stereo delay times",
+          "[character-delay][time][initial-time]") {
+    // No warm-up. A host can supply parameters after prepare or reset, even
+    // after zero-frame callbacks. Neutral tape removes intentional wow.
+    const auto run = [](bool before_reset, bool absolute, int block) {
+        Engine delay;
+        configure(delay, Character::tape, 350.0, 0.0, 0.0);
+        auto audio = make_stereo(26000);
+        audio.left[0] = audio.right[0] = 0.5f;
+        delay.process(audio.left.data(), audio.right.data(), 0);
+        delay.set_time_ms(100.0f);
+        delay.set_time_ms(250.0f);
+        if (absolute)
+            delay.set_right_time_ms(500.0f);
+        else
+            delay.set_time_offset(1.5f);
+        if (before_reset)
+            delay.reset();
+        const int frames = static_cast<int>(audio.left.size());
+        for (int i = 0; i < frames; i += block) {
+            delay.process(audio.left.data() + i, audio.right.data() + i,
+                          std::min(frames - i, block));
+        }
+        return audio;
+    };
+    for (bool absolute : {false, true}) {
+        const auto reference = run(true, absolute, 128);
+        const int right = absolute ? 24000 : 18000;
+        REQUIRE(std::abs(onset_index(reference.left, 0.1) - 12000) <= 2);
+        REQUIRE(std::abs(onset_index(reference.right, 0.1) - right) <= 2);
+        for (int block : {128, 257, 512}) {
+            CAPTURE(absolute, block);
+            const auto recalled = run(false, absolute, block);
+            CHECK(std::abs(onset_index(recalled.left, 0.1) - 12000) <= 2);
+            CHECK(std::abs(onset_index(recalled.right, 0.1) - right) <= 2);
+            CHECK((recalled.left == reference.left));
+            CHECK((recalled.right == reference.right));
+        }
+    }
+}
+
+TEST_CASE("a time change after the first silent sample still glides",
+          "[character-delay][time][initial-time]") {
+    Engine delay;
+    configure(delay, Character::tape, 500.0, 0.0, 0.0);
+    float left = 0.0f, right = 0.0f;
+    delay.process(&left, &right, 1);
+    delay.set_time_ms(250.0f);
+    auto audio = impulse_left(26000);
+    render(delay, audio);
+    const int moving = onset_index(audio.left, 0.1);
+    CHECK(moving > 12000 + 100);
+    CHECK(moving < 24000 - 100);
+
+    // Re-prepare clears that playback history. A new first sample gets the
+    // new time immediately, even if the previous render ended mid-glide.
+    delay.set_sample_rate(kSr);
+    delay.set_time_ms(375.0f);
+    audio = impulse_left(26000);
+    render(delay, audio);
+    CHECK(std::abs(onset_index(audio.left, 0.1) - 18000) <= 2);
+}
+
 TEST_CASE("every character places its repeat at the requested time",
           "[character-delay][time]") {
     // R1, onset form. Delay time is measured from the ONSET of a short windowed

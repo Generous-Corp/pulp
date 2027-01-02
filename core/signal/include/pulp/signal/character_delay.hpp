@@ -58,9 +58,8 @@
 //     hysteresis oversampler has a fixed group delay, but it lives INSIDE the
 //     loop and is folded out of the delay line's read distance rather than
 //     reported to the host.
-//   * Delay-time changes always glide. Every character reads through a slewed
-//     continuous time, so the pitch shift is physically correct and per
-//     character; there is no crossfade-jump path anywhere.
+//   * The first sample after reset uses the requested stereo times. Subsequent
+//     changes glide continuously, with each character's own pitch motion.
 
 #include <pulp/signal/character_delay/bbd.hpp>
 #include <pulp/signal/character_delay/diffusion.hpp>
@@ -331,8 +330,8 @@ public:
         bbd_flutter_phase_ = 0.0;
         control_counter_ = 0;
 
-        time_slew_[0].snap(time_ms_);
-        time_slew_[1].snap(right_time_ms());
+        snap_delay_times();
+        initial_time_pending_ = true;
         update_control_rate();
     }
 
@@ -354,6 +353,13 @@ public:
         if (left == nullptr || right == nullptr) return;
         for (int i = 0; i < num_samples; ++i) {
             if (control_counter_-- <= 0) {
+                // A host may publish preset times only in its first callback.
+                // Set the read heads before computing the initial BBD clock.
+                // A silent sample counts as playback, an empty buffer does not.
+                if (initial_time_pending_) {
+                    snap_delay_times();
+                    initial_time_pending_ = false;
+                }
                 control_counter_ = chardelay::kControlInterval - 1;
                 update_control_rate();
             }
@@ -582,6 +588,11 @@ private:
             case Character::clean:
             default:                         return chardelay::kTimeSlewCleanMs * 0.001;
         }
+    }
+
+    void snap_delay_times() noexcept {
+        time_slew_[0].snap(time_ms_);
+        time_slew_[1].snap(right_time_ms());
     }
 
     void configure_time_slew() {
@@ -832,6 +843,7 @@ private:
     double time_offset_ = 1.0;
     double right_time_ms_ = 350.0;
     bool right_time_absolute_ = false;
+    bool initial_time_pending_ = true;
     double feedback_target_ = 0.35;
     double crossfeed_target_ = 0.0;
     double character_target_ = 0.5;

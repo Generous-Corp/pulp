@@ -2297,7 +2297,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/character_delay.hpp",
-        "fingerprint": "sha256:01b8e08966cd1849ee8930a99b96a73b2fffbb2278cd194a02c3540a1538c0cd",
+        "fingerprint": "sha256:4fec2160a3df2ba53edb35b7af30a8ca16091ac27a928ec893997395803739d7",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (

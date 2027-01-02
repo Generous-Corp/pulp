@@ -124,6 +124,11 @@ updated to the directories.
   tone on later repeats. Neither method adds a generator capability.
   The Forge catalog descriptor lists the controls a consumer can use.
   Regenerate the method inventory as well when a public method changes.
+  When two branches change CharacterDelay, review the combined header and
+  compute its fingerprint again. Neither parent digest describes both edits.
+  Check the first echo with no warm-up, then change time after one silent
+  sample to verify that live changes still glide. Run both the engine and
+  catalog tests so the host's first parameter update is covered.
   The scalar lookup table uses this review path. Its prepared table is
   signal-processing infrastructure. When the public header changes,
   refresh its registry fingerprint and regenerate its header record.
