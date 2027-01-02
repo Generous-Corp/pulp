@@ -12,8 +12,8 @@
 
 /** Parameter metadata the shell renders into the auto-generated grid. */
 export interface ParameterInfo {
-  /** Stable numeric id used with get/setParameterValue. */
-  id: number;
+  /** Stable id used with get/setParameterValue. */
+  id: number | string;
   /** Human label shown under the widget. */
   label: string;
   /** "float" | "boolean" | "choice" (a stepped int with `labels`). */
@@ -68,7 +68,7 @@ export interface HostAdapter {
   /** Null means the plug-in did not declare a bus width. */
   readonly channels?: { inputs: number | null; outputs: number | null };
   /** Set a parameter by id. Fire-and-forget. */
-  setParameterValue(id: number, value: number): void;
+  setParameterValue(id: number | string, value: number): void;
   /**
    * True only when this adapter preserves `atTime` as a scheduled event. When
    * false, or when no timestamp-aware `setParameter` method exists, the public
@@ -82,7 +82,7 @@ export interface HostAdapter {
    * is true. An adapter that does not implement timestamp scheduling must set
    * that capability to false; the facade also refuses when this method is absent.
    */
-  setParameter?: (id: number, value: number, atTime?: number) => void;
+  setParameter?: (id: number | string, value: number, atTime?: number) => void;
   /** False when transport cannot reach the plug-in process context. */
   supportsTransport?: boolean;
   /** True only when sendMidi preserves an explicit AudioContext timestamp. */
@@ -92,7 +92,7 @@ export interface HostAdapter {
   /** Transport updates require this method and a supported backend. */
   setTransport?: (t: { playing: boolean; bpm: number; ppq: number; timeSig: readonly [number, number] }) => void;
   /** Read a parameter by id. */
-  getParameterValue(id: number): Promise<number>;
+  getParameterValue(id: number | string): Promise<number>;
 
   /** Send a raw channel-voice MIDI message. `offset` is sample-frames into the block. */
   scheduleMidi(status: number, data1: number, data2: number, offset?: number): void;

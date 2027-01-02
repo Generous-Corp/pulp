@@ -38,12 +38,12 @@ function rejectUnsupportedTransport(adapter) {
 export async function createPulpWebPlugin(adapter, context = {}) {
   const raw = await adapter.getParameterInfo();
   let info = raw.map(mapParameter);
-  let byId = new Map(info.map((p) => [p.id, p]));
+  let byId = new Map(raw.map((p) => [String(p.id), p.id]));
   const refreshCatalog = () => {
     const live = adapter.parameters;
     if (!Array.isArray(live)) return;
     info = live.map(mapParameter);
-    byId = new Map(info.map((p) => [p.id, p]));
+    byId = new Map(live.map((p) => [String(p.id), p.id]));
   };
   let dead = false;
   const ensureLive = () => { if (dead) throw new Error("PulpWebPlugin has been destroyed"); };
@@ -52,11 +52,11 @@ export async function createPulpWebPlugin(adapter, context = {}) {
     setParameter(id, value, atTime) {
       ensureLive();
       refreshCatalog();
-      const p = byId.get(String(id));
-      if (!p) throw new RangeError(`unknown parameter: ${id}`);
+      const adapterId = byId.get(String(id));
+      if (adapterId === undefined) throw new RangeError(`unknown parameter: ${id}`);
       rejectUnsupportedTimestamp(adapter, atTime);
-      if (typeof adapter.setParameter === "function") adapter.setParameter(Number(id), value, atTime);
-      else adapter.setParameterValue(Number(id), value);
+      if (typeof adapter.setParameter === "function") adapter.setParameter(adapterId, value, atTime);
+      else adapter.setParameterValue(adapterId, value);
     },
     setTransport(t) {
       ensureLive();

@@ -128,7 +128,7 @@ try {
 {
   const writes = [];
   const plugin = await createPulpWebPlugin(base({
-    getParameterInfo: async () => [{ id: 7, label: "Gain" }],
+    getParameterInfo: async () => [{ id: 7, label: "Gain" }, { id: "1:2", label: "Rack Gain" }],
     supportsParameterScheduling: false,
     setParameter: (...args) => writes.push(args),
     setParameterValue: (...args) => writes.push(args),
@@ -137,5 +137,7 @@ try {
   assert.deepEqual(writes, []);
   plugin.setParameter("7", 0.5);
   assert.deepEqual(writes, [[7, 0.5, undefined]]);
+  plugin.setParameter("1:2", 0.25);
+  assert.deepEqual(writes.at(-1), ["1:2", 0.25, undefined], "rack IDs stay intact through the direct setter");
 }
 console.log("W3 transport refusal controls: ok");

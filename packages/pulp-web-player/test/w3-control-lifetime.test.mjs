@@ -49,14 +49,15 @@ try {
 const paramCalls = [];
 let sealedDestroys = 0;
 const sealed = Object.seal({
-  getParameterInfo: async () => [{ id: 7, label: "Gain", minValue: -1, maxValue: 1, defaultValue: 0 }],
+  getParameterInfo: async () => [{ id: 7, label: "Gain", minValue: -1, maxValue: 1, defaultValue: 0 }, { id: "1:2", label: "Rack Gain" }],
   setParameterValue: (...args) => paramCalls.push(args),
   destroy() { sealedDestroys++; },
 });
 const page = await createPulpWebPlugin(sealed);
 assert.deepEqual(page.parameters[0].id, "7", "numeric metadata becomes a stable page id");
 page.setParameter("7", 0.5);
-assert.deepEqual(paramCalls, [[7, 0.5]]);
+page.setParameter("1:2", 0.25);
+assert.deepEqual(paramCalls, [[7, 0.5], ["1:2", 0.25]], "rack IDs stay intact through the legacy setter");
 page.destroy(); page.destroy();
 assert.equal(sealedDestroys, 1, "sealed adapter is disposed once without mutation");
 const customMidi = [];
