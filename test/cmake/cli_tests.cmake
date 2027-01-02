@@ -259,7 +259,7 @@ pulp_test_data(pulp-test-cli-shellout WHOLE_CHECKOUT)
 if(TARGET pulp-host)
     add_executable(pulp-test-cli-graph-code-parity test_cli_graph_code_parity.cpp)
     target_link_libraries(pulp-test-cli-graph-code-parity PRIVATE
-        pulp::host pulp::platform Catch2::Catch2WithMain)
+        pulp::host pulp::audio pulp::platform Catch2::Catch2WithMain)
     target_compile_definitions(pulp-test-cli-graph-code-parity PRIVATE
         PULP_CLI_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
     pulp_test_data(pulp-test-cli-graph-code-parity

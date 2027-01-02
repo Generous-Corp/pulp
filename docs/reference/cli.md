@@ -1593,7 +1593,11 @@ render preconditions, and saving: `missing_option`, `invalid_option`,
 `graph_file_limit` (a probe graph file over 1 MiB; a missing or unreadable
 probe file is `FileUnreadable`), `graph_limit`, `unsupported_node`, `unresolved_node`,
 `ambiguous_node`, `prepare_failed`, `render_failed`, `non_finite_output`,
-`output_failed`, `subgraph_records_unsupported`, and `saved`. The probe adds `invalid_edge_kind`, `unknown_node`
+`output_failed`, `invalid_stem_layout`, `output_limit`,
+`subgraph_records_unsupported`, and `saved`. In stem mode,
+`invalid_stem_layout` exits 2 unless exactly one audio output has 4, 6, ... 16
+channels in stereo pairs; `output_limit` exits 2 before rendering when frames
+times raw output channels exceeds 57,600,000 samples. The probe adds `invalid_edge_kind`, `unknown_node`
 (a probe source or destination name that does not exist; distinct from the
 typed `UnknownNode`), `invalid_destination_param`, `event_injection_failed`,
 `non_finite_sample` and `unprepared_latency`. Probe attach refusals use the
@@ -1695,8 +1699,28 @@ at 48 kHz when no input is given. Unknown or repeated options are refused with
 `invalid_option` (exit 2). The JSON result reports `frames`, `sample_rate`,
 `channels` (the input channel count, at least 2), `blocks`, and `peak`, the
 largest absolute output sample over all channels, so a silent render is visible
-without reading the WAV. Unresolved node types, prepare failures and non-finite
-output (`non_finite_output`) return exit 1. The MCP `pulp_graph` tool exposes the read-only `inspect`,
+without reading the WAV. With `--stems`, one audio output boundary must have 4,
+6, ... 16 channels arranged as stereo track pairs, and `--output MIX.wav` is
+required. The command stages one float WAV per pair and their stereo sum, then
+publishes `MIX.stem-1.wav`, `MIX.stem-2.wav`, and `MIX.wav` without replacing
+existing names. This requires a destination filesystem that supports hard
+links; a filesystem that refuses them returns `output_failed` (exit 1). JSON
+success reports mix `channels: 2`, graph `raw_channels`, ordered `stems`, and
+`complete: true`. In stem mode `peak` remains the largest absolute sample of
+any raw graph output channel; `mix_peak` separately measures the summed stereo
+mix, which can be silent when non-silent stems cancel.
+
+A name that already exists before rendering returns `output_exists` (exit 2)
+as a plain error object with `valid: false`, `code` and `message`; no files from
+that invocation are published. A late name collision also returns
+`output_exists` (exit 2). Its text response names
+each path successfully linked before the failure and the failed destination;
+JSON returns `valid: false`, `complete: false`, `published_paths`, and
+`failed_destination`. Another writer may replace a previously linked path, so
+the list records publication attempts, not current ownership. File names alone
+do not prove a complete set; use the exit-0 response. The command does not
+delete final names after a failure. Unresolved node types, prepare failures and
+non-finite output (`non_finite_output`) return exit 1. The MCP `pulp_graph` tool exposes the read-only `inspect`,
 `validate`, `explain`, `diff`, `render`, `probe`, `report` and `catalog` operations, and `fmt` forced to
 `--notation`, so it prints and never writes; file writing stays in the CLI.
 
@@ -2448,6 +2472,7 @@ pulp audio waveform <file> --png <out.png> [--start s --end s --channel n --widt
 pulp audio validate list [--json]
 pulp audio validate doctor capture.wav --loudness --lra-max 15 --json
 pulp audio validate summarize <file.wav> [--json] [--absolute-paths]
+pulp audio validate gate <file.wav> [--json]
 pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
 pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase <hz,...> [--channel <n>] [--group-delay-expect <samples> [--group-delay-tolerance <samples>]] [--json]
 pulp audio validate doctor <file.wav> --aliasing --fundamental <hz> [--harmonics <n>]
@@ -2505,6 +2530,19 @@ the requested threshold, and exit 2 means the input or measurement was
 unavailable. The command registry in
 [`docs/status/cli-commands.yaml`](../status/cli-commands.yaml) carries the
 machine-readable option and MCP mapping.
+
+`audio validate gate` is CLI-only. Its `pulp.audio.render-gate.v1` report
+binds the offline WAV snapshot by SHA-256, not an inspected plug-in run.
+It checks WAV format, audio data and outer chunks, not descriptive metadata
+contents or bytes beyond the declared RIFF end.
+Pass exits 0, measured failure 1, and unavailable input or facts 2; syntax errors exit 1.
+Digital zero has a measured negative-infinity dB reading without a numeric field;
+`facts.availability` explains it. The last 100 ms may be up to 3 dB louder than
+the 100 ms before them; silence padding after a signal counts as no growth.
+`mono_collapse` fails stereo files with identical channels, intended or not.
+Missing or incomplete WAVs keep typed unavailable facts; a digest means all bytes were read.
+The launcher checks the engine version first. An explicit JSON override adds
+`release_pair`; only `doctor` and `compare` get the launcher's extra verdict checks.
 
 **`pulp audio formats --json`** prints one object with a `readers` array and a
 `writers` array, one entry per registered handler in registration order:
@@ -3249,6 +3287,16 @@ from the configure. The staged install is rejected unless:
   locked tag and digest, and
 - `check_vellum_sdk_staging.py` finds the bundled Vellum identical, file by
   file, to the lock-verified release archive.
+
+On Apple silicon, every native archive must include an arm64 slice. The
+WebAssembly libraries in the pinned Vellum SDK's `web/view/lib` directory
+remain byte-identical to the release. An archive skips `lipo` only when
+every object has a WebAssembly header. The installer also verifies the
+complete Vellum directory against the pinned archive before publication
+and on every reuse, including when a concurrent install finishes first.
+Keep the verified archive in the cache or point `PULP_VELLUM_SDK_CACHE`
+to the archive directory. If verification fails, the command leaves the
+existing SDK untouched and returns no path.
 
 The other profiles are rejected if they serve UI from Vellum.
 `sdk-provenance.json` records `"profile": "forge-dev-vellum"`,

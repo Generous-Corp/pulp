@@ -262,6 +262,10 @@ separate contract check.
 | Hand the built view to an external container (TabPanel, WindowHost) | Yes — call `ViewBridge::release_view()` |
 | Ship a paint-only overlay | No — the legacy standalone inspector runtime was removed; compose canonical control separately |
 
+For a native sample editor, run `pulp docs open waveform-editor` for the
+loader example, zoom controls and selection callbacks. Pump the loader once
+per UI turn and keep the editor alive until the loader is destroyed.
+
 ### Audio displays are registered by editor creation, not by linking
 
 `Meter`, `WaveformView` and `SpectrumView` live in `pulp::view-audio`; view-core,

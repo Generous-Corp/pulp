@@ -52,6 +52,7 @@ struct RenderOptions {
     std::string input;
     std::string output;
     std::uint64_t frames = 0; // 0 = input length, or the default length without input
+    bool stems = false;       // stereo channel pairs on one audio_out boundary
 };
 
 std::optional<RenderOptions> parse_render_options(const std::vector<std::string>& args,
