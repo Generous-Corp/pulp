@@ -12,7 +12,8 @@ function mapParameter(p) {
     max: Number(p.max ?? p.maxValue ?? 1),
     default: Number(p.default ?? p.defaultValue ?? 0),
     unit: p.unit ?? "",
-    ...(p.steps == null && p.step > 0 ? { steps: Number(p.step) } : {}),
+    ...(p.steps != null ? { steps: Number(p.steps) }
+      : p.step > 0 ? { steps: Number(p.step) } : {}),
   };
 }
 
@@ -74,7 +75,7 @@ export async function createPulpWebPlugin(adapter, context = {}) {
       if (sysex) return adapter.sendSysex(data, 0);
       return adapter.scheduleMidi(data[0], data[1], data[2] ?? 0, 0);
     },
-    getState() { ensureLive(); return adapter.getState(); },
+    async getState() { ensureLive(); return adapter.getState(); },
     async setState(bytes) { ensureLive(); await adapter.setState(bytes); },
     destroy() { if (!dead) { dead = true; disposeAdapterOnce(adapter); } },
   };

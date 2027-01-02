@@ -41,6 +41,7 @@ export interface OnReadyContext {
   params: readonly ParameterInfo[];
   mode: string;
   root: HTMLElement;
+  slot: HTMLElement;
 }
 
 export interface PlayerOptions {
@@ -50,6 +51,7 @@ export interface PlayerOptions {
   mode?: string;
   dspUrl?: string;
   processorUrl?: string;
+  channelCount?: number;
   paramRows?: number;
   midiViz?: string;
   synthUrls?: WebPlayerUrls;
@@ -71,8 +73,7 @@ export interface PlayerOptions {
   createAdapter?: (ctx: BaseAudioContext, urls: WebPlayerUrls) => Promise<HostAdapter>;
   onReady?: (context: OnReadyContext) =>
     | void
-    | { destroy?: () => void | Promise<void> }
-    | Promise<void | { destroy?: () => void | Promise<void> }>;
+    | { destroy?: () => void | Promise<void> };
 }
 
 export interface ShellOptions extends PlayerOptions {
@@ -105,7 +106,7 @@ export function getPluginBlob(adapter: HostAdapter): Promise<Uint8Array>;
 export function createWidget(kind: string, options: Record<string, unknown>): unknown;
 export function kindFor(parameter: ParameterInfo, override?: string): string;
 export function formatValue(parameter: ParameterInfo, value: number): string;
-export function initModality(root?: HTMLElement): void;
+export function initModality(): void;
 
 export function mountShell(options: ShellOptions): Promise<PlayerHandle>;
 export { mountDemo as default };

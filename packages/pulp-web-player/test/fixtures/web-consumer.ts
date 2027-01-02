@@ -50,7 +50,8 @@ export async function mountPage(): Promise<void> {
   const descriptor = { id: undefined as ParameterInfo["id"] | undefined };
   const handle = await mountDemo({
     dspUrl: "./wam-dsp.js", processorUrl: "./wam-processor.js",
-    onReady: ({ params }) => { descriptor.id = params[0]?.id; },
+    channelCount: 4,
+    onReady: ({ params, slot }) => { descriptor.id = params[0]?.id; slot.dataset.ready = "true"; },
   });
   const id = descriptor.id;
   if (id === undefined) throw new Error("plugin has no parameters");
@@ -65,8 +66,10 @@ export async function mountPage(): Promise<void> {
   await mountDemo({ dsp: "./wam-dsp.js" });
   // @ts-expect-error the default mount does not accept processor URL field names
   await mountDemo({ processor: "./wam-processor.js" });
-  // @ts-expect-error this shell does not forward a channel-count option
-  await mountDemo({ channelCount: 4 });
+  // @ts-expect-error asynchronous onReady handles are not supported by the shell
+  await mountDemo({ onReady: async () => ({ destroy() {} }) });
+  // @ts-expect-error initModality uses the document and accepts no root
+  initModality(document.body);
   // @ts-expect-error this shell creates its own AudioContext
   await mountDemo({ audioContext: new AudioContext() });
 }

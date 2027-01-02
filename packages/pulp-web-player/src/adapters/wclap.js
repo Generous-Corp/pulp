@@ -36,6 +36,8 @@ const WORKLET_NAME = "pulp-wclap";
 const MAX_STATE_BYTES = 16 * 1024 * 1024;
 const MAX_PENDING_REQUESTS = 32;
 const REQUEST_TIMEOUT_MS = 5000;
+// Startup includes WASM compilation and plug-in activation, unlike state requests.
+const READY_TIMEOUT_MS = 60000;
 const addedModules = new WeakMap(); // ctx.audioWorklet -> Set<workletUrl> already added
 
 async function ensureModule(ctx, workletUrl) {
@@ -220,7 +222,7 @@ export async function createWclapAdapter(ctx, urls = {}, opts = {}) {
   let readyTimer;
   try {
     await Promise.race([ready, new Promise((_, reject) => {
-      readyTimer = setTimeout(() => reject(new Error("WebCLAP ready timed out")), REQUEST_TIMEOUT_MS);
+      readyTimer = setTimeout(() => reject(new Error("WebCLAP ready timed out")), READY_TIMEOUT_MS);
     })]);
   } catch (error) {
     node.port.onmessage = null;

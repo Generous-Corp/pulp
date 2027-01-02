@@ -1398,7 +1398,26 @@ function connectOutput(S) {
     unlock.connect(S.ctx.destination); unlock.start(0);
     try { navigator.audioSession.type = "playback"; } catch {}
 
-    S.wam = await makeAdapter(S.ctx, { dsp: opts.dspUrl, processor: opts.processorUrl, channelCount: opts.channelCount });
+    const startupCtx = S.ctx;
+    const startupToken = S.sessionToken;
+    let adapter;
+    try {
+      adapter = await makeAdapter(startupCtx, { dsp: opts.dspUrl, processor: opts.processorUrl, channelCount: opts.channelCount });
+    } catch (err) {
+      try { await startupCtx.close(); } catch {}
+      if (S.sessionToken === startupToken && S.ctx === startupCtx) {
+        S.ctx = null; S.starting = false;
+        $("#overlay").style.display = "flex";
+        armOverlay();
+        status(`Could not start: ${err?.message || err}`);
+      }
+      return;
+    }
+    if (S.sessionToken !== startupToken || S.ctx !== startupCtx) {
+      adapter?.destroy?.();
+      return;
+    }
+    S.wam = adapter;
     if (S.ctx.state !== "running") await S.ctx.resume();
 
     // File upload (dialog + drop zone) — mounted once the adapter is live, because

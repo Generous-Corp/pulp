@@ -60,6 +60,14 @@ page.setParameter("1:2", 0.25);
 assert.deepEqual(paramCalls, [[7, 0.5], ["1:2", 0.25]], "rack IDs stay intact through the legacy setter");
 page.destroy(); page.destroy();
 assert.equal(sealedDestroys, 1, "sealed adapter is disposed once without mutation");
+await assert.rejects(page.getState(), /destroyed/, "state reads reject asynchronously after disposal");
+const stepPage = await createPulpWebPlugin({
+  getParameterInfo: async () => [{ id: 1, steps: 8 }, { id: 2, step: 0.25 }],
+  destroy() {},
+});
+assert.equal(stepPage.parameters[0].steps, 8, "explicit steps metadata survives mapping");
+assert.equal(stepPage.parameters[1].steps, 0.25, "step increments survive mapping");
+stepPage.destroy();
 const customMidi = [];
 const custom = await createPulpWebPlugin({
   getParameterInfo: async () => [],
@@ -75,7 +83,13 @@ assert.throws(() => custom.sendMidi(new Uint8Array([0x90, 60, 100]), 3), /atTime
 assert.equal(customMidi.length, 2);
 custom.destroy();
 const originalFetch = globalThis.fetch;
+const originalSetTimeout = globalThis.setTimeout;
+const timerDelays = [];
 try {
+  globalThis.setTimeout = (fn, delay, ...args) => {
+    timerDelays.push(delay);
+    return originalSetTimeout(fn, delay, ...args);
+  };
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) });
   globalThis.AudioWorkletNode = class extends Node {
     constructor(...args) {
@@ -86,6 +100,7 @@ try {
     }
   };
   const adapter = await createWclapAdapter(ctx, { dsp: "memory:plugin", processor: "memory:worklet" });
+  assert.ok(timerDelays.includes(60000), "startup has its own longer deadline");
   assert.deepEqual(adapter.channels, { inputs: null, outputs: null },
     "WebCLAP cannot fabricate bus widths from the host node configuration");
   const node = lastNode;
@@ -97,6 +112,7 @@ try {
   assert.throws(() => plugin.sendMidi(new Uint8Array([0xf0, 0x90, 0xf7])), /SysEx|seven-bit/);
   assert.equal(node.messages.at(-1).type, "midi", "invalid SysEx cannot reach WebCLAP");
   const wait = adapter.getState();
+  assert.ok(timerDelays.includes(5000), "state requests retain their shorter deadline");
   const token = node.messages.at(-1).token;
   node.port.onmessage({ data: { type: "setStateResult", token, ok: true } });
   assert.equal(node.messages.at(-1).type, "getState", "wrong reply leaves state request pending");
@@ -126,6 +142,7 @@ try {
   await assert.rejects(adapter.getState(), /destroyed/);
 } finally {
   globalThis.fetch = originalFetch;
+  globalThis.setTimeout = originalSetTimeout;
   globalThis.AudioWorkletNode = Node;
 }
 console.log("W3 page API, MIDI and WebCLAP request controls: ok");

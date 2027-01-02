@@ -26,7 +26,7 @@ ok(/const makeAdapter = opts\.createAdapter;/.test(shell),
 ok(/throw new Error\(\s*\n?\s*"mountDemo: opts\.createAdapter is required/.test(shell)
    || /opts\.createAdapter is required/.test(shell),
    "shell throws when no adapter factory is supplied");
-ok(/S\.wam\s*=\s*await\s+makeAdapter\(/.test(shell),
+ok(/adapter\s*=\s*await\s+makeAdapter\(/.test(shell) && /S\.wam\s*=\s*adapter\s*;/.test(shell),
    "main instance is created via the injected adapter seam");
 ok(/await\s+S\.wam\.createSecondary\(/.test(shell),
    "voice pool is created via adapter.createSecondary");

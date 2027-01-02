@@ -1,6 +1,5 @@
-// Keep adapter teardown single-owner when a page facade and the shell both
-// release the same session. Caller objects are never patched: a sealed adapter
-// remains usable and the backend still receives its own adapter as `this`.
+// Coordinate disposal across page facades without patching caller objects:
+// sealed adapters remain usable and retain their receiver during teardown.
 
 /**
  * Dispose a HostAdapter at most once, preserving its receiver.

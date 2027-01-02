@@ -12,6 +12,7 @@ export interface PulpWebParameter {
   readonly max: number;
   readonly default: number;
   readonly unit: string;
+  /** Parameter increment, forwarded from adapter `steps` or `step` metadata. */
   readonly steps?: number;
 }
 export interface PulpWebTransport {
