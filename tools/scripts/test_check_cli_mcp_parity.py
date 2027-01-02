@@ -570,15 +570,17 @@ class MainExitCodes(unittest.TestCase):
 
 
 class OfflineAbilityCoverage(unittest.TestCase):
+    PAGE = "audio/render.yaml"
+    ROW = ("audio render", "tools/cli/cmd_audio_render.cpp", "docs/reference/cli.md", ("pulp_audio_render", None))
     def make_ability_repo(self, root: pathlib.Path) -> pathlib.Path:
         root = make_repo(root)
         (root / "docs" / "status").mkdir(parents=True)
         (root / "docs" / "status" / "cli-commands.yaml").write_text(
-            "commands:\n  - name: audio\n    subcommands:\n      - name: render\n",
+            "commands:\n  - name: audio\n    subcommands:\n      - name: render\n      - name: render --plugin\n",
         encoding="utf-8")
         (root / "docs" / "reference").mkdir(parents=True)
         (root / "docs" / "reference" / "cli.md").write_text(
-            "pulp audio render --plugin My.clap --out out.wav --duration-ms 500\n",
+            "Usage: pulp audio render --plugin My.clap --out out.wav --duration-ms 500\n",
         encoding="utf-8")
         (root / "docs" / "abilities" / "audio").mkdir(parents=True)
         (root / "tools" / "cli" / "pulp_cli.cpp").write_text(
@@ -599,7 +601,9 @@ class OfflineAbilityCoverage(unittest.TestCase):
             "Usage: pulp audio render --plugin <bundle>\n",
         encoding="utf-8")
         (root / "tools" / "mcp" / "pulp_mcp.cpp").write_text(
-            'R"JSON({"name":"pulp_audio_render","inputSchema":{"type":"object"}},)JSON";\n'
+            'std::string pulp_mcp::server::tools_list_json() {\n'
+            '    out += R"JSON({"name":"pulp_audio_render","inputSchema":{"type":"object"}},)JSON";\n'
+            '}\n'
             'else if (name == "pulp_audio_render")\n'
             '    result = handle_audio_render(args_json);\n',
         encoding="utf-8")
@@ -622,7 +626,7 @@ class OfflineAbilityCoverage(unittest.TestCase):
 
     def test_missing_description_fails_with_present_command(self) -> None:
         with tempfile.TemporaryDirectory() as td, mock.patch.object(
-            parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
+            parity, "OFFLINE_ABILITIES", {self.PAGE: self.ROW}
         ):
             repo = self.make_ability_repo(pathlib.Path(td) / "repo")
             self.assertEqual(parity.check_offline_abilities(repo), [])
@@ -639,7 +643,7 @@ class OfflineAbilityCoverage(unittest.TestCase):
 
     def test_missing_listing_and_control_ruling_fail(self) -> None:
         with tempfile.TemporaryDirectory() as td, mock.patch.object(
-            parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
+            parity, "OFFLINE_ABILITIES", {self.PAGE: self.ROW}
         ):
             repo = self.make_ability_repo(pathlib.Path(td) / "repo")
             (repo / "tools" / "mcp" / "pulp_mcp.cpp").write_text(
@@ -650,7 +654,7 @@ class OfflineAbilityCoverage(unittest.TestCase):
             ability["control"]["reason"] = ""
             ability_path.write_text(json.dumps(ability), encoding="utf-8")
             errors = parity.check_offline_abilities(repo)
-            self.assertTrue(any("MCP descriptor cannot be parsed" in error for error in errors))
+            self.assertTrue(any("MCP tools/list descriptor missing" in error for error in errors))
             self.assertTrue(any("missing control ruling" in error for error in errors))
             ability["control"] = {"operation_id": "dev.pulp.render/offline@1"}
             ability_path.write_text(json.dumps(ability), encoding="utf-8")
@@ -661,7 +665,7 @@ class OfflineAbilityCoverage(unittest.TestCase):
 
     def test_empty_extractors_and_selected_cli_source_fail(self) -> None:
         with tempfile.TemporaryDirectory() as td, mock.patch.object(
-            parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
+            parity, "OFFLINE_ABILITIES", {self.PAGE: self.ROW}
         ):
             repo = self.make_ability_repo(pathlib.Path(td) / "repo")
             entry = repo / "tools" / "cli" / "pulp_cli.cpp"
@@ -678,7 +682,7 @@ class OfflineAbilityCoverage(unittest.TestCase):
 
     def test_full_inventory_missing_empty_and_incomplete_fail(self) -> None:
         with tempfile.TemporaryDirectory() as td, mock.patch.object(
-            parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
+            parity, "OFFLINE_ABILITIES", {self.PAGE: self.ROW}
         ):
             repo = self.make_ability_repo(pathlib.Path(td) / "repo")
             inventory = repo / "docs" / "status" / "cli-commands.yaml"
@@ -706,7 +710,7 @@ class OfflineAbilityCoverage(unittest.TestCase):
 
     def test_graph_child_must_be_a_cli_operation(self) -> None:
         with tempfile.TemporaryDirectory() as td, mock.patch.object(
-            parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
+            parity, "OFFLINE_ABILITIES", {self.PAGE: self.ROW}
         ):
             repo = self.make_ability_repo(pathlib.Path(td) / "repo")
             (repo / "tools/cli/cmd_graph.cpp").write_text(
@@ -729,28 +733,117 @@ class OfflineAbilityCoverage(unittest.TestCase):
                     )
                     ability["reference"]["marker"] = ability["example"]
                     path.write_text(json.dumps(ability), encoding="utf-8")
-                    errors = parity.check_offline_abilities(repo, {"graph"})
+                    with mock.patch.dict(parity.OFFLINE_ABILITIES, {self.PAGE: (command, *self.ROW[1:])}):
+                        errors = parity.check_offline_abilities(repo, {"graph"})
                     if child in {"catalog", "render"}:
                         self.assertEqual(errors, [])
+                        if child == "catalog":
+                            graph = repo / "tools/cli/cmd_graph.cpp"
+                            source = graph.read_text(encoding="utf-8")
+                            line = next(line for line in source.splitlines() if 'op == "catalog"' in line)
+                            graph.write_text(source.replace(line, "/*\n" + line + "\n*/"), encoding="utf-8")
+                            with mock.patch.dict(parity.OFFLINE_ABILITIES, {self.PAGE: (command, *self.ROW[1:])}):
+                                self.assertIn(f"{self.PAGE}: command missing from CLI inventory: {command}",
+                                              parity.check_offline_abilities(repo, {"graph"}))
+                            graph.write_text(source, encoding="utf-8")
                     else:
                         self.assertIn(
                             f"audio/render.yaml: command missing from CLI inventory: {command}",
                             errors,
                         )
 
-    def test_unexpected_ability_page_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as td, mock.patch.object(
-            parity, "OFFLINE_ABILITY_FILES", ("audio/render.yaml",)
+    def test_ability_evidence_mutations(self) -> None:
+        cases = [
+            ("help.marker", "", "help.marker must be a non-blank string"),
+            ("reference.marker", "", "reference.marker must be a non-blank string"),
+            ("id", True, "ability.id must be a non-blank string"),
+            ("mcp.scope", 1, "mcp.scope must be a non-blank string"),
+            ("intents", "render", "ability.intents must be a non-empty list of non-blank strings"),
+            ("mcp", {}, "mcp.tool must be a non-blank string"),
+            ("mcp_reason", " ", "ability.mcp_reason must be a non-blank string"),
+            ("mcp.operation", None, "mcp.operation has no schema enum: pulp_audio_render"),
+            ("control.operation_id", False, "offline file command cannot claim live control (expected null)"),
+            ("help.extra", 1, "unknown help fields: extra"),
+            ("command", "audio render --plugin", "ability.command must be audio render"),
+            ("help.path", "tools/cli/../../docs/reference/cli.md", "help source missing or outside tools/cli"),
+            ("help.path", "tools/cli/link.cpp", "help source missing or outside tools/cli"),
+            ("reference.path", "docs/abilities/audio/render.yaml", "reference source missing or outside docs/reference"),
+            ("mcp.operation", ..., "mcp.operation must be a non-blank string"),
+            ("mcp.operation", "", "mcp.operation must be a non-blank string"),
+            ("mcp.operation", "other", "mcp.operation must be render"),
+        ]
+        for key, value, error in cases:
+            if os.name == "nt" and value == "tools/cli/link.cpp":
+                continue
+            with self.subTest(key=key, value=value), tempfile.TemporaryDirectory() as td:
+                repo = self.make_ability_repo(pathlib.Path(td) / "repo")
+                path = repo / "docs/abilities" / self.PAGE
+                ability = json.loads(path.read_text(encoding="utf-8"))
+                if key == "help.path" and value == "tools/cli/link.cpp":
+                    (repo / value).symlink_to("../../docs/reference/cli.md")
+                mcp = repo / "tools/mcp/pulp_mcp.cpp"
+                row = self.ROW
+                if key == "mcp_reason":
+                    row = (*row[:3], None)
+                    ability.update(mcp=None, mcp_reason="CLI-only")
+                elif key == "mcp.operation" and value is not None:
+                    row = (*row[:3], ("pulp_audio_render", "render"))
+                    ability["mcp"]["operation"] = "render"
+                    mcp.write_text(mcp.read_text(encoding="utf-8").replace('"type":"object"', '"type":"object","properties":'
+                        '{"operation":{"enum":["render","other"]}}'), encoding="utf-8")
+                with mock.patch.object(parity, "OFFLINE_ABILITIES", {self.PAGE: row}):
+                    path.write_text(json.dumps(ability), encoding="utf-8")
+                    self.assertEqual(parity.check_offline_abilities(repo), [])
+                    parent, _, field = key.rpartition(".")
+                    target = ability[parent] if parent else ability
+                    if value is ...:
+                        del target[field]
+                    else:
+                        target[field] = value
+                    path.write_text(json.dumps(ability), encoding="utf-8")
+                    self.assertIn(error, "\n".join(parity.check_offline_abilities(repo)))
+
+    def test_ability_source_mutations(self) -> None:
+        for relative, before, after, error in (
+            ("docs/abilities/audio/render.yaml", '{"id":', '{"id":"shadowed","id":', "duplicate JSON key: id"),
+            (self.ROW[1], "Usage:", "// Usage:", "CLI help marker missing"),
+            ("tools/mcp/pulp_mcp.cpp", "    out +=", "    // out +=", "descriptor missing"),
+            ("tools/mcp/pulp_mcp.cpp", "    out +=", "}\n{\n    out +=", "descriptor missing"),
+            ("tools/mcp/pulp_mcp.cpp", "    out +=", '    out += R"JSON({"name":"pulp_audio_render"},)JSON";\n    out +=', "descriptor ambiguous"),
+            ("tools/mcp/pulp_mcp.cpp", "    out +=", "/*\n    out +=", "descriptor missing"),
+            ("tools/mcp/pulp_mcp.cpp", '"type":"object"', '"type":"object","type":"object"', "duplicate JSON key: type"),
+            ("tools/mcp/pulp_mcp.cpp", '"type":"object"', '"type":"object","properties":{"operation":{"enum":null}}', "invalid MCP operation enum"),
+            ("tools/cli/pulp_cli.cpp", '    {"audio"', '/*\n    {"audio"', "inventory command has no CLI registration: audio"),
+            ("docs/status/cli-commands.yaml", "    subcommands:", "    # subcommands:", "command missing from CLI inventory"),
+            ("docs/status/cli-commands.yaml", "  - name: audio\n", "  - name: audio\n  - name: audio\n", "duplicate CLI inventory command"),
         ):
-            repo = self.make_ability_repo(pathlib.Path(td) / "repo")
-            path = repo / "docs/abilities/audio/other.yaml"
-            for contents in ('{"command": "audio unknown"}', ""):
-                with self.subTest(contents=contents):
-                    path.write_text(contents, encoding="utf-8")
-                    self.assertIn(
-                        "unexpected ability description: audio/other.yaml",
-                        parity.check_offline_abilities(repo),
-                    )
+            with self.subTest(relative=relative, after=after), tempfile.TemporaryDirectory() as td, mock.patch.object(
+                parity, "OFFLINE_ABILITIES", {self.PAGE: self.ROW}
+            ):
+                repo = self.make_ability_repo(pathlib.Path(td) / "repo")
+                self.assertEqual(parity.check_offline_abilities(repo), [])
+                path = repo / relative
+                source = path.read_text(encoding="utf-8").replace(before, after, 1)
+                if after.startswith("/*"):
+                    source = source.replace("\n}", "\n*/\n}", 1)
+                path.write_text(source, encoding="utf-8")
+                self.assertIn(error, "\n".join(parity.check_offline_abilities(repo)))
+
+    def test_windows_page_name(self) -> None:
+        self.assertEqual(parity.ability_page_name(pathlib.PureWindowsPath(self.PAGE)), self.PAGE)
+
+    def test_unexpected_ability_page_fails(self) -> None:
+        for name, contents in (("audio/other.yaml", '{"command":"audio unknown"}'), ("audio/other.yaml", ""),
+                               ("root.yaml", ""), ("audio/deep/nested.yaml", ""), ("audio/extra.yml", "")):
+            with self.subTest(name=name, contents=contents), tempfile.TemporaryDirectory() as td, mock.patch.object(
+                parity, "OFFLINE_ABILITIES", {self.PAGE: self.ROW}
+            ):
+                repo = self.make_ability_repo(pathlib.Path(td) / "repo")
+                self.assertEqual(parity.check_offline_abilities(repo), [])
+                page = repo / "docs/abilities" / name
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text(contents, encoding="utf-8")
+                self.assertIn(f"unexpected ability description: {name}", parity.check_offline_abilities(repo))
 
 
 class IntegrationAgainstRealRepo(unittest.TestCase):
