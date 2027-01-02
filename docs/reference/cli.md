@@ -3158,6 +3158,18 @@ Set `PULP_HOME` to relocate the SDK cache, asset cache, and config root.
 
 ### Installing the CLI on macOS and Linux
 
+Use `--dir="/absolute/path"` or `--dir "/absolute/path"` to select a directory.
+Use `--dir=.` only if you intend to install in the current directory. An empty
+value, a control character or a colon in the path stops installation.
+Set `PULP_NO_MODIFY_PATH=1` to leave shell profiles untouched.
+
+If you see `PATH selects`, the installer's shell found a different program.
+It reports that path without starting it. Use the quoted path in the
+installer's examples. In a new terminal check `command -v pulp` or, in fish,
+`type -a pulp`. A shell alias or function can change what runs. Check the
+client’s `PULP_MCP_BINARY` separately. The installer preserves an explicit
+selection of another server. Restart the client after changing its selection.
+
 The shell installer unpacks each release in a temporary directory. For
 current releases, the launcher (`pulp`), native engine (`pulp-cpp`) and MCP
 server (`pulp-mcp`) must all report the requested version. A failed check

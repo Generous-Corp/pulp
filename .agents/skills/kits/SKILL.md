@@ -107,6 +107,8 @@ Developer notes:
 - If another upgrade holds `.pulp-upgrade.lock`, wait for it to finish.
   If it stopped, keep the backups and inspect the installation before
   removing only an empty lock directory. Leave the kit and its SDK pin intact.
+- If the Unix installer reports another launcher, rerun the comparison
+  with the installer's absolute path. Check the client's MCP selection.
 - On Windows, close Pulp tools before reinstalling. Preserve `.pulp-install`
   if recovery stops. Start MCP again after the repair and compare the same
   kit fixtures before changing project settings.
