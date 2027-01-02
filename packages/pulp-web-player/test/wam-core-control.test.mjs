@@ -25,6 +25,30 @@ assert.equal(lastNode.options.outputChannelCount[0], 2, "legacy physical bus rem
 assert.equal(lastNode.options.channelCountMode, undefined,
   "default input negotiation preserves a mono source without speaker upmix");
 assert.equal(lastNode.options.channelCount, undefined, "legacy input channel count remains browser-negotiated");
+const parameterIds = JSON.parse('[{"id":"12"},{"id":"4:23"}]').map((p) => p.id);
+for (const id of parameterIds) {
+  wam.setParameterValue(id, 0.5);
+  assert.equal(validWamControlMessage(lastNode.messages.at(-1)), true, "host parameter write passes validation");
+  const read = wam.getParameterValue(id);
+  const message = lastNode.messages.at(-1);
+  assert.equal(validWamControlMessage(message), true, "host parameter read passes validation");
+  wam._onMessage({ type: "paramValue", reqId: message.reqId, value: 0.5 });
+  assert.equal(await read, 0.5);
+}
+wam.scheduleMidi(0xc0, 5);
+assert.equal(validWamControlMessage(lastNode.messages.at(-1)), true, "two-byte MIDI is accepted");
+wam.sendSysex([0xf0, 0x7d, 0xf7]);
+assert.equal(validWamControlMessage(lastNode.messages.at(-1)), true, "array-like SysEx is accepted");
+assert.equal(validWamControlMessage({ type: "setState", data: [1, 2] }), true, "legacy array state is accepted");
+assert.equal(validWamControlMessage({ type: "param", id: "1:2:3", value: 0 }), false);
+assert.equal(validWamControlMessage({ type: "param", id: "1".repeat(1025), value: 0 }), false);
+assert.equal(validWamControlMessage({ type: "sysex", data: new Array(1024 * 1024 + 1) }), false);
+assert.equal(validWamControlMessage({ type: "sysex", data: new DataView(new ArrayBuffer(3)) }), false);
+assert.equal(validWamControlMessage({ type: "setState", data: new Uint8Array([1, 2]).buffer }), true);
+const arrayQueue = [];
+assert.equal(queueWamControlMessage(arrayQueue, { type: "setState", data: new Array(2 * 1024 * 1024) }), true);
+assert.equal(queueWamControlMessage(arrayQueue, { type: "sysex", data: [0xf0, 0xf7] }), false,
+  "array-like payloads count toward the queue byte limit");
 const state = wam.getState();
 const reqId = lastNode.messages.at(-1).reqId;
 wam._onMessage({ type: "paramValue", reqId, value: 8 });
