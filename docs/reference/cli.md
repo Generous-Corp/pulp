@@ -676,9 +676,7 @@ For AAX-specific setup details and download guidance, see [AAX Setup](../guides/
 
 Exit code is 0 if all checks pass, 1 if any fail.
 
-`pulp doctor --versions` is a dedicated diagnostic (not a drift-check)
-that prints the three surface versions side-by-side plus advisory
-skew warnings:
+`pulp doctor --versions` reports three versions and warns about mismatches.
 
 - **CLI** — the version baked into the running `pulp` binary
 - **Plugin** — read from `.claude-plugin/plugin.json` in the active
@@ -687,13 +685,18 @@ skew warnings:
 - **SDK** — the active project's SDK version, from `pulp.toml`
   (standalone projects) or `CMakeLists.txt` (source-tree mode)
 
-Skew warnings fire when the project's `pulp.toml` declares a
-`cli_min_version` higher than the installed CLI, or when the
-project SDK is newer than the running CLI. Warnings are advisory
-— the command always exits 0 so it's safe to wire into scripts.
+A warning appears when the CLI is older than the project's SDK or falls
+below the minimum required by a project or the Claude plugin. The report
+still exits 0. Agents can read `findings` in `pulp doctor --versions --json`.
 
-The first release that defines the following optional `pulp.toml`
-field activates the `cli_min_version` check:
+Run `pulp upgrade --check-only --json` with the intended Rust launcher.
+Only proceed if `is_newer` is true and `latest` meets the reported version
+requirements. Substitute that exact version for `X.Y.Z` in
+`pulp upgrade --install --to X.Y.Z`. If the check fails or the available
+release is too old, keep the installed CLI. The project's SDK pin stays
+unchanged. See [upgrade](#upgrade) for older CLIs and offline checks.
+
+Set the optional minimum in `pulp.toml` as shown below.
 
 ```toml
 sdk_version = "0.24.0"
@@ -3205,6 +3208,8 @@ Set `PULP_HOME` to relocate the SDK cache, asset cache, and config root.
 
 ### Installing the CLI on macOS and Linux
 
+Use either `--version X.Y.Z` or `--version=X.Y.Z` to select a release.
+
 Use `--dir="/absolute/path"` or `--dir "/absolute/path"` to select a directory.
 Use `--dir=.` only if you intend to install in the current directory. An empty
 value, a control character or a colon in the path stops installation.
@@ -3690,6 +3695,8 @@ instead.
 The Rust launcher accepts `--no-color` before or after `upgrade`. Supply an
 explicit release as `--install --to X.Y.Z`. A positional version or an empty
 `--to` returns exit 2 before installation.
+A release launcher can repair its own version but requires `--to X.Y.Z` for
+an older one, even with `--from` (`-dev` builds skip this check).
 
 ```bash
 pulp upgrade                                      # refresh the latest release, no install

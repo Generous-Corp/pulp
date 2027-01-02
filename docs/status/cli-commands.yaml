@@ -896,10 +896,10 @@ commands:
         description: Emit the check or notes as JSON. Check the process exit status for installation failures.
       - name: --from
         kind: option
-        description: Override the installed version for the comparison.
+        description: Override the version used in reports and migration notes.
       - name: --to
         kind: option
-        description: Select a release for --install or the target of a migration hop.
+        description: Choose a release for --install or --notes. Release launchers require --to X.Y.Z for a downgrade, even with --from. Same-version repairs are allowed. Development builds skip this check.
     docs: reference/cli.md#upgrade
 
   - name: version
@@ -941,7 +941,7 @@ commands:
 
   - name: doctor
     status: usable
-    summary: Diagnose environment issues. Default mode checks compiler, CMake, git-lfs, stale git lock files, generated WidgetBridge API artifacts in source-tree mode, platform deps, an optional observational local control-broker row, and either the active checkout or the installed SDK workflow. The `git locks` row reports a `*.lock` only when it exists, no live process holds it, and it is older than an hour (override with PULP_DOCTOR_STALE_LOCK_MINUTES); a live lock is normal and is never reported, and neither is one whose holder cannot be determined. Remediation is manual by design — doctor never deletes a lock. Broker absence is nonfatal; the probe never starts or repairs a daemon, and an accepting socket without a trusted peer expectation is reachable-unverified rather than healthy. Optional `android`, `ios`, and `gpu` subcommands run focused platform diagnostics. `gpu` performs bounded render and compute work and reports schema-versioned evidence; it never infers hardware identity from a backend name. `--versions` surfaces CLI/SDK/Plugin version skew. `--validators` surfaces plugin-format validator install + signature integrity, with `--fix` healing user-owned breakage. `--caches` audits the FetchContent shared-source cache for dangling symlinks, stale-commit entries, and root-owned dirs; `--caches --fix` auto-heals user-owned drift without sudo.
+    summary: Diagnose environment issues. Default mode checks compiler, CMake, git-lfs, stale git lock files, generated WidgetBridge API artifacts in source-tree mode, platform deps, an optional observational local control-broker row, and either the active checkout or the installed SDK workflow. The `git locks` row reports a `*.lock` only when it exists, no live process holds it, and it is older than an hour (override with PULP_DOCTOR_STALE_LOCK_MINUTES); a live lock is normal and is never reported, and neither is one whose holder cannot be determined. Remediation is manual by design — doctor never deletes a lock. Broker absence is nonfatal; the probe never starts or repairs a daemon, and an accepting socket without a trusted peer expectation is reachable-unverified rather than healthy. Optional `android`, `ios`, and `gpu` subcommands run focused platform diagnostics. `gpu` performs bounded render and compute work and reports schema-versioned evidence; it never infers hardware identity from a backend name. `--versions` reports CLI, SDK and plugin mismatches without installing updates. Check for a release with `pulp upgrade --check-only`. `--validators` surfaces plugin-format validator install + signature integrity, with `--fix` healing user-owned breakage. `--caches` audits the FetchContent shared-source cache for dangling symlinks, stale-commit entries, and root-owned dirs; `--caches --fix` auto-heals user-owned drift without sudo.
     args:
       - name: target
         kind: positional

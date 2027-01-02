@@ -102,6 +102,11 @@ impl SemverCompat {
         }
     }
 
+    /// The version without its optional tag prefix.
+    pub fn bare(&self) -> &str {
+        self.raw.strip_prefix(['v', 'V']).unwrap_or(&self.raw)
+    }
+
     /// Ordering by `(major, minor, patch)`. Callers must ensure both
     /// operands are comparable; the C++ analyser guards every call
     /// site with `.comparable`.

@@ -11,7 +11,7 @@
     {"path": "/nonexistent/stale-project-b", "name": "StaleB", "sdk": {"raw": "", "comparable": false}, "cli_min": {"raw": "", "comparable": false}, "missing_on_disk": true, "scanned": false}
   ],
   "findings": [
-    {"severity": "warn", "message": "Project SDK is v0.38.0 but installed CLI is v0.37.0 — consider `pulp upgrade`"},
+    {"severity": "warn", "message": "Project SDK is v0.38.0 but installed CLI is v0.37.0 — check with `pulp upgrade --check-only`. If it shows a newer release that meets all listed version requirements, use that version for X.Y.Z in `pulp upgrade --install --to X.Y.Z` with the Rust launcher."},
     {"severity": "warn", "message": "Registered project 'StaleA' at /nonexistent/stale-project-a no longer exists — run `pulp projects remove /nonexistent/stale-project-a` to forget it"},
     {"severity": "warn", "message": "Registered project 'StaleB' at /nonexistent/stale-project-b no longer exists — run `pulp projects remove /nonexistent/stale-project-b` to forget it"}
   ]

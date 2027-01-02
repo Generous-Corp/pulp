@@ -259,20 +259,27 @@ fn decide_sdk_project(
     cli: &SemverCompat,
     project: &GuardedProject,
 ) -> Verdict {
-    if !gated || !cli.comparable {
+    if !gated {
         return Verdict::Proceed;
     }
-    let newer = |required: &SemverCompat| {
-        required.comparable && required.cmp_triple(cli) == Ordering::Greater
-    };
-    let required = if newer(&project.sdk) {
-        &project.sdk
-    } else if newer(&project.cli_min) {
-        &project.cli_min
-    } else {
-        return Verdict::Proceed;
-    };
-    Verdict::Refuse(sdk_refusal(command, cli, project, required))
+    for (key, pin) in [("sdk_version", &project.sdk), ("cli_min_version", &project.cli_min)] {
+        if !pin.raw.is_empty()
+            && !pin.comparable
+            && !(key == "sdk_version" && pin.raw.eq_ignore_ascii_case("latest"))
+        {
+            return Verdict::Refuse(format!(
+                "Error: pulp {command} blocked: invalid {key} in pulp.toml (expected X.Y.Z, optionally prefixed with v)."
+            ));
+        }
+    }
+    let required = [&project.sdk, &project.cli_min]
+        .into_iter()
+        .filter(|pin| cli.comparable && pin.comparable && pin.cmp_triple(cli).is_gt())
+        .max_by(|a, b| a.cmp_triple(b));
+    match required {
+        Some(required) => Verdict::Refuse(sdk_refusal(command, cli, project, required)),
+        None => Verdict::Proceed,
+    }
 }
 
 fn sdk_refusal(
@@ -281,19 +288,17 @@ fn sdk_refusal(
     project: &GuardedProject,
     required: &SemverCompat,
 ) -> String {
+    let minimum = required.bare();
     format!(
         "Error: pulp {command} blocked: project requires a newer Pulp CLI.\n\
          \x20 Installed CLI: v{}\n\
-         \x20 Project SDK:   v{}\n\
          \x20 Project root:  {}\n\n\
-         A CLI older than the project's SDK configures builds with its own old defaults.\n\n\
-         Update the installed CLI:\n    {INSTALL_COMMAND}\n\
-         or, with a CLI new enough to have it:\n    pulp upgrade --install --to {}\n\
+         Run `pulp upgrade --check-only`. If it reports {minimum}, run `pulp upgrade --install --to {minimum}`.\n\
+         If it reports a newer release, use that version. With an older launcher, use the installer with the checked version:\n\
+         \x20   {INSTALL_COMMAND} -s -- --version X.Y.Z\n\
          To bypass this guard once, rerun with `{BYPASS_FLAG}` or {ALLOW_ENV}=1 (unsupported).\n",
-        cli.raw,
-        project.sdk.raw,
+        cli.bare(),
         project.root.display(),
-        required.raw,
     )
 }
 
@@ -669,6 +674,32 @@ mod tests {
         ));
         let status = argv(&["status"]);
         assert_eq!(decide(&inputs(&status, &newer, &project)), Verdict::Proceed);
+    }
+
+    #[test]
+    fn project_refusal_uses_the_highest_bare_pin() {
+        let args = argv(&["build"]);
+        let cli = v("1.0.0");
+        for (sdk, minimum, expected) in [
+            ("v1.2.3", "", "--to 1.2.3"),
+            ("", "V1.2.3", "--to 1.2.3"),
+            ("1.2.3", "", "--to 1.2.3"),
+            ("v1.2.3", "V1.3.0", "--to 1.3.0"),
+            ("V1.3.0", "v1.2.3", "--to 1.3.0"),
+            ("vv1.2.3", "", "invalid sdk_version"),
+            ("", "bad", "invalid cli_min_version"),
+        ] {
+            let project = GuardedProject {
+                root: PathBuf::from("fixture"),
+                standalone: true,
+                sdk: v(sdk),
+                cli_min: v(minimum),
+            };
+            let Verdict::Refuse(message) = decide(&inputs(&args, &cli, &project)) else {
+                panic!("expected refusal for {sdk:?} and {minimum:?}");
+            };
+            assert!(message.contains(expected), "{message}");
+        }
     }
 
     #[test]

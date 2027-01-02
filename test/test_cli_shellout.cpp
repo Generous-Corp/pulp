@@ -2486,75 +2486,6 @@ TEST_CASE("pulp validate covers empty builds, report failures, and screenshots",
     REQUIRE(r.stderr_output.find("Failed to write report to") != std::string::npos);
 }
 
-TEST_CASE("pulp build fails fast when standalone SDK is ahead of the installed CLI",
-          "[cli][shellout][build][issue-682]") {
-    if (!binary_exists()) {
-        SKIP("pulp not built");
-    }
-
-    auto tmp = pulp::test::make_unique_temp_dir("pulp-shellout-build-skew");
-    {
-        std::ofstream f(tmp / "pulp.toml");
-        f << "[pulp]\n"
-          << "sdk_version = \"99.0.0\"\n"
-          << "cli_min_version = \"99.0.0\"\n";
-    }
-
-    const auto bin = fs::absolute(pulp_binary());
-    auto cwd_saver = fs::current_path();
-    fs::current_path(tmp);
-    auto r = exec(bin.string(), {"build"}, 10000);
-    fs::current_path(cwd_saver);
-    fs::remove_all(tmp);
-
-    REQUIRE_FALSE(r.timed_out);
-    REQUIRE(r.exit_code == 1);
-    auto combined = r.stdout_output + r.stderr_output;
-    REQUIRE(combined.find("requires a newer Pulp CLI") != std::string::npos);
-    REQUIRE(combined.find("pulp upgrade --install --to 99.0.0") != std::string::npos);
-    REQUIRE(combined.find("pulp doctor --versions") != std::string::npos);
-    REQUIRE(combined.find("--allow-unsupported-sdk") != std::string::npos);
-}
-
-TEST_CASE("pulp build allows explicit unsupported SDK bypass",
-          "[cli][shellout][build][issue-682]") {
-    if (!binary_exists()) {
-        SKIP("pulp not built");
-    }
-
-    auto tmp = unique_temp_dir("pulp-shellout-build-allow-skew");
-    write_text(tmp / "pulp.toml", "[pulp]\n"
-                                  "sdk_version = \"99.0.0\"\n"
-                                  "cli_min_version = \"99.0.0\"\n");
-
-    // Past the compatibility gate, `pulp build` resolves the project's SDK and
-    // would download v99.0.0 from GitHub, and the update check would query the
-    // releases API: two network round trips the bypass does not depend on, and
-    // the reason this case outran its budget on a loaded gate VM. A cached SDK
-    // in a private PULP_HOME resolves locally, so the run goes straight on to
-    // configure, which stops at the empty project.
-    auto home = unique_temp_dir("pulp-shellout-build-allow-skew-home");
-    write_text(home / "sdk" / "99.0.0" / "lib" / "cmake" / "Pulp" / "PulpConfig.cmake",
-               "# stub: resolved locally, never loaded\n");
-    ScopedEnvVar scoped_pulp_home("PULP_HOME");
-    scoped_pulp_home.set(home.string());
-    ScopedEnvVar no_update_check("PULP_UPDATE_CHECK_DISABLED");
-    no_update_check.set("1");
-
-    auto r = run_pulp_in_directory(tmp, {"build", "--allow-unsupported-sdk"});
-    fs::remove_all(tmp);
-    fs::remove_all(home);
-
-    REQUIRE_FALSE(r.timed_out);
-    REQUIRE(r.exit_code != 0);
-    auto combined = r.stdout_output + r.stderr_output;
-    REQUIRE(combined.find("requires a newer Pulp CLI") == std::string::npos);
-    REQUIRE(combined.find("pulp upgrade --install --to 99.0.0") == std::string::npos);
-    // Control: the run got past the gate to configure, and fetched nothing.
-    REQUIRE(combined.find("CMakeLists.txt") != std::string::npos);
-    REQUIRE(combined.find("Downloading") == std::string::npos);
-}
-
 TEST_CASE("pulp build validates js engine option before compatibility checks",
           "[cli][shellout][build]") {
     if (!binary_exists()) {
@@ -3686,7 +3617,7 @@ TEST_CASE("pulp ship package json remains structured on inspector refusal",
 }
 
 #ifndef _WIN32
-TEST_CASE("native upgrade reports cached versions and never replaces tools",
+TEST_CASE("native upgrade prints repair guidance without replacing tools",
           "[cli][shellout][native-upgrade]") {
     if (!binary_exists()) {
         SKIP("pulp not built");
@@ -3736,55 +3667,6 @@ TEST_CASE("native upgrade reports cached versions and never replaces tools",
             args.insert(args.begin(), "upgrade");
             return exec(native.string(), args, 30000);
         };
-        SECTION("discovery leaves the cache and pending upgrade alone") {
-            const auto backup = fs::path(native.string() + ".pulp.old");
-            write_text(backup, "untouched");
-            const auto inspect = [&](std::vector<std::string> args, const std::string& source,
-                                     const std::string& latest) {
-                args.insert(args.begin(), {"--no-color", "--no-color", "upgrade"});
-                args.emplace_back("--no-color");
-                const auto r = exec(native.string(), args, 30000);
-                REQUIRE(r.exit_code == 0);
-                REQUIRE(r.stderr_output.empty());
-                pulp::cli::pkg::JsonParser parser{r.stdout_output, 0};
-                const auto doc = parser.parse();
-                REQUIRE(doc.get("installed"));
-                REQUIRE(doc.get("latest"));
-                REQUIRE(doc.get("source"));
-                CHECK(doc.get("installed")->as_string() == sdk);
-                CHECK(doc.get("latest")->as_string() == latest);
-                CHECK(doc.get("source")->as_string() == source);
-            };
-            inspect({"--json"}, "disabled", "");
-            disabled.set("0");
-            inspect({"--check-only", "--json"}, "cache", sdk);
-            disabled.unset();
-            quiet.unset();
-            inspect({"--json"}, "cache", sdk);
-            inspect({"--json", "--to", "0.77.0"}, "override", "0.77.0");
-            for (const auto& args : std::vector<std::vector<std::string>>{{}, {"--check-only"}}) {
-                const auto reply = run(args);
-                CHECK(reply.exit_code == 0);
-                CHECK(reply.stderr_output.empty());
-                CHECK(reply.stdout_output.find("Installed:") != std::string::npos);
-            }
-            CHECK(run({"--notes", "--json", "--from", "0.27.0", "--to", "0.30.0"})
-                      .stdout_output.find("breaking_count") != std::string::npos);
-            CHECK(read_file(root / "update-cache.json") == cache);
-            fs::remove(root / "update-cache.json");
-            inspect({"--json"}, "empty", "");
-            CHECK_FALSE(fs::exists(root / "update-cache.json"));
-            CHECK_FALSE(fs::exists(root / "downloads"));
-            CHECK(read_file(marker) == pending);
-            CHECK(read_file(backup) == "untouched");
-            // This command still runs the normal cleanup hook.
-            disabled.set("1");
-            const auto control = exec(native.string(), {"version", "check"}, 30000);
-            CHECK(control.exit_code == 1);
-            CHECK(control.stderr_output.find("upgraded to v" + sdk) != std::string::npos);
-            CHECK_FALSE(fs::exists(marker));
-            CHECK_FALSE(fs::exists(backup));
-        }
         SECTION("queries and install refusals never start a neighbour") {
             rollback.set("1");
             disabled.unset();

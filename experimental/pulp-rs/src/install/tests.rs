@@ -53,12 +53,14 @@ fn historical_broker_only_payload_does_not_claim_shared_runtime_as_companion() {
 
 #[test]
 fn upgrade_url_macos_arm64_uses_targz() {
-    let (asset, url) = upgrade_url_for("0.50.0", "darwin", "arm64");
-    assert_eq!(asset, "pulp-darwin-arm64.tar.gz");
-    assert_eq!(
-        url,
-        "https://github.com/Generous-Corp/pulp/releases/download/v0.50.0/pulp-darwin-arm64.tar.gz"
-    );
+    for version in ["0.50.0", "v0.50.0", "V0.50.0"] {
+        let (asset, url) = upgrade_url_for(version, "darwin", "arm64");
+        assert_eq!(asset, "pulp-darwin-arm64.tar.gz");
+        assert_eq!(
+            url,
+            "https://github.com/Generous-Corp/pulp/releases/download/v0.50.0/pulp-darwin-arm64.tar.gz"
+        );
+    }
 }
 
 #[test]

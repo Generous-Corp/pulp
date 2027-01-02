@@ -271,6 +271,11 @@ ExecutionPreflight analyze_execution_preflight(const Semver& cli,
 
 std::vector<SkewFinding> VersionReport::analyze() const {
     std::vector<SkewFinding> findings;
+    constexpr auto upgrade_advice =
+        " — check with `pulp upgrade --check-only`. "
+        "If it shows a newer release that meets all listed version requirements, "
+        "use that version for X.Y.Z in `pulp upgrade --install --to X.Y.Z` "
+        "with the Rust launcher.";
 
     // Rule 1: hard skew against cli_min_version — the primary reason
     // the design doc surfaces this at all. Warn, never block.
@@ -278,9 +283,8 @@ std::vector<SkewFinding> VersionReport::analyze() const {
         if (compare_semver(project_cli_min, cli) > 0) {
             findings.push_back({
                 SkewSeverity::Warn,
-                "Project requires CLI >= v" + project_cli_min.raw +
-                    " but installed CLI is v" + cli.raw +
-                    " — run `pulp upgrade`",
+                "Project requires CLI >= v" + project_cli_min.raw + " but installed CLI is v" +
+                    cli.raw + upgrade_advice,
             });
         }
     }
@@ -294,9 +298,8 @@ std::vector<SkewFinding> VersionReport::analyze() const {
         if (compare_semver(plugin_min_cli, cli) > 0) {
             findings.push_back({
                 SkewSeverity::Warn,
-                "Claude plugin requires CLI >= v" + plugin_min_cli.raw +
-                    " but installed CLI is v" + cli.raw +
-                    " — run `pulp upgrade`",
+                "Claude plugin requires CLI >= v" + plugin_min_cli.raw + " but installed CLI is v" +
+                    cli.raw + upgrade_advice,
             });
         }
     }
@@ -308,9 +311,8 @@ std::vector<SkewFinding> VersionReport::analyze() const {
         if (compare_semver(project_sdk, cli) > 0) {
             findings.push_back({
                 SkewSeverity::Warn,
-                "Project SDK is v" + project_sdk.raw +
-                    " but installed CLI is v" + cli.raw +
-                    " — consider `pulp upgrade`",
+                "Project SDK is v" + project_sdk.raw + " but installed CLI is v" + cli.raw +
+                    upgrade_advice,
             });
         } else {
             findings.push_back({
@@ -346,8 +348,7 @@ std::vector<SkewFinding> VersionReport::analyze() const {
             findings.push_back({
                 SkewSeverity::Warn,
                 "Project '" + label + "' requires CLI >= v" + p.cli_min.raw +
-                    " but installed CLI is v" + cli.raw +
-                    " — run `pulp upgrade`",
+                    " but installed CLI is v" + cli.raw + upgrade_advice,
             });
         }
 
@@ -355,9 +356,8 @@ std::vector<SkewFinding> VersionReport::analyze() const {
             compare_semver(p.sdk, cli) > 0) {
             findings.push_back({
                 SkewSeverity::Warn,
-                "Project '" + label + "' SDK is v" + p.sdk.raw +
-                    " but installed CLI is v" + cli.raw +
-                    " — consider `pulp upgrade`",
+                "Project '" + label + "' SDK is v" + p.sdk.raw + " but installed CLI is v" +
+                    cli.raw + upgrade_advice,
             });
         }
     }

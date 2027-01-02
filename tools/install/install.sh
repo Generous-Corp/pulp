@@ -56,7 +56,7 @@ while [ "$#" -gt 0 ]; do
             echo "Usage: curl -fsSL https://www.generouscorp.com/pulp/install.sh | sh"
             echo ""
             echo "Options:"
-            echo "  --version <ver>    Install specific version (default: latest)"
+            echo "  --version <ver> or --version=<ver>  Install specific version (default: latest)"
             echo "  --dir=<path>       Install directory (default: ~/.pulp/bin)"
             echo "  --dir <path>       Same option. Use --dir=. for the current directory."
             echo "                     Use a directory without colons or control characters."

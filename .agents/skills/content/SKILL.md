@@ -63,9 +63,10 @@ the `&` before the path.
 To check a verified sample offline, run `pulp audio validate doctor sample.wav --loudness --json`.
 On exit 2, read `reason` and check `availability` for each value. A short sample can have
 integrated loudness even when its loudness range is unavailable. If the reason
-names a version mismatch, run `pulp doctor --versions --json`. With the installed
-Rust launcher, run `pulp upgrade --install --to X.Y.Z`
-for the intended release. Restart MCP and retry the same sample.
+names a version mismatch, run `pulp doctor --versions --json`. Check for a newer
+release with `pulp upgrade --check-only`. If it meets the project's version
+requirements, install that release with `pulp upgrade --install --to X.Y.Z`.
+Restart MCP and retry the same sample.
 For an offline check, a current `pulp-cpp upgrade --check-only --json`
 reports cached data. An empty cache tells you nothing about newer releases.
 

@@ -216,6 +216,34 @@ TEST_CASE("analyze warns when cli_min_version exceeds installed CLI",
     REQUIRE(saw_warn);
 }
 
+TEST_CASE("All five version warnings distinguish a check from an install", "[version-diag]") {
+    VersionReport report;
+    report.cli = parse_semver("1.0.0");
+    report.project_cli_min = parse_semver("1.1.0");
+    report.plugin_min_cli = parse_semver("1.1.0");
+    report.project_sdk = parse_semver("1.1.0");
+    ProjectEntry other;
+    other.name = "Test";
+    other.sdk = parse_semver("1.2.0");
+    other.cli_min = parse_semver("1.3.0");
+    report.projects.push_back(other);
+
+    const auto findings = report.analyze();
+    REQUIRE(findings.size() == 5);
+    for (const auto& finding : findings) {
+        REQUIRE(finding.severity == SkewSeverity::Warn);
+        REQUIRE(finding.message.find("`pulp upgrade --install`") == std::string::npos);
+        REQUIRE(finding.message.ends_with(
+            " — check with `pulp upgrade --check-only`. "
+            "If it shows a newer release that meets all listed version requirements, "
+            "use that version for X.Y.Z in `pulp upgrade --install --to X.Y.Z` "
+            "with the Rust launcher."));
+    }
+
+    report.cli = parse_semver("1.0.0-dev");
+    REQUIRE(report.analyze().empty());
+}
+
 TEST_CASE("analyze is silent when cli_min_version is satisfied",
           "[version-diag][issue-499]") {
     VersionReport r;

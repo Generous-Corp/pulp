@@ -37,8 +37,11 @@ project pin are separate.
 - User runs `/upgrade` in Claude Code.
 - User asks "what changed", "what's new", "what breaks", or "how do I
   migrate" after bumping an SDK / CLI version.
-- A `pulp doctor --versions` run surfaces CLI-vs-SDK skew the user wants
-  to resolve.
+- A `pulp doctor --versions` warning says the CLI is older than a project
+  SDK or below a project or plugin minimum. For the intended Rust launcher,
+  run `pulp upgrade --check-only --json`. Only recommend updating when
+  `is_newer` is true and `latest` meets every reported version requirement.
+  Use that exact version for `X.Y.Z` in `pulp upgrade --install --to X.Y.Z`.
 
 This skill does NOT cover:
 
@@ -82,6 +85,9 @@ version or empty `--to` exits 2. Use the absolute path to the intended
 installation after resolving any symlinks. The Rust launcher verifies
 the incoming tools, reserves the original installation, then publishes
 the files. A missing or mismatched current tool stops replacement.
+A release launcher can repair its own version but requires `--to X.Y.Z` for
+an older one, even with `--from`. Compare release candidates by SemVer
+precedence. Builds ending in `-dev` skip this check.
 Run one updater at a time. If `.pulp-upgrade.lock` remains, confirm no
 updater is active. Keep the backups, inspect the installation and remove
 only the empty lock directory before retrying.
@@ -193,6 +199,8 @@ directly to the process API. In Rust, use `install::tar_program()`. To upgrade
 a Rust CLI that predates this fix, run `pulp upgrade --install` from PowerShell.
 
 ### Shell installer on macOS and Linux
+
+Use either `--version X.Y.Z` or `--version=X.Y.Z` to select a release.
 
 Use `--dir "/absolute/path"` to choose a directory. An empty `--dir=`
 stops installation. If PATH selects another program, use the quoted

@@ -3096,6 +3096,11 @@ and an explicit disabled/not-queried latest-version line instead of probing
 GitHub Releases. Otherwise PR sandbox lanes can fail spuriously when GitHub
 release fetches are blocked or rate-limited.
 
+The CLI build guard uses the higher of `sdk_version` and `cli_min_version`.
+Accept plain versions and a single `v` or `V`. Print bare versions in
+commands and use one `v` in release URLs. Exercise both guards and the
+native shell-out tests with temporary homes.
+
 ## Installer paths
 
 Check `install.sh` with a complete second set of tools earlier on PATH.
@@ -3640,10 +3645,13 @@ Gotchas:
 
 ## `pulp doctor --versions` — version diagnostics
 
-This release-discovery diagnostic short-circuits the doctor pipeline:
-it prints CLI/SDK/Plugin versions side-by-side plus advisory skew warnings
-and always exits 0. Lives in `tools/cli/version_diag.{hpp,cpp}` with
-`cmd_doctor` as the only caller.
+Keep the five version warnings identical in `tools/cli/version_diag.cpp`
+and `experimental/pulp-rs/src/diag/findings.rs`. The Rust launcher emits
+JSON and delegates the text report to the native CLI. Check the five
+`parity_test` fixtures when updating the advice. The report never upgrades
+tools. A mismatch alone cannot identify a suitable release. Only suggest
+`--install --to X.Y.Z` with the Rust launcher when `--check-only` identifies
+a newer version that meets the reported requirements.
 
 Gotchas:
 

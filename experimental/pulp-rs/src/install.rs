@@ -47,6 +47,7 @@ pub use install_import_design::import_design_basename;
 /// Download URL of any asset on the release tagged `v<version>`.
 #[must_use]
 pub fn release_asset_url(version: &str, asset: &str) -> String {
+    let version = version.strip_prefix(['v', 'V']).unwrap_or(version);
     format!("https://github.com/Generous-Corp/pulp/releases/download/v{version}/{asset}")
 }
 

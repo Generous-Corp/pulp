@@ -8,6 +8,6 @@
   "project_cli_min": {"raw": "", "comparable": false},
   "projects": [],
   "findings": [
-    {"severity": "warn", "message": "Project SDK is v0.40.0 but installed CLI is v0.37.0 — consider `pulp upgrade`"}
+    {"severity": "warn", "message": "Project SDK is v0.40.0 but installed CLI is v0.37.0 — check with `pulp upgrade --check-only`. If it shows a newer release that meets all listed version requirements, use that version for X.Y.Z in `pulp upgrade --install --to X.Y.Z` with the Rust launcher."}
   ]
 }

@@ -210,7 +210,7 @@ struct PkgTailArgs {
 
 #[derive(clap::Args, Debug)]
 struct DoctorArgs {
-    /// Emit the version-diagnostics view (matches `pulp doctor --versions`).
+    /// Report version mismatches without installing updates. Use `pulp upgrade --check-only` to check for a release.
     #[arg(long)]
     versions: bool,
 
@@ -295,10 +295,10 @@ struct UpgradeArgs {
     /// Verify the release and reserve the installation with .pulp-upgrade.lock before replacing the CLI tools. Run one updater at a time.
     #[arg(long)]
     install: bool,
-    /// Override the installed-version probe.
+    /// Override the version used in reports and migration notes.
     #[arg(long)]
     from: Option<String>,
-    /// Choose a release for --install or --notes. Use --to X.Y.Z. Positional versions are rejected.
+    /// Use --to X.Y.Z to choose a release for --install or --notes. Release launchers require it for a downgrade, even with --from. Positional versions are rejected.
     #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     to: Option<String>,
 }
