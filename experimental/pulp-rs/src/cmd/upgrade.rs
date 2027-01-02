@@ -181,7 +181,10 @@ fn do_disabled(args: &UpgradeArgs, out: &mut impl Write) -> Result<()> {
 
 fn do_notes(args: &UpgradeArgs, out: &mut impl Write) -> Result<()> {
     let from = effective_installed(args);
-    let to = args.to_override.clone().unwrap_or_else(|| from.clone());
+    let to = args
+        .to_override
+        .as_deref()
+        .map_or_else(|| from.clone(), |to| SemverCompat::parse(to).bare().to_owned());
     if args.json {
         let obj = json!({
             "from": from,
@@ -578,7 +581,7 @@ fn write_pending_marker(args: &UpgradeArgs, out: &mut impl Write) -> Result<()> 
 fn effective_installed(args: &UpgradeArgs) -> String {
     if let Some(ref v) = args.from_override {
         if !v.is_empty() {
-            return v.clone();
+            return SemverCompat::parse(v).bare().to_owned();
         }
     }
     crate::build_info::cli_version_string()
@@ -908,6 +911,28 @@ mod tests {
         assert_eq!(v["from"], "0.30.0");
         assert_eq!(v["to"], "0.40.0");
         assert!(v["entries"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn prefixed_from_and_to_show_one_prefix() {
+        let (_home, _g) = isolated_env();
+        for (notes, expected) in [
+            (true, "Migration notes for v1.2.3 -> v1.2.4"),
+            (false, "Installed: v1.2.3"),
+        ] {
+            let args = UpgradeArgs {
+                notes,
+                check_only: !notes,
+                from_override: Some("V1.2.3".to_owned()),
+                to_override: Some("v1.2.4".to_owned()),
+                ..Default::default()
+            };
+            let mut out = Vec::new();
+            run_with(&args, &OkFetcher::new("1.2.4", ""), &mut out).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            assert!(text.contains(expected), "{text}");
+            assert!(!text.contains("vv") && !text.contains("vV"), "{text}");
+        }
     }
 
     #[test]
