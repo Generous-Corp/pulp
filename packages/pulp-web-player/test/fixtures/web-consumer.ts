@@ -13,6 +13,7 @@ import mountDemo, {
   parseContainer,
   setPluginBlob,
   type HostAdapter,
+  type ParameterInfo,
   type PulpWebPlugin,
   type PulpWebTransport,
 } from "@danielraffel/web-player";
@@ -46,7 +47,17 @@ export async function mountPage(): Promise<void> {
   const plugin = await createPulpWebPlugin(adapter);
   await usePagePlugin(plugin);
   plugin.destroy();
-  await mountDemo({ dspUrl: "./wam-dsp.js", processorUrl: "./wam-processor.js" });
+  const descriptor = { id: undefined as ParameterInfo["id"] | undefined };
+  const handle = await mountDemo({
+    dspUrl: "./wam-dsp.js", processorUrl: "./wam-processor.js",
+    onReady: ({ params }) => { descriptor.id = params[0]?.id; },
+  });
+  const id = descriptor.id;
+  if (id === undefined) throw new Error("plugin has no parameters");
+  handle.setParam(id, 0.5);
+  const read: Promise<number> | undefined = handle.getParam(id);
+  if (read) await read;
+  handle.destroy();
   await mountShell({ createAdapter: async () => adapter });
   // @ts-expect-error the shell requires options and an adapter factory
   await mountShell();

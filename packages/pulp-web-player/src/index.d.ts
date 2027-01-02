@@ -27,8 +27,8 @@ export interface WebPlayerUrls {
 
 export interface PlayerHandle {
   destroy(): void;
-  setParam(id: number, value: number): void;
-  getParam(id: number): Promise<number> | undefined;
+  setParam(id: ParameterInfo["id"], value: number): void;
+  getParam(id: ParameterInfo["id"]): Promise<number> | undefined;
   noteOn(note: number, velocity?: number): void;
   noteOff(note: number): void;
   sendSysex(bytes: Uint8Array | ArrayLike<number>): void;
