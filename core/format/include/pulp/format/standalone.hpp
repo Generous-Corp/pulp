@@ -247,9 +247,11 @@ public:
     /// opener `open_settings_window()` calls. The default is the native
     /// Audio/MIDI window of a standalone without a view layer, built on
     /// `StandaloneSettingsModel`; it is available on macOS and declines
-    /// elsewhere. An app with its own settings UI replaces it here, and the
-    /// contract editor's "Audio/MIDI Settings…" menu item (Cmd+,) and an
-    /// editor's `HostAction::open_settings` request both reach it.
+    /// elsewhere, where the contract editor's window opens an installed
+    /// settings form itself (audio_midi_settings.hpp). An app with its own
+    /// settings UI replaces it here, and the contract editor's "Audio/MIDI
+    /// Settings…" menu item (Cmd+,) and an editor's `HostAction::open_settings`
+    /// request both reach it.
     void set_settings_window_opener(SettingsWindowOpener opener) {
         settings_window_opener_ = std::move(opener);
     }

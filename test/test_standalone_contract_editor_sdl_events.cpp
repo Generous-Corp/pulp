@@ -168,7 +168,7 @@ TEST_CASE("the SDL standalone takes Space and the menu shortcuts and leaves ever
     constexpr auto alt = format::editor_modifier_alt;
     constexpr auto shift = format::editor_modifier_shift;
     const auto take = [&](format::EditorKeyEvent event, bool alt_graph = false) {
-        return keys.take(*session, event, event.character, alt_graph);
+        return keys.take(session.get(), event, event.character, alt_graph);
     };
 
     // Space: the editor is asked for the press, the repeats and the release,
@@ -183,6 +183,9 @@ TEST_CASE("the SDL standalone takes Space and the menu shortcuts and leaves ever
     CHECK(plays == 1);
     CHECK(std::ranges::count(contract_log().calls, "offer:space") == 3);
     CHECK_FALSE(take(press(U' ', ctrl)));
+    // From a settings window it is that window's.
+    CHECK_FALSE(keys.take(nullptr, press(U' ', 0), U' ', false));
+    CHECK(plays == 1);
 
     // Not the app's: no modifier, another modifier, AltGr, a release, no
     // character, Quit's key.
@@ -247,9 +250,15 @@ TEST_CASE("native child key callbacks defer SDL live frames",
     });
     auto space = press(U' ', 0);
     space.is_down = true;
+    int delivered = 0;
+    const auto deliver = [&] {
+        ++delivered;
+        expose();
+    };
     expose();
     REQUIRE(frames == 1);
-    CHECK(format::detail::sdl_child_key(*session, keys, space, U' ', false, waiting));
+    format::detail::sdl_child_key(session.get(), keys, space, U' ', false, waiting, deliver);
+    CHECK(delivered == 0);
     CHECK(transports == 1);
     CHECK(contract_log().calls.back() == "offer:space");
     CHECK(frames == 1);
@@ -257,9 +266,29 @@ TEST_CASE("native child key callbacks defer SDL live frames",
     expose();
     CHECK(frames == 2);
     waiting = false;
-    CHECK(format::detail::sdl_child_key(*session, keys, space, U' ', false, waiting));
+    format::detail::sdl_child_key(session.get(), keys, space, U' ', false, waiting, deliver);
+    CHECK(delivered == 0);
     CHECK_FALSE(waiting);
     CHECK(frames == 2);
+
+    // A key the app does not take reaches the child's own code, which may expose
+    // a window too. In a settings window that includes Space.
+    waiting = true;
+    const auto calls = contract_log().calls.size();
+    format::detail::sdl_child_key(session.get(), keys, press(U'q', 0), U'q', false, waiting,
+                                  deliver);
+    CHECK(delivered == 1);
+    format::detail::sdl_child_key(nullptr, keys, press(U'q', 0), U'q', false, waiting, deliver);
+    format::detail::sdl_child_key(nullptr, keys, space, U' ', false, waiting, deliver);
+    CHECK(delivered == 3);
+    format::detail::sdl_enter_editor(waiting, deliver);
+    CHECK(delivered == 4);
+    CHECK(contract_log().calls.size() == calls);
+    CHECK(transports == 2);
+    CHECK(frames == 2);
+    CHECK(waiting);
+    expose();
+    CHECK(frames == 3);
     test_support::contract_config().on_offer_key = {};
     session->detach();
 }
@@ -281,10 +310,10 @@ TEST_CASE("the SDL standalone leaves the editing shortcuts to the editor",
     SdlAppKeys keys(std::move(items), {});
     for (const char32_t letter : U"acvxyz")
         if (letter != 0)
-            CHECK_FALSE(
-                keys.take(*session, press(letter, format::editor_modifier_control), letter, false));
-    CHECK(keys.take(*session, press(U'k', format::editor_modifier_control), U'k', false));
-    CHECK(keys.take(*session,
+            CHECK_FALSE(keys.take(session.get(), press(letter, format::editor_modifier_control),
+                                  letter, false));
+    CHECK(keys.take(session.get(), press(U'k', format::editor_modifier_control), U'k', false));
+    CHECK(keys.take(session.get(),
                     press(U'c', format::editor_modifier_control | format::editor_modifier_alt),
                     U'c', false));
     bool closed = false;

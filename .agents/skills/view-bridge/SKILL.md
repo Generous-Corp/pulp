@@ -70,6 +70,27 @@ failed `apply()` puts the last working settings back and `rows()` then shows
 those, so the form redraws after every `apply()`; when even that restore failed,
 `audio_running()` is false and the form has to say so.
 
+On Windows and desktop Linux the window is an SDL one
+(`standalone_contract_editor_sdl_window.cpp`) whose HWND or X11 window is the
+editor's parent. It has no menu bar: Ctrl+Alt+comma opens the plug-in's settings
+window and Ctrl+comma the Audio/MIDI settings form, or the opener the app set.
+With neither, that item is absent. What to know before changing it:
+
+- SDL measures in pixels on Windows and an editor in logical units, so sizes
+  and limits go through the window's DPI. Never call `set_scale()` there: a
+  child that is told a scale stops following its display.
+- The keyboard belongs to the editor's child window. An X11 child takes the
+  focus itself and sends unused keys back; a Windows child has to be given the
+  focus and keeps every key, so `SdlChildKeyHook` takes Space and the app's
+  shortcuts before they are dispatched.
+- Linux needs X11 or XWayland. SDL prefers Wayland, which has no window id to
+  attach to, so the driver is requested by name and a missing one is an error.
+- While the user drags a window, Windows keeps the thread in its own loop.
+  `SdlLiveFrames` ticks the editors from an SDL event watch then; it must not
+  open or close a window.
+- `pulp-test-standalone-contract-editor-sdl` runs on SDL's dummy driver on every
+  desktop, macOS included; `...-sdl-native` needs a real display.
+
 The window's app menu is a model (`StandaloneContractMenuItem`, each item with
 a role) that AppKit and tests both read. `set_test_hooks({.on_app_menu = ...})`
 sees the items in a headless run, which installs no menu, and

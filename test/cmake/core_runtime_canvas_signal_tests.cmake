@@ -1491,15 +1491,19 @@ pulp_add_test_suite(pulp-test-standalone-contract-editor-rules
 pulp_add_test_suite(pulp-test-test-signal GROUP pulp-test-group-core-standalone
     LIBRARIES ${PULP_TEST_STANDALONE})
 # The SDL half of the contract-editor standalone, on SDL's dummy video driver.
-# Compiled into the test, so a Mac build, whose standalone uses AppKit, checks
-# the same code.
+# Windows and Linux link it from the standalone library; macOS, whose standalone
+# uses AppKit, compiles it here so a Mac build checks the same code.
 if(TARGET SDL3::SDL3-static AND NOT ANDROID AND NOT PULP_IOS)
-    set(_pulp_sdl_standalone ${CMAKE_SOURCE_DIR}/core/format/src/standalone_contract_editor_sdl)
+    set(_pulp_sdl_standalone_sources "")
+    if(APPLE)
+        foreach(_part events platform window)
+            list(APPEND _pulp_sdl_standalone_sources
+                ${CMAKE_SOURCE_DIR}/core/format/src/standalone_contract_editor_sdl_${_part}.cpp)
+        endforeach()
+    endif()
     pulp_add_test_suite(pulp-test-standalone-contract-editor-sdl
         SOURCES test_standalone_contract_editor_sdl_events.cpp
-            test_standalone_contract_editor_sdl_window.cpp
-            ${_pulp_sdl_standalone}_events.cpp ${_pulp_sdl_standalone}_platform.cpp
-            ${_pulp_sdl_standalone}_window.cpp
+            test_standalone_contract_editor_sdl_window.cpp ${_pulp_sdl_standalone_sources}
         LIBRARIES ${PULP_TEST_STANDALONE} SDL3::SDL3-static
         INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src
         TEST_SPEC "[standalone-sdl-events]")
@@ -1514,6 +1518,52 @@ endif()
 pulp_add_test_suite(pulp-test-standalone-editor-chrome GROUP pulp-test-group-core-standalone
     LIBRARIES pulp::standalone
     PROPERTIES PROCESSORS 8)
+
+# The contract editor's SDL window with a real child window in it, on a real
+# display: Xvfb on Linux, where xvfb-run -a races when several start at once,
+# hence the lock.
+if(TARGET SDL3::SDL3-static AND (WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID)))
+    set(_pulp_sdl_native_libs ${PULP_TEST_STANDALONE} SDL3::SDL3-static Catch2::Catch2WithMain)
+    set(_pulp_sdl_native_ready TRUE)
+    find_program(PULP_XVFB_RUN xvfb-run)
+    if(NOT WIN32)
+        find_package(X11 QUIET)
+        if(TARGET X11::X11 AND TARGET X11::Xtst)
+            if(NOT PULP_XVFB_RUN)
+                set(_pulp_sdl_native_ready FALSE)
+                add_test(NAME pulp-test-standalone-contract-editor-sdl-native-needs-xvfb
+                    COMMAND ${CMAKE_COMMAND} -E false)
+            endif()
+            list(APPEND _pulp_sdl_native_libs X11::X11 X11::Xtst)
+        else()
+            set(_pulp_sdl_native_ready FALSE)
+            message(STATUS "pulp-test-standalone-contract-editor-sdl-native: not built, needs libX11 and libXtst")
+            # A machine with xvfb-run is set up to run this test, so there a
+            # missing library is a failure and never a quiet skip.
+            if(PULP_XVFB_RUN)
+                add_test(NAME pulp-test-standalone-contract-editor-sdl-native-needs-libxtst
+                    COMMAND ${CMAKE_COMMAND} -E false)
+            endif()
+        endif()
+    endif()
+    if(_pulp_sdl_native_ready)
+        set(_pulp_sdl_native_window ${CMAKE_SOURCE_DIR}/core/format/src/standalone_contract_editor_sdl)
+        add_executable(pulp-test-standalone-contract-editor-sdl-native
+            test_standalone_contract_editor_sdl_native.cpp ${_pulp_sdl_native_window}_events.cpp
+            ${_pulp_sdl_native_window}_platform.cpp ${_pulp_sdl_native_window}_window.cpp)
+        target_include_directories(pulp-test-standalone-contract-editor-sdl-native PRIVATE
+            ${CMAKE_SOURCE_DIR}/core/format/src)
+        target_link_libraries(pulp-test-standalone-contract-editor-sdl-native PRIVATE ${_pulp_sdl_native_libs})
+        if(NOT WIN32)
+            set_property(TARGET pulp-test-standalone-contract-editor-sdl-native PROPERTY
+                CROSSCOMPILING_EMULATOR "${PULP_XVFB_RUN};-a;${CMAKE_COMMAND};-E;env;PULP_X11_TEST_ALLOW_INPUT=1")
+        endif()
+        pulp_scaled_test_timeout(_pulp_sdl_native_timeout 120)
+        catch_discover_tests(pulp-test-standalone-contract-editor-sdl-native
+            PROPERTIES TIMEOUT "${_pulp_sdl_native_timeout}" RESOURCE_LOCK pulp_xvfb)
+    endif()
+endif()
+
 # This suite calls StandaloneApp::start(), which opens and starts the real audio
 # device. Keep real-hardware acceptance in the validation tier: virtual/default
 # devices can block inside AudioComponentInstanceNew before Pulp receives a

@@ -38,6 +38,6 @@ struct SdlStandaloneSeams {
 /// the `SDL_Window*`.
 bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, EditorFactory& factory,
                              const StandaloneContractEditorOptions& options,
-                             const SdlStandaloneSeams& seams = {});
+                             const SdlStandaloneSeams& seams);
 
 } // namespace pulp::format::detail
