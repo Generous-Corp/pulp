@@ -281,16 +281,29 @@ export function makeBridge(exports) {
 // Emscripten's malloc never relocates a live allocation, so the channel
 // addresses written into the pointer arrays here stay valid even if the heap
 // grows later; only the cached typed-array views (bridge.f32()) are refreshed.
+function validWamParamId(id) {
+  return (Number.isSafeInteger(id) && id >= 0) ||
+    (typeof id === "string" && id.length <= 64 && /^\d+(?::\d+)?$/.test(id));
+}
+
+function wamPayloadSize(data) {
+  if (data instanceof ArrayBuffer) return data.byteLength;
+  if (ArrayBuffer.isView(data)) return data.buffer.byteLength;
+  if (data && typeof data === "object" && Number.isSafeInteger(data.length) && data.length >= 0)
+    return data.length * 8;
+  return Infinity;
+}
+
 export function validWamControlMessage(msg) {
   if (!msg || typeof msg !== "object") return false;
   switch (msg.type) {
     case "destroy": case "reset": return true;
-    case "param": return Number.isInteger(msg.id) && Number.isFinite(msg.value);
-    case "midi": return [msg.status, msg.data1, msg.data2].every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
-    case "sysex": return msg.data instanceof Uint8Array && msg.data.byteLength <= 1024 * 1024;
+    case "param": return validWamParamId(msg.id) && Number.isFinite(msg.value);
+    case "midi": return [msg.status, msg.data1, msg.data2 ?? 0].every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+    case "sysex": return !(msg.data instanceof ArrayBuffer) && !(msg.data instanceof DataView) && wamPayloadSize(msg.data) <= 1024 * 1024;
     case "getState": return Number.isSafeInteger(msg.reqId) && msg.reqId > 0;
-    case "getParam": return Number.isSafeInteger(msg.reqId) && msg.reqId > 0 && Number.isInteger(msg.paramId);
-    case "setState": return msg.data instanceof Uint8Array && msg.data.byteLength <= 16 * 1024 * 1024;
+    case "getParam": return Number.isSafeInteger(msg.reqId) && msg.reqId > 0 && validWamParamId(msg.paramId);
+    case "setState": return wamPayloadSize(msg.data) <= 16 * 1024 * 1024;
     case "prepare": return Number.isFinite(msg.sampleRate) && msg.sampleRate > 0 && Number.isInteger(msg.blockSize) && msg.blockSize > 0 && msg.blockSize <= 128;
     case "transport": return [msg.bpm, msg.positionBeats, msg.positionSamples,
       msg.timeSigNumerator, msg.timeSigDenominator].every(Number.isFinite);
@@ -300,11 +313,47 @@ export function validWamControlMessage(msg) {
 
 export function queueWamControlMessage(queue, msg) {
   if (!validWamControlMessage(msg) || queue.length >= 128) return false;
-  const bytes = msg.data?.byteLength || 0;
+  const hasPayload = msg.type === "sysex" || msg.type === "setState";
+  const bytes = hasPayload ? (msg.data instanceof ArrayBuffer ? msg.data.byteLength : msg.data.length) : 0;
+  if (!Number.isSafeInteger(bytes) || bytes < 0) return false;
   let queuedBytes = 0;
-  for (const entry of queue) queuedBytes += entry.data?.byteLength || 0;
+  for (const entry of queue) queuedBytes += entry.data == null ? 0 : wamPayloadSize(entry.data);
   if (queuedBytes + bytes > 16 * 1024 * 1024) return false;
-  queue.push(msg);
+
+  // Structured-cloned messages can carry unrelated objects, including on typed
+  // arrays. Retain only protocol fields and an owned, bounded byte buffer.
+  const retained = { type: msg.type };
+  switch (msg.type) {
+    case "param": retained.id = msg.id; retained.value = msg.value; break;
+    case "midi":
+      retained.status = msg.status;
+      retained.data1 = msg.data1;
+      retained.data2 = msg.data2 ?? 0;
+      retained.offset = typeof msg.offset === "number" ? msg.offset | 0 : 0;
+      break;
+    case "getParam": retained.paramId = msg.paramId; retained.reqId = msg.reqId; break;
+    case "getState": retained.reqId = msg.reqId; break;
+    case "prepare": retained.sampleRate = msg.sampleRate; retained.blockSize = msg.blockSize; break;
+    case "transport":
+      retained.isPlaying = !!msg.isPlaying;
+      retained.bpm = msg.bpm;
+      retained.positionBeats = msg.positionBeats;
+      retained.positionSamples = msg.positionSamples;
+      retained.timeSigNumerator = msg.timeSigNumerator;
+      retained.timeSigDenominator = msg.timeSigDenominator;
+      break;
+  }
+  if (hasPayload) {
+    const source = msg.data instanceof ArrayBuffer ? new Uint8Array(msg.data) : msg.data;
+    retained.data = new Uint8Array(bytes);
+    for (let i = 0; i < bytes; ++i) {
+      const value = source[i];
+      if (value !== undefined && typeof value !== "number") return false;
+      retained.data[i] = value;
+    }
+    if (msg.type === "sysex") retained.offset = typeof msg.offset === "number" ? msg.offset | 0 : 0;
+  }
+  queue.push(retained);
   return true;
 }
 

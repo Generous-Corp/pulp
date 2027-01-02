@@ -1398,7 +1398,7 @@ function connectOutput(S) {
     unlock.connect(S.ctx.destination); unlock.start(0);
     try { navigator.audioSession.type = "playback"; } catch {}
 
-    S.wam = await makeAdapter(S.ctx, { dsp: opts.dspUrl, processor: opts.processorUrl });
+    S.wam = await makeAdapter(S.ctx, { dsp: opts.dspUrl, processor: opts.processorUrl, channelCount: opts.channelCount });
     if (S.ctx.state !== "running") await S.ctx.resume();
 
     // File upload (dialog + drop zone) — mounted once the adapter is live, because

@@ -67,6 +67,16 @@ struct GpuAudioTransportConfiguration {
 };
 
 struct GpuAudioTransportDiagnostics {
+#if PULP_GPU_AUDIO_SESSIONS
+    SessionArrivals arrivals;
+    // Input publication also publishes its due position. Keep the worker's
+    // current block and pipeline history beyond the full input ring.
+    std::vector<std::atomic<std::uint64_t>> due;
+    std::uint64_t admitted = 0, processed = 0, pipeline_depth = 0;
+    void admit(std::uint64_t sequence) noexcept {
+        due[admitted++ % due.size()].store(sequence + arrivals.lead, std::memory_order_relaxed);
+    }
+#endif
     SeqlockCell<GpuAudioTransportConfiguration> configuration;
     RealtimeGpuHealthMirror health;
     const std::shared_ptr<ProviderRevocationMirror> provider =
@@ -326,6 +336,10 @@ bool GpuAudioTransport::prepare(GpuAudioNode* node, const Config& config) {
         out_fptrs_[ch] = ov.channel_ptr(ch);
     }
 
+#if PULP_GPU_AUDIO_SESSIONS
+    diagnostics_->due =
+        decltype(diagnostics_->due)(std::size_t(ring_blocks_) + desc.worker_pipeline_blocks + 1);
+#endif
     reset_staged_transport_state();
 
     produced_blocks_.store(0, std::memory_order_relaxed);
@@ -481,6 +495,15 @@ void GpuAudioTransport::reset_staged_transport_state() noexcept {
     // A node whose worker emits D blocks behind its submit supplies D of the
     // latency itself, so prime only the remainder.
     const uint32_t primed = latency_blocks_ - node_->descriptor().worker_pipeline_blocks;
+#if PULP_GPU_AUDIO_SESSIONS
+    for (auto& bin : diagnostics_->arrivals.bins)
+        bin = 0;
+    diagnostics_->arrivals.next_callback = 0;
+    diagnostics_->arrivals.neural_rejected = 0;
+    diagnostics_->arrivals.lead = latency_blocks_;
+    diagnostics_->admitted = diagnostics_->processed = 0;
+    diagnostics_->pipeline_depth = latency_blocks_ - primed;
+#endif
     for (uint32_t b = 0; b < primed; ++b) {
         (void)output_ring_.write(silence, block_size_);
     }
@@ -596,6 +619,9 @@ void GpuAudioTransport::process_realtime_position(const audio::BufferView<const 
     // more). A full ring drops the whole block (telemetry) rather than blocking.
     const bool input_dropped = input_ring_.free_frames() < n;
     if (!input_dropped) {
+#if PULP_GPU_AUDIO_SESSIONS
+        diagnostics_->admit(sequence);
+#endif
         input_ring_.write(input, n);
         // Nudge the worker awake (opt-in) so it reacts within the block instead
         // of at the next poll tick. RT-safe: a counting-semaphore post neither
@@ -641,6 +667,9 @@ void GpuAudioTransport::process_realtime_position(const audio::BufferView<const 
     if (miss_policy_ == MissPolicy::CpuFallback)
         node_->prime_fallback(input, n);
 
+#if PULP_GPU_AUDIO_SESSIONS
+    diagnostics_->arrivals.next_callback.store(sequence + 1, std::memory_order_relaxed);
+#endif
     // Read the latency-delayed output produced earlier by the worker.
     // If debt remains, a worker write racing the snapshot above is still stale.
     // Leave it for the next bounded drain rather than accepting it as current.
@@ -696,6 +725,9 @@ void GpuAudioTransport::process_shared(const audio::BufferView<const float>& inp
         node_->prime_fallback(input, n);
     const auto status = realtime_gpu_process_(realtime_gpu_context_, input, output, n, sequence,
                                               input_valid, callback_start_ns);
+#if PULP_GPU_AUDIO_SESSIONS
+    diagnostics_->arrivals.next_callback.store(sequence + 1, std::memory_order_relaxed);
+#endif
     const auto callback_end_ns = monotonic_now_ns();
     auto delivered = SharedIoDeliveryDisposition::GpuDelivered;
     if (status == detail::kRealtimeGpuPriming) {
@@ -801,11 +833,17 @@ void GpuAudioTransport::process_offline_position(const audio::BufferView<const f
     // which keeps host PDC aligned between realtime and offline renders.
     const bool input_dropped = input_ring_.free_frames() < n;
     if (!input_dropped) {
+#if PULP_GPU_AUDIO_SESSIONS
+        diagnostics_->admit(sequence);
+#endif
         input_ring_.write(input, n);
     } else {
         input_dropped_blocks_.fetch_add(1, std::memory_order_relaxed);
     }
     const bool due_dropped = record_dropped_slot(sequence, input_dropped);
+#if PULP_GPU_AUDIO_SESSIONS
+    diagnostics_->arrivals.next_callback.store(sequence + 1, std::memory_order_relaxed);
+#endif
     pump(); // drains all ready input → node → output ring (blocking GPU readback)
 
     // Keep the fallback fed on the offline timeline too, so a backstop miss below
@@ -854,11 +892,18 @@ void GpuAudioTransport::pump(uint32_t max_blocks) noexcept {
 
     if (!synchronous_.load(std::memory_order_acquire) && realtime_gpu_service_ != nullptr) {
         const auto t0 = std::chrono::steady_clock::now();
+#if PULP_GPU_AUDIO_SESSIONS
+        auto* previous = detail::SessionArrivals::active;
+        detail::SessionArrivals::active = &diagnostics_->arrivals;
+#endif
         const auto produced = realtime_gpu_service_(
             realtime_gpu_context_,
             static_cast<std::uint64_t>(
                 std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch())
                     .count()));
+#if PULP_GPU_AUDIO_SESSIONS
+        detail::SessionArrivals::active = previous;
+#endif
         // The service step is where a node observes provider loss or failure;
         // publish what it saw before the next host/UI read.
         refresh_node_health();
@@ -904,6 +949,14 @@ void GpuAudioTransport::pump(uint32_t max_blocks) noexcept {
             static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                            std::chrono::steady_clock::now() - t0)
                                            .count());
+#if PULP_GPU_AUDIO_SESSIONS
+        auto& diag = *diagnostics_;
+        const auto position = diag.processed++;
+        if (position >= diag.pipeline_depth && !synchronous_.load(std::memory_order_relaxed))
+            diag.arrivals.count(diag.due[(position - diag.pipeline_depth) % diag.due.size()].load(
+                                    std::memory_order_relaxed),
+                                diag.arrivals.next_callback.load());
+#endif
         if (output_ring_.write(out_w, bs) < bs)
             break;
         // Publish per-block timing: last value + an EWMA (alpha = 1/16) so the
@@ -953,6 +1006,15 @@ void GpuAudioTransport::record_delivery(std::uint8_t disposition, bool worker_ou
     }
 }
 
+#if PULP_GPU_AUDIO_SESSIONS
+std::uint64_t GpuAudioTransport::session_neural_rejections() const noexcept {
+    return diagnostics_->arrivals.neural_rejected.load();
+}
+std::array<std::uint64_t, 4> GpuAudioTransport::session_arrivals() const noexcept {
+    const auto& b = diagnostics_->arrivals.bins;
+    return {b[0].load(), b[1].load(), b[2].load(), b[3].load()};
+}
+#endif
 GpuAudioTransport::DeliverySnapshot GpuAudioTransport::delivery_snapshot() const noexcept {
     return {
         delivery_gpu_.load(std::memory_order_relaxed),
@@ -1166,3 +1228,7 @@ GpuAudioCapabilityReport GpuAudioTransport::capability_report() const noexcept {
 }
 
 } // namespace pulp::gpu_audio
+
+#if PULP_GPU_AUDIO_SESSIONS
+#include "detail/gpu_audio_session_impl.hpp"
+#endif

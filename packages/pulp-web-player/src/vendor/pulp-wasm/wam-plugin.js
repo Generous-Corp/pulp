@@ -136,12 +136,13 @@ export default class PulpWAM {
         break;
       case "descriptor":
         try { this._descriptor = JSON.parse(msg.json); } catch { this._descriptor = {}; }
-        if (!this._descriptor || !Number.isInteger(this._descriptor.inputChannels) ||
-            !Number.isInteger(this._descriptor.outputChannels) ||
-            this._descriptor.inputChannels < 0 || this._descriptor.outputChannels < 0 ||
-            this._descriptor.outputChannels > this._channelCount ||
-            this._descriptor.inputChannels > this._channelCount) {
+        const inputChannels = this._descriptor?.inputChannels ?? (typeof this._descriptor?.hasAudioInput === "boolean" ? (this._descriptor.hasAudioInput ? 2 : 0) : undefined);
+        const outputChannels = this._descriptor?.outputChannels ?? (typeof this._descriptor?.hasAudioOutput === "boolean" ? (this._descriptor.hasAudioOutput ? 2 : 0) : undefined);
+        if (!this._descriptor || !Number.isInteger(inputChannels) || !Number.isInteger(outputChannels) ||
+            inputChannels < 0 || outputChannels < 0 ||
+            outputChannels > this._channelCount || inputChannels > this._channelCount) {
           this._lastError = "WAM declared bus exceeds channelCount; provide the declared width";
+          this._rejectDescriptor?.(new Error(this._lastError));
           this.destroy();
           break;
         }
@@ -224,8 +225,19 @@ export default class PulpWAM {
   async getState() { return this._request("getState", {}); }
   async setState(data) {
     if (this._destroyed || !this._audioNode) throw new Error("PulpWAM is not available");
-    if (!(data instanceof Uint8Array) || data.byteLength > MAX_STATE_BYTES) throw new RangeError("invalid PulpWAM state payload");
-    this._audioNode.port.postMessage({ type: "setState", data });
+    if (!data || typeof data !== "object") throw new RangeError("invalid PulpWAM state payload");
+    const length = data instanceof ArrayBuffer ? data.byteLength : data.length;
+    if (!Number.isSafeInteger(length) || length < 0 || length > MAX_STATE_BYTES)
+      throw new RangeError("invalid PulpWAM state payload");
+    let bytes;
+    if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
+    else if (data instanceof Uint8Array && data.byteLength === data.buffer.byteLength) bytes = data;
+    else {
+      bytes = new Uint8Array(length);
+      bytes.set(data);
+    }
+    if (bytes.byteLength > MAX_STATE_BYTES) throw new RangeError("invalid PulpWAM state payload");
+    this._audioNode.port.postMessage({ type: "setState", data: bytes });
   }
 
   /** One-shot DSP-state reset: the plugin clears synced phase / delay history /

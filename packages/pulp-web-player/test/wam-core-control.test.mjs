@@ -25,12 +25,72 @@ assert.equal(lastNode.options.outputChannelCount[0], 2, "legacy physical bus rem
 assert.equal(lastNode.options.channelCountMode, undefined,
   "default input negotiation preserves a mono source without speaker upmix");
 assert.equal(lastNode.options.channelCount, undefined, "legacy input channel count remains browser-negotiated");
+const parameterIds = JSON.parse('[{"id":"12"},{"id":"4:23"}]').map((p) => p.id);
+for (const id of parameterIds) {
+  wam.setParameterValue(id, 0.5);
+  assert.equal(validWamControlMessage(lastNode.messages.at(-1)), true, "host parameter write passes validation");
+  const read = wam.getParameterValue(id);
+  const message = lastNode.messages.at(-1);
+  assert.equal(validWamControlMessage(message), true, "host parameter read passes validation");
+  wam._onMessage({ type: "paramValue", reqId: message.reqId, value: 0.5 });
+  assert.equal(await read, 0.5);
+}
+wam.scheduleMidi(0xc0, 5);
+assert.equal(validWamControlMessage(lastNode.messages.at(-1)), true, "two-byte MIDI is accepted");
+wam.sendSysex([0xf0, 0x7d, 0xf7]);
+assert.equal(validWamControlMessage(lastNode.messages.at(-1)), true, "array-like SysEx is accepted");
+assert.equal(validWamControlMessage({ type: "setState", data: [1, 2] }), true, "legacy array state is accepted");
+assert.equal(validWamControlMessage({ type: "param", id: "1:2:3", value: 0 }), false);
+assert.equal(validWamControlMessage({ type: "param", id: "1".repeat(1025), value: 0 }), false);
+assert.equal(validWamControlMessage({ type: "sysex", data: new Array(1024 * 1024 + 1) }), false);
+assert.equal(validWamControlMessage({ type: "sysex", data: new DataView(new ArrayBuffer(3)) }), false);
+assert.equal(validWamControlMessage({ type: "setState", data: new Uint8Array([1, 2]).buffer }), true);
+const arrayQueue = [];
+assert.equal(queueWamControlMessage(arrayQueue, { type: "setState", data: new Array(2 * 1024 * 1024) }), true);
+assert.equal(arrayQueue[0].data.byteLength, 2 * 1024 * 1024, "queued arrays become owned bytes");
+assert.equal(queueWamControlMessage(arrayQueue, { type: "setState", data: new Uint8Array(14 * 1024 * 1024) }), true);
+assert.equal(queueWamControlMessage(arrayQueue, { type: "sysex", data: [0xf0, 0xf7] }), false,
+  "array-like payloads count toward the queue byte limit");
+const retainedQueue = [];
+const extraPayload = new Uint8Array(17 * 1024 * 1024);
+assert.equal(queueWamControlMessage(retainedQueue, { type: "reset", extraPayload }), true);
+assert.deepEqual(retainedQueue[0], { type: "reset" }, "extra message properties are not retained");
+for (const type of ["setState", "sysex"]) {
+  assert.equal(queueWamControlMessage(retainedQueue, { type, data: { 0: extraPayload, length: 1 } }), false,
+    "nested array-like values cannot hide retained payloads");
+  const data = new Uint8Array([1, 2]);
+  data.extraPayload = extraPayload;
+  assert.equal(queueWamControlMessage(retainedQueue, { type, data, extraPayload }), true);
+  const retained = retainedQueue.at(-1);
+  assert.equal(retained.extraPayload, undefined);
+  assert.equal(retained.data.extraPayload, undefined);
+  assert.notEqual(retained.data.buffer, data.buffer, "the queue owns its byte buffer");
+  data[0] = 9;
+  assert.deepEqual([...retained.data], [1, 2]);
+}
+assert.equal(queueWamControlMessage(retainedQueue, {
+  type: "transport", isPlaying: extraPayload, bpm: 120, positionBeats: 0,
+  positionSamples: 0, timeSigNumerator: 4, timeSigDenominator: 4,
+}), true);
+assert.equal(retainedQueue.at(-1).isPlaying, true, "transport retains a boolean only");
 const state = wam.getState();
 const reqId = lastNode.messages.at(-1).reqId;
 wam._onMessage({ type: "paramValue", reqId, value: 8 });
 assert.equal(wam._pending.size, 1, "a parameter reply cannot resolve getState");
 wam._onMessage({ type: "state", reqId, data: new Uint8Array([1, 2]) });
 assert.deepEqual(await state, new Uint8Array([1, 2]));
+await wam.setState([1, 2]);
+assert.deepEqual(lastNode.messages.at(-1).data, new Uint8Array([1, 2]), "array state is normalized");
+await wam.setState(new Uint8Array([3, 4]).buffer);
+assert.deepEqual(lastNode.messages.at(-1).data, new Uint8Array([3, 4]), "ArrayBuffer state is normalized");
+const smallView = new Uint8Array(new ArrayBuffer(16 * 1024 * 1024 + 1), 1, 2);
+await wam.setState(smallView);
+assert.equal(lastNode.messages.at(-1).data.buffer.byteLength, 2, "state does not post a larger backing buffer");
+assert.equal(validWamControlMessage({ type: "setState", data: smallView }), false,
+  "queued state accounts for its retained backing buffer");
+assert.equal(validWamControlMessage({ type: "sysex", data: smallView }), false,
+  "queued SysEx accounts for its retained backing buffer");
+await assert.rejects(wam.setState("16777217"), /payload/, "numeric strings cannot allocate state buffers");
 await assert.rejects(wam.setState(new Uint8Array(16 * 1024 * 1024 + 1)), /payload/);
 const pending = wam.getState();
 wam.destroy();
@@ -84,7 +144,18 @@ assert.equal(lastNode.options.outputChannelCount[0], 4);
 assert.equal(lastNode.options.processorOptions.channelCount, 4);
 wide.destroy();
 await assert.rejects(PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js" }),
-  /destroyed|declared bus exceeds/, "wider plug-in cannot silently render in stereo");
+  /declared bus exceeds channelCount/, "wider plug-in cannot silently render in stereo");
+
+descriptor = { type: "descriptor", json: JSON.stringify({ hasAudioInput: true, hasAudioOutput: true }) };
+const legacy = await PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js" });
+assert.equal(legacy.descriptor.hasAudioOutput, true, "legacy descriptor remains usable");
+legacy.destroy();
+const initial = await PulpWAM.createInstance(ctx, [5, 6], { processor: "http://localhost/wam-processor.js" });
+assert.deepEqual(lastNode.messages.at(-1).data, new Uint8Array([5, 6]), "initial state is normalized");
+initial.destroy();
+descriptor = { type: "descriptor", json: "{}" };
+await assert.rejects(PulpWAM.createInstance(ctx, null, { processor: "http://localhost/wam-processor.js" }),
+  /declared bus exceeds/, "missing bus metadata is not accepted as a valid descriptor");
 
 assert.equal(validWamControlMessage({ type: "unknown" }), false);
 assert.equal(validWamControlMessage({ type: "getState", reqId: 1 }), true);

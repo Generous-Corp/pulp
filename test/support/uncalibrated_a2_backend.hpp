@@ -77,6 +77,7 @@ make_test_a2_model(const gpu_audio::GpuNeuralModelRequest& request, A2BackendOve
                                   .max_inflight = request.gpu_max_inflight,
                                   .calibration = request.a2_calibration,
                                   .host = request.a2_host,
+                                  .allow_uncalibrated = request.a2_allow_uncalibrated,
                                   .storage = storage,
                                   .model_id = std::string(m.model_id),
                                   .architecture = std::string(m.architecture),

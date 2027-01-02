@@ -124,6 +124,44 @@ TEST_CASE("loop tone is bit-exact when open and filters the wet signal when acti
           0.1 * rms(high_reference.left, measure_from, static_cast<int>(kSr)));
 }
 
+TEST_CASE("a feedback-only tone tap keeps stereo recirculation identical to process",
+          "[character-delay][controls][tone]") {
+    Engine direct;
+    Engine feedback;
+    for (auto* engine : {&direct, &feedback}) {
+        configure(*engine, Character::clean, 20.0, 0.55, 0.0);
+        engine->set_crossfeed(0.35f);
+        engine->set_duck(0.25f);
+        engine->set_loop_high_cut_hz(3500.0f);
+        engine->reset();
+    }
+    // The output taps differ, but must write identical filtered feedback.
+    // Reopen the filter with a live tail to expose any divergence in state.
+    auto wet = make_stereo(4800);
+    wet.left[0] = 0.5f;
+    wet.right[31] = -0.25f;
+    auto feedback_tap = wet;
+    render(direct, wet);
+    feedback.process_with_feedback_only_tone(feedback_tap.left.data(), feedback_tap.right.data(),
+                                             4800);
+    CHECK(difference_rms(wet.left, feedback_tap.left, 0) > 1.0e-3);
+    CHECK(difference_rms(wet.right, feedback_tap.right, 0) > 1.0e-3);
+
+    for (auto* engine : {&direct, &feedback}) {
+        engine->set_loop_high_cut_hz(20000.0f);
+        engine->set_freeze(true);
+    }
+    wet = make_stereo(4800);
+    feedback_tap = wet;
+    render(direct, wet);
+    feedback.process_with_feedback_only_tone(feedback_tap.left.data(), feedback_tap.right.data(),
+                                             4800);
+    CHECK(rms(wet.left, 0, 4800) > 1.0e-6);
+    CHECK(rms(wet.right, 0, 4800) > 1.0e-6);
+    CHECK((wet.left == feedback_tap.left));
+    CHECK((wet.right == feedback_tap.right));
+}
+
 TEST_CASE("cross-character diffusion adds an output cloud without materially moving the repeat",
           "[character-delay][controls][diffusion]") {
     auto render_amount = [](float amount) {

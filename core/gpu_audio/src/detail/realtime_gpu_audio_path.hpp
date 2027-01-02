@@ -5,6 +5,7 @@
 #include <pulp/gpu_audio/gpu_audio_node.hpp>
 #include <pulp/gpu_audio/gpu_audio_status.hpp>
 
+#include "session_arrivals.hpp"
 #include "shared_io_completion_notifier.hpp"
 #include "shared_io_provider_identity.hpp"
 

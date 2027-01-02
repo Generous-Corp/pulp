@@ -1,0 +1,18 @@
+{
+ "name": "pulp-test-audio-facts",
+ "record": {
+  "data": "declared",
+  "detected_sources": [
+   "test/test_audio_facts.cpp"
+  ],
+  "inputs": [
+   "test/fixtures/audio_gate"
+  ],
+  "kind": "compiled",
+  "sources": [
+   "test/test_audio_facts.cpp"
+  ],
+  "undeclared_sources": []
+ },
+ "scanned": true
+}

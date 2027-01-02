@@ -105,6 +105,14 @@ async function mount(extra = {}) {
   await settle();
   return { root, adapter };
 }
+{
+  let adapterUrls;
+  await mount({ channelCount: 4, createAdapter: async (_ctx, urls) => {
+    adapterUrls = urls;
+    return makeAdapter();
+  } });
+  ok(adapterUrls.channelCount === 4, "shell forwards the requested physical bus width");
+}
 // Everything the shell owns and a custom UI must NOT disturb.
 function assertShellIntact(root, label) {
   ok(!!root.querySelector("#overlay"), `${label}: start overlay present`);

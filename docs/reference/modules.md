@@ -3113,7 +3113,7 @@ read the bridge with `pulp::view::script_inspector(session)`; both are in
 `dev.pulp.runtime/evaluate@1` control capability installs it automatically.
 
 `GraphEditorView` (`<pulp/view/widgets/graph_editor_view.hpp>`), which draws and
-edits a host `SignalGraph`, is the one view widget that depends on
+edits a host `SignalGraph` (see [graph editor controls](../guides/hosting.md#signal-graph)), is the one view widget that depends on
 `pulp::host`. It lives in its own target, `pulp::view-graph-editor`, which none
 of the view umbrellas link, so an ordinary view or plug-in UI never pulls in
 the plug-in host stack. Link `pulp::view-graph-editor` to use it. It is not

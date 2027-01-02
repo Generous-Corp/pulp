@@ -19,9 +19,16 @@ Kits are valuable because:
 
 ## Trust Boundary
 
+Keep local GPU audio session logs out of kits. A kit can supply code that starts recording, but session records belong to the user who ran the plug-in.
+
 `pulp add <name>` is for curated dependency packages from Pulp-controlled registry metadata.
 
 `pulp kit ...` is for local or external Pulp-native artifacts that may transform a project, install files, or introduce executable source. The workflow is inspect, plan, verify, approve, apply.
+
+`pulp graph render --stems --output MIX.wav` writes local WAV files at the
+selected paths, including paths inside a project. It does not create or apply
+a kit or change project configuration. Keep the inspect, plan and verify steps
+for an actual kit.
 
 Trust rules:
 
@@ -95,11 +102,16 @@ Developer notes:
   `pulp doctor --versions --json` before drawing conclusions about the kit.
   If a CLI archive fails its version check, keep the kit's SDK pin and
   retry the installation with the complete release for this platform.
-  With the installed Rust launcher and no rollback override, use
+  With the current Rust launcher, use
   `pulp upgrade --install --to X.Y.Z` for the intended CLI release.
+  A current `pulp-cpp upgrade --check-only --json` reads local data only.
+  If the launcher cannot start, use the installer for that directory.
 - If another upgrade holds `.pulp-upgrade.lock`, wait for it to finish.
   If it stopped, keep the backups and inspect the installation before
   removing only an empty lock directory. Leave the kit and its SDK pin intact.
+- If the shell selects another command, rerun the comparison using the
+  installer's absolute path. In PowerShell check `Get-Command pulp -All`.
+  Check the client's MCP selection separately.
 - On Windows, close Pulp tools before reinstalling. Preserve `.pulp-install`
   if recovery stops. Start MCP again after the repair and compare the same
   kit fixtures before changing project settings.
@@ -152,6 +164,11 @@ the shared contract in
 - [`content`](../content/SKILL.md) — data-only packs (presets/samples) → an installed plugin
 - [`installable-tools`](../installable-tools/SKILL.md) — machine-level dev/agent tooling under `~/.pulp/tools/`, plus the shared validate-and-uninstall-from-outside-a-checkout bar
 
+`pulp music drum hit` writes a WAV at its selected `-o` path, which may be inside
+a project. That write does not create or apply a kit or change project
+configuration. Keep the plan, verify and approval steps above for actual kit
+changes.
+
 ## Sample-bank schemas live here, but banks are content, not kits
 
 `tools/kits/pulp-sample-bank.schema.json` describes `pulp.sample-bank.v1`, and
@@ -179,3 +196,6 @@ from kit installation and mutation.
 `docs/reference/cli.md` also documents `pulp create`, which initializes the generated standalone project as a SHA-256 Git repository. That repository setup is unrelated to kit manifests or kit application.
 
 The `pulp design` section there names a UI for its configure. `kit_commands.cpp` runs no configure: the CMake it writes takes the UI of the project that includes it, so never set `PULP_UI_FROM_VELLUM_IN_TREE` in a kit.
+
+The audio-only rows in `docs/status/cli-commands.yaml` do not change kit
+manifests, application, or project mutation.

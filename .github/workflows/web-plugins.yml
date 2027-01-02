@@ -37,6 +37,7 @@ on:
       - "examples/super-convolver/**"
       - "packages/pulp-web-player/**"
       - "core/gpu_audio/**"
+      - "tools/web/**"
       - "tools/cmake/PulpWam.cmake"
       - "tools/cmake/PulpWclap.cmake"
       - "tools/cmake/PulpPortableWav.cmake"
@@ -488,7 +489,9 @@ jobs:
           node packages/pulp-web-player/test/web-package-exports.test.mjs
 
       - name: WAM browser glue byte parity
-        run: python3 tools/web/sync_glue.py
+        run: |
+          python3 tools/web/sync_glue.py
+          python3 tools/web/sync_glue_test.py
 
       - name: gpu-ring semantics (drops, expiries, stale wets, Engine flip)
         run: node examples/web-demos/gpu-audio/js/gpu-ring.test.mjs

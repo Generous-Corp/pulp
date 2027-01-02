@@ -14,18 +14,19 @@
    "pulp-test-cli-run-fixture"
   ],
   "sources": [
-   "test/test_cli_audio_heritage.cpp",
    "test/test_cli_fmt_shellout.cpp",
    "test/test_cli_licenses.cpp",
-   "test/test_cli_shellout.cpp",
-   "test/test_cli_timeline_render_shellout.cpp"
+   "test/test_cli_shellout.cpp"
   ],
   "spawning_sources": [
    "test/test_cli_shellout.cpp",
    "test/test_cli_shellout_helpers.hpp"
   ],
-  "spawns": "declared",
-  "undeclared_sources": []
+  "spawns": "undeclared",
+  "undeclared_sources": [],
+  "unmatched_programs": [
+   "pulp-mcp"
+  ]
  },
  "scanned": true
 }
