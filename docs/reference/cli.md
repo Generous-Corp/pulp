@@ -3158,6 +3158,18 @@ Set `PULP_HOME` to relocate the SDK cache, asset cache, and config root.
 
 ### Installing the CLI on macOS and Linux
 
+Use `--dir="/absolute/path"` or `--dir "/absolute/path"` to select a directory.
+Use `--dir=.` only if you intend to install in the current directory. An empty
+value, a control character or a colon in the path stops installation.
+Set `PULP_NO_MODIFY_PATH=1` to leave shell profiles untouched.
+
+If you see `PATH selects`, the installer's shell found a different program.
+It reports that path without starting it. Use the quoted path in the
+installer's examples. In a new terminal check `command -v pulp` or, in fish,
+`type -a pulp`. A shell alias or function can change what runs. Check the
+client’s `PULP_MCP_BINARY` separately. The installer preserves an explicit
+selection of another server. Restart the client after changing its selection.
+
 The shell installer unpacks each release in a temporary directory. For
 current releases, the launcher (`pulp`), native engine (`pulp-cpp`) and MCP
 server (`pulp-mcp`) must all report the requested version. A failed check
@@ -3287,6 +3299,16 @@ from the configure. The staged install is rejected unless:
   locked tag and digest, and
 - `check_vellum_sdk_staging.py` finds the bundled Vellum identical, file by
   file, to the lock-verified release archive.
+
+On Apple silicon, every native archive must include an arm64 slice. The
+WebAssembly libraries in the pinned Vellum SDK's `web/view/lib` directory
+remain byte-identical to the release. An archive skips `lipo` only when
+every object has a WebAssembly header. The installer also verifies the
+complete Vellum directory against the pinned archive before publication
+and on every reuse, including when a concurrent install finishes first.
+Keep the verified archive in the cache or point `PULP_VELLUM_SDK_CACHE`
+to the archive directory. If verification fails, the command leaves the
+existing SDK untouched and returns no path.
 
 The other profiles are rejected if they serve UI from Vellum.
 `sdk-provenance.json` records `"profile": "forge-dev-vellum"`,

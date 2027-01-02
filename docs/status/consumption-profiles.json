@@ -1500,6 +1500,7 @@
       "pulp/view/step_grid_view.hpp",
       "pulp/view/visualization_bridge.hpp",
       "pulp/view/visualizers.hpp",
+      "pulp/view/waveform_file_loader.hpp",
       "pulp/view/waveform_gpu_primitives.hpp",
       "pulp/view/waveform_gpu_render_controller.hpp",
       "pulp/view/waveform_headless_render_backend.hpp",
