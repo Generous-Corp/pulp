@@ -1,6 +1,6 @@
 ---
 name: contrib-intake
-description: Maintainer-side review of outside contributions. Hold source outside local and organization branches until the owner approves the exact source and revision; use a hosted-only intake route when one has been reviewed and enabled.
+description: Hold outside contributions outside fleet Macs and organization branches until Daniel directly approves the exact source and revision; use only a proven hosted intake route for provisional tests.
 ---
 
 # Taking in an outside contribution
@@ -33,8 +33,12 @@ to prevent.
   before normal Mac CI or adoption. The label is a merge hold, not a runner
   isolation mechanism.
 - Never click **Approve and run** on a fork PR. Existing PR workflows can route
-  to self-hosted Macs. Do not dispatch an improvised hosted run either: use
-  only the reviewed, hosted-only intake workflow after it is available.
+  to self-hosted Macs. Do not dispatch an improvised hosted run either. A
+  provisional run is allowed only through the reviewed protected-main intake
+  workflow after its trusted classifier and independent Mac admission refusal
+  are deployed and proven. The same restriction covers dispatches and any
+  downstream jobs. Hosted results never lift the fleet Mac hold or authorize
+  adoption or merge.
 
 This hold also applies to a PR from our own repository when it carries outside
 authorship or links to outside code. A fork-only workflow condition cannot
@@ -43,12 +47,13 @@ guard are proven, do not claim this boundary is automatic.
 
 ## What counts as the owner's yes
 
-Ask for a direct answer naming the original source and exact revision, with the
-allowed next action recorded in the crew's authoritative state. An issue comment,
-label, PR approval, or workflow dispatch made with the owner's GitHub login is
-not enough: agents can use that login too. This process rule is not a technical
-proof that the owner, rather than an agent, used a shared account. If the source
-revision changes or the scope is unclear, keep the hold and ask again.
+Ask for a direct answer naming the original source and exact revision, and
+record exactly which action it permits in the crew's authoritative state.
+Do not infer approval from an automatic rule, a proxy answer, an issue comment,
+label, PR approval, or workflow dispatch made with the owner's GitHub login:
+agents can use that login too. This process rule is not a technical proof that
+the owner, rather than an agent, used a shared account. If the source revision
+changes, the action differs, or the scope is unclear, keep the hold and ask again.
 
 Routine automated dependency updates need a separate hosted-first policy, not
 an individual request to the owner for every bump. Until that policy and the
@@ -59,7 +64,9 @@ package source or privileged release input keeps its existing owner gate.
 
 Only then may an agent import the exact approved source into its own worktree
 under the host worktree root, preserving original authorship and the source PR
-link. Verify the imported commit set against the approved SHA before any build.
+link. Resolve the delivery ref to its immutable commit ID before importing,
+compare it to the approved ID, and refuse a moved ref. Verify the imported
+commit set against that same ID before any build.
 Read the complete diff again, including scripts and build surfaces. Run the
 repository's normal governed gates and negative controls, obtain a separate
 review, and open one unarmed PR. Merge `origin/main` as required; never rebase
