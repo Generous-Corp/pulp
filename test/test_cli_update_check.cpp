@@ -182,10 +182,14 @@ TEST_CASE("read_cache_file returns nullopt only for missing files",
 
     // Malformed → empty entry, not nullopt.
     auto bad = dir / "bad.json";
-    std::ofstream(bad) << "}{not valid";
-    auto result = uc::read_cache_file(bad);
-    REQUIRE(result.has_value());
-    REQUIRE(result->latest_version.empty());
+    for (const auto* text :
+         {"}{not valid", R"({"latest_version":"vv1.2.3"})",
+          R"({"latest_version":"1.2.3","release_notes_url":"https://x/releases/tag/v1.2.4"})"}) {
+        std::ofstream(bad) << text;
+        auto result = uc::read_cache_file(bad);
+        REQUIRE(result.has_value());
+        REQUIRE(result->latest_version.empty());
+    }
     fs::remove_all(dir);
 }
 

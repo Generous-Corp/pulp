@@ -54,6 +54,7 @@ TEST_CASE("pulp build allows explicit unsupported SDK bypass", "[cli][upgrade-gu
     user_profile.set(home.string());
     pulp_home.set(home.string());
     disabled.set("1");
+    SECTION("a cached SDK is used without a download") {}
 #ifndef _WIN32
     SECTION("the SDK address contains one tag prefix") {
         fs::remove_all(home / "sdk");
@@ -98,6 +99,10 @@ TEST_CASE("native upgrade reports cached versions and leaves pending upgrades al
     REQUIRE(identity.stdout_output.starts_with(prefix));
     const auto sdk = identity.stdout_output.substr(
         prefix.size(), identity.stdout_output.find_first_of("\r\n") - prefix.size());
+    // The only curl on PATH records an attempted download.
+    const auto curl = temp.path / "curl";
+    write_text(curl, "#!/bin/sh\n: > \"$HOME/downloads\"\nexit 87\n");
+    fs::permissions(curl, fs::perms::owner_all);
     const auto marker = temp.path / "pending-upgrade";
     const auto backup = temp.path / "pulp-cpp.pulp.old";
     const auto cache_path = temp.path / "update-cache.json";

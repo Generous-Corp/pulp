@@ -170,10 +170,9 @@ std::optional<CacheEntry> read_cache_file(const fs::path& cache_path) {
     std::ostringstream buf;
     buf << f.rdbuf();
     auto entry = parse_cache_json(buf.str());
-    if (!entry.latest_version.empty() && !release_parts(entry.latest_version))
-        return std::nullopt;
-    if (!links_to(entry.release_notes_url, entry.latest_version))
-        return std::nullopt;
+    if ((!entry.latest_version.empty() && !release_parts(entry.latest_version)) ||
+        !links_to(entry.release_notes_url, entry.latest_version))
+        return CacheEntry{};
     return entry;
 }
 

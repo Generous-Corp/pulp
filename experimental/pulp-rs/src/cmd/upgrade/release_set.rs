@@ -126,7 +126,8 @@ fn probe(tool: &Path, flag: &str, home: &Path, timeout: Duration) -> io::Result<
     })
 }
 
-pub(super) fn installed_version(path: &Path) -> Result<String> {
+/// Read the launcher without running it.
+pub(super) fn launcher_bytes(path: &Path) -> Result<Vec<u8>> {
     let metadata = fs::symlink_metadata(path).map_err(|e| CliError::io(path, e))?;
     if !metadata.is_file() {
         return Err(CliError::Other(format!(
@@ -134,12 +135,7 @@ pub(super) fn installed_version(path: &Path) -> Result<String> {
             path.display()
         )));
     }
-
-    let scratch = Scratch::new()?;
-    let home = std::path::absolute(scratch.path()).map_err(|e| CliError::io(scratch.path(), e))?;
-    probe(path, "--version", &home, Duration::from_secs(30))
-        .map(|reply| reply.lines().next().unwrap_or_default().to_owned())
-        .map_err(|e| CliError::Other(format!("cannot read destination launcher version: {e}. Choose an explicit release with `pulp upgrade --install --to X.Y.Z`.")))
+    fs::read(path).map_err(|e| CliError::io(path, e))
 }
 
 pub(super) fn check(archive: &ExtractedArchive, version: &str) -> Result<()> {

@@ -143,7 +143,7 @@ Semver parse_semver(const std::string& s) {
     // Strip a leading "v" for tolerance with tag-style strings.
     std::string body = (s.front() == 'v' || s.front() == 'V') ? s.substr(1) : s;
 
-    static const std::regex triple(R"(^(\d+)\.(\d+)\.(\d+)$)");
+    static const std::regex triple(R"(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$)");
     std::smatch m;
     if (std::regex_match(body, m, triple)) {
         auto component = [](const std::string& text, uint32_t& value) {

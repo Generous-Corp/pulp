@@ -92,7 +92,7 @@ Invalid or empty release tags are refused. An unknown launcher version requires
 an explicit `--to`. A single `v` or `V` prefix is accepted; plans and probes
 use the bare version. Installs update the cache only after success. Check-only
 caches valid discoveries and retains its 24-hour backoff after a failed refresh.
-The reserved destination is checked again before replacement.
+The launcher must be unchanged when it is replaced.
 Run one updater at a time. If `.pulp-upgrade.lock` remains, confirm no
 updater is active. Keep the backups, inspect the installation and remove
 only the empty lock directory before retrying.

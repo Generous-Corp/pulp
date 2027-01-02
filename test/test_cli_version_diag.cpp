@@ -75,7 +75,7 @@ TEST_CASE("parse_semver marks non-triple strings non-comparable",
     // Untagged / dev builds must be flagged non-comparable so skew
     // analysis silently skips them — this is the "untagged builds
     // are silently skipped" rule from the design doc.
-    for (auto s : {"0.24.0-dev", "main", "", "abcd", "1.2", "1.2.3.4"}) {
+    for (auto s : {"0.24.0-dev", "main", "", "abcd", "1.2", "1.2.3.4", "01.2.3"}) {
         auto v = parse_semver(s);
         REQUIRE_FALSE(v.comparable);
     }

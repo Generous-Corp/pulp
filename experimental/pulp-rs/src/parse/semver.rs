@@ -43,7 +43,7 @@ pub struct SemverCompat {
 /// Regex for a pure `M.N.P` semver triple with optional leading `v`.
 fn triple_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^(\d+)\.(\d+)\.(\d+)$").expect("valid regex"))
+    RE.get_or_init(|| Regex::new(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$").expect("valid regex"))
 }
 
 impl SemverCompat {
@@ -160,6 +160,7 @@ mod tests {
     fn rejects_prerelease_suffix() {
         let v = SemverCompat::parse("0.24.0-dev");
         assert!(!v.comparable);
+        assert!(!SemverCompat::parse("01.2.3").comparable);
     }
 
     #[test]
