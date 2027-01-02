@@ -42,7 +42,10 @@ assert sum(len(c["type_ids"]) for c in projection["catalogs"]) == 115
 # keeps it a cross-check of the extractor's walk (the count is summed from the
 # fresh projection) without a hand edit for every new control; the per-node
 # lists below stay literal where a dropped parameter would matter.
-snapshot = json.loads((ROOT / registry.SNAPSHOT).read_text(encoding="utf-8"))
+# Keep the literal path visible to the script input scanner as well.
+snapshot_path = ROOT / "docs/status/dsp-capabilities.json"
+assert snapshot_path == ROOT / registry.SNAPSHOT
+snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
 refresh = "Run `pulp dsp capabilities --write` and review the diff."
 count = sum(len(n["baked_params"]) for c in projection["catalogs"] for n in c["nodes"])
 assert count == snapshot["counts"]["baked_params"], f"DSP parameter count changed. {refresh}"
