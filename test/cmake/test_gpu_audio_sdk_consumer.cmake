@@ -33,8 +33,13 @@ execute_process(COMMAND "${CMAKE_COMMAND}" --install "${PULP_BUILD_DIR}"
 if(NOT _install_rc EQUAL 0)
     message(FATAL_ERROR "GPU-audio SDK install failed: ${_install_rc}")
 endif()
+load_cache("${PULP_BUILD_DIR}" READ_WITH_PREFIX expected_ PULP_GPU_AUDIO_SESSIONS)
+if(NOT DEFINED expected_PULP_GPU_AUDIO_SESSIONS)
+    message(FATAL_ERROR "Missing SDK session mode")
+endif()
+set(_sessions "${expected_PULP_GPU_AUDIO_SESSIONS}")
 if(NM AND NOT CMAKE_HOST_WIN32)
-    execute_process(COMMAND "${CMAKE_COMMAND}" "-DNM=${NM}"
+    execute_process(COMMAND "${CMAKE_COMMAND}" "-DNM=${NM}" "-DSESSIONS=${_sessions}"
         "-DARCHIVE=${_prefix}/lib/libpulp-gpu-audio.a"
         -P "${CMAKE_CURRENT_LIST_DIR}/check_gpu_audio_a2_archive.cmake"
         COMMAND_ERROR_IS_FATAL ANY)
@@ -130,6 +135,17 @@ public:
 int main() {
     ProbeNode node;
     GpuAudioTransport transport;
+#ifndef EXPECT_SESSIONS
+#error Missing expected SDK session mode
+#elif EXPECT_SESSIONS
+#if PULP_GPU_AUDIO_SESSIONS != 1 || PULP_LOG_PREFORMATTED_LINES != 1
+#error Missing preview SDK definitions
+#endif
+    GpuAudioSession session;
+    session.stop();
+#elif defined(PULP_GPU_AUDIO_SESSIONS) || defined(PULP_LOG_PREFORMATTED_LINES)
+#error Unexpected preview SDK definitions
+#endif
     if (!node.prepare() || !transport.prepare(&node, {.ring_blocks = 8})) return 10;
     const auto report = transport.capability_report();
     if (report.path != GpuAudioExecutionPath::Staged ||
@@ -263,6 +279,7 @@ pulp_add_plugin(GpuAudioSdkConsumer FORMATS CLAP SOURCES src/consumer.cpp
 target_link_libraries(GpuAudioSdkConsumer_Core PUBLIC Pulp::gpu-audio)
 add_executable(GpuAudioSdkLifecycleProbe src/lifecycle_probe.cpp)
 target_link_libraries(GpuAudioSdkLifecycleProbe PRIVATE Pulp::gpu-audio)
+target_compile_definitions(GpuAudioSdkLifecycleProbe PRIVATE EXPECT_SESSIONS=$<BOOL:${EXPECT_SESSIONS}>)
 if((PULP_SDK_UI_FROM_VELLUM AND NOT EXPECT_VELLUM_UI) OR (EXPECT_VELLUM_UI AND NOT PULP_SDK_UI_FROM_VELLUM))
   message(FATAL_ERROR "PULP_SDK_UI_FROM_VELLUM is '${PULP_SDK_UI_FROM_VELLUM}', but the "
     "tree was built with PULP_UI_FROM_VELLUM_IN_TREE=${EXPECT_VELLUM_UI}")
@@ -280,6 +297,7 @@ endif()
 ]=])
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_root}" -B "${_build}"
     -DCMAKE_PREFIX_PATH=${_prefix} -DPulp_DIR=${_prefix}/lib/cmake/Pulp
+    -DEXPECT_SESSIONS=${_sessions}
     -DEXPECT_VELLUM_UI=${_vellum_ui}
     -DCMAKE_BUILD_TYPE=Release RESULT_VARIABLE _configure_rc
     OUTPUT_VARIABLE _configure_out ERROR_VARIABLE _configure_err)

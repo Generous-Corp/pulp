@@ -19,6 +19,8 @@ Content packs are valuable because:
 
 ## Trust Boundary
 
+For a model in a content pack, use its byte digest to match a `pulp gpu sessions --json` record. Keep the installed path and file name out of the session metadata.
+
 `pulp add <name>` is for curated developer dependency packages.
 
 `pulp kit ...` is for developer artifacts that may transform a project. Its `verify --execute-screenshots` has no renderer where the UI comes from Vellum and reports `capability-unavailable` per screenshot profile (see the `kits` skill, which also says where a build tree finds the Vellum CLI, and why one on `PATH` counts only at `pulp.lock`'s version).

@@ -522,11 +522,13 @@ struct GpuNeuralRealtimeNode::Impl {
     }
     // Callback or worker. A result counts as on time only if it was there when
     // the host callback began. The worker's clock can show earlier that it was not.
-    void late_block(std::uint64_t at) noexcept {
+    bool late_block(std::uint64_t at) noexcept {
         if (model->backend->refuse_late_block()) {
             fail(detail::SharedIoRecoveryReason::ProviderFailure, at);
             close_delivery(this);
+            return true;
         }
+        return false;
     }
     void latch_loss(std::uint64_t at) noexcept {
         // Delivery closes before any reader can see the loss.
@@ -585,14 +587,23 @@ struct GpuNeuralRealtimeNode::Impl {
             // Late is a stream-position fact: the callback that would consume
             // this block has finished, so publishing it would only fill the
             // egress ring with a result nobody can take.
-            const bool consumer_passed = callback_next.load(std::memory_order_acquire) >
-                                         pending.stamp.sequence + config.lead_blocks;
+            const auto next = callback_next.load(std::memory_order_acquire);
+            const auto due = pending.stamp.sequence + config.lead_blocks;
+            const bool consumer_passed = next > due;
             // The worker can be held between the backend's look at the clock and
             // here, and again while it publishes, so look on both sides. A block
             // known to be late is not published.
+#if PULP_GPU_AUDIO_SESSIONS
+            bool rejected = false;
+#endif
             const auto check_time = [&] {
-                if (now_ns() > pending.deadline_ns)
+                if (now_ns() > pending.deadline_ns) {
+#if PULP_GPU_AUDIO_SESSIONS
+                    rejected = late_block(pending.stamp.sequence);
+#else
                     late_block(pending.stamp.sequence);
+#endif
+                }
             };
             if (pending.disposition == Terminal::Completed)
                 check_time();
@@ -607,6 +618,15 @@ struct GpuNeuralRealtimeNode::Impl {
                     fail(detail::SharedIoRecoveryReason::InputSaturated, pending.stamp.sequence);
                 check_time();
             }
+#if PULP_GPU_AUDIO_SESSIONS
+            if (auto* arrivals = detail::SessionArrivals::active;
+                pending.disposition == Terminal::Completed && arrivals) {
+                if (consumer_passed || rejected)
+                    arrivals->reject_neural();
+                else
+                    arrivals->count(due, next);
+            }
+#endif
             pending.reset();
             pending_head = (pending_head + 1) % pending_ring.size();
             --pending_count;

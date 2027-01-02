@@ -325,6 +325,13 @@ argv and closed JSON adapter/receipt contracts documented in
 requires the full checklist below; a convenient script invocation is not that
 authorization.
 
+### Local GPU audio history
+
+Keep `pulp gpu sessions` read-only in both launchers. Skip broker activation
+and update hooks. Read the per-user records without starting a GPU probe.
+The JSON array contains observations from multiple instances. Compare
+counters only within one session.
+
 ### `pulp gpu probe` is a closed callable evidence catalog
 
 `pulp gpu probe --recipe <id> --artifacts <absolute-dir> [--negative-control]

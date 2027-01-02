@@ -44,7 +44,7 @@ fn expected_installed_banner() -> String {
         )
         .replace(
             "  doctor         Diagnose environment issues\n",
-            "  doctor         Diagnose environment issues\n  gpu            Run deterministic GPU evidence probes\n",
+            "  doctor         Diagnose environment issues\n  gpu            Run GPU probes or read GPU audio sessions\n",
         )
         .replace(
             "  ui             Build or verify an imported UI source snapshot\n",

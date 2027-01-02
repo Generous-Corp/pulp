@@ -2448,6 +2448,16 @@
         "arguments": [],
         "subcommands": [
           {
+            "name": "sessions",
+            "arguments": [
+              {
+                "name": "--json",
+                "kind": "flag"
+              }
+            ],
+            "subcommands": []
+          },
+          {
             "name": "probe",
             "arguments": [
               {
