@@ -228,7 +228,8 @@ export default class PulpWAM {
     const length = data instanceof ArrayBuffer ? data.byteLength : data?.length;
     if (!Number.isSafeInteger(length) || length < 0 || length > MAX_STATE_BYTES)
       throw new RangeError("invalid PulpWAM state payload");
-    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const bytes = data instanceof Uint8Array && data.byteLength === data.buffer.byteLength
+      ? data : new Uint8Array(data);
     this._audioNode.port.postMessage({ type: "setState", data: bytes });
   }
 

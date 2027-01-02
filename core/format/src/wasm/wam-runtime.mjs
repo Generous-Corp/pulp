@@ -288,7 +288,7 @@ function validWamParamId(id) {
 
 function wamPayloadSize(data) {
   if (data instanceof ArrayBuffer) return data.byteLength;
-  if (ArrayBuffer.isView(data)) return data.byteLength;
+  if (ArrayBuffer.isView(data)) return data.buffer.byteLength;
   if (data && typeof data === "object" && Number.isSafeInteger(data.length) && data.length >= 0)
     return data.length * 8;
   return Infinity;

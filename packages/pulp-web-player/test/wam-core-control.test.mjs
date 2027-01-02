@@ -59,6 +59,13 @@ await wam.setState([1, 2]);
 assert.deepEqual(lastNode.messages.at(-1).data, new Uint8Array([1, 2]), "array state is normalized");
 await wam.setState(new Uint8Array([3, 4]).buffer);
 assert.deepEqual(lastNode.messages.at(-1).data, new Uint8Array([3, 4]), "ArrayBuffer state is normalized");
+const smallView = new Uint8Array(new ArrayBuffer(16 * 1024 * 1024 + 1), 1, 2);
+await wam.setState(smallView);
+assert.equal(lastNode.messages.at(-1).data.buffer.byteLength, 2, "state does not post a larger backing buffer");
+assert.equal(validWamControlMessage({ type: "setState", data: smallView }), false,
+  "queued state accounts for its retained backing buffer");
+assert.equal(validWamControlMessage({ type: "sysex", data: smallView }), false,
+  "queued SysEx accounts for its retained backing buffer");
 await assert.rejects(wam.setState(new Uint8Array(16 * 1024 * 1024 + 1)), /payload/);
 const pending = wam.getState();
 wam.destroy();
