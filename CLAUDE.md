@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Start with the [code rules](docs/dev/code-rules.md). This file covers the remaining repository conventions.
+Start with the [code rules](docs/dev/code-rules.md). This file covers the remaining repository conventions. For outside contributions, follow [intake](.agents/skills/contrib-intake/SKILL.md) and `AGENTS.md` before checkout.
 
 ## Framework and SDK ownership
 
@@ -1081,7 +1081,7 @@ for the real guidance. If nothing here fits, say so — then hand-roll.
 - Render a plugin bundle offline to a WAV and metrics. A mismatched installed pulp-cpp returns exit 2 before plugin load. → `pulp audio render`
 - Look at a sample window of a WAV — waveform/spectrum — as JSON or PNG. → `pulp audio scope`
 - Look at a file's spectrum over time as a PNG an agent can read — never to measure or gate. → `pulp audio spectrogram`
-- Measure transfer phase and group delay, paired-file latency evidence, modeled alias folds, modulation sidebands or loudness (integrated LUFS, separately gated LRA, sample peak and true peak). Summarize and compare WAVs. Use MCP pulp_audio_validate with operation=list to discover checks. THD, response, summarize and assert require the CLI. A mismatched installed pulp-cpp returns exit 2. Restart MCP and check the installed launcher with pulp doctor --versions --json. → `pulp audio validate list`
+- Measure transfer phase and group delay, paired-file latency evidence, modeled alias folds, modulation sidebands or loudness (integrated LUFS, separately gated LRA, sample peak and true peak). Summarize and compare WAVs. Use CLI-only `pulp audio validate gate FILE --json` for the separate offline file-gate report (0 pass, 1 measured failure, 2 unavailable). Use MCP pulp_audio_validate with operation=list to discover checks. THD, response, summarize and assert require the CLI. A mismatched installed pulp-cpp returns exit 2. Restart MCP and check the installed launcher with pulp doctor --versions --json. → `pulp audio validate list`
 - Look at a file's envelope and where it clips, as a PNG — never to measure or gate. → `pulp audio waveform`
 - Check a built .clap against host-visible contracts without a DAW - scan cost, parameter echo, missing input ports, state round trip. → `tools/audio/clap-conformance/run.sh`
 - Validate complete matched GPU-audio trial captures and summarize their declared CPU, latency, transfer, and disposition evidence. → `tools/scripts/gpu_audio_p4_evidence.py`
@@ -1986,7 +1986,7 @@ Alphabetical. One line of purpose per skill. Each directory at `.agents/skills/<
 | `cmajor-external` | Use Pulp's MIT-safe Cmajor support lane via source-owned patches, an external `cmaj` toolchain, and explicit generated-artifact workflows. |
 | `code-comments` | How to write source comments, doc comments, and test names/tags that have lasting value, and what never to write. |
 | `content` | Validate, install, update, list, rescan, remove, and reveal data-only Pulp content packs for installed plugins. |
-| `contrib-intake` | Maintainer side of an outside contribution — find what has arrived (fork PR, issue, or patches sent out-of-band), adopt it into an in-repo branch with authorship intact, review it against the repo's bar, and ship it through the normal merge path. |
+| `contrib-intake` | Hold outside contributions outside fleet Macs and organization branches until Daniel directly approves the exact source and revision; use only a proven hosted intake route for provisional tests. |
 | `contribute` | Prepare an outside contribution to Pulp or Forge that a maintainer can land with minimal rework — routing (Core vs Forge), local build and test on a plain Mac, the checks that are worth running without Shipyard/Tart/VMs, and the handoff format. |
 | `daw-smoke` | Real-DAW (REAPER) functional smoke for reload/editor/format-adapter changes — opt-in, scoped, headless-safe, zero-pollution |
 | `decide` | Ask Daniel a blocking decision as options with a recommendation and honest pros/cons, rather than prose. |

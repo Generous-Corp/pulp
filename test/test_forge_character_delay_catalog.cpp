@@ -30,7 +30,7 @@ namespace {
 
 constexpr double kSr = 48000.0;
 constexpr int kFrames = 128;
-constexpr std::size_t kParamCount = 10;
+constexpr std::size_t kParamCount = 11;
 
 struct ParamContract {
     pulp::state::ParamID id;
@@ -50,6 +50,7 @@ constexpr std::array<ParamContract, kParamCount> kParams{{
     {catalog::kDuck, 0.0f, 1.0f, 0.0f},
     {catalog::kFreeze, 0.0f, 1.0f, 0.0f},
     {catalog::kReverse, 0.0f, 1.0f, 0.0f},
+    {catalog::kLoopHighCutHz, 200.0f, 20000.0f, 20000.0f},
 }};
 
 struct Realization {
@@ -292,8 +293,8 @@ TEST_CASE("Forge CharacterDelay lowers and accepts every runtime control",
     for (std::size_t i = 0; i < kParams.size(); ++i) {
         // A distinct interior value per parameter makes swapped IDs visible.
         const auto& param = kParams[i];
-        injected[i] = param.minimum +
-                      (param.maximum - param.minimum) * static_cast<float>(i + 1) / 11.0f;
+        injected[i] = param.minimum + (param.maximum - param.minimum) * static_cast<float>(i + 1) /
+                                          static_cast<float>(kParamCount + 1);
         REQUIRE(all.push(immediate(param.id, injected[i])));
     }
     REQUIRE(injector.inject(all) == InjectStatus::Ok);
@@ -349,6 +350,265 @@ TEST_CASE("Forge delay starts at the first baked time without a warm-up",
                                 [](float sample) { return std::abs(sample) > 0.01f; }));
             CHECK((first == expected));
             delay.type.reset(delay.instance);
+        }
+    }
+}
+
+TEST_CASE("An open catalog filter preserves each direct delay realization",
+          "[forge][character-delay][catalog][loop-tone]") {
+    for (const auto& mode : kRealizations) {
+        CAPTURE(mode.type_id);
+        const auto type = catalog::make_character_delay_node(mode.character, mode.tier);
+        DirectDelay before(type);
+        DirectDelay after(type);
+        FixedParamView params;
+        params.set(catalog::kTimeMs, 20.0f);
+        params.set(catalog::kCrossfeed, 0.25f);
+        // Prime both engines with the same targets, then compare the original
+        // block call with the catalog's sample-wise callback, including tails.
+        StereoBlock silent;
+        StereoBlock scratch;
+        for (auto* engine : {&before, &after}) {
+            engine->process(silent, scratch, params);
+            engine->type.reset(engine->instance);
+        }
+        auto& direct = static_cast<catalog::CharacterDelayInstance*>(before.instance)->delay;
+        float peak = 0.0f;
+        for (int block = 0; block < 64; ++block) {
+            StereoBlock input;
+            if (block == 0) {
+                input.left[0] = 0.4f;
+                input.right[31] = -0.2f;
+            }
+            StereoBlock output;
+            after.process(input, output, params);
+            direct.process(input.left.data(), input.right.data(), kFrames);
+            REQUIRE((output.left == input.left));
+            REQUIRE((output.right == input.right));
+            for (float x : output.left)
+                peak = std::max(peak, std::abs(x));
+        }
+        CHECK(peak > 1.0e-5f);
+    }
+}
+
+TEST_CASE("The feedback filter preserves the first echo and darkens the tail",
+          "[forge][character-delay][catalog][loop-tone]") {
+    constexpr pulp::state::ParamID cut = 11;
+    const auto descriptor = catalog::character_delay_descriptor();
+    const auto* tone = find_param(descriptor, "loop_high_cut_hz");
+    REQUIRE(tone != nullptr);
+    CHECK(tone->id == cut);
+    CHECK(tone->unit == "Hz");
+    CHECK(tone->curve == ForgeParamCurve::logarithmic);
+    CHECK(tone->kind == ForgeParamKind::continuous);
+
+    // An older saved graph has just the original controls. A fully open
+    // filter must reproduce the exact same signal, including the tail.
+    constexpr int impulse = 48000;
+    constexpr int interval = 18000; // Dotted eighth at 120 BPM.
+    const auto render = [](float hz, float amount, float feedback = 0.34f) {
+        BakedDelay fixture(catalog::make_character_delay_node(Character::clean));
+        auto injector = fixture.baked().claim_param_injection(fixture.node);
+        REQUIRE(injector.valid());
+        pulp::state::ParameterEventQueue events;
+        REQUIRE(events.push(immediate(catalog::kTimeMs, 375.0f)));
+        REQUIRE(events.push(immediate(catalog::kFeedback, feedback)));
+        REQUIRE(events.push(immediate(catalog::kCharacter, amount)));
+        if (hz > 0)
+            REQUIRE(events.push(immediate(cut, hz)));
+        REQUIRE(injector.inject(events) == InjectStatus::Ok);
+        std::vector<float> samples;
+        while (samples.size() < impulse + 3 * interval + 512) {
+            StereoBlock input;
+            StereoBlock output;
+            if (samples.size() == impulse)
+                input.left[0] = 0.25f;
+            process_block(*fixture.result.processor, input, output);
+            samples.insert(samples.end(), output.left.begin(), output.left.end());
+            REQUIRE(std::all_of(output.right.begin(), output.right.end(),
+                                [](float x) { return x == 0.0f; }));
+        }
+        return samples;
+    };
+
+    // First differences emphasize HF. Compare energy relative to each
+    // echo's own energy so simple volume loss cannot pass for low-pass loss.
+    const auto brightness = [](const std::vector<float>& samples, int repeat) {
+        const int pos = impulse + repeat * interval;
+        double total = 0.0, high = 0.0;
+        int onset = -1;
+        for (int i = pos - 32; i < pos + 512; ++i) {
+            const double sample = samples[i];
+            if (onset == -1 && std::abs(sample) > 1.0e-6)
+                onset = i;
+            total += sample * sample;
+            const double delta = sample - samples[i - 1];
+            high += delta * delta;
+        }
+        CAPTURE(repeat, onset, pos);
+        REQUIRE(std::abs(onset - pos) <= 2);
+        REQUIRE(total > 1.0e-7);
+        return high / total;
+    };
+    // Without recirculation, even the lowest cutoff must be transparent.
+    // Filtering the wet output too would fail this check.
+    CHECK((render(200.0f, 0.0f, 0.0f) == render(20000.0f, 0.0f, 0.0f)));
+
+    // Clean at 0.5 already has a 12 kHz low-pass in its own loop. Test
+    // the additional tone control both with and without that coloration.
+    for (float amount : {0.0f, 0.5f}) {
+        CAPTURE(amount);
+        const auto legacy = render(0.0f, amount);
+        const auto open = render(20000.0f, amount);
+        const auto filtered = render(3500.0f, amount);
+        REQUIRE(legacy == open);
+
+        // Compare the complete first-echo window. Fractional interpolation
+        // can start the next echo a few samples before its nominal grid point.
+        CHECK(std::equal(open.begin(), open.begin() + impulse + interval + 512, filtered.begin()));
+        const auto reference = brightness(open, 1);
+        auto previous = brightness(filtered, 1);
+        for (int repeat = 2; repeat <= 3; ++repeat) {
+            const auto current = brightness(filtered, repeat);
+            const auto baseline = brightness(open, repeat);
+            CAPTURE(repeat, current, previous, baseline);
+            CHECK(current < 0.9 * previous);
+            CHECK(current < 0.5 * baseline);
+            if (amount == 0.0f)
+                CHECK(baseline > 0.95 * reference);
+            previous = current;
+        }
+    }
+}
+
+TEST_CASE("Every delay character filters its return while leaving the first tap intact",
+          "[forge][character-delay][catalog][loop-tone]") {
+    // Compare each character only with itself. Tape can drift, and diffusion
+    // smears the impulses. Neither should be judged against clean timing.
+    constexpr int period = 48 * 125;
+    for (const auto& mode : kRealizations) {
+        CAPTURE(mode.type_id);
+        const auto type = catalog::make_character_delay_node(mode.character, mode.tier);
+        const auto render = [&](float cutoff, pulp::state::ParamID omit = 0, float feedback = 0.5f,
+                                bool send = true) {
+            DirectDelay engine(type);
+            FixedParamView params;
+            params.set(catalog::kTimeMs, 125.0f);
+            params.set(catalog::kCharacter, 0.35f);
+            params.set(catalog::kFeedback, feedback);
+            params.set(catalog::kLoopHighCutHz, cutoff);
+            StereoBlock silent, scratch;
+            engine.process(silent, scratch, params);
+            engine.type.reset(engine.instance);
+            std::array<std::vector<float>, 2> samples;
+            const int blocks = feedback == 0 || !send ? 160 : 320;
+            for (int block = 0; block < blocks; ++block) {
+                StereoBlock input, output;
+                if (block == 0 && send) {
+                    input.left[0] = 0.4f;
+                    input.right[19] = -0.2f;
+                }
+                // After three repeats, exercise the active loop through live
+                // modulation, ducking under a new note and a freeze cycle.
+                if (block == 178) {
+                    if (omit != catalog::kModDepth)
+                        params.set(catalog::kModDepth, 0.3f);
+                    if (omit != catalog::kDuck)
+                        params.set(catalog::kDuck, 0.6f);
+                    input.left[3] = 0.25f;
+                }
+                if (block == 208 && omit != catalog::kFreeze)
+                    params.set(catalog::kFreeze, 1.0f);
+                if (block == 256) {
+                    params.set(catalog::kFreeze, 0.0f);
+                    params.set(catalog::kDuck, 0.0f);
+                    params.set(catalog::kModDepth, 0.0f);
+                }
+                engine.process(input, output, params);
+                samples[0].insert(samples[0].end(), output.left.begin(), output.left.end());
+                samples[1].insert(samples[1].end(), output.right.begin(), output.right.end());
+            }
+            return samples;
+        };
+        // With no recirculation, even the modeled hiss must be identical.
+        CHECK(render(3500.0f, 0, 0.0f) == render(20000.0f, 0, 0.0f));
+        const auto open = render(20000.0f);
+        const auto filtered = render(3500.0f);
+        const bool physical = mode.tier == TapeTier::physical;
+        // Physical tape generates hiss before the first note returns. The
+        // filter colors that recirculating sound from the start. Compare
+        // its first-window difference with the silent-input floor.
+        if (physical) {
+            const auto hiss = render(20000.0f, 0, 0.5f, false);
+            const auto dark_hiss = render(3500.0f, 0, 0.5f, false);
+            for (int side : {0, 1}) {
+                CAPTURE(side);
+                for (int repeat : {1, 2, 3}) {
+                    double delta = 0.0, floor = 0.0;
+                    for (int n = repeat * period - period / 3; n < repeat * period + period / 3;
+                         ++n) {
+                        const double signal = open[side][n] - filtered[side][n];
+                        const double noise = hiss[side][n] - dark_hiss[side][n];
+                        delta += signal * signal;
+                        floor += noise * noise;
+                    }
+                    CAPTURE(repeat, delta, floor);
+                    REQUIRE(floor > 0.0);
+                    // The first difference stays within 6 dB of the noise
+                    // control. Each later difference must exceed it by 20 dB.
+                    if (repeat == 1)
+                        CHECK(delta < 4.0 * floor);
+                    else
+                        CHECK(delta > 100.0 * floor);
+                }
+            }
+        }
+        // Level alone cannot win the relative high-frequency energy check.
+        const auto brightness = [](const auto& samples, int repeat) {
+            double power = 0.0, high = 0.0;
+            for (int n = repeat * period - period / 3; n < repeat * period + period / 3; ++n) {
+                const double x = samples[n];
+                const double diff = x - samples[n - 1];
+                power += x * x;
+                high += diff * diff;
+            }
+            REQUIRE(power > 1.0e-9);
+            return high / power;
+        };
+        for (int side : {0, 1}) {
+            CAPTURE(side);
+            const auto& a = open[side];
+            const auto& b = filtered[side];
+            const auto bounded = [](float x) { return std::isfinite(x) && std::abs(x) < 1.0f; };
+            CHECK(std::all_of(a.begin(), a.end(), bounded));
+            CHECK(std::all_of(b.begin(), b.end(), bounded));
+            constexpr int first_end = period + period / 2;
+            if (!physical)
+                CHECK(std::equal(a.begin(), a.begin() + first_end, b.begin()));
+            CHECK(brightness(a, 1) > 0.0);
+            for (int repeat : {2, 3}) {
+                const auto raw = brightness(a, repeat);
+                const auto dark = brightness(b, repeat);
+                CAPTURE(repeat, raw, dark);
+                // Physical tape already removes highs and adds independent
+                // broadband hiss on playback. Its tail approaches that floor.
+                CHECK(dark < (physical ? raw : 0.9 * raw));
+            }
+            CHECK(std::any_of(b.begin() + 256 * kFrames, b.end(),
+                              [](float x) { return std::abs(x) > 1.0e-6f; }));
+        }
+        // Leave out one live change at a time. Each one must affect the
+        // otherwise identical filtered tail, without changing earlier audio.
+        for (auto id : {catalog::kModDepth, catalog::kDuck, catalog::kFreeze}) {
+            CAPTURE(id);
+            const auto control = render(3500.0f, id);
+            const auto start = (id == catalog::kFreeze ? 208 : 178) * kFrames;
+            for (int side : {0, 1}) {
+                CHECK(std::equal(filtered[side].begin(), filtered[side].begin() + start,
+                                 control[side].begin()));
+            }
+            CHECK_FALSE(filtered == control);
         }
     }
 }
@@ -428,6 +688,22 @@ TEST_CASE("Forge CharacterDelay process and reset are allocation-free",
             const auto count = probe.allocation_count();
             const auto bytes = probe.allocated_bytes();
             CHECK(count == 0);
+            CHECK(bytes == 0);
+        }
+
+        // A static default takes the fast bypass and never touches the
+        // coefficients. Drive the live SVF cutoff in both directions, including
+        // both bypass transitions, on every realization under the allocator.
+        for (const float hz : {3500.0f, 200.0f, 20000.0f}) {
+            pulp::state::ParameterEventQueue sweep;
+            REQUIRE(sweep.push({catalog::kLoopHighCutHz, 0, hz, kFrames - 1}));
+            pulp::test::RtAllocationProbe probe;
+            const auto status = injector.inject(sweep);
+            process_block(*fixture.result.processor, input, output);
+            const auto allocations = probe.allocation_count();
+            const auto bytes = probe.allocated_bytes();
+            CHECK(status == InjectStatus::Ok);
+            CHECK(allocations == 0);
             CHECK(bytes == 0);
         }
 

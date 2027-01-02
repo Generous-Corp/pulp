@@ -1,0 +1,10 @@
+{
+ "name": "controls-offline-reachability",
+ "record": {
+  "entry": "test/controls_runtime_reachability.py",
+  "inputs": [
+   "test/controls_runtime_reachability.py"
+  ],
+  "kind": "python"
+ }
+}

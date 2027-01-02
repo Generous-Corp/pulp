@@ -1,227 +1,77 @@
 ---
 name: contrib-intake
-description: Maintainer side of an outside contribution — find what has arrived (fork PR, issue, or patches sent out-of-band), adopt it into an in-repo branch with authorship intact, review it against the repo's bar, and ship it through the normal merge path. Use when landing work from someone without write access or without the CI fleet.
+description: Hold outside contributions outside fleet Macs and organization branches until Daniel directly approves the exact source and revision; use only a proven hosted intake route for provisional tests.
 ---
 
 # Taking in an outside contribution
 
-The contributor's half is the [`contribute`](../contribute/SKILL.md) skill. This
-is the other half: what you do when their work arrives.
+An outside contribution may arrive as a fork PR, issue, patch series, or bundle.
+An organization branch can carry the same outside commits. Its branch owner does
+not change their provenance. [PR 14489](https://github.com/Generous-Corp/pulp/pull/14489)
+carried commits from fork [PR 14463](https://github.com/Generous-Corp/pulp/pull/14463),
+[PR 14465](https://github.com/Generous-Corp/pulp/pull/14465), and
+[PR 14468](https://github.com/Generous-Corp/pulp/pull/14468) onto an organization
+branch; the fork-only CI guard then no longer applied. Treat this as the failure
+to prevent.
 
-The whole job is **getting contributed commits onto an in-repo branch that can
-obtain the required checks**, then treating it like any other PR.
+## Before the owner's yes: read the diff only
 
-## Why an in-repo branch, and not just merging their fork PR
+- Keep the original PR or delivery ref as the review surface. On any fleet Mac,
+  including a Tart guest, do not fetch the candidate into a worktree, check it
+  out, build or test it, cherry-pick it, apply patches, or adopt it onto a
+  Generous-Corp branch. Do not run scripts, hooks, workflow steps, package
+  managers, or test fixtures from it.
+- Read the diff and commit metadata through the GitHub UI or read-only API.
+  Inspect build, workflow, hook, dependency, and script changes carefully. A
+  benign-looking source file does not authorize execution.
+- Record the original PR or delivery URL, exact revision, author and committer,
+  touched paths, a plain summary, and gaps in review. Unknown provenance is
+  outside until resolved. A squash or rewritten author can erase commit
+  metadata, so follow adopted-from links and the delivery record too.
+- Mark the intake `owner-decision` and give three plain lines: where the code
+  came from and its SHA; what it changes; and that owner approval is needed
+  before normal Mac CI or adoption. The label is a merge hold, not a runner
+  isolation mechanism.
+- Never click **Approve and run** on a fork PR. Existing PR workflows can route
+  to self-hosted Macs. Do not dispatch an improvised hosted run either. A
+  provisional run is allowed only through the reviewed protected-main intake
+  workflow after its trusted classifier and independent Mac admission refusal
+  are deployed and proven. The same restriction covers dispatches and any
+  downstream jobs. Hosted results never lift the fleet Mac hold or authorize
+  adoption or merge.
 
-`main` requires these checks (`gh api repos/Generous-Corp/pulp/branches/main/protection`):
+This hold also applies to a PR from our own repository when it carries outside
+authorship or links to outside code. A fork-only workflow condition cannot
+protect an adopted branch. Until the classifier and independent Mac admission
+guard are proven, do not claim this boundary is automatic.
 
-```
-macos · Enforce version & skill sync · Build + prove + (owner-gated) deploy
-Vellum trusted freeze · Vellum freeze · drift-fast
-```
+## What counts as the owner's yes
 
-`macos` is posted by the **self-hosted Mac Studios**, and one required check is
-owner-gated by name. A pull request from a fork:
+Ask for a direct answer naming the original source and exact revision, and
+record exactly which action it permits in the crew's authoritative state.
+Do not infer approval from an automatic rule, a proxy answer, an issue comment,
+label, PR approval, or workflow dispatch made with the owner's GitHub login:
+agents can use that login too. This process rule is not a technical proof that
+the owner, rather than an agent, used a shared account. If the source revision
+changes, the action differs, or the scope is unclear, keep the hold and ask again.
 
-- runs with a read-only token and **no secrets**,
-- needs manual approval before any workflow starts,
-- and would execute contributor code **on your own machines** if approved.
+Routine automated dependency updates need a separate hosted-first policy, not
+an individual request to the owner for every bump. Until that policy and the
+Mac admission guard are proven, do not send such updates to Mac runners. A new
+package source or privileged release input keeps its existing owner gate.
 
-**There is no precedent to rely on** — as of 2026-07-29 this repo has had zero
-PRs from a fork, so that path has never once obtained these checks. Do not
-discover whether it works while trying to land someone's contribution.
+## After the scoped yes
 
-So: a fork PR (or an issue, or a bundle in a message) is a fine **delivery**
-mechanism. It is not the thing you merge. Adopt it into `contrib/<topic>` in
-this repo and ship that.
+Only then may an agent import the exact approved source into its own worktree
+under the host worktree root, preserving original authorship and the source PR
+link. Resolve the delivery ref to its immutable commit ID before importing,
+compare it to the approved ID, and refuse a moved ref. Verify the imported
+commit set against that same ID before any build.
+Read the complete diff again, including scripts and build surfaces. Run the
+repository's normal governed gates and negative controls, obtain a separate
+review, and open one unarmed PR. Merge `origin/main` as required; never rebase
+or force-push an approved head. A new source revision returns to the hold.
 
-## Before anything else: two rules that come before every step below
-
-**Rule 0 — read the whole diff before you run anything from the patched tree.**
-
-`contributor_check.sh` executes `gates.sh`, which executes other scripts under
-`tools/scripts/` **from the tree you just applied their patches to**. So "just run
-the check first" is arbitrary code execution on your machine, before any human has
-read a line. Read the diff first, and read these paths with real attention:
-
-```sh
-git -C /tmp/adopt diff <base>..HEAD --stat
-git -C /tmp/adopt diff <base>..HEAD -- tools/ hooks/ .githooks/ .github/ '*.cmake' CMakeLists.txt
-```
-
-A contribution that only touches `core/**` and `test/**` is the easy case. Anything
-touching build, hook, workflow, or script surfaces is the case this rule exists for.
-
-**Rule 1 — the first build of unreviewed code does not happen on a Studio.**
-
-The self-hosted Mac Studios hold the Developer ID signing keychain and the notary
-`.p8` (`~/.config/pulp/secrets/`). Build unreviewed contributions in a Tart VM or a
-throwaway worktree with no keychain access. You own a VM fleet; this is what it is
-for.
-
-**Corollary — never click "Approve and run" on a fork PR.** `PULP_LOCAL_MACOS_RUNS_ON_JSON`
-is a repo *variable*, and variables (unlike secrets) do resolve in fork-PR runs, so one
-approval dispatches contributor code onto the credentialed Macs. The fork PR is a
-**review surface, not an execution surface**. Worth adding as a hard guard on the
-self-hosted matrix legs so an accidental approval cannot reach them at all:
-
-```yaml
-if: github.event.pull_request.head.repo.full_name == github.repository
-```
-
-## 1. Find what has arrived
-
-```sh
-# Fork PRs — normally zero; anything here is an outside contribution
-gh pr list --repo Generous-Corp/pulp --state open --json number,author,headRepositoryOwner,title \
-  --jq '.[] | select(.headRepositoryOwner.login != "Generous-Corp")
-        | "#\(.number) \(.author.login): \(.title)"'
-
-# Issues flagged as carrying a contribution
-gh issue list --repo Generous-Corp/pulp --label contribution --state open \
-  --json number,author,title --jq '.[] | "#\(.number) \(.author.login): \(.title)"'
-
-# In-repo contribution branches already adopted but not yet shipped
-gh pr list --repo Generous-Corp/pulp --state open --json number,headRefName,title \
-  --jq '.[] | select(.headRefName | startswith("contrib/")) | "#\(.number) \(.title)"'
-```
-
-Label incoming work `contribution` the moment you see it, whatever form it took.
-That label is the only thing that makes an out-of-band delivery visible on GitHub
-at all — a tarball in a chat message is invisible to every query above until
-someone files an issue for it.
-
-## 2. Adopt it, with authorship intact
-
-Their commits should stay theirs. `git am` and `git bundle` both preserve author
-metadata; the mistake is squashing it away later.
-
-**Import the ref first, from the main checkout, then make the worktree at it.**
-Doing it the other way round does not work: `git fetch <src>:<dst>` refuses when
-`<dst>` is checked out anywhere (`fatal: refusing to fetch into branch ... checked
-out at ...`), and `gh pr checkout --branch` fails when the branch already exists.
-
-```sh
-# ── a fork PR
-git fetch origin pull/<N>/head:contrib/<topic>
-
-# ── a bundle
-git fetch /path/to/work.bundle <their-branch>:contrib/<topic>
-
-# ── then, for either of the above:
-git worktree add /tmp/adopt contrib/<topic>          # no -b; the branch exists
-
-# ── a patch series is the one case that creates the branch itself
-git worktree add /tmp/adopt -b contrib/<topic> <their-base-commit>
-git -C /tmp/adopt am /path/to/patches/*.patch
-```
-
-Check attribution survived, **before any rebase** — after one, this range spans
-everything main gained since:
-
-```sh
-git -C /tmp/adopt log --format='%an <%ae>  %s' <their-base-commit>..HEAD
-```
-
-If that shows your name, the attribution is already lost. If you later squash,
-carry it forward explicitly:
-
-```
-Co-authored-by: Their Name <their@email>
-```
-
-**Verify the base they claimed.** If `git am` needs `-3` or conflicts, their base
-is not what the handoff says, and their test results were measured against
-different code than you are about to land.
-
-## 3. Validate at their base first, then rebase, then re-validate
-
-Do not rebase before you have reproduced anything. Their claims are only
-measurable at the commit they measured them on, and after a rebase a failure is
-unattributable — their bug or merge skew, with no way to tell which.
-
-```sh
-# 1. at their stated base: reproduce what the handoff claims
-cd /tmp/adopt && tools/scripts/contributor_check.sh <test targets>
-
-# 2. only then move it forward
-git fetch origin main && git rebase origin/main
-
-# 3. and run it again — a new failure here is merge skew, not their work
-tools/scripts/contributor_check.sh <test targets>
-```
-
-Read the handoff for per-commit warnings before you judge an intermediate state:
-a series can legitimately have the suite red partway through and green at the tip,
-and the handoff is where they say so.
-
-## 4. Review it, then execute their gaps list
-
-Run the check (Rule 0 first, and per Rule 1 not on a Studio) and read their
-**"What I could not do"** section against it. The check tells you what is
-mechanically wrong; their gaps list tells you what nobody has verified yet. A
-contribution whose gaps list is empty deserves *more* scrutiny, not less.
-
-**That list is your to-do list, not a disclaimer.** They were told not to attempt
-these, which means the work still exists and it is now yours:
-
-```sh
-tools/scripts/local_diff_cover.sh <targets>        # the gate they most often cannot run
-ctest --test-dir build --output-on-failure         # beyond their targeted suites
-tools/testing/daw-smoke/reaper_smoke.py            # view / editor / format-adapter changes
-```
-
-Honor explicit requests in the handoff — "run the full `pulp-test-<x>` suite
-before landing", "this needs host-in-the-loop verification". They are telling you
-where they know the risk is.
-
-Expect path-based gates to fire on files they barely touched — a `widget_bridge.hpp`
-edit demands compat-doc updates and a specifically-named test file. Decide whether
-the gate is meant literally here; that judgment is yours, not theirs, and it is
-the most common thing they will have flagged and left alone. If they left a skip
-trailer with a reason, that is the intended mechanism, and the reason is what you
-are agreeing or disagreeing with.
-
-## 5. Split before shipping
-
-Take their suggested split seriously — they know which commits are independent.
-Independent bug fixes in shared layers should land on their own and not wait
-behind anything that changes how something sounds. One PR per concern, in
-dependency order.
-
-## 6. Ship it normally
-
-```sh
-cd /tmp/adopt && shipyard pr --base main
-```
-
-**Do not add `PULP_SKIP_DIFF_COVER=1` out of habit.** That is the docs-only
-recipe. Diff coverage is usually the one gate the contributor could not run, it
-is not among the required checks, and you are the only person who will ever
-measure it — so skipping it here means contributed C++ reaches `main` with its
-coverage never measured by anyone. Skip it only for a genuinely docs-only
-contribution, and say so.
-
-Version bumps are yours, not theirs — `version-at-land` assigns them post-merge,
-and the contributor was told not to touch version files. If `shipyard pr` asks
-for a bump, that is the normal flow, not something wrong with their patch.
-
-## 7. Close the loop
-
-Tell them what landed, what you changed, and what you dropped. If you rewrote
-part of it, say which part and why. The next contribution's quality depends
-almost entirely on whether the last one got a real answer.
-
-## Gotchas
-
-- **A fork PR that shows all-green may be green on the wrong checks.** Advisory
-  lanes pass for forks while the required self-hosted ones never start. Read the
-  required list specifically, not the summary.
-- **Never run `git add -A` while adopting.** This repo carries the `planning`
-  submodule, and adopting from a worktree is exactly the situation where a stray
-  gitlink bump gets staged. Stage explicit paths.
-- **Their "tests pass" is real but narrow.** They ran targeted suites on macOS
-  only. Linux, Windows, sanitizers, and DAW behavior are all yours.
-- **`git am` failing on the last patch of a series leaves the earlier ones
-  applied.** `git am --abort` and restart from a clean branch rather than
-  hand-fixing the tail.
+Do not use an outside contribution's own tests as the only proof. Its gaps
+list and any unresolved behavior become the adopting agent's work. Normal
+required CI, review, and merge admission apply only after the scoped yes.

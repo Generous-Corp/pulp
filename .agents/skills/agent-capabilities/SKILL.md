@@ -119,6 +119,11 @@ updated to the directories.
   path. Changes to inline filtering still require reviewed fingerprints even
   when signatures stay the same. Keep their capability-key lists empty and
   regenerate only the affected surface records after the final header edits.
+  The two CharacterDelay wet outputs share state. Use `process()` for
+  tone on the first echo and `process_with_feedback_only_tone()` for
+  tone on later repeats. Neither method adds a generator capability.
+  The Forge catalog descriptor lists the controls a consumer can use.
+  Regenerate the method inventory as well when a public method changes.
   The scalar lookup table uses this review path. Its prepared table is
   signal-processing infrastructure. When the public header changes,
   refresh its registry fingerprint and regenerate its header record.
@@ -141,6 +146,12 @@ updated to the directories.
   methods and make playback copy only from prepared samples. Refresh the
   registry fingerprint and surface record together with the implementation
   change.
+  `pulp/audio/audio_facts.hpp` measures decoded audio offline, and
+  `pulp/audio/render_gate.hpp` checks those facts against render rules.
+  Both are `Pulp::audio` infrastructure with empty capability-key lists.
+  When either header changes, refresh its registry fingerprint and regenerate
+  its surface record. The SDK inventory covers installed headers even when
+  a feature is exposed only through the CLI.
   In `pulp/signal/units.hpp`, the beat-division mapping is capability support.
   The one-pole coefficient calculation is a scalar conversion, so precision
   changes there update the header fingerprint and keep the existing capability key.

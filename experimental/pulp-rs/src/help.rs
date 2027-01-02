@@ -85,7 +85,7 @@ pub const COMMANDS: &[Entry] = &[
     },
     Entry {
         name: "gpu",
-        summary: "Run deterministic GPU evidence probes",
+        summary: "Run GPU probes or read GPU audio sessions",
     },
     Entry {
         name: "ship",
@@ -133,7 +133,7 @@ pub const COMMANDS: &[Entry] = &[
     },
     Entry {
         name: "upgrade",
-        summary: "Check for updates or install the CLI tools",
+        summary: "Check for updates. Use the Rust launcher to install CLI tools",
     },
     Entry {
         name: "version",

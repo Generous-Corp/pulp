@@ -520,6 +520,36 @@
             "subcommands": []
           },
           {
+            "name": "validate gate",
+            "arguments": [
+              {
+                "name": "file",
+                "kind": "positional",
+                "required": true
+              },
+              {
+                "name": "--json",
+                "kind": "flag"
+              }
+            ],
+            "subcommands": []
+          },
+          {
+            "name": "analyze",
+            "arguments": [
+              {
+                "name": "file",
+                "kind": "positional",
+                "required": true
+              },
+              {
+                "name": "--json",
+                "kind": "flag"
+              }
+            ],
+            "subcommands": []
+          },
+          {
             "name": "validate summarize",
             "arguments": [
               {
@@ -2418,6 +2448,16 @@
         "arguments": [],
         "subcommands": [
           {
+            "name": "sessions",
+            "arguments": [
+              {
+                "name": "--json",
+                "kind": "flag"
+              }
+            ],
+            "subcommands": []
+          },
+          {
             "name": "probe",
             "arguments": [
               {
@@ -2526,6 +2566,10 @@
           {
             "name": "--output",
             "kind": "option"
+          },
+          {
+            "name": "--stems",
+            "kind": "flag"
           },
           {
             "name": "--saved-identity",
@@ -5779,7 +5823,7 @@
       {
         "name": "claude-marketplace:pulp",
         "disposition": "pulp-owned",
-        "version": "0.588.0",
+        "version": "0.589.0",
         "source": "./",
         "min_cli_version": "0.31.0",
         "registration_keys": [
@@ -5794,13 +5838,13 @@
           "version"
         ],
         "catalog_name": "pulp",
-        "catalog_version": "0.588.0",
+        "catalog_version": "0.589.0",
         "catalog_metadata_version": "1.0.0"
       },
       {
         "name": "claude-plugin:pulp",
         "disposition": "pulp-owned",
-        "version": "0.588.0",
+        "version": "0.589.0",
         "commands": "./.claude/commands",
         "skills": "./.agents/skills",
         "registration_keys": [

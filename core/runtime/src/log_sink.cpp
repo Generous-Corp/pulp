@@ -20,6 +20,9 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#if PULP_LOG_PREFORMATTED_LINES && defined(__APPLE__)
+#include <sys/acl.h>
+#endif
 #else
 #include <fstream>
 #endif
@@ -157,6 +160,9 @@ class FileLogSink::Impl {
     ~Impl();
 
 #if defined(PULP_LOG_SINK_POSIX)
+#if PULP_LOG_PREFORMATTED_LINES
+    bool private_only = false;
+#endif
     int dir_fd = -1;
     int fd = -1;
 #else
@@ -221,8 +227,14 @@ bool FileLogSink::Impl::open_file_locked(std::string* error) {
         ::close(fd);
         fd = -1;
     }
+#if PULP_LOG_PREFORMATTED_LINES
+    const int opened =
+        ::openat(dir_fd, options.file_name.c_str(),
+                 O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
+#else
     const int opened = ::openat(dir_fd, options.file_name.c_str(),
                                 O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+#endif
     if (opened < 0) {
         set_error(error, errno == ELOOP
                              ? "log file is a symlink: " + (dir / options.file_name).string()
@@ -253,6 +265,12 @@ bool FileLogSink::Impl::open_file_locked(std::string* error) {
                   "log file is writable by group or others: " + (dir / options.file_name).string());
         return false;
     }
+#if PULP_LOG_PREFORMATTED_LINES
+    if (private_only && !FileLogSink::private_descriptor(opened, false)) {
+        ::close(opened);
+        return false;
+    }
+#endif
     if ((st.st_mode & 0777) != 0600)
         ::fchmod(opened, 0600); // we own it: tighten readers
     fd = opened;
@@ -438,6 +456,63 @@ std::optional<FileLogSink> FileLogSink::open(FileLogSinkOptions options, std::st
 void FileLogSink::write(LogLevel level, std::string_view category, std::string_view message) const {
     impl_->write(level, category, message);
 }
+
+#if PULP_LOG_PREFORMATTED_LINES
+bool FileLogSink::private_descriptor(int fd, bool directory) {
+    struct stat s{};
+    if (fd < 0 || ::fstat(fd, &s) || s.st_uid != ::geteuid() ||
+        (s.st_mode & 07777) != (directory ? 0700 : 0600) ||
+        (directory ? !S_ISDIR(s.st_mode) : !S_ISREG(s.st_mode) || s.st_nlink != 1))
+        return false;
+#if defined(__APPLE__)
+    errno = 0;
+    if (auto acl = ::acl_get_fd_np(fd, ACL_TYPE_EXTENDED)) {
+        ::acl_free(acl);
+        return false;
+    }
+    return errno == ENOENT || errno == ENOATTR;
+#else
+    return true;
+#endif
+}
+
+std::optional<FileLogSink> FileLogSink::open_private_at(int directory_fd,
+                                                        FileLogSinkOptions options) {
+    if (!is_single_component(options.file_name) || !options.max_file_bytes || options.max_files < 1)
+        return std::nullopt;
+    auto impl = std::make_shared<Impl>();
+    impl->dir = options.directory;
+    impl->options = std::move(options);
+    impl->private_only = true;
+    impl->dir_fd = ::fcntl(directory_fd, F_DUPFD_CLOEXEC, 0);
+    if (!private_descriptor(impl->dir_fd, true) || !impl->open_file_locked(nullptr))
+        return std::nullopt;
+    return FileLogSink(std::move(impl));
+}
+
+bool FileLogSink::write_line(std::string_view record) const {
+    if (record.empty() || record.size() > kMaxRecordBytes ||
+        record.size() >= impl_->options.max_file_bytes ||
+        record.find_first_of("\r\n\0", 0, 3) != record.npos)
+        return false;
+    std::string line(record);
+    line += '\n';
+    std::lock_guard guard(impl_->mutex);
+    if (impl_->fd < 0 && !impl_->open_file_locked(nullptr)) {
+        ++impl_->dropped;
+        return false;
+    }
+    const auto room = impl_->options.max_file_bytes - line.size();
+    if (impl_->size > room)
+        impl_->rotate_locked();
+    if (impl_->size > room || !private_descriptor(impl_->fd, false) ||
+        !impl_->append_locked(line)) {
+        ++impl_->dropped;
+        return false;
+    }
+    return true;
+}
+#endif
 
 LogSink FileLogSink::sink() const {
     return [impl = impl_](LogLevel level, std::string_view category, std::string_view message) {

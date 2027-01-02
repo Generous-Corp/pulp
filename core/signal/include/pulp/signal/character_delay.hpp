@@ -335,8 +335,21 @@ public:
         update_control_rate();
     }
 
-    /// Stereo, in place, WET ONLY.
+    /// Stereo, in place, wet only. Tone shapes the first echo and each return.
     void process(SampleType* left, SampleType* right, int num_samples) noexcept {
+        process_wet<true>(left, right, num_samples);
+    }
+
+    /// Stereo, in place, wet only. Tone shapes recirculated audio, leaving the
+    /// first echo's character intact. Shares feedback and state with process().
+    void process_with_feedback_only_tone(SampleType* left, SampleType* right,
+                                         int num_samples) noexcept {
+        process_wet<false>(left, right, num_samples);
+    }
+
+  private:
+    template <bool tone_on_output>
+    void process_wet(SampleType* left, SampleType* right, int num_samples) noexcept {
         if (left == nullptr || right == nullptr) return;
         for (int i = 0; i < num_samples; ++i) {
             if (control_counter_-- <= 0) {
@@ -392,20 +405,15 @@ public:
             const double time_left = modulated_time_ms(0, character_amount);
             const double time_right = modulated_time_ms(1, character_amount);
 
-            channels_[0].wet =
+            const double raw_left =
                 process_character(channels_[0], line_in_left, time_left, character_amount, 1.0);
-            channels_[1].wet = process_character(channels_[1], line_in_right, time_right,
-                                                 character_amount, chardelay::kStereoDecorr);
+            const double raw_right = process_character(channels_[1], line_in_right, time_right,
+                                                       character_amount, chardelay::kStereoDecorr);
 
-            // The player's tone stage sits on the delay's OUTPUT, which is also
-            // what the feedback tap reads. So the very first repeat is filtered
-            // once — a high cut at its minimum really does mute the character —
-            // and every recirculation is filtered again on top, which is what
-            // makes the tail keep darkening. Filtering only the feedback path
-            // would leave that first repeat unfiltered and let the character
-            // through no matter where the cut sits.
-            channels_[0].wet = apply_loop_tone(channels_[0], channels_[0].wet, freeze);
-            channels_[1].wet = apply_loop_tone(channels_[1], channels_[1].wet, freeze);
+            // Both output choices recirculate the same filtered tap. The
+            // character's own bandwidth applies before either tap is taken.
+            channels_[0].wet = apply_loop_tone(channels_[0], raw_left, freeze);
+            channels_[1].wet = apply_loop_tone(channels_[1], raw_right, freeze);
 
             // Ducking is applied to the WET output only, sidechained from the
             // dry input before the loop — so repeats bloom in the gaps rather
@@ -417,8 +425,8 @@ public:
             // applied to out_* rather than channels_[c].wet, so the feedback tap
             // — which reads channels_[c].wet next sample — stays clean and the
             // repeats don't recirculate through the network. One-pass smear.
-            double out_l = channels_[0].wet * gain;
-            double out_r = channels_[1].wet * gain;
+            double out_l = (tone_on_output ? channels_[0].wet : raw_left) * gain;
+            double out_r = (tone_on_output ? channels_[1].wet : raw_right) * gain;
             if (character_type_ == Character::diffusion) {
                 // The character's cloud: every repeat leaving the loop excites
                 // the tank afresh, so the cloud still blooms per repeat, but
@@ -439,6 +447,7 @@ public:
         }
     }
 
+  public:
     // ── Introspection and test hooks ──────────────────────────────────────
     /// Bypass the BBD compander. Proving the compander does anything requires
     /// comparing against the same signal path without it.

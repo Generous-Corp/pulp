@@ -301,13 +301,19 @@ view for this model. It is an opt-in host-backed widget: including and using it
 requires host headers and symbols, so consumers link both libraries directly.
 
 ```cmake
-target_link_libraries(my_graph_editor PRIVATE pulp::view pulp::host)
+target_link_libraries(my_graph_editor PRIVATE pulp::view pulp::view-graph-editor)
 ```
+
+For a `GraphEditorView editor(graph)`, call `editor.set_editor_ink_enabled(true)` to show wires and selection outlines. Call `editor.set_overview_visible(true)` for a map you can click to recenter.
+Pan with the wheel or hold Command (Ctrl outside macOS) and scroll to zoom. Middle-drag pan and pinch zoom require a host that forwards those events. The Mac window host forwards pinch only. The Mac plug-in host forwards neither.
+Shift-click to toggle nodes, then drag or nudge with arrows (Shift moves ten units). Use Command/Ctrl+C and V to copy supported nodes and paste at the view center. These shortcuts act on the focused view. There is no remote editing command.
+Command/Ctrl+Z undoes an edit and Shift+Command/Ctrl+Z redoes it. With plug-ins or unavailable history capture, moves, new connections, additions and pastes still work and clear undo and redo. Visual groups have no history. Undo does not recreate a lost group.
+Delete and Backspace require a stopped graph containing only gain and audio or MIDI input and output nodes. Deletion must be undoable and excludes sample region members and boundaries.
 
 The declaration is unavailable when the host headers are unavailable, including
 iOS builds; guard conditional use with `PULP_VIEW_HAS_GRAPH_EDITOR_VIEW`.
 
-`pulp::view::PluginManagerPanel` follows the same link boundary because its
+`pulp::view::PluginManagerPanel` links `pulp::view` and `pulp::host` because its
 model uses the host scanner. Link both targets when you instantiate it, and
 guard conditional use with `PULP_VIEW_HAS_PLUGIN_MANAGER_PANEL`.
 

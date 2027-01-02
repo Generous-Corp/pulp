@@ -43,11 +43,127 @@ $server = Start-Job -ArgumentList $port, $work {
 Set-Content "$work\run.ps1" @'
 $env:TEMP = $env:TMP = $PSScriptRoot
 function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
+    if ($env:PULP_NO_MODIFY_PATH -ne '1') { throw 'Test refused to install with user environment changes enabled.' }
     $port = if ($env:TEST_NO_SERVER -and $Uri -like '*/SHA256SUMS') { 1 } else { $env:TEST_PORT }
     $Uri = $Uri -replace '^https://github\.com', "http://localhost:$port"
     Microsoft.PowerShell.Utility\Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing
 }
+$OriginalPath = $env:PATH
+$OriginalServer = $env:PULP_MCP_BINARY
+function Invoke-PulpShadow {
+    [IO.File]::WriteAllText("$PSScriptRoot\unexpected", 'called shadow')
+    throw 'Unexpected shadow invocation'
+}
+if ($env:TEST_PULP_KIND -eq 'Function') { function pulp { Invoke-PulpShadow } }
+if ($env:TEST_PULP_KIND -eq 'Alias') { Set-Alias -Name pulp -Value Invoke-PulpShadow }
 Get-Content -Raw $env:TEST_INSTALLER | Invoke-Expression
+if ($env:TEST_PULP_KIND) {
+    if ($env:PATH -cne $OriginalPath -or $env:PULP_MCP_BINARY -cne $OriginalServer) {
+        throw 'The installer changed the environment under PULP_NO_MODIFY_PATH.'
+    }
+}
+if ($env:TEST_PULP_KIND -eq 'Application') {
+    # Leave the user environment key alone. Exercise persistence under a unique test key.
+    $Dir = "C:\User's #1 [bin]"
+    $Prefix = "$Dir-old;C:\somewhere"
+    $Exact = 'C:\first;"' + $Dir + '\";C:\last'
+    $OtherCase = $Dir.ToUpperInvariant()
+    if ((Add-PulpPathEntry $Prefix $Dir) -cne "$Dir;$Prefix" -or
+        (Add-PulpPathEntry $OtherCase $Dir) -cne "$Dir;$OtherCase" -or
+        (Add-PulpPathEntry $Exact $Dir) -cne $Exact -or
+        (Add-PulpPathEntry (Add-PulpPathEntry $Prefix $Dir) $Dir) -cne "$Dir;$Prefix" -or
+        (Add-PulpPathEntry 'C:' 'C:\') -cne 'C:\;C:' -or
+        (Add-PulpPathEntry '' $Dir) -cne $Dir) { throw 'PATH entry mismatch' }
+    if ((Test-PulpManagedSelection 'custom' 'previous') -or (Test-PulpManagedSelection 'custom' $null) -or
+        !(Test-PulpManagedSelection 'previous' 'previous') -or !(Test-PulpManagedSelection $null $null)) {
+        throw 'MCP selection mismatch'
+    }
+    Set-PulpProcessMcp 'new' 'previous'
+    if ($env:PULP_MCP_BINARY -cne $OriginalServer) { throw 'Overwrote an explicit server selection' }
+    Set-PulpProcessMcp 'new' $OriginalServer
+    if ($env:PULP_MCP_BINARY -cne 'new') { throw 'Missed a managed server selection' }
+    $env:PULP_MCP_BINARY = $OriginalServer
+    $Name = 'Software\Pulp-InstallerTest-' + [Guid]::NewGuid().ToString('N')
+    $Key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($Name)
+    try {
+        if (!(Add-PulpUserPath $Key $Dir) -or $Key.GetValueKind('Path') -ne 'String' -or
+            $Key.GetValue('Path') -cne $Dir) { throw 'Expected a string entry for a missing user PATH' }
+        $Unsupported = @{ Binary = [byte[]](0, 128, 255); MultiString = [string[]]('C:\first', 'C:\second') }
+        foreach ($Kind in 'Binary', 'MultiString') {
+            $Value = $Unsupported[$Kind]
+            $Key.SetValue('Path', $Value, [Microsoft.Win32.RegistryValueKind]$Kind)
+            $Added = Add-PulpUserPath $Key $Dir 3>$null
+            $Saved = $Key.GetValue('Path')
+            if ($Added -or $Key.GetValueKind('Path') -ne $Kind -or
+                ![Collections.StructuralComparisons]::StructuralEqualityComparer.Equals($Value, $Saved)) {
+                throw "Changed unsupported user PATH ($Kind)"
+            }
+        }
+        $LiteralPath = $Prefix + ';%TEST_PULP_ROOT%\Scripts'
+        foreach ($Kind in [Microsoft.Win32.RegistryValueKind]::ExpandString, [Microsoft.Win32.RegistryValueKind]::String) {
+            $Key.SetValue('Path', $LiteralPath, $Kind)
+            if (!(Add-PulpUserPath $Key $Dir) -or (Add-PulpUserPath $Key $Dir)) { throw 'Expected one PATH insertion' }
+            $Saved = $Key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($Saved -cne "$Dir;$LiteralPath" -or $Key.GetValueKind('Path') -ne $Kind) {
+                throw "Changed user PATH text or type ($Kind)"
+            }
+            $Added = Add-PulpUserPath $Key "$env:TEST_PULP_ROOT\Scripts"
+            if ($Added -ne ($Kind -eq 'String')) { throw "Unexpected expansion for $Kind" }
+            # A folder whose own name looks like a variable is stored only where Windows keeps it literal.
+            Remove-Item Env:TEST_PULP_UNSET -ErrorAction SilentlyContinue
+            foreach ($Percent in 'C:\%TEST_PULP_ROOT%\bin', 'C:\%TEST_PULP_UNSET%\bin') {
+                $Before = $Key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                $Added = Add-PulpUserPath $Key $Percent 3>$null
+                $After = $Key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                $Expected = $Before
+                if ($Kind -eq 'String') { $Expected = "$Percent;$Before" }
+                if ($Added -ne ($Kind -eq 'String') -or $After -cne $Expected) { throw "Wrong entry for a literal percent pair ($Kind)" }
+            }
+        }
+    } finally {
+        $Key.Dispose()
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($Name)
+    }
+
+    # The same real file under another spelling matches. Through a junction it does not.
+    $Real = "$env:TEST_PULP_ROOT\Other tools\pulp.exe"
+    $Link = "$env:TEST_PULP_ROOT\junction"
+    New-Item -ItemType Junction -Path $Link -Value "$env:TEST_PULP_ROOT\Other tools" | Out-Null
+    try {
+        if (!(Test-PulpPlainPath $Real) -or !(Test-PulpSameFile $Real $Real.ToUpperInvariant())) { throw 'Missed the same file' }
+        if ((Test-PulpPlainPath "$Link\pulp.exe") -or (Test-PulpSameFile $Real "$Link\pulp.exe")) { throw 'Compared file IDs through a junction' }
+    } finally {
+        [IO.Directory]::Delete($Link)
+    }
+
+    # Model both NTFS case policies without requiring an elevated shell.
+    function Test-PulpPlainPath($Path) { return $true }
+    $Upper = 'C:\Bin\pulp-mcp.exe'
+    $Lower = 'C:\bin\pulp-mcp.exe'
+    $env:PULP_MCP_BINARY = $Upper
+    function Get-PulpFileId($Path) {
+        if ($Path -ceq $Upper) { return '0x01' }
+        if ($Path -ceq $Lower) { return '0x02' }
+        throw 'Unavailable ID'
+    }
+    Set-PulpProcessMcp 'new' $Lower
+    if ($env:PULP_MCP_BINARY -cne $Upper -or (Test-PulpSameFile $Upper $Lower) -or
+        (Test-PulpSameFile $Upper 'C:\unknown.exe')) { throw 'Assumed identical files' }
+    function Get-PulpFileId($Path) { return '0x01' }
+    Set-PulpProcessMcp 'new' $Lower
+    if ($env:PULP_MCP_BINARY -cne 'new' -or !(Test-PulpSameFile $Upper $Lower)) { throw 'Ignored matching file IDs' }
+    # Equal IDs on a volume mounted below the same drive letter.
+    function Test-PulpPlainPath($Path) { return ($Path -cne $Lower) }
+    $env:PULP_MCP_BINARY = $Upper
+    Set-PulpProcessMcp 'new' $Lower
+    if ($env:PULP_MCP_BINARY -cne $Upper -or (Test-PulpSameFile $Upper $Lower)) { throw 'Ignored a mounted volume' }
+    $env:PULP_MCP_BINARY = $OriginalServer
+    $Curly = "C:\Agent$([char]0x2019)s tools\pulp.exe"
+    $Literal = ConvertTo-PulpLiteral $Curly
+    $Tokens = $ParseErrors = $null
+    [void][Management.Automation.Language.Parser]::ParseInput($Literal, [ref]$Tokens, [ref]$ParseErrors)
+    if ($ParseErrors -or $Tokens[0].Value -cne $Curly) { throw 'Invalid quoted path' }
+}
 '@
 
 $script:failures = 0
@@ -55,10 +171,19 @@ $script:number = 0
 # The console may break a message inside a word or start a line with a bar.
 function Get-Words($Text) { return ($Text -replace '\x1b\[[0-9;]*m' -replace '[\s|]+') }
 
+function Assert-InstallerLine($Output, $Prefix, $Expected = '') {
+    $Lines = @($Output -split '\r?\n' | Where-Object { $_.StartsWith($Prefix, [StringComparison]::Ordinal) })
+    if ($Expected) {
+        if ($Lines.Count -ne 1 -or $Lines[0] -cne $Expected) { throw "Expected one line '$Expected'. $Output" }
+    } elseif ($Lines.Count) {
+        throw "Unexpected line starting with '$Prefix'. $Output"
+    }
+}
+
 function Test-Install($What, $Status, $Sums, $Allow, $Installs, $Message, $Existing = $false,
-                      $Locked = '', $MissingLauncher = $false, $Running = $false) {
+                      $Locked = '', $MissingLauncher = $false, $Running = $false, $Destination = '') {
     $script:number++
-    $target = "$work\install$script:number"
+    $target = if ($Destination) { $Destination } else { "$work\install$script:number" }
     $tools = 'pulp.exe', 'pulp-cpp.exe', 'pulp-mcp.exe'
     $before = @{}
     $attributes = @{}
@@ -122,6 +247,9 @@ function Test-Install($What, $Status, $Sums, $Allow, $Installs, $Message, $Exist
             $changed += $tool
         }
     }
+    $script:installLines = $said -replace '\x1b\[[0-9;]*m'
+    $script:installOutput = $said -replace '[\r\n]', ''
+    $script:installExit = $code
     # The console wraps long messages.
     if (($code -eq 0) -eq $Installs -and $changed.Count -eq 0 -and ($said -replace '\s+', ' ') -match $Message) {
         Write-Host "  PASS  $What"
@@ -131,6 +259,7 @@ function Test-Install($What, $Status, $Sums, $Allow, $Installs, $Message, $Exist
     }
 }
 try {
+    Remove-Item Env:TEST_PULP_KIND, Env:TEST_PULP_ROOT -ErrorAction SilentlyContinue
     $env:TEST_PORT = $port
     $env:TEST_INSTALLER = "$root\tools\install\install.ps1"
     $env:PULP_VERSION = '0.0.0-test'
@@ -153,6 +282,18 @@ try {
 class Fixture {
     static int Main(string[] args) {
         string name = System.IO.Path.GetFileNameWithoutExtension(System.Environment.GetCommandLineArgs()[0]);
+        string root = System.Environment.GetEnvironmentVariable("TEST_PULP_ROOT");
+        if (!string.IsNullOrEmpty(root)) {
+            string dir = System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
+            if (string.Equals(dir, System.IO.Path.Combine(root, "Other tools"), System.StringComparison.OrdinalIgnoreCase)) {
+                System.IO.File.AppendAllText(System.IO.Path.Combine(root, "unexpected"), name);
+                return 77;
+            }
+            if (string.Equals(dir, System.Environment.GetEnvironmentVariable("PULP_INSTALL_DIR"), System.StringComparison.OrdinalIgnoreCase)) {
+                System.IO.File.AppendAllText(System.IO.Path.Combine(root, "installed-launch"), name + " " + string.Join(" ", args));
+                return 0;
+            }
+        }
         if (args.Length == 1 && args[0] == "--held") { System.Threading.Thread.Sleep(90000); return 0; }
         if (args.Length != 1 || args[0] != (name == "pulp-cpp" ? "version" : "--version")) return 2;
         string prefix = name == "pulp-cpp" ? "Pulp SDK version: " : name == "pulp-mcp" ? "pulp-mcp " : "";
@@ -171,7 +312,14 @@ class Fixture {
     Compress-Archive "$work\payload\pulp.exe" "$work\archive.zip" -Force
     $right = (Get-FileHash "$work\archive.zip" -Algorithm SHA256).Hash.ToLower()
     $env:PULP_VERSION = '0.77.0'
-    Test-Install 'single tool pin' 200 "$right  $name" 0 $true 'Pulp CLI installed successfully'
+    $PriorServer = $env:PULP_MCP_BINARY
+    try {
+        Remove-Item Env:PULP_MCP_BINARY -ErrorAction SilentlyContinue
+        Test-Install 'single tool pin' 200 "$right  $name" 0 $true 'Pulp CLI installed successfully'
+        Assert-InstallerLine $script:installLines '  $env:PULP_MCP_BINARY = '
+    } finally {
+        $env:PULP_MCP_BINARY = $PriorServer
+    }
     $env:PULP_VERSION = '0.78.0'
     Test-Install 'missing engine' 200 "$right  $name" 0 $false 'pulp-cpp.exe'
     Copy-Item "$work\payload\pulp.exe" "$work\payload\pulp-cpp.exe"
@@ -200,6 +348,95 @@ class Fixture {
     }
     $env:PULP_VERSION = '1.310.0'
     Test-Install 'complete release' 200 "$right  $name" 0 $true 'Pulp CLI installed successfully'
+    # Exercise command resolution with a real second trio. The only deliberate
+    # launches outside staging happen after the installer has returned.
+    $PriorPath = $env:PATH
+    $PriorServer = $env:PULP_MCP_BINARY
+    try {
+        $Other = Join-Path $work 'Other tools'
+        $ScriptDir = Join-Path $work 'scripts'
+        $TargetDir = Join-Path $work "User's #1 tools"
+        $Marker = Join-Path $work 'unexpected'
+        $Started = Join-Path $work 'installed-launch'
+        $env:TEST_PULP_ROOT = $work
+        New-Item -ItemType Directory -Path $Other, $ScriptDir | Out-Null
+        Copy-Item "$work\payload\*.exe" $Other
+        Set-Content "$ScriptDir\pulp.ps1" '[IO.File]::WriteAllText("$env:TEST_PULP_ROOT\unexpected", "script")'
+        $env:PULP_MCP_BINARY = Join-Path $Other 'custom-mcp.exe'
+        $Direct = "& '" + $TargetDir.Replace("'", "''") + "\pulp.exe'"
+        foreach ($Kind in 'Application', 'Function', 'Alias', 'ExternalScript', 'Missing', 'Selected') {
+            $env:TEST_PULP_KIND = $Kind
+            $env:PATH = switch ($Kind) {
+                'Missing' { "$env:SystemRoot\System32" }
+                'Selected' { "$TargetDir;$Other;$PriorPath" }
+                'ExternalScript' { "$ScriptDir;$PriorPath" }
+                default { "$Other;$PriorPath" }
+            }
+            $Message = switch ($Kind) {
+                'Application' { 'PATH selects .*Other tools\\pulp\.exe \(Application, version unknown\)' }
+                'ExternalScript' { 'PATH selects .*scripts\\pulp\.ps1 \(ExternalScript, version unknown\)' }
+                'Missing' { 'cannot resolve pulp' }
+                'Selected' { 'Pulp CLI installed successfully' }
+                default { "bare pulp resolves to a PowerShell $Kind" }
+            }
+            Test-Install "command selection $Kind" 200 "$right  $name" 0 $true $Message -Destination $TargetDir
+            if ($script:installExit -ne 0 -or (Test-Path -LiteralPath $Marker) -or (Test-Path -LiteralPath $Started)) {
+                throw "Unexpected launch or failed install ($Kind). $script:installOutput"
+            }
+            if (($Kind -in 'Selected', 'Alias', 'Function') -and $script:installOutput.Contains('PATH selects')) {
+                throw "Wrong identity in warning ($Kind)"
+            }
+            foreach ($Text in "Run: $Direct --help", "$Direct sdk status", "$Direct doctor", "$Direct create MyPlugin",
+                     "PULP_MCP_BINARY selects $env:PULP_MCP_BINARY", "Installed server: $TargetDir\pulp-mcp.exe") {
+                if (!$script:installOutput.Contains($Text)) { throw "Missing '$Text' ($Kind). $script:installOutput" }
+            }
+        }
+        # Execute only the exact command we just matched for our installed fixture.
+        $Command = "$Direct --help"
+        $Tokens = $ParseErrors = $null
+        [void][Management.Automation.Language.Parser]::ParseInput($Command, [ref]$Tokens, [ref]$ParseErrors)
+        if ($ParseErrors -or $Tokens[1].Value -cne (Join-Path $TargetDir 'pulp.exe') -or $Tokens[2].Text -cne '--help') {
+            throw 'The direct command does not name the fixture'
+        }
+        & ($Tokens[1].Value) --help
+        if ($LASTEXITCODE -ne 0 -or [IO.File]::ReadAllText($Started) -cne 'pulp --help') { throw 'Wrong direct command' }
+        & "$Other\pulp.exe" --version
+        if ($LASTEXITCODE -ne 77 -or [IO.File]::ReadAllText($Marker) -cne 'pulp') { throw 'Inactive launch marker' }
+        $env:TEST_PULP_KIND = ''
+        $Invalid = "$work\bad$([char]0x2028)path"
+        Test-Install 'reject a line break before touching old tools' 200 "$right  $name" 0 $false 'control characters or line breaks' $true -Destination $Invalid
+        if (!$script:installExit) { throw 'Invalid directory unexpectedly accepted' }
+
+        $Semicolon = Join-Path $work "User's tools;local"
+        $env:PULP_NO_MODIFY_PATH = '0'
+        try {
+            Test-Install 'reject a semicolon before touching old tools' 200 "$right  $name" 0 $false 'A semicolon separates PATH entries' $true -Destination $Semicolon
+        } finally {
+            $env:PULP_NO_MODIFY_PATH = '1'
+        }
+        Remove-Item Env:PULP_MCP_BINARY -ErrorAction SilentlyContinue
+        Test-Install 'allow a semicolon without PATH changes' 200 "$right  $name" 0 $true 'Skipped user environment changes' -Destination $Semicolon
+        $Hint = '  $env:PULP_MCP_BINARY = '
+        $QuotedServer = "'" + $Semicolon.Replace("'", "''") + "\pulp-mcp.exe'"
+        Assert-InstallerLine $script:installLines $Hint ($Hint + $QuotedServer)
+        Assert-InstallerLine $script:installLines 'PULP_MCP_BINARY selects '
+
+        $Shadow = Join-Path $work "Other$([char]0x2028)commands"
+        New-Item -ItemType Directory -Path $Shadow | Out-Null
+        Copy-Item "$work\payload\pulp.exe" $Shadow
+        $env:PATH = "$Shadow;$PriorPath"
+        $env:PULP_MCP_BINARY = "$Other\custom`r`n$([char]7)mcp.exe"
+        Test-Install 'print alternate command and server paths on single lines' 200 "$right  $name" 0 $true 'Pulp CLI installed successfully' -Destination $TargetDir
+        Assert-InstallerLine $script:installLines $Hint
+        $ShadowDisplay = Join-Path $work 'Other commands\pulp.exe'
+        Assert-InstallerLine $script:installLines 'Warning: PATH selects ' "Warning: PATH selects $ShadowDisplay (Application, version unknown)."
+        $ServerDisplay = "$Other\custom   mcp.exe"
+        Assert-InstallerLine $script:installLines 'PULP_MCP_BINARY selects ' "PULP_MCP_BINARY selects $ServerDisplay. Installed server: $TargetDir\pulp-mcp.exe. Check the client before restarting MCP."
+    } finally {
+        Remove-Item Env:TEST_PULP_KIND, Env:TEST_PULP_ROOT -ErrorAction SilentlyContinue
+        $env:PATH = $PriorPath
+        $env:PULP_MCP_BINARY = $PriorServer
+    }
     Test-Install 'complete upgrade replaces all tools' 200 "$right  $name" 0 $true 'Pulp CLI installed successfully' $true
     foreach ($lockName in 'pulp-cpp.exe', 'pulp-mcp.exe') {
         Test-Install "locked $lockName restores tools" 200 "$right  $name" 0 $false 'Cannot replace' $true $lockName

@@ -68,20 +68,31 @@ The host catalog exposes six registration-time realizations through
 `delay.clean`, `delay.vintage`, `delay.tape`, `delay.tape_physical`,
 `delay.bbd`, and `delay.diffusion`.
 
-Character, tape tier, and physical-tape speed are construction-time choices,
-not injectable parameters. The character changes buffer topology and active
-stages, so a baked graph cannot automate one realization into another. Importers
-and generators should select the stable type id they need, then automate the ten
-baked parameters: time, time offset, feedback, crossfeed, character amount,
-modulation rate, modulation depth, duck, freeze, and reverse. Catalog nodes are
-also stereo and wet-only; compose them with `make_drywet_node()` instead of
-instancing two mono delays or assuming a built-in mix.
+Pick the character, tape tier and physical-tape speed when building the graph.
+All six realizations use the same node-local parameters. IDs 1–10 retain their
+ranges and defaults for time, time offset, feedback, crossfeed, character amount,
+modulation rate, modulation depth, duck, freeze and reverse.
 
-The independent right-channel time, cross-character diffusion amount, and four
-loop-tone controls are currently direct `CharacterDelay` API controls, not
-additional catalog ports. Do not silently expand the stable ten-parameter graph
-schema when using them; extend the catalog deliberately, with migration and
-generated-patch coverage, if those controls need to become injectable.
+Use `loop_high_cut_hz` (ID 11) to darken successive echoes after the first.
+Its logarithmic range is 200 to 20,000 Hz. An omitted value or 20,000
+bypasses the filter, so older graphs can be loaded without changing their
+sound. Older SDKs that only declare the first ten parameters need an upgrade
+before a generator can bind ID 11.
+
+For example, choose `delay.clean`, set time to 375 ms, feedback to 0.5,
+character amount to zero and `loop_high_cut_hz` to 3500. At 120 BPM this
+gives a dotted eighth with progressively softer highs. The first echo keeps the
+chosen character. The second passes through the high cut once, the third twice.
+Keep modulation depth at zero for fixed timing.
+
+Use `delay.tape` when slight drift is part of the sound. Physical tape adds
+hiss even before the first note returns. That hiss recirculates through the
+filter, so a recording of the first echo can differ slightly with feedback
+enabled. To check the direct tap alone, set feedback to zero. All nodes produce
+stereo wet output. Use `make_drywet_node()` to mix the original signal back in.
+
+Independent right-channel time, cross-character diffusion, low cut and the
+two filter resonance settings remain direct `CharacterDelay` controls.
 
 ## Choosing a character
 
@@ -207,6 +218,11 @@ preserve unity recirculation.
 | `latency_samples() const noexcept` | Always returns `0`. Internal physical-tape delay is compensated inside the requested echo time rather than reported to the host. |
 | `reset() noexcept` | Allocation-free. Clears delay, reverse, tone, solver, modulation, diffusion-tank, and detector state; reseeds noise sources; and snaps smoothing state and initial tank tap positions to current targets. Repeated renders after reset are deterministic. Call on the audio thread between blocks or while stopped, never concurrently with `process()`. |
 | `process(SampleType* left, SampleType* right, int num_samples) noexcept` | Processes stereo buffers in place and writes wet-only output. It is allocation-free after preparation. A null channel pointer is a no-op. Non-positive sample counts process no samples. |
+| `process_with_feedback_only_tone(SampleType* left, SampleType* right, int num_samples) noexcept` | Uses the same buffers and feedback path as `process()`. Only recirculated audio goes through the tone filters. The catalog uses this method to preserve the first echo. |
+
+Use `process()` to filter the first echo too. At the open filter settings the
+two methods produce identical audio. Both apply ducking and output diffusion
+after taking the feedback tap. Call only one method per block of samples.
 
 ### Diagnostic and validation methods
 

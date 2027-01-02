@@ -19,6 +19,8 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/audio/impulse_response.hpp": "Pulp::audio",
     "pulp/audio/format_registry.hpp": "Pulp::audio",
     "pulp/audio/audio_file.hpp": "Pulp::audio",
+    "pulp/audio/audio_facts.hpp": "Pulp::audio",
+    "pulp/audio/render_gate.hpp": "Pulp::audio",
     "pulp/signal/parametric_eq.hpp": "Pulp::signal",
     "pulp/signal/processing_switch_crossfade.hpp": "Pulp::signal",
     "pulp/signal/smoothed_value.hpp": "Pulp::signal",
@@ -195,6 +197,20 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # Public headers can leave the frozen legacy bucket only through one of these
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
+    {
+        "include": "pulp/audio/audio_facts.hpp",
+        "fingerprint": "sha256:1de396e5756f5684e5dc043cb423f27b148bf1a85d5231c49463eed2eb485c77",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Measures decoded audio offline for render validation.",
+    },
+    {
+        "include": "pulp/audio/render_gate.hpp",
+        "fingerprint": "sha256:d5f5aebaa6fdc168529e9227dd6e1f955574bdccecacb36acbd250653bae0162",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Evaluates render rules against an offline audio facts snapshot.",
+    },
     {
         "include": "pulp/signal/karplus_strong.hpp",
         "fingerprint": "sha256:340dcafb3826fe82ac55b407367bc47591290f3bfeeb43803f143fda4746354c",
@@ -2281,7 +2297,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/character_delay.hpp",
-        "fingerprint": "sha256:9bd0ba28c906cdcf7e9138f0ae76a6093c48cec79547b20dbd33f2d40f7b5b45",
+        "fingerprint": "sha256:4fec2160a3df2ba53edb35b7af30a8ca16091ac27a928ec893997395803739d7",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (

@@ -22,7 +22,7 @@
     "dev": "Watch loop; not useful from a one-shot RPC",
     "docs": "Parent command — actual MCP surface is pulp_docs_check and pulp_docs_search sub-tools",
     "doctor": "Umbrella diagnostic CLI; the RPC-shaped GPU subcommand is exposed as the typed pulp_gpu_doctor MCP sub-tool",
-    "gpu": "Parent GPU command; typed doctor, canonical recipe discovery, and probe subcommands are exposed as pulp_gpu_doctor, pulp_gpu_recipes, and pulp_gpu_probe",
+    "gpu": "Local session files are CLI-only. Typed doctor, canonical recipe discovery, and probe subcommands are exposed as pulp_gpu_doctor, pulp_gpu_recipes, and pulp_gpu_probe",
     "dsp": "DSP capability registry — a repo-maintenance gate (collision + snapshot freshness) that agents consume as the committed docs/status/dsp-capabilities.json, not through a tool call",
     "export-tokens": "Variant of import-design; rarely used; one-shot Bash works",
     "fmt": "Wraps clang-format -i against .clang-format; agents shell out directly",
