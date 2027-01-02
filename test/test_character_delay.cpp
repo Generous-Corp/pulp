@@ -38,7 +38,8 @@ TEST_CASE("the first rendered sample takes the latest stereo delay times",
             delay.set_right_time_ms(500.0f);
         else
             delay.set_time_offset(1.5f);
-        if (before_reset) delay.reset();
+        if (before_reset)
+            delay.reset();
         const int frames = static_cast<int>(audio.left.size());
         for (int i = 0; i < frames; i += block) {
             delay.process(audio.left.data() + i, audio.right.data() + i,
