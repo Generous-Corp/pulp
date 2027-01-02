@@ -10082,6 +10082,7 @@
               "set_loop_high_cut_resonance(SampleType q)",
               "loop_tone_active()",
               "latency_samples()",
+              "process_with_feedback_only_tone(SampleType* left, SampleType* right, int num_samples)",
               "set_bbd_compander_enabled(bool enabled)",
               "bbd_bandwidth_hz()",
               "bbd_stages()",
