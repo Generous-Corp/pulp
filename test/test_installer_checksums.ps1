@@ -43,6 +43,7 @@ $server = Start-Job -ArgumentList $port, $work {
 Set-Content "$work\run.ps1" @'
 $env:TEMP = $env:TMP = $PSScriptRoot
 function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
+    if ($env:PULP_NO_MODIFY_PATH -ne '1') { throw 'Test refused to install with user environment changes enabled.' }
     $port = if ($env:TEST_NO_SERVER -and $Uri -like '*/SHA256SUMS') { 1 } else { $env:TEST_PORT }
     $Uri = $Uri -replace '^https://github\.com', "http://localhost:$port"
     Microsoft.PowerShell.Utility\Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing
@@ -85,6 +86,19 @@ if ($env:TEST_PULP_KIND -eq 'Application') {
     $Name = 'Software\Pulp-InstallerTest-' + [Guid]::NewGuid().ToString('N')
     $Key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($Name)
     try {
+        if (!(Add-PulpUserPath $Key $Dir) -or $Key.GetValueKind('Path') -ne 'String' -or
+            $Key.GetValue('Path') -cne $Dir) { throw 'Expected a string entry for a missing user PATH' }
+        $Unsupported = @{ Binary = [byte[]](0, 128, 255); MultiString = [string[]]('C:\first', 'C:\second') }
+        foreach ($Kind in 'Binary', 'MultiString') {
+            $Value = $Unsupported[$Kind]
+            $Key.SetValue('Path', $Value, [Microsoft.Win32.RegistryValueKind]$Kind)
+            $Added = Add-PulpUserPath $Key $Dir 3>$null
+            $Saved = $Key.GetValue('Path')
+            if ($Added -or $Key.GetValueKind('Path') -ne $Kind -or
+                ![Collections.StructuralComparisons]::StructuralEqualityComparer.Equals($Value, $Saved)) {
+                throw "Changed unsupported user PATH ($Kind)"
+            }
+        }
         $LiteralPath = $Prefix + ';%TEST_PULP_ROOT%\Scripts'
         foreach ($Kind in [Microsoft.Win32.RegistryValueKind]::ExpandString, [Microsoft.Win32.RegistryValueKind]::String) {
             $Key.SetValue('Path', $LiteralPath, $Kind)
@@ -157,6 +171,15 @@ $script:number = 0
 # The console may break a message inside a word or start a line with a bar.
 function Get-Words($Text) { return ($Text -replace '\x1b\[[0-9;]*m' -replace '[\s|]+') }
 
+function Assert-InstallerLine($Output, $Prefix, $Expected = '') {
+    $Lines = @($Output -split '\r?\n' | Where-Object { $_.StartsWith($Prefix, [StringComparison]::Ordinal) })
+    if ($Expected) {
+        if ($Lines.Count -ne 1 -or $Lines[0] -cne $Expected) { throw "Expected one line '$Expected'. $Output" }
+    } elseif ($Lines.Count) {
+        throw "Unexpected line starting with '$Prefix'. $Output"
+    }
+}
+
 function Test-Install($What, $Status, $Sums, $Allow, $Installs, $Message, $Existing = $false,
                       $Locked = '', $MissingLauncher = $false, $Running = $false, $Destination = '') {
     $script:number++
@@ -224,6 +247,7 @@ function Test-Install($What, $Status, $Sums, $Allow, $Installs, $Message, $Exist
             $changed += $tool
         }
     }
+    $script:installLines = $said -replace '\x1b\[[0-9;]*m'
     $script:installOutput = $said -replace '[\r\n]', ''
     $script:installExit = $code
     # The console wraps long messages.
@@ -288,7 +312,14 @@ class Fixture {
     Compress-Archive "$work\payload\pulp.exe" "$work\archive.zip" -Force
     $right = (Get-FileHash "$work\archive.zip" -Algorithm SHA256).Hash.ToLower()
     $env:PULP_VERSION = '0.77.0'
-    Test-Install 'single tool pin' 200 "$right  $name" 0 $true 'Pulp CLI installed successfully'
+    $PriorServer = $env:PULP_MCP_BINARY
+    try {
+        Remove-Item Env:PULP_MCP_BINARY -ErrorAction SilentlyContinue
+        Test-Install 'single tool pin' 200 "$right  $name" 0 $true 'Pulp CLI installed successfully'
+        Assert-InstallerLine $script:installLines '  $env:PULP_MCP_BINARY = '
+    } finally {
+        $env:PULP_MCP_BINARY = $PriorServer
+    }
     $env:PULP_VERSION = '0.78.0'
     Test-Install 'missing engine' 200 "$right  $name" 0 $false 'pulp-cpp.exe'
     Copy-Item "$work\payload\pulp.exe" "$work\payload\pulp-cpp.exe"
@@ -375,6 +406,32 @@ class Fixture {
         $Invalid = "$work\bad$([char]0x2028)path"
         Test-Install 'reject a line break before touching old tools' 200 "$right  $name" 0 $false 'control characters or line breaks' $true -Destination $Invalid
         if (!$script:installExit) { throw 'Invalid directory unexpectedly accepted' }
+
+        $Semicolon = Join-Path $work "User's tools;local"
+        $env:PULP_NO_MODIFY_PATH = '0'
+        try {
+            Test-Install 'reject a semicolon before touching old tools' 200 "$right  $name" 0 $false 'A semicolon separates PATH entries' $true -Destination $Semicolon
+        } finally {
+            $env:PULP_NO_MODIFY_PATH = '1'
+        }
+        Remove-Item Env:PULP_MCP_BINARY -ErrorAction SilentlyContinue
+        Test-Install 'allow a semicolon without PATH changes' 200 "$right  $name" 0 $true 'Skipped user environment changes' -Destination $Semicolon
+        $Hint = '  $env:PULP_MCP_BINARY = '
+        $QuotedServer = "'" + $Semicolon.Replace("'", "''") + "\pulp-mcp.exe'"
+        Assert-InstallerLine $script:installLines $Hint ($Hint + $QuotedServer)
+        Assert-InstallerLine $script:installLines 'PULP_MCP_BINARY selects '
+
+        $Shadow = Join-Path $work "Other$([char]0x2028)commands"
+        New-Item -ItemType Directory -Path $Shadow | Out-Null
+        Copy-Item "$work\payload\pulp.exe" $Shadow
+        $env:PATH = "$Shadow;$PriorPath"
+        $env:PULP_MCP_BINARY = "$Other\custom`r`n$([char]7)mcp.exe"
+        Test-Install 'print alternate command and server paths on single lines' 200 "$right  $name" 0 $true 'Pulp CLI installed successfully' -Destination $TargetDir
+        Assert-InstallerLine $script:installLines $Hint
+        $ShadowDisplay = Join-Path $work 'Other commands\pulp.exe'
+        Assert-InstallerLine $script:installLines 'Warning: PATH selects ' "Warning: PATH selects $ShadowDisplay (Application, version unknown)."
+        $ServerDisplay = "$Other\custom   mcp.exe"
+        Assert-InstallerLine $script:installLines 'PULP_MCP_BINARY selects ' "PULP_MCP_BINARY selects $ServerDisplay. Installed server: $TargetDir\pulp-mcp.exe. Check the client before restarting MCP."
     } finally {
         Remove-Item Env:TEST_PULP_KIND, Env:TEST_PULP_ROOT -ErrorAction SilentlyContinue
         $env:PATH = $PriorPath
