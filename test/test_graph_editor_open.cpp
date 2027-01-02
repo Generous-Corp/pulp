@@ -6,9 +6,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <pulp/host/custom_node_type.hpp>
 #include <pulp/host/plugin_slot.hpp>
 #include <pulp/host/signal_graph.hpp>
 #include <pulp/view/hosted_editor_attachment.hpp>
+#include <pulp/view/pointer_dispatch.hpp>
 #include <pulp/view/widgets/graph_editor_view.hpp>
 #include <pulp/view/window_host.hpp>
 
@@ -139,9 +141,53 @@ TEST_CASE("GraphEditorView opens a node's editor through the host provider",
     REQUIRE(gev.open_node_editor(id));
     REQUIRE(host.attach_calls == 1);
 
+    gev.set_bounds({0, 0, 800, 400});
+    gev.on_mouse_down({60.0f, 80.0f});
+    gev.on_mouse_up({60.0f, 80.0f});
+    REQUIRE_FALSE(gev.on_key_event({.key = pulp::view::KeyCode::delete_}));
+    REQUIRE(graph.node(id) != nullptr);
+    REQUIRE(gev.is_editor_open(id));
+    REQUIRE(host.detach_calls == 0);
+
     gev.close_node_editor(id);
     REQUIRE_FALSE(gev.is_editor_open(id));
     REQUIRE(host.detach_calls == 1);
+}
+
+TEST_CASE("GraphEditorView double click uses transformed node coordinates outside the overview",
+          "[view][graph-editor][editor]") {
+    SignalGraph graph;
+    const NodeId id = add_fake_plugin_node(graph);
+    FakeWindowHost host;
+    GraphEditorView editor(graph);
+    editor.set_bounds({0, 0, 800, 400});
+    editor.set_node_position(id, 100.0f, 80.0f);
+    editor.set_editor_host_provider([&](NodeId requested) {
+        REQUIRE(requested == id);
+        return &host;
+    });
+    editor.set_canvas_zoom(2.0f, {0.0f, 0.0f});
+    editor.pan_canvas(50.0f, 30.0f);
+
+    const auto double_click = [&](pulp::view::Point point) {
+        REQUIRE(pulp::view::deliver_mouse_down(editor, &editor, point, 0, 2));
+        pulp::view::deliver_mouse_up(editor, &editor, point, 0, 2, {});
+    };
+    double_click({120.0f, 100.0f}); // the untransformed node location
+    REQUIRE(host.attach_calls == 0);
+    REQUIRE_FALSE(editor.is_editor_open(id));
+
+    double_click({280.0f, 220.0f}); // inside the transformed node
+    REQUIRE(host.attach_calls == 1);
+    REQUIRE(editor.is_editor_open(id));
+    editor.close_node_editor(id);
+    REQUIRE(host.detach_calls == 1);
+
+    editor.pan_canvas(400.0f, 100.0f);
+    editor.set_overview_visible(true);
+    double_click({680.0f, 330.0f}); // node geometry beneath the overview
+    REQUIRE(host.attach_calls == 1);
+    REQUIRE_FALSE(editor.is_editor_open(id));
 }
 
 TEST_CASE("GraphEditorView open_node_editor is a no-op without a usable host",
@@ -193,4 +239,44 @@ TEST_CASE("GraphEditorView keeps a node's slot alive while its editor is open",
     REQUIRE(host.detach_calls == 1);
     REQUIRE_FALSE(gev.is_editor_open(id));
     REQUIRE_FALSE(weak.lock());  // attachment was the last owner → freed cleanly
+}
+
+TEST_CASE("Graph edits survive a plugin outside history", "[view][graph-editor][editor]") {
+    SignalGraph graph;
+    pulp::host::CustomNodeType type;
+    type.type_id = "pulp.test.events";
+    type.num_input_ports = type.num_output_ports = 1;
+    type.process_events = [](auto&, const auto&, int, const auto&) {};
+    REQUIRE(graph.register_custom_node_type(type));
+    auto a = graph.add_custom_node(type.type_id, 1, "A");
+    auto b = graph.add_custom_node(type.type_id, 1, "B");
+    REQUIRE(graph.connect(a, 0, b, 0));
+    REQUIRE(graph.connect_graph_event({a, b}) == pulp::host::GraphEventBindingResult::Accepted);
+    GraphEditorView editor(graph);
+    const auto id = editor.add_gain_node_at({500, 40});
+    REQUIRE(id != 0);
+    REQUIRE(editor.can_undo());
+    REQUIRE(add_fake_plugin_node(graph) != 0);
+    editor.on_mouse_down({520, 60});
+    editor.on_mouse_up({520, 60});
+    REQUIRE(editor.can_undo());
+    editor.on_mouse_down({420, 64});
+    editor.on_mouse_up({500, 64});
+    REQUIRE(graph.connections().size() == 2);
+    REQUIRE(graph.connections().back().source_node == b);
+    REQUIRE_FALSE(graph.connections().back().midi);
+    REQUIRE(graph.connections().back().dest_node == id);
+    REQUIRE(graph.graph_event_edge().has_value());
+    REQUIRE(graph.graph_event_edge()->producer == a);
+    REQUIRE(graph.graph_event_edge()->consumer == b);
+    REQUIRE_FALSE(editor.can_undo());
+    editor.on_mouse_down({520, 60});
+    editor.on_mouse_drag({530, 60});
+    editor.on_mouse_up({530, 60});
+    REQUIRE(editor.on_key_event({.key = pulp::view::KeyCode::left}));
+    REQUIRE(editor.node_position(id).x == 509);
+    REQUIRE(editor.copy_selection());
+    REQUIRE(editor.paste_at({800, 40}));
+    REQUIRE(editor.add_gain_node_at({1000, 40}) != 0);
+    REQUIRE_FALSE(editor.can_undo());
 }
