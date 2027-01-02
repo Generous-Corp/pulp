@@ -243,7 +243,7 @@ function(pulp_bind_cli_shellout_target target)
 endfunction()
 
 add_executable(pulp-test-cli-shellout test_cli_shellout.cpp test_cli_fmt_shellout.cpp
-    test_cli_licenses.cpp test_cli_music_drum_hit.cpp)
+    test_cli_licenses.cpp)
 target_link_libraries(pulp-test-cli-shellout PRIVATE pulp::platform pulp::audio Catch2::Catch2WithMain)
 target_compile_definitions(pulp-test-cli-shellout PRIVATE
     PULP_TEST_INSPECTOR_ENABLED=$<BOOL:${PULP_ENABLE_INSPECTOR}>)
@@ -251,6 +251,16 @@ pulp_bind_cli_shellout_target(pulp-test-cli-shellout)
 # `pulp doctor` and `pulp status` walk the checkout, and `pulp docs` reads an
 # open-ended set of documents, all through the spawned pulp-cpp.
 pulp_test_data(pulp-test-cli-shellout WHOLE_CHECKOUT)
+
+# Give the six landed music drum cases a CLI-only target in Vellum mode.
+if(NOT ANDROID AND NOT IOS AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
+    add_executable(pulp-test-cli-music test_cli_music_drum_hit.cpp)
+    target_link_libraries(pulp-test-cli-music PRIVATE
+        pulp::platform pulp::audio Catch2::Catch2WithMain)
+    pulp_bind_cli_shellout_target(pulp-test-cli-music)
+    pulp_test_spawns(pulp-test-cli-music pulp-cli)
+    catch_discover_tests(pulp-test-cli-music PROPERTIES LABELS "cli;music")
+endif()
 
 # The graph CLI's `--json` codes are compared with the C++ GraphPatch code
 # names for the same files, so this suite links the host library and drives

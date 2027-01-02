@@ -6575,6 +6575,10 @@ bisectable.
   fixtures set `PULP_WEB_UI=ON` explicitly. The SuperConvolver UI fixture also
   sets `PULP_WEBUI_GANESH_TEST=ON` and runs with
   `--require-ganesh-test` so CI fails if the test export is missing.
+- **The player tests in `web-plugins.yml` also check the copied WAM glue.**
+  `python3 tools/web/sync_glue.py` compares it byte for byte with
+  `core/format/src/wasm/`. A red step means the two differ. Make the change
+  in `core/format/src/wasm/`, then refresh the copy with `--write`.
 - **`web-plugins.yml` also hosts a non-browser job: `Timeline fixture corpus
   (WASM)`.** It builds `pulp-fixture-runner` through the Emscripten-only root
   `core/interchange/wasm` and runs the timeline conformance corpus under node
